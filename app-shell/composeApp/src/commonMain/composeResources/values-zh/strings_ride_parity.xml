@@ -26,6 +26,8 @@
     <string name="ride_parity_daily_trend">每日里程分布</string>
     <string name="ride_parity_data_unavailable">当前账号和车辆暂无可用记录。</string>
     <string name="ride_parity_day">当日骑行</string>
+    <string name="ride_parity_today">今日骑行</string>
+    <string name="ride_parity_yesterday">昨日骑行</string>
     <string name="ride_parity_duration">时长</string>
     <string name="ride_parity_end">终点 / 结束</string>
     <string name="ride_parity_eta_unavailable">共享界面暂不提供实时充电状态和完成时间预测。</string>

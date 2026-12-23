@@ -19,6 +19,7 @@
 
 - **获取安装包**：Android 可通过正式分发渠道或本仓库 GitHub Releases 获取；iOS 可从本仓库 GitHub Releases 下载 unsigned IPA 后自签安装。应用内「我的」页面支持检查更新：iOS 测试通道读本仓库 GitHub Releases，正式版读产物仓库 `app/version2.json`。
 - **首次使用**：安装后为空状态，按引导添加或导入账号即可。
+- **选择固件版本**　点爱车页左上角车名，按当前车辆选择官方（默认）或第三方 WS。Android 上的 WS 模式提供全屏投屏选项和把件按键设置入口。此选择不会安装固件。
 
 ## 投屏设置
 

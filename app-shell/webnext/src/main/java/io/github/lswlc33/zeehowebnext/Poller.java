@@ -6,6 +6,10 @@ import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.time.LocalDate;
+import java.time.DateTimeException;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -214,7 +218,8 @@ final class Poller {
             } else if (msg.ok()) recoveredAuth(c, session, guard, false);
         }
 
-        JSONObject ride = null, score = null, tire = null;
+        JSONObject ride = null, rideMonth = null, score = null, tire = null;
+        String month = LocalDate.now().toString().substring(0, 7);
         try {
             if (session.vehicleReady() && !vehicleFailed
                 && (force || now - NativeStore.rideFetchedAt(c) > RIDE_INTERVAL_MS)) {
@@ -226,6 +231,20 @@ final class Poller {
                     if (ride != null) write(c, session, guard, () -> {
                         if (active(c, session, guard)) NativeStore.setRideFetchedAt(c, rh.receivedAt);
                     });
+                }
+            }
+        } catch (Cancelled e) { throw e; } catch (Exception ignored) { }
+        try {
+            android.content.SharedPreferences vehiclePrefs = NativeStore.scopeSp(c, CouiAccountRetention.INSTANCE.scopeKey(session.vehicleAccountId, session.vehicleUid, session.vin));
+            if (session.vehicleReady() && !vehicleFailed && home.ok()
+                && (force || now - vehiclePrefs.getLong("rideMonthFetchedAt", 0L) > RIDE_INTERVAL_MS)) {
+                TimedResult rm = request(c, session, guard, true, () -> vehicleApi.rideMonth(session.vin, month));
+                if (rm.auth()) { failedAuth(c, session, guard, true); vehicleFailed = true; }
+                else if (rm.ok()) {
+                    rideMonth = rm.object(0);
+                    if (rideMonth != null) write(c, session, guard, () ->
+                        NativeStore.scopeSp(c, CouiAccountRetention.INSTANCE.scopeKey(session.vehicleAccountId, session.vehicleUid, session.vin)).edit()
+                            .putLong("rideMonthFetchedAt", rm.receivedAt).apply());
                 }
             }
         } catch (Cancelled e) { throw e; } catch (Exception ignored) { }
@@ -265,7 +284,7 @@ final class Poller {
         } catch (Cancelled e) { throw e; } catch (Exception ignored) { }
 
         final TimedResult homeResult = home, batteryResult = battery, messageResult = msg;
-        final JSONObject rideData = ride, scoreData = score, tireData = tire;
+        final JSONObject rideData = ride, rideMonthData = rideMonth, scoreData = score, tireData = tire;
         // 锁内只解析出图片 URL，下载放到 write 之后（与下方 extra 车路径同一纪律：
         // WidgetCar.ensure 同步网络+解码+落盘最长约 16 秒，不能持有 NativeStore.LOCK）。
         final String[] picHolder = {""};
@@ -276,8 +295,10 @@ final class Poller {
                 JSONObject j = packet(homeResult, batteryResult, messageResult, session.vin,
                     old.updatedAt, old.batteryAt, old.msgAt);
                 putExtras(j, rideData, scoreData, tireData);
+                putRideMonthDays(j, rideMonthData, month);
                 if (j.optLong("vehicleAt", 0) == 0 && j.optLong("batteryAt", 0) == 0
-                    && j.optLong("msgAt", 0) == 0 && rideData == null && scoreData == null && tireData == null) return;
+                    && j.optLong("msgAt", 0) == 0 && rideData == null && rideMonthData == null
+                    && scoreData == null && tireData == null) return;
                 if (active(c, session, guard)) {
                     JSONObject h = homeResult.object(old.updatedAt);
                     picHolder[0] = widgetCarPicUrl(h);
@@ -329,16 +350,16 @@ final class Poller {
         double soc = validSoc(batterySoc) ? batterySoc : homeSoc;
         if (validSoc(soc)) j.put("soc", (int) Math.round(soc));
         String batteryCode = chargeCode(b), homeCode = chargeCode(h);
-        Object rawBatteryCode = value(b, "chargeState");
-        boolean batteryCodeMissing = rawBatteryCode == null
-            || rawBatteryCode instanceof String && ((String) rawBatteryCode).trim().isEmpty();
-        String chargeSource = !batteryCode.isEmpty() ? "battery"
+        String batteryText = ApiClient.text(b, "chargeStateStr");
+        boolean batteryCodeMissing = batteryCode.isEmpty() || "-1".equals(batteryCode);
+        boolean batteryTextKnown = BatteryReading.chargeState(null, null, batteryText) >= 0;
+        String chargeSource = !batteryCodeMissing || batteryTextKnown ? "battery"
             : batteryCodeMissing && batteryAt > 0 && vehicleAt > 0 && !homeCode.isEmpty()
                 && Math.abs(vehicleAt - batteryAt) <= 90_000L ? "vehicle" : "unknown";
-        String sampleCode = "battery".equals(chargeSource) ? batteryCode
+        String sampleCode = "battery".equals(chargeSource) ? batteryCodeMissing ? "" : batteryCode
             : "vehicle".equals(chargeSource) ? homeCode : "";
-        int charge = BatteryReading.chargeState(batteryCode.isEmpty() ? homeCode.isEmpty() ? null : homeCode : batteryCode,
-            null, ApiClient.text(b, "chargeStateStr"));
+        int charge = BatteryReading.chargeState(batteryCodeMissing && batteryTextKnown ? null
+            : batteryCodeMissing ? homeCode.isEmpty() ? null : homeCode : batteryCode, null, batteryText);
         if (charge >= 0) j.put("charging", charge);
 
         if (h != null) {
@@ -371,7 +392,6 @@ final class Poller {
             if (!Double.isFinite(carbon)) carbon = numeric(h, "green");
             if (Double.isFinite(carbon) && carbon >= 0) j.put("carbon", carbon);
             String eta = ApiClient.text(h, "expectFullTimeDescribe"), charged = ApiClient.text(h, "chargeTimeString");
-            // A successful home response replaces this session's duration fields, including unknowns.
             j.put("eta", eta).put("charged", charged);
             int chargedMin = ApiClient.chargedMinutes(charged);
             j.put("chargedMin", chargedMin >= 0 ? chargedMin : JSONObject.NULL);
@@ -401,29 +421,25 @@ final class Poller {
         putNumber(sample, "current", amp);
         putNumber(sample, "power", watt);
         // 本轮电池码优先；home 兜底必须来自同轮且相近时钟，来源标签供落盘闸门再次核实。
-        sample.put("chargeSource", chargeSource).put("chargeCode", sampleCode);
+        sample.put("chargeSource", chargeSource).put("chargeCode", sampleCode).put("chargeText", batteryText);
         if ("battery".equals(chargeSource)) sample.put("vehicleAt", 0);
-        sample.put("charging", !sampleCode.isEmpty() && charge >= 0 ? charge : JSONObject.NULL);
+        sample.put("charging", !"unknown".equals(chargeSource) && charge >= 0 ? charge : JSONObject.NULL);
         j.put("sample", sample);
         if (b != null) {
             // 真实 battery partial 里的缺值明确清 unknown；不让旧 255W/旧电流沿用为新读数。
             putNumber(j, "voltage", v);
             putNumber(j, "current", amp);
             putNumber(j, "power", Double.isFinite(watt) ? Math.abs(watt) : Double.NaN);
-            j.put("voltageText", Double.isFinite(v) ? String.valueOf(v) : "");
+            if (Double.isFinite(v)) j.put("voltageText", String.valueOf(v));
             // 仪表续航（hmiRidableMile）：官方未校准、数值仅供参考，小组件里只作可选展示项。
             // battery partial 缺了要明确清 unknown，不能沿用上一轮的旧续航。
             double range = parseKm(ApiClient.text(b, "hmiRidableMile"));
+            if (range < 0 && h != null) range = parseKm(ApiClient.text(h, "hmiRidableMile"));
             if (range >= 0) j.put("rangeMile", (int) Math.round(range * 1000));
             else j.put("rangeMile", JSONObject.NULL);
             // 0/空温度表示未上报，SOH 仅接收 0..100 内的正数；次数的 0 是有效值。
-            JSONObject batteryInfo = b;
-            JSONArray batteryList = b.optJSONArray("batteryInfoList");
-            JSONObject firstBattery = batteryList == null || batteryList.length() == 0 ? null : batteryList.optJSONObject(0);
-            double temp = numeric(batteryInfo, "batteryTemp");
-            if (!Double.isFinite(temp) || temp == 0) temp = numeric(firstBattery, "batteryTemp");
-            double soh = numeric(batteryInfo, "soh");
-            if (!Double.isFinite(soh) || soh <= 0 || soh > 100) soh = numeric(firstBattery, "soh");
+            double temp = batteryInfoValue(b, "batteryTemp");
+            double soh = batteryInfoValue(b, "soh");
             if (Double.isFinite(temp) && temp != 0 && temp >= -50 && temp <= 150) j.put("batteryTemp", temp);
             else j.put("batteryTemp", JSONObject.NULL);
             if (Double.isFinite(soh) && soh > 0 && soh <= 100) j.put("soh", soh);
@@ -436,7 +452,12 @@ final class Poller {
             putNumber(j, "current", BatteryReading.currentAmp(hv, ha, hp));
             double hw = BatteryReading.powerWatt(hv, ha, hp);
             putNumber(j, "power", Double.isFinite(hw) ? Math.abs(hw) : Double.NaN);
-            j.put("voltageText", Double.isFinite(hv) ? String.valueOf(hv) : "");
+            if (Double.isFinite(hv)) j.put("voltageText", String.valueOf(hv));
+            double hRange = parseKm(ApiClient.text(h, "hmiRidableMile"));
+            if (hRange >= 0) j.put("rangeMile", (int) Math.round(hRange * 1000));
+        } else if (h != null) {
+            double hRange = parseKm(ApiClient.text(h, "hmiRidableMile"));
+            if (hRange >= 0) j.put("rangeMile", (int) Math.round(hRange * 1000));
         }
         if (msgAt > 0) {
             int noRead = ApiClient.intOr(md, "noRead", -1);
@@ -487,16 +508,58 @@ final class Poller {
 
     static void putUserFields(JSONObject j, JSONObject user) throws Exception {
         if (user == null) return;
-        int fans = ApiClient.intOr(user, "fansCount", ApiClient.intOr(user, "fansNum", ApiClient.intOr(user, "fans", -1)));
-        if (fans >= 0) j.put("fans", fans);
-        int follows = ApiClient.intOr(user, "followCount", ApiClient.intOr(user, "followersNum", ApiClient.intOr(user, "attentionNum", -1)));
-        if (follows >= 0) j.put("follows", follows);
-        int posts = ApiClient.intOr(user, "postsNum", ApiClient.intOr(user, "postCount", -1));
-        if (posts >= 0) j.put("posts", posts);
-        if (!j.has("integral")) {
-            int score = ApiClient.intOr(user, "score", -1);
-            if (score >= 0) j.put("integral", score);
+        java.util.List<JSONObject> layers = new java.util.ArrayList<>();
+        collectUserLayers(user, 0, layers);
+        for (int i = layers.size() - 1; i >= 0; i--) {
+            JSONObject layer = layers.get(i);
+            int fans = ApiClient.intOr(layer, "fansCount", ApiClient.intOr(layer, "fansNum", ApiClient.intOr(layer, "fans", -1)));
+            if (fans >= 0) j.put("fans", fans);
+            int follows = ApiClient.intOr(layer, "followCount", ApiClient.intOr(layer, "followersNum", ApiClient.intOr(layer, "attentionNum", -1)));
+            if (follows >= 0) j.put("follows", follows);
+            int posts = ApiClient.intOr(layer, "postsNum", ApiClient.intOr(layer, "postCount", -1));
+            if (posts >= 0) j.put("posts", posts);
+            if (!j.has("integral")) {
+                int score = ApiClient.intOr(layer, "score", -1);
+                if (score >= 0) j.put("integral", score);
+            }
         }
+    }
+
+    private static void collectUserLayers(JSONObject node, int depth, java.util.List<JSONObject> out) {
+        if (node == null) return;
+        if (depth < 4) {
+            collectUserLayers(node.optJSONObject("userInfo"), depth + 1, out);
+            collectUserLayers(node.optJSONObject("data"), depth + 1, out);
+        }
+        out.add(node);
+    }
+
+    static void putRideMonthDays(JSONObject j, JSONObject monthData, String month) throws Exception {
+        if (j.has("monthDays") || monthData == null) return;
+        JSONArray records = monthData.optJSONArray("rideRecordList");
+        if (records == null) return;
+        Set<String> dates = new LinkedHashSet<>();
+        for (int i = 0; i < records.length(); i++) {
+            JSONObject record = records.optJSONObject(i);
+            if (record == null) continue;
+            double mileage = numeric(record, "rideMileage");
+            if (!Double.isFinite(mileage) || mileage <= 0) continue;
+            String rawDate = ApiClient.text(record, "date").trim();
+            int sp = rawDate.indexOf(' ');
+            if (sp > 0) rawDate = rawDate.substring(0, sp);
+            int t = rawDate.indexOf('T');
+            if (t > 0) rawDate = rawDate.substring(0, t);
+            String date = rawDate.replace('.', '-').replace('/', '-');
+            String[] parts = date.split("-", -1);
+            if (parts.length != 3) continue;
+            try {
+                LocalDate rideDate = LocalDate.of(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+                if (rideDate.toString().startsWith(month + "-")) dates.add(rideDate.toString());
+            } catch (DateTimeException | NumberFormatException ignored) {
+                // Malformed API dates are not ride days.
+            }
+        }
+        j.put("monthDays", dates.size());
     }
 
     static void putAnalyseFields(JSONObject j, JSONObject analyse) throws Exception {
@@ -547,6 +610,23 @@ final class Poller {
         return BatteryReading.number(value(j, key));
     }
 
+    private static double batteryInfoValue(JSONObject battery, String key) {
+        double value = numeric(battery, key);
+        if (validBatteryInfoValue(key, value)) return value;
+        JSONArray list = battery == null ? null : battery.optJSONArray("batteryInfoList");
+        for (int i = 0; list != null && i < list.length(); i++) {
+            value = numeric(list.optJSONObject(i), key);
+            if (validBatteryInfoValue(key, value)) return value;
+        }
+        return Double.NaN;
+    }
+
+    private static boolean validBatteryInfoValue(String key, double value) {
+        return "batteryTemp".equals(key)
+            ? Double.isFinite(value) && value != 0 && value >= -50 && value <= 150
+            : Double.isFinite(value) && value > 0 && value <= 100;
+    }
+
     private static double voltageOf(JSONObject j) {
         Object v = value(j, "voltage");
         return BatteryReading.voltage(v == null ? value(j, "bmsVoltage") : v);
@@ -556,14 +636,8 @@ final class Poller {
 
     private static boolean batterySample(JSONObject b) {
         if (b == null) return false;
-        double temp = numeric(b, "batteryTemp"), soh = numeric(b, "soh"), range = parseKm(ApiClient.text(b, "hmiRidableMile"));
-        JSONArray list = b.optJSONArray("batteryInfoList");
-        for (int i = 0; list != null && i < list.length(); i++) {
-            JSONObject item = list.optJSONObject(i);
-            if (item == null) continue;
-            if ((!Double.isFinite(temp) || temp == 0) && Double.isFinite(numeric(item, "batteryTemp"))) temp = numeric(item, "batteryTemp");
-            if ((!Double.isFinite(soh) || soh <= 0 || soh > 100) && Double.isFinite(numeric(item, "soh"))) soh = numeric(item, "soh");
-        }
+        double temp = batteryInfoValue(b, "batteryTemp"), soh = batteryInfoValue(b, "soh");
+        double range = parseKm(ApiClient.text(b, "hmiRidableMile"));
         return validSoc(numeric(b, "bmssoc")) || Double.isFinite(voltageOf(b))
             || Double.isFinite(numeric(b, "current")) || Double.isFinite(numeric(b, "power"))
             || Double.isFinite(temp) && temp != 0 && temp >= -50 && temp <= 150

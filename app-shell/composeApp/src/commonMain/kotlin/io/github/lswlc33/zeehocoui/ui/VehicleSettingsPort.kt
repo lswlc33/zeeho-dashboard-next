@@ -58,7 +58,7 @@ interface VehicleSettingsPort {
         body: JsonObject? = null,
         isCurrent: () -> Boolean = { state.value.identity == identity },
     ): VehicleSettingsReply
-    fun open(destination: String)
+    fun open(destination: String, focus: String? = null)
     suspend fun setLocal(key: String, value: String, identity: VehicleSettingsIdentity, receipt: VehicleSettingsReceipt): Boolean
     /** Native-only editors (instrument socket, local permissions) remain explicit platform actions. */
     fun openPlatformEntry(id: String): Boolean = false

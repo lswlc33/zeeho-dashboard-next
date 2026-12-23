@@ -806,6 +806,9 @@ final class NativeStore {
             Status monitor = readStatus(p);
             if (monitor.msgAt > account.msgAt && monitor.msgRequestAt >= account.msgRequestAt) copyMessages(account, monitor);
             if (monitor.integral >= 0) account.integral = monitor.integral;
+            if (monitor.fans >= 0) account.fans = monitor.fans;
+            if (monitor.follows >= 0) account.follows = monitor.follows;
+            if (monitor.posts >= 0) account.posts = monitor.posts;
         }
         return account;
     }
@@ -813,6 +816,10 @@ final class NativeStore {
     private static void copyMessages(Status to, Status from) {
         to.noRead = from.noRead; to.msgTitle = from.msgTitle; to.msgId = from.msgId; to.msgTime = from.msgTime;
         to.msgAt = from.msgAt; to.msgRequestAt = from.msgRequestAt;
+    }
+
+    private static void copyAccountStats(Status to, Status from) {
+        to.integral = from.integral; to.fans = from.fans; to.follows = from.follows; to.posts = from.posts;
     }
 
     /** 按 VIN 存一份摘要（小组件用）。 */
@@ -897,7 +904,7 @@ final class NativeStore {
             if (physical[0] == null || !viewerAllowed(c, viewer)) return null;
             Status shown = physical[0].copy();
             shown.vin = viewer.vin; shown.vehicleName = viewer.name;
-            copyMessages(shown, account); shown.integral = account.integral;
+            copyMessages(shown, account); copyAccountStats(shown, account);
             return shown;
         }
     }
@@ -1414,7 +1421,7 @@ final class NativeStore {
             Status shown = statusFor(c, viewer);
             if (shown != null) return shown;
             Status account = viewer.accountReady() ? accountStatus(c, viewer) : new Status(), empty = new Status();
-            copyMessages(empty, account); empty.integral = account.integral;
+            copyMessages(empty, account); copyAccountStats(empty, account);
             return empty;
         }
     }

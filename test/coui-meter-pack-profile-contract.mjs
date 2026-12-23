@@ -15,8 +15,12 @@ try {
   const source = fileURLToPath(new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/MeterPackVerify.java', import.meta.url));
   const test = fileURLToPath(new URL('MeterPackProfileContract.java', import.meta.url));
   const exe = name => process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', name) : name;
-  execFileSync(exe('javac'), ['-encoding', 'UTF-8', '-d', classes, source, test], { stdio: 'inherit' });
+  const bluetooth = fileURLToPath(new URL('MeterBluetoothOtaContract.java', import.meta.url));
+  const wire = source.replace('MeterPackVerify.java', 'MeterBluetoothOtaWire.java');
+  const display = source.replace('MeterPackVerify.java', 'MeterDisplayWire.java');
+  execFileSync(exe('javac'), ['-encoding', 'UTF-8', '-d', classes, source, test, wire, display, bluetooth], { stdio: 'inherit' });
   execFileSync(exe('java'), ['-cp', classes, 'io.github.lswlc33.zeehowebnext.MeterPackProfileContract'], { stdio: 'inherit' });
+  execFileSync(exe('java'), ['-ea', '-cp', classes, 'io.github.lswlc33.zeehowebnext.MeterBluetoothOtaContract'], { stdio: 'inherit' });
 } finally {
   rmSync(classes, { recursive: true, force: true });
 }

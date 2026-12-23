@@ -1,0 +1,3 @@
+<resources>
+    <string name="ota_remove_question">确认取消订阅“%1$s”？此来源将从列表移除，之后可重新添加。</string>
+</resources>

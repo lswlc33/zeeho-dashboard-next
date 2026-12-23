@@ -47,12 +47,21 @@ test('automation entry and identity start at top without resetting in-page inter
 
   assert.ok(page.includes('model.dirty || model.pendingReadback != null'),
     'Keep unsaved draft and pending readback leave confirmation');
-  assert.ok(page.includes('onClick = { confirmation = "save" }'), 'Keep save confirmation explicit');
-  assert.match(page, /"save" -> scope\.launch \{ model\.save\(\); reportOutcome\(\) \}/,
-    'Keep persistence and its feedback behind the existing confirmation action');
-  assert.ok(model.includes('pendingReadback = submitted') &&
-      model.includes('port.perform("automation.save", identity, submitted)') && model.includes('verify(submitted)'),
-    'Preserve identity-guarded save and readback verification');
-  assert.equal(model.split('port.perform(').length - 1, 1,
-    'Initial entry and scroll must not execute a scheduled task or vehicle write');
+  assert.ok(page.includes('ChipTabRow(tabs = state.accounts.map') &&
+      page.includes('model.saveKey(AutomationSettingKey.global(key), revision)') &&
+      page.includes('model.saveKey(AutomationSettingKey.account(accountId, key), revision)'),
+    'Apply global and account edits through per-setting immediate saves');
+  assert.ok(!page.includes('LoadingButton') && !page.includes('automation_save_all') &&
+      !page.includes('item("automation_save")') && !page.includes('onClick = { confirmation = "save" }') &&
+      !page.includes('"save" -> scope.launch'),
+    'Remove the save-all button and explicit save confirmation flow');
+  const saveKeyStart = model.indexOf('suspend fun saveKey(');
+  const saveKeyEnd = model.indexOf('suspend fun retryKeyReadbacks()');
+  const saveKey = model.slice(saveKeyStart, saveKeyEnd);
+  assert.ok(saveKey.includes('port.perform("automation.save", identity, submitted)') && saveKey.includes('verifyKey(key, submitted, revision)'),
+    'Immediate save performs one identity-guarded write and key readback');
+  assert.equal(saveKey.split('port.perform(').length - 1, 1,
+    'Each immediate setting save performs one host write');
+  const keyReadback = model.slice(model.indexOf('suspend fun retryKeyReadbacks()'), model.indexOf('suspend fun reload('));
+  assert.ok(!keyReadback.includes('port.perform('), 'Readback retry does not repeat an unconfirmed write');
 });

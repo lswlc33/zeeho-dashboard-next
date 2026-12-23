@@ -3,6 +3,7 @@ package io.github.lswlc33.zeehocoui.theme
 /** Existing Android preference names are the wire format on every platform. */
 public object CouiThemePreferenceKeys {
     public const val STORE: String = "coui_ui"
+    public const val WS_VEHICLES: String = "ws_vehicles"
     public const val MODE: String = "theme_mode"
     public const val ACCENT: String = "accent"
     public const val MONET: String = "monet_enabled"
@@ -36,6 +37,7 @@ public data class CouiThemePreferences(
     public val monetEnabled: Boolean = false,
     public val musicCardVisible: Boolean = true,
     public val currentMediaArtworkBackgroundEnabled: Boolean = false,
+    public val wsVehicles: String = "",
 ) {
     public companion object {
         /** Parsing never writes defaults back over an existing saved choice. */
@@ -45,12 +47,14 @@ public data class CouiThemePreferences(
             monetEnabled: Boolean = false,
             musicCardVisible: Boolean = true,
             currentMediaArtworkBackgroundEnabled: Boolean = false,
+            wsVehicles: String = "",
         ): CouiThemePreferences = CouiThemePreferences(
             mode = CouiThemeMode.fromKey(themeMode),
             accent = CouiAccent.fromKey(accentKey),
             monetEnabled = monetEnabled,
             musicCardVisible = musicCardVisible,
             currentMediaArtworkBackgroundEnabled = currentMediaArtworkBackgroundEnabled,
+            wsVehicles = wsVehicles,
         )
     }
 }

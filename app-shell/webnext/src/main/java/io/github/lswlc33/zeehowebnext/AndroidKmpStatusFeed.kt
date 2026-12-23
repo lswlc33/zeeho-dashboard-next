@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
 
 /** Consumes shared HTTP observations once; never polls, prompts or starts background work. */
 internal class AndroidKmpStatusFeed(context: Context, private val repository: AppRepository) {
@@ -28,6 +29,7 @@ internal class AndroidKmpStatusFeed(context: Context, private val repository: Ap
         var lastScore: AppReply? = null
         var lastUser: AppReply? = null
         var lastAnalyse: AppReply? = null
+        var lastRideMonth: AppReply? = null
         repository.state.collect { state ->
             val active = state.account ?: return@collect
             val vehicle = state.vehicle ?: return@collect
@@ -41,8 +43,10 @@ internal class AndroidKmpStatusFeed(context: Context, private val repository: Ap
             val score = state.responses["profile:integral_total"] ?: state.responses["integral_total"]
             val user = state.responses["profile:user_info"] ?: state.responses["user_info"]
             val analyse = state.responses.entries.firstOrNull { it.key.startsWith("profile:analyse:") }?.value ?: state.responses["analyse"]
+            val month = LocalDate.now().toString().take(7)
+            val rideMonth = state.responses["ride_month:$month"]
             if (identity == lastIdentity && home === lastHome && battery === lastBattery && unread === lastUnread &&
-                ride === lastRide && tire === lastTire && score === lastScore && user === lastUser && analyse === lastAnalyse) return@collect
+                ride === lastRide && tire === lastTire && score === lastScore && user === lastUser && analyse === lastAnalyse && rideMonth === lastRideMonth) return@collect
             // 合并首屏并发到达的多个接口，避免连续抢锁写盘与多次全量重绘小组件。
             delay(250)
             try {
@@ -87,12 +91,14 @@ internal class AndroidKmpStatusFeed(context: Context, private val repository: Ap
                 )
                 if (userChanged) Poller.putUserFields(packet, objOf(user))
                 if (analyseChanged) Poller.putAnalyseFields(packet, objOf(analyse))
+                Poller.putRideMonthDays(packet, objOf(rideMonth), month)
                 // 在锁外（IO 线程）计算充后统计（每10%续航 / 每Ah续航 / 充后天数等）与剩余续航，避免在 NativeStore.LOCK 内解密 Keystore 引发卡顿。
                 CouiRangeStore.attachDerivedRangeMetrics(app, native, packet, old)
                 if (current()) {
                     StatusFeed.apply(app, packet, native, AppState.foreground, false)
                     lastIdentity = identity; lastHome = home; lastBattery = battery; lastUnread = unread
                     lastRide = ride; lastTire = tire; lastScore = score; lastUser = user; lastAnalyse = analyse
+                    lastRideMonth = rideMonth
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Keep last accepted native observations; do not invent a sample. */ }

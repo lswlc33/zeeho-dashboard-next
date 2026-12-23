@@ -82,8 +82,10 @@
     <string name="device_parity_cgs_gps_summary">优先使用 5 秒内的 GPS 速度；需要前台精确位置权限，离开仪表或进入后台后停止定位。</string>
     <string name="device_parity_cgs_power_category">功率与电流</string>
     <string name="device_parity_cgs_power_formula">功率公式（W）</string>
-    <string name="device_parity_cgs_max_power">功率表上限（W）</string>
-    <string name="device_parity_cgs_max_power_summary">用于主表盘功率圆环量程及高功率 Boost 触发基准（500–50000 W）。</string>
+    <string name="device_parity_cgs_max_power">输出功率上限（W）</string>
+    <string name="device_parity_cgs_max_power_summary">用于日常骑行输出与主表盘功率圆环量程（500–50000 W）。</string>
+    <string name="device_parity_cgs_input_power">输入功率上限（W）</string>
+    <string name="device_parity_cgs_input_power_summary">用于动能回收输入功率量程（500–50000 W），默认 4000 W。</string>
     <string name="device_parity_cgs_max_power_error">请输入 500 到 50000 之间的整数功率（W）。</string>
     <string name="device_parity_cgs_boost_style">Boost 动画效果</string>
     <string name="device_parity_cgs_boost_style_summary">功率快速攀升并持续超过阈值时触发全屏高能动效。</string>
@@ -97,8 +99,8 @@
     <string name="device_parity_cgs_music_category">当前媒体</string>
     <string name="device_parity_cgs_music_card_visible">显示音乐卡片</string>
     <string name="device_parity_cgs_music_card_visible_summary">有媒体信息时，在孪生仪表中显示当前音乐卡片。</string>
-    <string name="device_parity_cgs_media_artwork_background">应用封面背景</string>
-    <string name="device_parity_cgs_media_artwork_background_summary">将当前封面作为主页背景。</string>
+    <string name="device_parity_cgs_media_artwork_background">全局音乐封面壁纸</string>
+    <string name="device_parity_cgs_media_artwork_background_summary">播放音乐时使用封面作为全局壁纸，并覆盖自定义壁纸；暂停时停止动效。</string>
     <string name="device_parity_cgs_speed_category">速度</string>
     <string name="device_parity_cgs_title">仪表设置</string>
     <string name="device_parity_ch_need_vehicle">云端记录需要先在主界面选择车辆。本机历史只读取已绑定车辆的私有记录。</string>
@@ -121,7 +123,7 @@
     <string name="device_parity_cmota_link_none">尚未连接</string>
     <string name="device_parity_cmota_log">运行日志</string>
     <string name="device_parity_cmota_owner_addr">组主地址</string>
-    <string name="device_parity_cmota_pack">选择升级包</string>
+    <string name="device_parity_cmota_pack">固件包</string>
     <string name="device_parity_cmota_peer_none">未发现设备；确认仪表处于 OTA Update</string>
     <string name="device_parity_cmota_pick">选择文件</string>
     <string name="device_parity_cmota_ready">就绪</string>
@@ -129,8 +131,8 @@
     <string name="device_parity_cmota_scan">扫描仪表</string>
     <string name="device_parity_cmota_stop_connect">停止连接</string>
     <string name="device_parity_cmota_title">OTA推送</string>
-    <string name="device_parity_cmota_warn_lines" formatted="false">- 进入仪表升级模式：先按住 DOWN，再按住 SET/Enter 约 10 秒，直到屏幕显示 OTA Update；按键顺序反了会进入 BT960 升级模式。\n- 用本机连接仪表 Wi-Fi，或在本页扫描并连接仪表。\n- 推送并刷写需电量≧25%、非充电、非Ready；刷写不可逆，请保持仪表供电。\n- 请确认固件包来源，不明来源的固件可能导致变砖。</string>
-    <string name="device_parity_cmota_warn_title">危险功能，请谨慎使用</string>
+    <string name="device_parity_cmota_warn_lines" formatted="false">• 先按住 DOWN，再按住 SET/Enter 约 10 秒，直到显示 OTA Update。顺序反了会进入 BT960。\n• 连接仪表 Wi-Fi，或在本页扫描并连接仪表。\n• 电量 ≥ 25%，停止充电并退出 Ready 状态。\n• 刷写不可逆，请保持供电。核对固件来源，不明固件可能导致仪表变砖。</string>
+    <string name="device_parity_cmota_warn_title">刷写前请确认</string>
     <string name="device_parity_cvs_ae4_current">母线电流</string>
     <string name="device_parity_cvs_ae4_factory">原厂</string>
     <string name="device_parity_cvs_ae4_voltage">电压平台</string>
@@ -145,7 +147,7 @@
     <string name="device_parity_cgs_formula_error">公式无效，无法保存。</string>
     <string name="device_parity_cmota_ae3_title">AE3 系列本地 OTA</string>
     <string name="device_parity_cmota_ae3_hint">此固件仅支持本地校验，无法推送。</string>
-    <string name="device_parity_cmota_confirm_flash">确认推送并请求刷写？传完后将自动发送刷写指令。刷写不可逆，请保持本页打开和仪表供电。</string>
+    <string name="device_parity_cmota_confirm_flash">确认推送并刷写？传输后自动请求刷写。若仪表无响应，Android 最多补发两次指令。刷写不可逆，请保持本页打开和仪表供电。</string>
     <string name="device_parity_cmota_start">开始</string>
     <string name="device_parity_cap_share_permissions">确认分享权限</string>
     <string name="device_parity_cap_share_cancel">取消分享</string>

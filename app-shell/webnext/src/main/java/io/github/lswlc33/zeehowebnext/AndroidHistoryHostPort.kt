@@ -275,6 +275,10 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         val snapshot = withContext(Dispatchers.IO) {
             if (!current(identity) || !nativeMatches(captured, repository.state.value)) null
             else CouiRangeStore.load(context, state.copy(dischargeTrips = trips), captured, readChargeLedger(context, captured), trips)
+                .also {
+                    CouiRangeStore.syncSaved(context, state, captured, trips)
+                    MonitorService.refreshServiceReadingNow()
+                }
         } ?: return null
         currentCoroutineContext().ensureActive()
         return BatteryRangeReadout(identity, BatteryRangePreferences(snapshot.preferences.mode, snapshot.preferences.fullKm),

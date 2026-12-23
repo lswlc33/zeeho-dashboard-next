@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -89,7 +90,11 @@ private fun externalErrorLabel(error: String): StringResource = when (error) {
 }
 
 @Composable
-internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier, snapshot: AndroidDeviceExternalSnapshot) {
+internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier, snapshot: AndroidDeviceExternalSnapshot, searchFocus: String? = null) {
+    val listState = rememberLazyListState()
+    val targetIndex = when (searchFocus) { "external-scan" -> if (snapshot.telemetryDevice != null) 2 else 1; else -> if (snapshot.telemetryDevice != null) 1 else 0 }
+    val flashAlpha = rememberSubpageSearchFlashAlpha(searchFocus != null, listState, targetIndex)
+    val highlightColor = searchFocusHighlightColor()
     val feedback = rememberDevicePageFeedback()
     val host = deviceHostSnapshot()
     var candidate by remember { mutableStateOf<AndroidDeviceExternalRow?>(null) }
@@ -98,7 +103,7 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
     var secret by remember { mutableStateOf("") }
     fun dismiss() { candidate = null; secret = "" }
     LaunchedEffect(snapshot.vehicleAvailable) { if (!snapshot.vehicleAvailable) { dismiss(); forget = null } }
-    CouiPage(title = stringResource(Res.string.device_parity_cext_title), onBack = onBack, modifier = modifier,
+    CouiPage(title = stringResource(Res.string.device_parity_cext_title), onBack = onBack, modifier = modifier, listState = listState,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar, overlays = {
             CouiOverlayDialog(show = candidate != null && snapshot.vehicleAvailable, title = stringResource(Res.string.device_parity_cext_connect_title),
                 summary = candidate?.name?.ifBlank { stringResource(Res.string.device_parity_cext_unnamed_device) },
@@ -159,7 +164,7 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
         else {
             item("remembered") {
                 PreferenceCategory(title = stringResource(Res.string.device_parity_cext_remembered_title))
-                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) { CardListGroup { item {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).searchFocusFlashOverlay(if (searchFocus in setOf("local-external-device", "external-remembered")) flashAlpha else 0f, highlightColor, 18.dp)) { CardListGroup { item {
                     val row = snapshot.remembered ?: snapshot.telemetryDevice
                     BasicComponent(title = row?.name?.ifBlank { stringResource(Res.string.device_parity_cext_unnamed_device) }
                         ?: stringResource(Res.string.device_parity_cext_remembered_empty),
@@ -187,7 +192,7 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
             }
             item("scan") {
                 PreferenceCategory(title = stringResource(Res.string.device_parity_cext_scan_title))
-                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) { CardListGroup {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).searchFocusFlashOverlay(if (searchFocus == "external-scan") flashAlpha else 0f, highlightColor, 18.dp)) { CardListGroup {
                     item {
                         val label = when {
                             !snapshot.permissionGranted -> if (snapshot.locationRequired) Res.string.device_acceptance_cext_allow_location_permission else Res.string.device_acceptance_cext_allow_permission

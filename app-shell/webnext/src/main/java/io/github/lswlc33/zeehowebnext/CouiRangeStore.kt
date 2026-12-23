@@ -16,7 +16,24 @@ internal data class CouiRangeSnapshot(
 /** 沿用旧 Web 的属主账号命名空间和 [属主 ID, UID, VIN] 键，迁移后可直接读取。 */
 internal object CouiRangeStore {
     private const val KEY = "zeeho.battery.range.v1"
+    private const val DYNAMIC_KEY = "zeeho.battery.range.dynamic.v1"
     fun storageKey(ownerId: String) = "$KEY@$ownerId"
+    private fun dynamicStorageKey(ownerId: String) = "$DYNAMIC_KEY@$ownerId"
+    fun readDynamicFullKm(context: Context, session: NativeStore.Session): Double? = runCatching {
+        val item = JSONObject(PanelStore.get(context, dynamicStorageKey(session.vehicleAccountId)) ?: "{}").optJSONObject(key(session))
+        number(item?.opt("fullKm"))?.takeIf { it > 0.0 && it <= 2000.0 }
+    }.getOrNull()
+    private fun saveDynamicFullKm(context: Context, captured: NativeStore.Session, fullKm: Double?) {
+        if (!captured.vehicleReady() || fullKm == null || !fullKm.isFinite() || fullKm <= 0.0 || fullKm > 2000.0) return
+        runCatching {
+            val storage = dynamicStorageKey(captured.vehicleAccountId)
+            val before = PanelStore.get(context, storage)
+            val next = JSONObject(before ?: "{}").put(key(captured), JSONObject().put("fullKm", fullKm))
+            NativeStore.withVehicle(context, captured) {
+                PanelStore.commit(context, JSONObject().put("puts", JSONObject().put(storage, next.toString())).put("removes", JSONArray()).toString())
+            }
+        }
+    }
     fun scopeKey(ownerId: String, ownerUid: String, vin: String) = JSONArray().put(ownerId).put(ownerUid).put(vin).toString()
     private fun key(session: NativeStore.Session) = scopeKey(session.vehicleAccountId, session.vehicleUid, session.vin)
     fun matches(context: Context, state: CouiState, captured: NativeStore.Session): Boolean {
@@ -87,7 +104,9 @@ internal object CouiRangeStore {
         val rangeM = if (packet.has("rangeMile") && !packet.isNull("rangeMile")) packet.optInt("rangeMile", -1) else old.rangeMile
         val charge = if (packet.has("charging") && !packet.isNull("charging")) packet.optInt("charging", -1) else if (old.chargeKnown) old.charge else -1
         val now = System.currentTimeMillis()
-        val cacheKey = "$vin|$soc|$totalM|$rangeM|$charge"
+        val prefs = runCatching { read(context, session) }.getOrElse { CouiRangePreferences() }
+        val dynamicFullKm = if (prefs.mode == "estimated") readDynamicFullKm(context, session) else null
+        val cacheKey = "$vin|${prefs.mode}|${prefs.fullKm}|$dynamicFullKm|$soc|$totalM|$rangeM|$charge"
         val cached = lastRangeCacheResult
         if (cached != null && cacheKey == lastRangeCacheKey && now - lastRangeCacheAt < 30_000L) {
             for (k in arrayOf("chargeDays", "chargeKm", "chargeUsed", "per10", "remaining", "perAh")) {
@@ -95,7 +114,6 @@ internal object CouiRangeStore {
             }
             return
         }
-        val prefs = runCatching { read(context, session) }.getOrElse { CouiRangePreferences() }
         val ledger = runCatching { readChargeLedger(context, session) }.getOrElse { ChargeLedger() }
         val totalKm = totalM.takeIf { it >= 0 }?.let { it / 1000.0 }
         val reading = CouiRangeReading(
@@ -107,8 +125,18 @@ internal object CouiRangeStore {
         )
         val rows = ledger.sessions.filter { it.ended }.mapNotNull { it.rangeCycle }
         val usage = CouiRangePolicy.usage(rows.maxByOrNull { it.endAt }, reading, now)
-        val estimate = if (prefs.mode == "estimated") estimate(ledger, reading, now) else CouiRangeEstimate()
+        // Reuse the foreground dynamic full-range estimate cached for this vehicle so background
+        // polling keeps remaining range updated as SOC changes without falling back to charge anchors.
+        val estimate = if (prefs.mode == "estimated" && dynamicFullKm != null && reading.soc != null) {
+            val rem = kotlin.math.floor((dynamicFullKm * CouiRangePolicy.usable(reading.soc) / 100.0) * 10.0 + 0.5) / 10.0
+            CouiRangeEstimate(fullKm = dynamicFullKm, remainingKm = rem, basis = "dynamic", reason = "")
+        } else CouiRangeEstimate()
+        fun homeApiKm(raw: String): Double? = runCatching {
+            if (raw.isBlank()) null else number(JSONObject(raw).opt("hmiRidableMile"))?.takeIf { it >= 0.0 }
+        }.getOrNull()
         val apiKm = rangeM.takeIf { it >= 0 }?.let { it / 1000.0 }
+            ?: homeApiKm(packet.optString("homeRangeInputs", ""))
+            ?: homeApiKm(old.homeRangeInputs)
         val display = CouiRangePolicy.display(prefs, reading, apiKm, estimate)
         val nominal = runCatching { CouiBatteryStore.nominal(context, vin) }.getOrNull()
         val ah = nominal?.let { number(it.opt("ah")) }?.takeIf { it.isFinite() && it > 0 }
@@ -229,29 +257,45 @@ internal object CouiRangeStore {
     }
 
     /** 本地切换来源后仅重算派生字段，不抬高真实接口采样时钟。 */
-    fun syncSaved(context: Context, state: CouiState, captured: NativeStore.Session) {
+    fun syncSaved(context: Context, state: CouiState, captured: NativeStore.Session,
+        dischargeTrips: List<CouiDischargeTrip> = state.dischargeTrips) {
         if (!matches(context, state, captured)) return
         val data = load(
             context, state, captured, readChargeLedger(context, captured),
-            dischargeTrips = state.dischargeTrips,
+            dischargeTrips = dischargeTrips,
         )
+        if (data.estimate.basis == "dynamic" && data.estimate.fullKm != null) {
+            saveDynamicFullKm(context, captured, data.estimate.fullKm)
+        }
         val metrics = JSONObject()
         attach(metrics, data)
+        val remainingOnly = data.display.value?.let { JSONObject().put("remaining", it) }
         NativeStore.withVehicle(context, captured) {
             val old = NativeStore.localStatus(context)
             val homeAt = state.responses["vehicle_home"]?.receivedAt ?: 0L
             val batteryAt = state.responses["battery_info"]?.receivedAt ?: 0L
             var changed = false
-            if (old != null && old.vin == captured.vin && old.updatedAt == homeAt && old.batteryAt == batteryAt) {
-                val next = old.copy()
-                next.apply(metrics)
-                NativeStore.saveStatus(context, captured, next)
-                changed = true
+            if (old != null && old.vin == captured.vin) {
+                if (old.updatedAt == homeAt && old.batteryAt == batteryAt) {
+                    val next = old.copy()
+                    next.apply(metrics)
+                    NativeStore.saveStatus(context, captured, next)
+                    changed = true
+                } else if (!old.remaining.isFinite() && remainingOnly != null) {
+                    val next = old.copy()
+                    next.apply(remainingOnly)
+                    NativeStore.saveStatus(context, captured, next)
+                    changed = true
+                }
             }
             // Read only the captured owner's raw source inside its commit, never a shared display copy.
             NativeStore.updateStatusFor(context, captured, captured.vin) { vehicle ->
-                vehicle?.takeIf { it.vin == captured.vin && it.updatedAt == homeAt && it.batteryAt == batteryAt }
-                    ?.copy()?.also { it.apply(metrics); changed = true }
+                if (vehicle == null || vehicle.vin != captured.vin) null
+                else if (vehicle.updatedAt == homeAt && vehicle.batteryAt == batteryAt) {
+                    vehicle.copy().also { it.apply(metrics); changed = true }
+                } else if (!vehicle.remaining.isFinite() && remainingOnly != null) {
+                    vehicle.copy().also { it.apply(remainingOnly); changed = true }
+                } else null
             }
             if (changed) WidgetProviders.updateAll(context)
         }

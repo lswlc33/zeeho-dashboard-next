@@ -840,4 +840,6 @@
     <string name="media_cm_local_test_capture">Screen capture test</string>
     <string name="media_cm_local_test_start">Start local screen projection</string>
     <string name="media_cm_local_test_stop">Stop local screen projection</string>
+    <string name="media_mk_upload_to_mine">Upload to my wallpapers</string>
+    <string name="media_mk_offline_use">Use offline</string>
 </resources>

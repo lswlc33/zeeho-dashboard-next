@@ -7,7 +7,7 @@ package io.github.lswlc33.zeehocoui.vehicle.settings
 object CouiVehicleSettingCatalog {
     const val meterBatteryId = "local-meter-battery"
 
-    /** 原页面的 60 个构造按原始声明顺序保留；生产 [settings] 从最终目录投影。 */
+    /** 原页面的 55 个构造按原始声明顺序保留；生产 [settings] 从最终目录投影。 */
     private val protocolSettings = listOf(
         // ---- 骑行偏好 ----
         // 最高车速限制：一个下拉合成两个车机字段（原版 SET_ROWS 的 gate/displayKey 写法）——
@@ -29,9 +29,6 @@ object CouiVehicleSettingCatalog {
         VehicleSetting(VehicleGroup.Ride, VehicleSettingsText.cv_steep_descent, "steepSlopeDescent", setOf("STEEP_SLOPE_DESCENT"), "109", VehicleControl.Switch),
         // AE7 双电动力模式（160，powerMode 0/1）；驾驶模式汇总已按旧版移除，不复用这条写码。
         VehicleSetting(VehicleGroup.Ride, VehicleSettingsText.cv_dual_power, "powerMode", setOf("DRIVING_MODE_SETTING", "POWER_MODE"), "160", VehicleControl.Switch, modelAe7 = true, dedupeKey = "dualPower"),
-        VehicleSetting(VehicleGroup.Ride, VehicleSettingsText.cv_eco_speed, "ecoMaxSpeed", setOf("CUSTOMIZE_MAX_SPEED", "CUSTOMIZE_MAXIMUM_SPEED"), "63", VehicleControl.Choice, bodyKind = "speed:eco"),
-        VehicleSetting(VehicleGroup.Ride, VehicleSettingsText.cv_street_speed, "streetMaxSpeed", setOf("CUSTOMIZE_MAX_SPEED", "CUSTOMIZE_MAXIMUM_SPEED"), "63", VehicleControl.Choice, bodyKind = "speed:street"),
-        VehicleSetting(VehicleGroup.Ride, VehicleSettingsText.cv_sport_speed, "sportMaxSpeed", setOf("CUSTOMIZE_MAX_SPEED", "CUSTOMIZE_MAXIMUM_SPEED"), "63", VehicleControl.Choice, bodyKind = "speed:sport"),
         // NITRO 能力项与补充字段合为一行，避免重复占位；官方写码 161。
         VehicleSetting(VehicleGroup.Ride, VehicleSettingsText.cv_nitro, "nitro", setOf("NITRO"), "161", VehicleControl.Switch),
 
@@ -96,7 +93,6 @@ object CouiVehicleSettingCatalog {
         VehicleSetting(VehicleGroup.Shortcut, VehicleSettingsText.cv_custom_left, "customButtonLeft", setOf("CUSTOM_BUTTON_LEFT", "CUSTOM_BUTTON_HIGH"), "136", VehicleControl.Choice, modelJoystick = true),
         VehicleSetting(VehicleGroup.Shortcut, VehicleSettingsText.cv_custom_right, "customButtonRight", setOf("CUSTOM_BUTTON_RIGHT", "CUSTOM_BUTTON_HIGH"), "137", VehicleControl.Choice, modelJoystick = true),
         VehicleSetting(VehicleGroup.Shortcut, VehicleSettingsText.cv_custom_combo, "customButtonCombination", setOf("CUSTOM_BUTTON_COMBINATION", "CUSTOM_BUTTON_HIGH"), "149", VehicleControl.Choice, modelJoystick = true),
-        VehicleSetting(VehicleGroup.Shortcut, VehicleSettingsText.cvp_button_test, "customButtonSingle", emptySet(), "142", VehicleControl.Choice, bodyKind = "button_test", dedupeKey = "buttonTest"),
 
         // ---- 电池与充电：读写行均保留，充电功率优先展示。----
         // 电池信息与设置为只读；锂电读数和本地历史复用这一行。
@@ -111,8 +107,6 @@ object CouiVehicleSettingCatalog {
         // ---- 智能外设（胎压区间从云端逐轮读取/保存；投屏 Motoplay 已移除） ----
         VehicleSetting(VehicleGroup.Smart, VehicleSettingsText.cv_tire_band, "tireBand", emptySet(), "", VehicleControl.Choice, bodyKind = "tire_band", endpoint = "set_tire_sensor_setting"),
 
-        // ---- 记录仪设置（EXTRA_ROWS：drivingRecorderSetting.*，云端没有写通道） ----
-        VehicleSetting(VehicleGroup.Recorder, VehicleSettingsText.cv_recorder, "drivingRecorderSetting.privacyMode", emptySet(), "", VehicleControl.Switch, noWrite = true),
     )
 
     private data class Order(val primary: List<String>, val trailing: List<String> = emptyList())
@@ -161,9 +155,6 @@ object CouiVehicleSettingCatalog {
         )),
     )
 
-    /** 仅从设置页面移除；原协议定义与现有实现仍保留在完整目录中。 */
-    private val hiddenEntryIds = setOf("ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "buttonTest", "drivingRecorderSetting.privacyMode")
-
     val orderedGroups: List<VehicleGroup> = groups.primary.map(VehicleGroup::valueOf)
 
     private val additionalEntries = listOf(
@@ -207,7 +198,7 @@ object CouiVehicleSettingCatalog {
         check(byId.size == definitions.size) { "Duplicate vehicle setting IDs" }
         val layoutIds = rowOrder.values.flatMap { it.primary + it.trailing }
         val independent = definitions.filter { it.slot == VehicleEntrySlot.Independent }
-        val declaredIds = layoutIds + independent.map(VehicleEntryDefinition::id) + hiddenEntryIds
+        val declaredIds = layoutIds + independent.map(VehicleEntryDefinition::id)
         check(declaredIds.size == declaredIds.toSet().size && declaredIds.toSet() == byId.keys) {
             "Every vehicle setting must occur once in the display layout or hidden inventory"
         }
@@ -221,7 +212,6 @@ object CouiVehicleSettingCatalog {
                 }
             }
             addAll(independent)
-            addAll(definitions.filter { it.id in hiddenEntryIds }.map { it.copy(visibleInLayout = false) })
         }
     }
 

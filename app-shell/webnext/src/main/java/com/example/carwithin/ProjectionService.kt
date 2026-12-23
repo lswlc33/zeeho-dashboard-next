@@ -243,6 +243,13 @@ class ProjectionService : Service() {
         settings.edit().putInt("fps", fps).apply()
     }
 
+    internal fun applyFirmwareMode(ws: Boolean) {
+        if (source != null || output != null || localScreenCapture != null) return
+        // Keep the saved WS choice when switching to an official vehicle.
+        val full = ws && settings.getString("display_mode", "fullscreen") != "original"
+        mutableState.update { it.copy(displayMode = if (full) "fullscreen" else "original") }
+    }
+
     internal fun selectDisplayMode(mode: String) {
         if (source != null || output != null || mode !in listOf("original", "fullscreen")) return
         settings.edit().putString("display_mode", mode).apply()

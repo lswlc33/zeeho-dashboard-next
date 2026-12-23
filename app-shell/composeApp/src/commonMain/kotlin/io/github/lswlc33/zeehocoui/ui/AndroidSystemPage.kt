@@ -63,29 +63,38 @@ internal class AndroidSystemSession(
 ) {
     var data by mutableStateOf(JsonObject(emptyMap())); private set
     private var commandBusy by mutableStateOf(false)
+    private val operationBusy = mutableStateMapOf<String, Boolean>()
     private var activeReads by mutableStateOf(0)
     val busy: Boolean get() = commandBusy || activeReads > 0
+    fun isBusy(operationKey: String): Boolean = operationBusy[operationKey] == true
     var loaded by mutableStateOf(false); private set
     var readArgs by mutableStateOf(JsonObject(emptyMap())); private set
     private fun current() = port.repository?.state?.value?.let(identity::matches) != false
     private var readGeneration = 0L
-    suspend fun load(args: JsonObject = readArgs) {
-        activeReads++
+    suspend fun load(args: JsonObject = readArgs, operationKey: String? = null) {
+        if (operationKey == null) activeReads++
         try {
             val generation = ++readGeneration
             val next = port.read(section, identity, args)
             currentCoroutineContext().ensureActive()
             if (current() && generation == readGeneration) { data = next; readArgs = args; loaded = true }
-        } finally { activeReads-- }
+        } finally { if (operationKey == null) activeReads-- }
     }
     fun refresh(args: JsonObject = readArgs) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { protect { load(args) } }
     }
-    fun run(action: String, args: JsonObject = JsonObject(emptyMap()), after: (JsonObject) -> Unit = {}) {
-        if (busy || !current()) return
-        commandBusy = true
+    fun run(action: String, args: JsonObject = JsonObject(emptyMap()), operationKey: String? = null, after: (JsonObject) -> Unit = {}) {
+        if (!current()) return
+        if (operationKey == null) {
+            if (busy) return
+            commandBusy = true
+        } else {
+            if (isBusy(operationKey)) return
+            operationBusy[operationKey] = true
+        }
         readGeneration++
         scope.launch {
+            var message: StringResource? = null
             try {
                 currentCoroutineContext().ensureActive()
                 val result = port.perform(action, identity, args)
@@ -94,20 +103,26 @@ internal class AndroidSystemSession(
                     after(result)
                     if (action == "logs.clear") readArgs = JsonObject(emptyMap())
                     if (!action.startsWith("settings.")) {
-                        load()
+                        if (operationKey == null) load() else load(readArgs, operationKey)
                         val partial = (result["failed"] as? JsonArray)?.isNotEmpty() == true
-                        snackbar.showSnackbar(getString(if (partial) Res.string.sys_partial_clear else Res.string.sys_done))
+                        message = if (partial) Res.string.sys_partial_clear else Res.string.sys_done
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (current()) snackbar.showSnackbar(getString(Res.string.sys_failed)) }
-            finally { commandBusy = false }
+            catch (_: Exception) { if (current()) message = Res.string.sys_failed }
+            finally {
+                if (operationKey == null) commandBusy = false else operationBusy.remove(operationKey)
+            }
+            message?.let { if (current()) snackbar.showSnackbar(getString(it)) }
         }
+    }
+    fun run(action: String, args: JsonObject, after: (JsonObject) -> Unit) {
+        run(action, args, operationKey = null, after = after)
     }
     suspend fun protect(action: suspend () -> Unit) {
         try { action() }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (current()) snackbar.showSnackbar(getString(Res.string.sys_failed)) }
+        catch (_: Exception) { if (current()) scope.launch { snackbar.showSnackbar(getString(Res.string.sys_failed)) } }
     }
 }
 
@@ -122,7 +137,7 @@ internal fun rememberAndroidSystemSession(section: String, state: AppState, snac
     LaunchedEffect(session, section) {
         if (section == "capture" || section == "background") while (true) {
             delay(if (section == "capture") 1_000 else 3_000)
-            if (!session.busy) runCatching { session.load() }.onFailure { if (it is CancellationException) throw it }
+            if (!session.busy) runCatching { session.load(operationKey = "poll") }.onFailure { if (it is CancellationException) throw it }
         }
     }
     return session
@@ -162,9 +177,10 @@ private fun AndroidNotificationsPage(state: AppState, onBack: () -> Unit, onOpen
         item("notification_groups") {
             PreferenceCategory(title = stringResource(Res.string.asp_cs_notification_groups))
             AndroidSystemCard { androidNotificationGroups.forEach { group -> item(key = group.id) {
-                SwitchPreference(title = stringResource(group.title), summary = stringResource(group.description),
-                    checked = session.data.systemObject("groups").systemFlag(group.id), enabled = session.loaded && !session.busy,
-                    onCheckedChange = { session.run("notification.set", systemArgs("group" to JsonPrimitive(group.id), "enabled" to JsonPrimitive(it))) })
+                SwitchLoadingPreference(checked = session.data.systemObject("groups").systemFlag(group.id),
+                    onCheckedChange = { session.run("notification.set", systemArgs("group" to JsonPrimitive(group.id), "enabled" to JsonPrimitive(it)), operationKey = group.id) },
+                    title = stringResource(group.title), modifier = Modifier, enabled = session.loaded && !session.isBusy(group.id),
+                    summary = stringResource(group.description), isLoading = session.isBusy(group.id))
             } } }
         }
     }

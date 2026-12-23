@@ -95,15 +95,15 @@ fun main() {
     equal(CouiVehicleSettingPolicy.CkMode.fromKey("junk"), CouiVehicleSettingPolicy.CkMode.Independent, "未知值不切组合")
     // AE7 独立：模式行 + 左/右 + 测试；组合：模式行 + 组合键 + 测试；单键行只属于非 Joystick；
     // 非 Joystick 直接隐藏左/右/组合键与模式行入口（车主 2026-11-28 令），演示模式保留全部行。
-    equal(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination", "buttonTest")
+    equal(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination")
         .filter { policy.customKeyRowVisible(it, joystick = true, combo = false, demo = false) },
-        listOf("ckMode", "customButtonLeft", "customButtonRight", "buttonTest"), "Joystick 独立模式显隐")
-    equal(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination", "buttonTest")
+        listOf("ckMode", "customButtonLeft", "customButtonRight"), "Joystick 独立模式显隐")
+    equal(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination")
         .filter { policy.customKeyRowVisible(it, joystick = true, combo = true, demo = false) },
-        listOf("ckMode", "customButtonCombination", "buttonTest"), "Joystick 组合模式显隐")
-    equal(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination", "buttonTest")
+        listOf("ckMode", "customButtonCombination"), "Joystick 组合模式显隐")
+    equal(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination")
         .filter { policy.customKeyRowVisible(it, joystick = false, combo = false, demo = false) },
-        listOf("customButtonSingle", "buttonTest"), "非 Joystick 隐藏左/右/组合键与模式行，只留单键与测试入口")
+        listOf("customButtonSingle"), "非 Joystick 隐藏左/右/组合键与模式行，只留单键")
     expect(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonCombination")
         .all { policy.customKeyRowVisible(it, joystick = false, combo = true, demo = true) }, "演示模式保留全部行")
     println("PASS Joystick 车型判定与独立/组合显隐")

@@ -1,0 +1,3 @@
+<resources>
+    <string name="ota_remove_question">Unsubscribe from “%1$s”? You can add this source again later.</string>
+</resources>

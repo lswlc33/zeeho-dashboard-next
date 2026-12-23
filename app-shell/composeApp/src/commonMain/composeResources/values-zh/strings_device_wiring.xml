@@ -38,7 +38,6 @@
     <string name="device_wiring_check_current">服务端报告当前已是最新版本。</string>
     <string name="device_wiring_check_unknown">服务端未返回可识别的更新结果。</string>
     <string name="device_wiring_partial">部分信息读取失败。</string>
-    <string name="device_wiring_software">当前版本</string>
     <string name="device_wiring_target">目标版本</string>
     <string name="device_wiring_upgrade_status">升级状态</string>
     <string name="device_wiring_packages">官方升级包</string>
@@ -63,11 +62,11 @@
     <string name="device_wiring_package_ready">升级包校验通过</string>
     <string name="device_wiring_package_failed">升级包校验失败</string>
     <string name="device_wiring_transfer_started">传输已开始，尚未确认安装完成。</string>
-    <string name="device_wiring_flash_drain">固件数据已发送，正在准备刷写指令。请保持本页打开。</string>
-    <string name="device_wiring_flash_wait">刷写指令已发出，正在保持连接 2 秒…</string>
+    <string name="device_wiring_flash_drain">固件传输完成，正在准备刷写</string>
+    <string name="device_wiring_flash_wait">已请求刷写，正在等待仪表响应</string>
     <string name="device_wiring_flash_not_sent">传输中断，未发送刷写指令。请查看推送日志。</string>
     <string name="device_wiring_flash_unconfirmed">已发送刷写指令，等待响应时中断。请保持供电，核对仪表状态，勿重复推送。</string>
-    <string name="device_wiring_flash_no_reply">已发送刷写指令，2 秒内未收到仪表响应。刷写状态未知，请保持供电，勿重复推送。</string>
+    <string name="device_wiring_flash_no_reply">已发送 3 次刷写指令，仪表仍未响应。请保持供电，查看仪表提示，勿重复推送。</string>
     <string name="device_wiring_flash_disconnected">已发送刷写指令，连接中断，未收到响应。请保持供电，核对仪表是否重启和版本是否更新。</string>
     <string name="device_wiring_flash_reply">已发送刷写指令并收到数据，尚未确认安装。请保持供电，查看仪表提示，重启后核对版本。</string>
     <string name="device_wiring_transfer_complete">传输完成，请在仪表端确认安装结果。</string>
@@ -98,8 +97,9 @@
     <string name="device_wiring_wifi_direct">扫描直连设备</string>
     <string name="device_wiring_wifi_candidate">待确认的仪表地址</string>
     <string name="device_wiring_wifi_addresses">手机 %1$s → 仪表 %2$s</string>
-    <string name="device_wiring_wifi_read">读取仪表版本</string>
-    <string name="device_wiring_wifi_reading">正在读取仪表版本…</string>
+    <string name="device_wiring_wifi_read">核对仪表连接</string>
+    <string name="device_wiring_wifi_reading">正在核对仪表连接…</string>
+    <string name="device_wiring_wifi_verified">仪表已响应，请确认屏幕显示 OTA Update。</string>
     <string name="device_wiring_wifi_known">已识别仪表热点。离线整包刷写无需读取版本，请先确认仪表显示 OTA Update。</string>
     <string name="device_wiring_wifi_optional_failed">未读到手机 OTA 版本。已识别的仪表热点仍可用于离线整包刷写。</string>
     <string name="device_wiring_wifi_hint">请先确认这是你的仪表热点。无需扫描，点击只读取版本，不发送固件。</string>
@@ -111,4 +111,18 @@
     <string name="device_wiring_client">客户端</string>
     <string name="device_wiring_version_pending">传输已获确认，等待回读安装版本。</string>
     <string name="device_wiring_transfer_unknown">传输在开始发送后中断，仪表端结果未知；已接收的数据不会自动撤回。</string>
+    <string name="ota_wifi">Wi-Fi</string>
+    <string name="ota_bluetooth">蓝牙</string>
+    <string name="ota_spp_devices">读取已配对设备</string>
+    <string name="ota_spp_pair">在系统蓝牙设置中配对仪表，再点此处选择设备。</string>
+    <string name="ota_spp_empty">未找到已配对的经典蓝牙设备。请在系统设置中配对仪表，再点此处刷新。</string>
+    <string name="ota_spp_unavailable">当前设备不支持经典蓝牙串口传输（SPP），请使用 Wi-Fi。</string>
+    <string name="ota_spp_package">蓝牙传输需要完整的 AE5i SW15 GEMINI 固件，请核对所选文件。</string>
+    <string name="ota_spp_failed">传输或收包校验失败，未发送刷写请求。请检查蓝牙连接、仪表状态和固件版本。</string>
+    <string name="ota_spp_warn" formatted="false">需 AE5i 仪表已安装 WS.2.89 或更高版本，无需进入 OTA Update。停车挂 P 挡，电量至少 20%。请核对固件来源和目标仪表。传输校验通过后自动请求刷写，请保持本页打开和仪表供电。</string>
+    <string name="ota_spp_send">蓝牙刷写</string>
+    <string name="ota_spp_confirm">确认向 %1$s 发送所选固件？传输校验通过后将自动请求刷写，无需在仪表上确认。刷写不可逆，请保持仪表供电。</string>
+    <string name="ota_spp_install">正在等待仪表接受刷写请求</string>
+    <string name="ota_spp_installing">仪表已接受刷写请求。请保持供电，重启后核对版本。\nSHA-256\n%1$s</string>
+    <string name="ota_spp_unknown">仪表可能已开始刷写，结果未知。请保持供电，查看仪表状态并在重启后核对版本。核实前请勿重复发送。</string>
 </resources>

@@ -101,7 +101,7 @@ private fun SharedCommonTopBarActionButtons(
     // the circular touch surfaces touch edge to edge.
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
-            IconButton(onClick = onMessages) {
+            IconButton(onClick = onMessages, material = true) {
                 Icon(COUIIcons.Email, stringResource(if (unread == null) Res.string.secondary_cmi_messages_pending else Res.string.secondary_home_topbar_messages))
             }
             if (unread != null && unread > 0) Box(
@@ -114,8 +114,8 @@ private fun SharedCommonTopBarActionButtons(
                     color = COUITheme.colorScheme.onPrimary, maxLines = 1)
             }
         }
-        IconButton(onClick = onTheme) { Icon(COUIIcons.Theme, stringResource(Res.string.secondary_home_topbar_theme)) }
-        IconButton(onClick = onSettings) { Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings)) }
+        IconButton(onClick = onTheme, material = true) { Icon(COUIIcons.Theme, stringResource(Res.string.secondary_home_topbar_theme)) }
+        IconButton(onClick = onSettings, material = true) { Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings)) }
         trailing()
     }
 }

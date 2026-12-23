@@ -15,13 +15,13 @@ node tools/vehicle-settings-index.mjs --json
 
 - 默认向 stdout 输出完整 Markdown；--write 更新本文件；--check 只读比较当前生成结果与本文件，缺失或不一致以非零状态退出。
 - --json 输出一个 JSON 对象，含 schemaVersion、scope、summary、entries；entries 是生产 --catalog-json JSONL 逐行解析得到的完整对象，保持生产顺序和全部定义，包括 visibleInLayout=false 的保留项；不把离线资源数字当 APK ID。
-- group 是实际展示组，businessGroup 是原 setting.group（无 setting 时为 null），visibleInLayout 是布局资格布尔值。summary.entries/settings 为完整库存；visibleEntries/visibleSettings/groupedEntries/hiddenEntries 区分展示与保留项，groups/activeGroups/byGroup 只统计活动展示组。schemaVersion 保持 1，以新增字段扩展。
+- group 是实际展示组，businessGroup 是原 setting.group（无 setting 时为 null），visibleInLayout 是布局资格布尔值。summary.entries/settings 为完整库存；visibleEntries/visibleSettings/groupedEntries/hiddenEntries 区分展示与保留项，当前 hiddenEntries=0，groups/activeGroups/byGroup 只统计活动展示组。schemaVersion 保持 1，以新增字段扩展。
 - 可用 --source-dir <生产 domain 目录> 指定完整源目录。每次调用复用 [离线完整生产类 fixture](<../../test/coui-vehicle-settings-access.mjs>) 的 compileVehicleSettingsContract({sourceDir})，仅编译一次，并 run(['--catalog-json']) 一次，finally 清理临时类。
 - 不通过正则抽取 Compose 目录、不维护另一份逐行指令表、不运行 Gradle、不访问账号/真实车辆/网络；依赖既有本机 JDK 与缓存 Kotlin 编译器。资源读取覆盖 res/values*/strings*.xml，当前中文使用 values、英文使用 values-en，缺少被引用资源立即失败。
 
 ## 静态全量与实际页面计数
 
-完整静态目录保留 **74 项定义 / 60 个协议构造**；其中 **69 个展示项（68 个分组行 + 1 个独立入口）/ 5 个移出展示项 / 10 个活动展示分组**。展示项中有 55 个协议构造和 13 个附加分组行。上述数字及以下分组数全部从本次生产 JSON 导出计算，不是生成器常量。
+完整静态目录保留 **69 项定义 / 55 个协议构造**；其中 **69 个展示项（68 个分组行 + 1 个独立入口）/ 0 个移出展示项 / 10 个活动展示分组**。展示项中有 55 个协议构造和 14 个附加分组行。上述数字及以下分组数全部从本次生产 JSON 导出计算，不是生成器常量。
 
 visibleInLayout=false 只移除页面布局，不删除定义、协议业务组或既有实现；下方单列保留项，继续展示原 action/wire 元数据。展示组调整不改变车型、能力、权限、确认、身份校验、请求字段/类型/顺序或回读语义。businessGroup 不同于 group 时逐项标出；原业务组枚举不计作活动展示组。
 
@@ -73,7 +73,7 @@ actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../../a
 
 ### visibility-customkey
 
-`CustomKey` — 先应用 visibleInLayout；buttonTest 已移出布局，在所有车型和 demo 均不显示，原协议规则仍保留。其余布局可见条目沿用 customKeyRowVisible：demo 保留全部；非 demo 时 ckMode 仅 Joystick，customButtonSingle 仅非 Joystick，customButtonLeft/customButtonRight 仅 Joystick 独立模式，customButtonCombination 仅 Joystick 组合模式。Joystick 由现有 isJoystick 判断（AE7 / AE4 MY25）；不是新的车型授权。 来源：[Catalog](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingCatalog.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)、[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)。
+`CustomKey` — 先应用 visibleInLayout；其余布局可见条目沿用 customKeyRowVisible：demo 保留全部；非 demo 时 ckMode 仅 Joystick，customButtonSingle 仅非 Joystick，customButtonLeft/customButtonRight 仅 Joystick 独立模式，customButtonCombination 仅 Joystick 组合模式。Joystick 由现有 isJoystick 判断（AE7 / AE4 MY25）；不是新的车型授权。 来源：[Catalog](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingCatalog.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)、[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)。
 
 ### visibility-externaldevicefallback
 
@@ -141,7 +141,7 @@ actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../../a
 
 ## 完整条目（生产顺序）
 
-完整库存共 74 行：先按活动展示组列出 68 行，再列 1 个独立入口，最后单列 5 个保留但移出展示的定义。每项稳定 ID、名称、展示组/原业务组、布局资格、规则、选项和 action 均由生产导出投影。规则链接指向上方图例；中文/英文链接定位真实资源；action 链接定位实际实现，不代表已经实车验证。
+完整库存共 69 行：先按活动展示组列出 68 行，再列 1 个独立入口。每项稳定 ID、名称、展示组/原业务组、布局资格、规则、选项和 action 均由生产导出投影。规则链接指向上方图例；中文/英文链接定位真实资源；action 链接定位实际实现，不代表已经实车验证。
 
 ### `Key` — 解锁与钥匙 / Unlock and keys
 
@@ -267,14 +267,3 @@ actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../../a
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `widget_entry` | [桌面小组件](<../../app-shell/webnext/src/main/res/values/strings_coui_features.xml#L37>) | [Home-screen widgets](<../../app-shell/webnext/src/main/res/values-en/strings_coui_features.xml#L37>) | 展示组 `Independent`; `Navigation`; `Independent`; visibleInLayout=`true` | [`Independent`](#visibility-independent) | [`Navigation`](#eligibility-navigation); [附加入口门禁](#additional-entry-rules) | [`Declared`](#options-declared); `None/DeclaredResource` | `Navigation`; → `widgets`; [AndroidSystemPage.kt](<../../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidSystemPage.kt>); [AndroidSystemWidgetPage.kt](<../../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidSystemWidgetPage.kt>) |
 
-### 保留但移出展示的定义
-
-以下定义的 visibleInLayout=false，不计入活动展示组、页面分组徽标或 visibleCount。原业务组、能力、选项和 action/wire 元数据保留；移出展示不表示删除实现、调整权限或停用原协议。
-
-| 稳定 ID | 中文 | English | 展示组 / 原业务组 / 类型 / 位置 | 原可见规则 | 可用 / 禁用条件 | 选项来源 / 命名 | action / 实现 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `ecoMaxSpeed` | [ECO 最高速度](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L36>) | [ECO maximum speed](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L19>) | 展示组 `Ride`; `CloudSetting`; `Setting`; visibleInLayout=`false`; 原业务组 businessGroup=`Ride` | [`VehicleSelected`](#visibility-vehicleselected) | [`Speed`](#eligibility-speed); [控件门禁](#control-rules) `Choice`; 能力 `CUSTOMIZE_MAX_SPEED`, `CUSTOMIZE_MAXIMUM_SPEED` | [`SpeedPresets`](#options-speedpresets); `Option/Speed` | `SpeedWrite`; settingKey=`ecoMaxSpeed`; bodyKind=`speed:eco`; endpoint=`set_property`; command=`63`; version=`"v2"`; [Actions](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingActions.kt>); [Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>); [Guard/Service](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingsService.kt>) |
-| `streetMaxSpeed` | [Street 最高速度](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L36>) | [Street maximum speed](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L19>) | 展示组 `Ride`; `CloudSetting`; `Setting`; visibleInLayout=`false`; 原业务组 businessGroup=`Ride` | [`VehicleSelected`](#visibility-vehicleselected) | [`Speed`](#eligibility-speed); [控件门禁](#control-rules) `Choice`; 能力 `CUSTOMIZE_MAX_SPEED`, `CUSTOMIZE_MAXIMUM_SPEED` | [`SpeedPresets`](#options-speedpresets); `Option/Speed` | `SpeedWrite`; settingKey=`streetMaxSpeed`; bodyKind=`speed:street`; endpoint=`set_property`; command=`63`; version=`"v2"`; [Actions](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingActions.kt>); [Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>); [Guard/Service](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingsService.kt>) |
-| `sportMaxSpeed` | [Sport 最高速度](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L36>) | [Sport maximum speed](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L19>) | 展示组 `Ride`; `CloudSetting`; `Setting`; visibleInLayout=`false`; 原业务组 businessGroup=`Ride` | [`VehicleSelected`](#visibility-vehicleselected) | [`Speed`](#eligibility-speed); [控件门禁](#control-rules) `Choice`; 能力 `CUSTOMIZE_MAX_SPEED`, `CUSTOMIZE_MAXIMUM_SPEED` | [`SpeedPresets`](#options-speedpresets); `Option/Speed` | `SpeedWrite`; settingKey=`sportMaxSpeed`; bodyKind=`speed:sport`; endpoint=`set_property`; command=`63`; version=`"v2"`; [Actions](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingActions.kt>); [Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>); [Guard/Service](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingsService.kt>) |
-| `buttonTest` | [自定义单键测试](<../../app-shell/webnext/src/main/res/values/strings_coui_settings_parity.xml#L7>) | [Custom button test](<../../app-shell/webnext/src/main/res/values-en/strings_coui_settings_parity.xml#L7>) | 展示组 `Shortcut`; `CloudSetting`; `Setting`; visibleInLayout=`false`; 原业务组 businessGroup=`Shortcut` | [`CustomKey`](#visibility-customkey) | [`Capability`](#eligibility-capability); [控件门禁](#control-rules) `Choice` | [`Declared`](#options-declared); `RawTestValue/DeclaredResource` | `PropertyWrite`; settingKey=`customButtonSingle`; bodyKind=`button_test`; endpoint=`set_property`; command=`142`; version=`"v2"`; [Actions](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingActions.kt>); [Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>); [Guard/Service](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingsService.kt>) |
-| `drivingRecorderSetting.privacyMode` | [行车记录仪](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L21>) | [Dash cam](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L12>) | 展示组 `Recorder`; `ReadOnly`; `Setting`; visibleInLayout=`false`; 原业务组 businessGroup=`Recorder` | [`VehicleSelected`](#visibility-vehicleselected) | [`ReadOnly`](#eligibility-readonly); [控件门禁](#control-rules) `Switch`; `noWrite` | [`Declared`](#options-declared); `SwitchState/DeclaredResource` | `ReadOnly`; `drivingRecorderSetting.privacyMode`; [Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>); [只读展示](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/ui/CouiVehicleSettingsPage.kt>) |

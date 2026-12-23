@@ -23,6 +23,7 @@ public fun AndroidDevicePage(
     modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier,
     state: AppState? = null,
     repository: AppRepository? = null,
+    searchFocus: String? = null,
 ) {
     val observed = repository?.state?.collectAsState()?.value ?: state
     val identity = runCatching { repository?.captureFeatureIdentity() }.getOrNull()
@@ -35,16 +36,17 @@ public fun AndroidDevicePage(
         DisposableEffect(cloud, host) { onDispose { cloud?.close(); host?.close() } }
         CompositionLocalProvider(LocalAndroidDeviceCloud provides cloud, LocalDeviceHostSession provides host) {
             when (route) {
-                "controller" -> AndroidDeviceControllerPage(observed, onBack, modifier)
-                "external_devices" -> AndroidDeviceExternalPage(onBack, modifier)
-                "inductive" -> AndroidDeviceInductivePage(observed, onBack, modifier)
-                "inductive3" -> AndroidDeviceInductive3Page(observed, onBack, modifier)
+                "controller" -> AndroidDeviceControllerPage(observed, onBack, modifier, searchFocus)
+                "external_devices" -> AndroidDeviceExternalPage(onBack, modifier, searchFocus)
+                "inductive" -> AndroidDeviceInductivePage(observed, onBack, modifier, searchFocus in setOf("inductive-unlock", "inductive-pair"))
+                "inductive3" -> AndroidDeviceInductive3Page(observed, onBack, modifier, searchFocus in setOf("inductive-unlock-3", "inductive3-pair"))
                 "gauge" -> AndroidDeviceGaugePage(observed, onBack, onOpen, modifier)
                 "gauge_settings" -> AndroidDeviceGaugeSettingsPage(onBack, onOpen, modifier)
                 "vehicle_share" -> AndroidDeviceSharePage(observed, onBack, modifier)
                 "vehicle_nfc" -> AndroidDeviceNfcPage(observed, onBack, modifier)
-                "ota" -> AndroidDeviceFirmwarePage(onBack, onOpen, modifier, observed)
-                "ota_push" -> AndroidDeviceOtaPushPage(onBack, modifier, observed, identity)
+                "ota" -> AndroidDeviceFirmwarePage(onBack, onOpen, modifier, observed, searchFocus)
+                "ota_push" -> AndroidDeviceOtaPushPage(onBack, modifier, observed, identity,
+                    wsFirmware = observed != null && usesWsFirmware(observed, repository))
                 "ota_settings" -> AndroidDeviceFirmwareSourcesPage(onBack, modifier, observed)
                 "tire" -> AndroidDeviceTirePage(observed, onBack, modifier)
                 else -> error("Unsupported Android device page: $route")
@@ -74,6 +76,10 @@ internal fun deviceNotice(code: String) = when (code) {
     "DEVICE_NOT_CONNECTED" -> Res.string.device_wiring_disconnected
     "DEVICE_WIFI_VERSION_FAILED" -> Res.string.device_wiring_wifi_failed
     "DEVICE_WIFI_OPTIONAL_VERSION_FAILED" -> Res.string.device_wiring_wifi_optional_failed
+    "DEVICE_SPP_UNAVAILABLE" -> Res.string.ota_spp_unavailable
+    "DEVICE_SPP_PACKAGE" -> Res.string.ota_spp_package
+    "DEVICE_SPP_UNKNOWN" -> Res.string.ota_spp_unknown
+    "DEVICE_SPP_FAILED" -> Res.string.ota_spp_failed
     "DEVICE_PACKAGE_INVALID" -> Res.string.device_wiring_package_failed
     "DEVICE_FILE_TOO_LARGE" -> Res.string.device_wiring_file_large
     "HOST_REQUIRED" -> Res.string.device_wiring_host_required
@@ -83,10 +89,6 @@ internal fun deviceNotice(code: String) = when (code) {
     "STALE_RESULT", "STALE" -> Res.string.device_wiring_stale
     "PAIR_REQUEST_STARTED" -> Res.string.device_wiring_pair_started
     "DEVICE_AUDIO_QUEUED" -> Res.string.device_wiring_audio_queued
-    "DEVICE_FIRMWARE_AVAILABLE" -> Res.string.device_acceptance_fwc_available
-    "DEVICE_FIRMWARE_CURRENT" -> Res.string.device_acceptance_fwc_current
-    "DEVICE_FIRMWARE_UNKNOWN" -> Res.string.device_acceptance_fwc_unknown
-    "DEVICE_FIRMWARE_FAILED" -> Res.string.device_acceptance_fwc_failed
     "CONTROLLER_SENT" -> Res.string.device_wiring_controller_sent
     else -> Res.string.device_wiring_failed
 }

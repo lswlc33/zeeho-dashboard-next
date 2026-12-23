@@ -44,12 +44,9 @@ fun main(args: Array<String>) {
     equal(pageModel.independent.map { it.definition.id }, listOf("widget_entry"), "小组件独立入口保留在分组之后")
     equal(pageModel.visibleCount, 68, "演示页面只统计68个可见条目")
     equal(pageModel.visibleCount, catalog.visibleEntries.size - 1, "显示计数来自与渲染相同的条目")
-    equal(catalog.entries.size, 74, "完整目录保留74个定义")
-    equal(vehicleSettings.size, 60, "完整业务设置保留60项")
+    equal(catalog.entries.size, 69, "完整目录保留69个定义")
+    equal(vehicleSettings.size, 55, "完整业务设置保留55项")
     val hidden = catalog.entries.filterNot { it.visibleInLayout }
-    equal(hidden.map { it.id }, listOf("ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "buttonTest", "drivingRecorderSetting.privacyMode"), "三档极速、测试入口和记录仪仅退出展示布局")
-    for (entry in hidden) equal(entry.setting, row(entry.id), "隐藏定义仍可通过设置API取得 " + entry.id)
-    expect(pageModel.groups.values.flatten().none { it.definition.id in hidden.map { it.id } }, "演示页面不渲染测试入口或记录仪")
     for (group in groupOrder) {
         val original = catalog.visibleEntries.filter { it.group?.name == group }
         val ordered = policy.vehicleRows(group, original, VehicleEntryDefinition::id)
@@ -78,21 +75,19 @@ fun main(args: Array<String>) {
     adjacent("Safety", "automaticShutdownSwitch", "automaticShutdownTimeout")
     adjacent("Light", "comeHomeWithYou", "comeHomeWithYouTime")
     adjacent("Ride", "dualPower", "nitro")
-    // 2026-12-12 三档极速（eco/street/sport）移入隐藏保留项，极速改在「自定义模式设置」页按模式调节。
-    expect(listOf("ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed").none { it in ids("Ride") }, "三档极速不再作为骑行组相邻行展示")
-    val unknown = mutableListOf("buttonTest", "futureB", "customButtonRight", "futureA", "customButtonSingle")
+    val unknown = mutableListOf("futureB", "customButtonRight", "futureA", "customButtonSingle")
     val before = unknown.toList()
-    equal(policy.vehicleRows("Shortcut", unknown) { it }, listOf("customButtonSingle", "customButtonRight", "buttonTest", "futureB", "futureA"), "兼容排序保留未展示及未来条目的相对顺序")
+    equal(policy.vehicleRows("Shortcut", unknown) { it }, listOf("customButtonSingle", "customButtonRight", "futureB", "futureA"), "兼容排序保留未展示及未来条目的相对顺序")
     equal(unknown, before, "不修改共享输入集合")
     equal(policy.vehicleRows("Future", listOf("B", "A", "A")) { it }, listOf("B", "A", "A"), "未知组不排序也不去重")
     equal(policy.vehicleGroups(listOf("Recorder", "FutureB", "Ride", "FutureA", "Shortcut")) { it },
         listOf("Ride", "Shortcut", "Recorder", "FutureB", "FutureA"), "未来组不丢失并保留相对顺序")
     equal(policy.featureEntries(listOf("logs", "battery_history", "charge", "battery", "cache")) { it },
         listOf("battery", "battery_history", "charge", "cache", "logs"), "功能入口与搜索统一排序")
-    val renamed = if (DisplayResources.language == "values") listOf("音效设置", "快捷按钮", "固件更新", "自定义单键测试")
-        else listOf("Sound settings", "Shortcut buttons", "Firmware updates", "Custom button test")
+    val renamed = if (DisplayResources.language == "values") listOf("音效设置", "快捷按钮", "固件更新")
+        else listOf("Sound settings", "Shortcut buttons", "Firmware updates")
     equal(listOf(context.getString(VehicleGroup.Sound.title), context.getString(VehicleGroup.Shortcut.title),
-        context.getString(catalog.entries.single { it.id == "action-firmware" }.title), context.getString(row("buttonTest").title)), renamed, "用户确认的双语展示名称")
+        context.getString(catalog.entries.single { it.id == "action-firmware" }.title)), renamed, "用户确认的双语展示名称")
     println("PASS 生产注册表稳定排序、父子邻接与功能完整性")
     // The review exported Chinese usage-only edits. Do not erase shared text or untouched English.
     val chinese = DisplayResources.language == "values"
@@ -172,13 +167,12 @@ fun main(args: Array<String>) {
     equal(settingValueLabel(readOnly, "200", context), "200 W", "真实功率保留单位")
     equal(settingValueLabel(readOnly, "NaN", context), context.getString(R.string.csd_unknown_value), "非法读数不用裸字段兜底")
     expect(settingDescriptor(readOnly, "200", CouiSettingDisplayPolicy.Issue.ReadOnly, null, context)!!.startsWith("200 W"), "只读读数仍可见")
-    val speed = row("ecoMaxSpeed").copy(options = listOf("35" to 0, "49" to 0))
+    val speed = choice.copy(key = "syntheticMaxSpeed", bodyKind = "speed:eco", options = listOf("35" to 0, "49" to 0))
     equal(settingValueLabel(speed, "54", context), "54 km/h", "真实自定义车速不因超出预设丢失")
     equal(settingValueLabel(speed, "999", context), context.getString(R.string.cv_unlimited), "无限制仍有用户文案")
     val color = row("lightEffectSetting.ecoColor").copy(options = listOf("7" to 0, "24" to 0))
     // 2026-11-27 灯色改为官方 6×4 色板后按格子色号展示（官方 App 无色名，页面注释明示不编造颜色名）。
     equal(optionLabel(color, "24", context), context.getString(R.string.cv_color_id, 24), "颜色按官方色板色号展示，不编造颜色名")
-    equal(settingValueLabel(row("buttonTest"), "777", context), "777", "主动按键测试确认必须保留用户输入")
     equal(settingValueLabel(row("lowPowerPhoneReminder"), "1", context), context.getString(R.string.cv_switch_on), "无状态电话提醒的目标值仍明确")
     equal(settingValueLabel(row("soundEffectSetting.soundSize"), "50", context), "50%", "音量用用户单位")
     equal(context.getString(settingFieldTitle("passwordUnlockSwitch")), context.getString(R.string.csd_password_switch), "联动字段译成功能名")

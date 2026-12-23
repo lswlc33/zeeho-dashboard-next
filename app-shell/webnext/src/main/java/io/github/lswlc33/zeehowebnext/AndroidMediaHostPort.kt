@@ -35,6 +35,7 @@ import com.example.carwithin.ProjectionService
 import com.example.carwithin.DisplayArea
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
+import io.github.lswlc33.zeehocoui.theme.CouiThemePreferenceKeys
 import io.github.lswlc33.zeehocoui.platform.*
 import io.github.lswlc33.zeehowebnext.cast.*
 import io.ktor.client.HttpClient
@@ -714,6 +715,13 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     override suspend fun carLife(identity:AppFeatureIdentity,action:String,args:JsonObject):Boolean {
         val held=projectionService(identity)
         check(current(identity) && foreground)
+        if (action in listOf("status", "source", "test", "local-screen", "display-mode")) {
+            val keys = app.getSharedPreferences(CouiThemePreferenceKeys.STORE, Context.MODE_PRIVATE)
+                .getString(CouiThemePreferenceKeys.WS_VEHICLES, "").orEmpty().split(',')
+            val ws = repository.featureSha256(identity.vin.encodeToByteArray()) in keys
+            if (!ws && action == "display-mode") return false
+            held.applyFirmwareMode(ws)
+        }
         when(action) {
             "status" -> Unit // Bind and restore local settings without scanning or starting output.
             "scan","connect" -> {

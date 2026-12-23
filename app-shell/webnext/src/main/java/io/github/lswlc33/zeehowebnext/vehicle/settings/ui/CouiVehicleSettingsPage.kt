@@ -338,8 +338,15 @@ fun CouiVehicleSettingsPage(
         couiBatteryNativeTempC(battery)?.let { couiHistoryNumber(it, 1) } ?: "—")
     val batteryVoltage = couiBatteryNativeNumber(battery, "voltage")?.let { couiHistoryNumber(it, 1) }
     val batteryTemp = couiBatteryNativeTempC(battery)?.let { couiHistoryNumber(it, 1) }
+    val activeWritingKeys = listOf(
+        writingKey.takeIf { writing && it.isNotBlank() },
+        "local-seat-visibility".takeIf { seatSaving },
+        "ck_mode".takeIf { ckModeSaving },
+        "tire-band".takeIf { tireBandSaving },
+        CouiVehicleSettingCatalog.meterBatteryId.takeIf { savingMeterBattery },
+    ).filterNotNull().toSet()
     val settingsContext = VehicleSettingsContext(confirmedModel, state.demo, sharedVehicle,
-        loading || tireBandLoading, writing || tireBandSaving,
+        loading || tireBandLoading, writing || tireBandSaving, activeWritingKeys,
         state.vehicle != null, ckModeCombo, seatVisibility != null, CouiTireSpeedPolicy.seatVisibilityEditable(localIdentity), seatSaving,
         showUnavailable = showUnavailable)
     val settingText: (Int, List<Any>) -> String = { resource, args -> context.getString(resource, *args.toTypedArray()) }
@@ -400,7 +407,7 @@ fun CouiVehicleSettingsPage(
 
     io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsPage(
         model = pageModel, stateKey = vehicleIdentity,
-        text = settingsText(settingText), loading = loading || values == null, writingKey = writingKey.takeIf { writing },
+        text = settingsText(settingText), loading = loading || values == null, writingKeys = activeWritingKeys,
         onOffer = { spec, value -> offer(spec.android(), value) },
         onEdit = { spec -> editor = spec.android(); editorChoice = null; editorOpen = true }, onOpen = onOpen,
         groupHeader = { group, title, count, expanded, toggle -> GroupHeaderRow(title, count, expanded, groupIcon(group.android()), toggle) },
@@ -510,7 +517,7 @@ fun CouiVehicleSettingsPage(
                 true
             } else false
         },
-        pageHost = { sharedContent, sharedOverlays ->
+        pageHost = { sharedContent, sharedOverlays, listState ->
     CouiPage(title = stringResource(R.string.cv_title), onBack = onBack, modifier = modifier,
         transparentBackground = onBack == null && LocalRootWallpaper.current,
         snackbarHostState = snackbar.takeIf { appFeedback == null },

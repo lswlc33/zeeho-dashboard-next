@@ -82,8 +82,10 @@
     <string name="device_parity_cgs_gps_summary">Prefer a GPS speed reading no older than 5 seconds. Requires precise foreground location and stops when leaving the gauge or entering the background.</string>
     <string name="device_parity_cgs_power_category">Power and current</string>
     <string name="device_parity_cgs_power_formula">Power formula (W)</string>
-    <string name="device_parity_cgs_max_power">Power gauge max (W)</string>
-    <string name="device_parity_cgs_max_power_summary">Full-scale power for the main gauge arc and high-power Boost trigger (500–50000 W).</string>
+    <string name="device_parity_cgs_max_power">Output power limit (W)</string>
+    <string name="device_parity_cgs_max_power_summary">Full-scale power for everyday riding output and the main gauge arc (500–50000 W).</string>
+    <string name="device_parity_cgs_input_power">Input power limit (W)</string>
+    <string name="device_parity_cgs_input_power_summary">Full-scale power for regenerative braking input (500–50000 W). Default: 4000 W.</string>
     <string name="device_parity_cgs_max_power_error">Enter an integer between 500 and 50000 W.</string>
     <string name="device_parity_cgs_boost_style">Boost animation style</string>
     <string name="device_parity_cgs_boost_style_summary">Fullscreen launch effect when power ramps rapidly and stays above threshold.</string>
@@ -97,8 +99,8 @@
     <string name="device_parity_cgs_music_category">Current media</string>
     <string name="device_parity_cgs_music_card_visible">Show music card</string>
     <string name="device_parity_cgs_music_card_visible_summary">Show the current media card on the twin gauge when media metadata is available.</string>
-    <string name="device_parity_cgs_media_artwork_background">Apply artwork background</string>
-    <string name="device_parity_cgs_media_artwork_background_summary">Use the current artwork as the background on Home.</string>
+    <string name="device_parity_cgs_media_artwork_background">Global music artwork wallpaper</string>
+    <string name="device_parity_cgs_media_artwork_background_summary">Use artwork as the global wallpaper while music plays and override custom wallpaper; pause stops the animation.</string>
     <string name="device_parity_cgs_speed_category">Speed</string>
     <string name="device_parity_cgs_title">Gauge settings</string>
     <string name="device_parity_ch_need_vehicle">Cloud history requires a vehicle selected on the home screen. Local history is read only for the bound vehicle.</string>
@@ -121,7 +123,7 @@
     <string name="device_parity_cmota_link_none">Not connected</string>
     <string name="device_parity_cmota_log">Run log</string>
     <string name="device_parity_cmota_owner_addr">Group owner</string>
-    <string name="device_parity_cmota_pack">Choose OTA pack</string>
+    <string name="device_parity_cmota_pack">Firmware package</string>
     <string name="device_parity_cmota_peer_none">No devices; make sure the meter is in OTA Update</string>
     <string name="device_parity_cmota_pick">Choose file</string>
     <string name="device_parity_cmota_ready">Ready</string>
@@ -129,8 +131,8 @@
     <string name="device_parity_cmota_scan">Scan meters</string>
     <string name="device_parity_cmota_stop_connect">Stop connecting</string>
     <string name="device_parity_cmota_title">OTA push</string>
-    <string name="device_parity_cmota_warn_lines" formatted="false">- Enter the meter update mode: hold DOWN, then hold SET/Enter for about 10 seconds until the screen shows OTA Update. Reversing the order enters BT960 update mode.\n- Join the meter Wi-Fi from this phone, or scan and connect to the meter on this page.\n- Push &amp; flash needs battery ≥25%, not charging, not Ready. Flashing is irreversible — keep the meter powered.\n- Confirm the firmware pack source; firmware from unknown sources may brick the meter.</string>
-    <string name="device_parity_cmota_warn_title">Dangerous — use with care</string>
+    <string name="device_parity_cmota_warn_lines" formatted="false">• Hold DOWN first, then SET/Enter for about 10 seconds until OTA Update appears. Reversing the order opens BT960.\n• Join the meter Wi-Fi or scan and connect here.\n• Battery ≥ 25%. Stop charging and exit Ready mode.\n• Flashing is irreversible. Keep the meter powered and verify the source. Untrusted firmware can brick the meter.</string>
+    <string name="device_parity_cmota_warn_title">Before you flash</string>
     <string name="device_parity_cvs_ae4_current">Bus current</string>
     <string name="device_parity_cvs_ae4_factory">Factory</string>
     <string name="device_parity_cvs_ae4_voltage">Voltage platform</string>
@@ -145,7 +147,7 @@
     <string name="device_parity_cgs_formula_error">Invalid formula. It cannot be saved.</string>
     <string name="device_parity_cmota_ae3_title">AE3 series local OTA</string>
     <string name="device_parity_cmota_ae3_hint">This package is for local verification only and cannot be sent.</string>
-    <string name="device_parity_cmota_confirm_flash">Transfer and request installation? The app sends the request automatically after transfer. Installation is irreversible. Keep this page open and the instrument powered on.</string>
+    <string name="device_parity_cmota_confirm_flash">Transfer and request installation? The app sends the command after transfer. If the meter does not respond, Android sends it up to two more times. Flashing is irreversible. Keep this page open and the meter powered on.</string>
     <string name="device_parity_cmota_start">Start</string>
     <string name="device_parity_cap_share_permissions">Confirm sharing permissions</string>
     <string name="device_parity_cap_share_cancel">Revoke share</string>

@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -25,7 +26,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
 @Composable
-internal fun AndroidDeviceControllerPage(state: AppState?, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidDeviceControllerPage(state: AppState?, onBack: () -> Unit, modifier: Modifier = Modifier, searchFocus: String? = null) {
+    val listState = rememberLazyListState()
+    val flashAlpha = rememberSubpageSearchFlashAlpha(searchFocus != null, listState, 1)
+    val highlightColor = searchFocusHighlightColor()
     val feedback = rememberDevicePageFeedback()
     val host = deviceHostSnapshot()
     val connected = host.controller
@@ -72,7 +76,7 @@ internal fun AndroidDeviceControllerPage(state: AppState?, onBack: () -> Unit, m
         review = mapOf("revision" to host.controllerRevision, "voltage" to v.toString(), "current" to c.toString())
     }
     LaunchedEffect(host.controllerRevision, host.foreground) { if (review?.get("revision") != host.controllerRevision || !host.foreground) review = null }
-    CouiPage(title = stringResource(Res.string.device_parity_cc_title), onBack = onBack, modifier = modifier,
+    CouiPage(title = stringResource(Res.string.device_parity_cc_title), onBack = onBack, modifier = modifier, listState = listState,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar, overlays = {
             CouiOverlayDialog(show = review != null, title = stringResource(Res.string.device_parity_cc_save),
                 summary = stringResource(Res.string.device_wiring_confirm_controller) + "\n" + voltageLabels[voltage] + " · " + currentLabels[current] + "\n" + connected.text("name"),
@@ -101,22 +105,22 @@ internal fun AndroidDeviceControllerPage(state: AppState?, onBack: () -> Unit, m
             }
         }
         item("settings") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).searchFocusFlashOverlay(if (searchFocus in setOf("local-controller", "controller-voltage", "controller-current")) flashAlpha else 0f, highlightColor, 18.dp)) {
                 CardListGroup {
-                    item { SliderPreference(value = voltage.toFloat(), enabled = !busy && review == null,
+                    item { Box(Modifier.fillMaxWidth().searchFocusFlashOverlay(if (searchFocus == "controller-voltage") flashAlpha else 0f, highlightColor, 12.dp)) { SliderPreference(value = voltage.toFloat(), enabled = !busy && review == null,
                         onValueChange = { voltage = it.roundToInt().coerceIn(0, 2); review = null },
                         title = stringResource(Res.string.device_parity_cvs_ae4_voltage), summary = stringResource(Res.string.device_parity_cc_voltage_steps),
                         valueRange = 0f..2f, steps = 1,
-                        endActions = { Text(voltageLabels[voltage], style = COUITheme.textStyles.headlineXS, color = COUITheme.colorScheme.primary) }) }
-                    item { SliderPreference(value = current.toFloat(), enabled = !busy && review == null,
+                        endActions = { Text(voltageLabels[voltage], style = COUITheme.textStyles.headlineXS, color = COUITheme.colorScheme.primary) }) } }
+                    item { Box(Modifier.fillMaxWidth().searchFocusFlashOverlay(if (searchFocus == "controller-current") flashAlpha else 0f, highlightColor, 12.dp)) { SliderPreference(value = current.toFloat(), enabled = !busy && review == null,
                         onValueChange = { current = it.roundToInt().coerceIn(0, 8); review = null },
                         title = stringResource(Res.string.device_parity_cvs_ae4_current), summary = stringResource(Res.string.device_parity_cc_current_steps),
                         valueRange = 0f..8f, steps = 7,
-                        endActions = { Text(currentLabels[current], style = COUITheme.textStyles.headlineXS, color = COUITheme.colorScheme.primary) }) }
+                        endActions = { Text(currentLabels[current], style = COUITheme.textStyles.headlineXS, color = COUITheme.colorScheme.primary) }) } }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { offer(2, 7) }, enabled = ready && !busy && editable, modifier = Modifier.weight(1f), minWidth = 0.dp, minHeight = 48.dp,
+                Button(onClick = { offer(2, 7) }, enabled = ready && !busy && editable, modifier = Modifier.weight(1f).searchFocusFlashOverlay(if (searchFocus == "controller-nitro") flashAlpha else 0f, highlightColor, 14.dp), minWidth = 0.dp, minHeight = 48.dp,
                     colors = ButtonDefaults.buttonColors(), materialBackdrop = false) { Text(stringResource(Res.string.device_parity_cc_nitro_preset)) }
                 Button(onClick = { offer() }, enabled = ready && !busy && editable, modifier = Modifier.weight(1f), minWidth = 0.dp, minHeight = 48.dp,
                     colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) { Text(stringResource(Res.string.device_parity_cc_save)) }
@@ -128,12 +132,15 @@ internal fun AndroidDeviceControllerPage(state: AppState?, onBack: () -> Unit, m
 }
 
 @Composable
-internal fun AndroidDeviceExternalPage(onBack: () -> Unit, modifier: Modifier = Modifier) {
-    AndroidDeviceExternalContent(onBack, modifier, deviceHostSnapshot().external)
+internal fun AndroidDeviceExternalPage(onBack: () -> Unit, modifier: Modifier = Modifier, searchFocus: String? = null) {
+    AndroidDeviceExternalContent(onBack, modifier, deviceHostSnapshot().external, searchFocus = searchFocus)
 }
 
 @Composable
-internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, modifier: Modifier = Modifier, searchHighlight: Boolean = false) {
+    val listState = rememberLazyListState()
+    val flashAlpha = rememberSubpageSearchFlashAlpha(searchHighlight, listState, 1)
+    val highlightColor = searchFocusHighlightColor()
     val feedback = rememberDevicePageFeedback()
     val host = deviceHostSnapshot()
     val data = host.inductive
@@ -150,7 +157,7 @@ internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, mo
             catch (_: Exception) { feedback.notice("DEVICE_REQUEST_FAILED") }
         }
     }
-    CouiPage(title = stringResource(Res.string.device_parity_ciu_title), onBack = onBack, modifier = modifier,
+    CouiPage(title = stringResource(Res.string.device_parity_ciu_title), onBack = onBack, modifier = modifier, listState = listState,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar,
         actions = {
             IconButton(onClick = { feedback.host(DeviceHostAction.InductiveRefresh, emptyMap()) },
@@ -182,14 +189,14 @@ internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, mo
                             else -> stringResource(Res.string.device_parity_ciu_status_unknown)
                         }) }
                     item { BasicComponent(title = stringResource(deviceConnectionNotice(data.text("state"), data.text("reason")))) }
-                    item {
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Button(onClick = { confirm = true }, enabled = pairable, modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) {
-                                Text(stringResource(Res.string.device_parity_ciu_pair_step_pair))
-                            }
-                        }
-                    }
+                }
+            }
+        }
+        item("pair_action") {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).searchFocusFlashOverlay(flashAlpha, highlightColor, 16.dp)) {
+                Button(onClick = { confirm = true }, enabled = pairable, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) {
+                    Text(stringResource(Res.string.device_parity_ciu_pair_step_pair))
                 }
             }
         }
@@ -197,7 +204,10 @@ internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, mo
 }
 
 @Composable
-internal fun AndroidDeviceInductive3Page(state: AppState?, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidDeviceInductive3Page(state: AppState?, onBack: () -> Unit, modifier: Modifier = Modifier, searchHighlight: Boolean = false) {
+    val listState = rememberLazyListState()
+    val flashAlpha = rememberSubpageSearchFlashAlpha(searchHighlight, listState, 1)
+    val highlightColor = searchFocusHighlightColor()
     val feedback = rememberDevicePageFeedback()
     val host = deviceHostSnapshot()
     val data = host.inductive
@@ -217,7 +227,7 @@ internal fun AndroidDeviceInductive3Page(state: AppState?, onBack: () -> Unit, m
     }
     val ble1 = data.text("ble1").ifBlank { state?.vehicle?.raw?.text("bluetoothAddress", "bleMac").orEmpty() }.ifBlank { stringResource(Res.string.device_parity_ciu_status_unknown) }
     val ble2 = data.text("ble2").ifBlank { state?.vehicle?.raw?.text("hmiBluetoothAddress").orEmpty() }.ifBlank { stringResource(Res.string.device_parity_ciu_status_unknown) }
-    CouiPage(title = stringResource(Res.string.device_parity_ciu3_title), onBack = onBack, modifier = modifier,
+    CouiPage(title = stringResource(Res.string.device_parity_ciu3_title), onBack = onBack, modifier = modifier, listState = listState,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar,
         actions = {
             IconButton(onClick = { feedback.host(DeviceHostAction.InductiveRefresh, emptyMap()) },
@@ -256,14 +266,14 @@ internal fun AndroidDeviceInductive3Page(state: AppState?, onBack: () -> Unit, m
                     if (generation != 3) {
                         item { BasicComponent(summary = stringResource(Res.string.device_parity_ciu3_not_gen3)) }
                     }
-                    item {
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Button(onClick = { confirm3 = true }, enabled = pairable3, modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) {
-                                Text(stringResource(Res.string.device_parity_ciu3_pair_action))
-                            }
-                        }
-                    }
+                }
+            }
+        }
+        item("pair_action3") {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).searchFocusFlashOverlay(flashAlpha, highlightColor, 16.dp)) {
+                Button(onClick = { confirm3 = true }, enabled = pairable3, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) {
+                    Text(stringResource(Res.string.device_parity_ciu3_pair_action))
                 }
             }
         }

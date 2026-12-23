@@ -121,13 +121,15 @@ internal fun DashboardPage(
         }
     }
     CurrentMediaArtworkBackgroundHost(
-        enabled = preferences.currentMediaArtworkBackgroundEnabled && tab == 0,
+        enabled = preferences.currentMediaArtworkBackgroundEnabled,
         artwork = currentMediaSnapshot?.artwork,
+        playing = currentMediaSnapshot?.playing == true,
     ) {
         val twinGaugeSupported = remember(state.vehicle?.raw) {
             meterInductiveGeneration(null, state.vehicle?.raw) != 3
         }
-        CouiNavigationMaterialHost(navigationBar = {
+        var firmwareChange by remember { mutableIntStateOf(0) }
+        CouiNavigationMaterialHost(modifier = firmwareTransition(firmwareChange), navigationBar = {
             val colors = FloatingNavigationBarDefaults.itemColors(selectedColor = COUITheme.colorScheme.primary)
             FloatingAccessoryNavigationBar(
                 Modifier.align(Alignment.BottomCenter),
@@ -191,8 +193,7 @@ internal fun DashboardPage(
                                             onLongClick = { open("projection_navigation") },
                                         ),
                                     contentAlignment = Alignment.Center,
-                                ) { Icon(ProfileTopBarIcon, contentDescription = null) }
-                            }
+                                ) { Icon(ProfileTopBarIcon, contentDescription = null) }`n                            }
                         }
                         val header: @Composable RowScope.() -> Unit = {
                             if (emptyAccount) {
@@ -200,7 +201,7 @@ internal fun DashboardPage(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    IconButton(onClick = { bar.settings = true }) {
+                                    IconButton(onClick = { bar.settings = true }, material = true) {
                                         Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings))
                                     }
                                     profileTrailing()
@@ -215,7 +216,7 @@ internal fun DashboardPage(
                             page == 0 -> HomePage(repository, state, initialTask, pendingControl, surfaceError, onDismissPending,
                                 modifier = Modifier.fillMaxSize(), onOpen = onOpen, iosDiagnosticsEnabled = iosDiagnosticsEnabled,
                                 pageActive = tab == 0 && pagerState.currentPage == 0 && pagerState.settledPage == 0 && !pagerState.isScrollInProgress,
-                                actions = header, overlays = overlays)
+                                onFirmwareChanged = { firmwareChange++ }, actions = header, overlays = overlays)
                             page == 1 -> VehicleSettingsPage(settingsPort, modifier = Modifier.fillMaxSize(), actions = header,
                                 pageActive = tab == 1 && pagerState.currentPage == 1 && pagerState.settledPage == 1 && !pagerState.isScrollInProgress,
                                 onOpen = ::open, overlays = overlays)
@@ -229,9 +230,12 @@ internal fun DashboardPage(
                                 onOpenDiagnostics = { onOpen(AppRoute.IosDiagnostics) })
                         }
                     }
-                    FloatingNavigationBarScrim(Modifier.align(Alignment.BottomCenter))
+                    if (!LocalMediaRootWallpaper.current) {
+                        FloatingNavigationBarScrim(Modifier.align(Alignment.BottomCenter))
+                    }
                 }
             }
         }
     }
 }
+

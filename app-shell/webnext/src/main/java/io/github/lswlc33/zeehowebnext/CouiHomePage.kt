@@ -186,9 +186,20 @@ fun CouiHomePage(
     val appFeedback = LocalCouiAppFeedback.current
     val snackbar = appFeedback ?: remember { SnackbarHostState() }
     val homeReply = state.responses["vehicle_home"]?.takeIf { it.ok }
-    val home = preview?.home ?: homeReply?.obj() ?: JSONObject()
-    val battery = preview?.battery ?: state.responses["battery_info"]?.takeIf { it.ok }?.obj() ?: JSONObject()
-    val ride = preview?.ride ?: state.responses["ride_home"]?.takeIf { it.ok }?.obj() ?: JSONObject()
+    val batteryReply = state.responses["battery_info"]?.takeIf { it.ok }
+    val rideReply = state.responses["ride_home"]?.takeIf { it.ok }
+    val selectedVin = state.vehicle?.vin
+    val nativeStatus = remember(identity, state.updatedAt, selectedVin, previewMode) {
+        if (preview == null && selectedVin != null) NativeStore.status(context)
+            .takeIf { it.vin == selectedVin } else null
+    }
+    val nativeHome = nativeStatus?.let(::homeStatusFallback) ?: JSONObject()
+    val nativeBattery = nativeStatus?.let(::batteryStatusFallback) ?: JSONObject()
+    val nativeRide = nativeStatus?.let(::rideStatusFallback) ?: JSONObject()
+    val nativeTires = nativeStatus?.let(::tireStatusFallback)
+    val home = preview?.home ?: homeReply?.obj()?.let { mergeHomeFallback(it, nativeHome) } ?: nativeHome
+    val battery = preview?.battery ?: batteryReply?.obj()?.let { mergeHomeFallback(it, nativeBattery) } ?: nativeBattery
+    val ride = preview?.ride ?: rideReply?.obj()?.let { mergeHomeFallback(it, nativeRide) } ?: nativeRide
     val rideToday = java.time.LocalDate.now().toString()
     val rideMonths = homeRideRequiredMonths(rideToday).mapNotNull { month ->
         state.responses[homeRideMonthResponseKey(month)]?.takeIf { it.ok }?.obj()
@@ -312,8 +323,17 @@ fun CouiHomePage(
     var chargeSheet by remember(identity) { mutableStateOf(false) }
     var chargeHistorySheet by remember(identity) { mutableStateOf(false) }
     var openHistoryAfterChargeSheet by remember(identity) { mutableStateOf(false) }
+    val persistedRangeDisplay = remember(nativeStatus, chargeLedger) {
+        nativeStatus?.let { status -> runCatching {
+            val captured = NativeStore.snapshot(context)
+            if (captured.vin == status.vin) CouiRangeStore.statusDisplay(
+                status, chargeLedger, CouiRangeStore.read(context, captured), System.currentTimeMillis()
+            ) else null
+        }.getOrNull() }
+    }
     val rangeDisplay = if (preview != null) CouiRangeDisplay(preview.remainingKm, low = false, empty = false)
         else if (readOnly) CouiRangeStore.snapshot(state, chargeLedger, CouiRangePreferences()).display
+        else if (homeReply == null && batteryReply == null && persistedRangeDisplay != null) persistedRangeDisplay
         else rememberCouiRangeSnapshot(state, chargeLedger).display
     var heroMetric by remember(preferences, preview) { mutableStateOf(if (preview != null) "range"
         else CouiHomeInteractionPolicy.metric(preferences.getString("hero_metric", "voltage"))) }
@@ -355,7 +375,7 @@ fun CouiHomePage(
 
     /** 从 tires 结果里取一条轮子读数；缺 pressure 就不画那个气泡（原版同样 return ''）。 */
     fun tireRow(pos: String): TireReading? {
-        val root = preview?.tires ?: state.responses["tire_monitor"]?.takeIf { it.ok }?.data
+        val root = preview?.tires ?: state.responses["tire_monitor"]?.takeIf { it.ok }?.data ?: nativeTires
         // 真实响应的数组叫 realTimeData；wheels / tireList 是早期猜测，留作兜底。
         val wheels = when (root) {
             is JSONObject -> root.optJSONArray("realTimeData")
@@ -446,7 +466,10 @@ fun CouiHomePage(
     val switchVehicleLabel = stringResource(R.string.home_vehicle_switch)
     val showRange = heroMetric == "range"
     val shownValue = if (showRange) rangeDisplay.value else voltage
-    val receivedAt = homeReply?.receivedAt?.takeIf { it > 0 } ?: state.updatedAt.takeIf { it > 0 }
+    val receivedAt = homeReply?.receivedAt?.takeIf { it > 0 }
+        ?: batteryReply?.receivedAt?.takeIf { it > 0 }
+        ?: nativeStatus?.let { maxOf(it.updatedAt, it.batteryAt).takeIf { at -> at > 0 } }
+        ?: state.updatedAt.takeIf { it > 0 }
     val sharedHome = HomePageModel(
         identity = vehicle?.let { HomePageIdentity(state.currentAccountId, it.ownerAccountId, it.vin) },
         accountEpoch = state.accountEpoch, vehicleEpoch = state.vehicleEpoch,
@@ -1161,6 +1184,50 @@ internal fun homeFormat(value: Double, digits: Int = 1) = NumberFormat.getNumber
 
 /** 固定一位小数（2.0 → "2.0"）。胎压这类读数不能用 maximumFractionDigits —— 它会把 2.0 缩成 2。 */
 private fun oneDecimal(value: Double): String = String.format(Locale.ROOT, "%.1f", value)
+private fun mergeHomeFallback(primary: JSONObject, fallback: JSONObject): JSONObject {
+    val merged = JSONObject(primary.toString())
+    val keys = fallback.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        if (!merged.has(key) || merged.isNull(key)) merged.put(key, fallback.opt(key))
+    }
+    return merged
+}
+
+private fun homeStatusFallback(status: NativeStore.Status): JSONObject = JSONObject().apply {
+    status.soc.takeIf { it in 0..100 }?.let { put("bmssoc", it) }
+    if (status.chargeKnown) put("chargeState", status.charge)
+    status.voltage.takeIf { it.isFinite() && it > 0 }?.let { put("voltage", it) }
+    status.current.takeIf { it.isFinite() }?.let { put("current", it) }
+    status.power.takeIf { it >= 0 }?.let { put("power", it) }
+    status.totalMile.takeIf { it >= 0 }?.let { put("totalRideMile", it / 1000.0) }
+    status.monthMile.takeIf { it >= 0 }?.let { put("rideMileageMonth", it / 1000.0) }
+    status.monthMin.takeIf { it >= 0 }?.let { put("ridingTimeMonthUnitMinute", it) }
+}
+
+private fun batteryStatusFallback(status: NativeStore.Status): JSONObject = JSONObject().apply {
+    status.voltage.takeIf { it.isFinite() && it > 0 }?.let { put("voltage", it) }
+    status.current.takeIf { it.isFinite() }?.let { put("current", it) }
+    status.power.takeIf { it >= 0 }?.let { put("power", it) }
+    status.batteryTemp.takeIf { it.isFinite() && it != 0.0 && it in -50.0..150.0 }?.let { put("temp", it) }
+    status.rangeMile.takeIf { it >= 0 }?.let { put("hmiRidableMile", it / 1000.0) }
+}
+
+private fun rideStatusFallback(status: NativeStore.Status): JSONObject = JSONObject().apply {
+    status.todayMile.takeIf { it >= 0 }?.let { put("rideMileageDay", it / 1000.0) }
+    status.lastRideMile.takeIf { it >= 0 }?.let { put("lastRideMileage", it / 1000.0) }
+    status.lastRideMin.takeIf { it >= 0 }?.let { put("lastRidingTimeUnitMinute", it) }
+}
+
+private fun tireStatusFallback(status: NativeStore.Status): JSONObject? {
+    val rows = JSONArray()
+    if (status.tireFront >= 0) rows.put(JSONObject().put("sensorPosition", 1).put("tirePressure", status.tireFront)
+        .apply { status.tireTempFront.takeIf { it >= 0 }?.let { put("tireTemp", it) } })
+    if (status.tireRear >= 0) rows.put(JSONObject().put("sensorPosition", 2).put("tirePressure", status.tireRear)
+        .apply { status.tireTempRear.takeIf { it >= 0 }?.let { put("tireTemp", it) } })
+    return rows.takeIf { it.length() > 0 }?.let { JSONObject().put("realTimeData", it) }
+}
+
 private fun homeNumber(row: JSONObject, vararg keys: String): Double? = keys.firstNotNullOfOrNull { key ->
     val raw = row.opt(key)
     when (raw) {

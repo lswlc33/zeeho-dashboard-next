@@ -37,13 +37,11 @@
     <string name="media_host_no_account">添加账号后可使用云端功能。</string>
     <string name="media_host_quote_required">创建订单前请计算并核对最新服务端报价。</string>
     <string name="media_host_wallpaper_name_hint">在此输入壁纸名称</string>
-    <string name="media_host_wallpaper_name_limit">最多 15 个字符</string>
     <string name="media_host_wallpaper_theme_conflict_title">仪表主题冲突</string>
     <string name="media_host_wallpaper_theme_conflict">当前仪表主题不支持自定义壁纸，点击确定将应用壁纸并恢复默认主题</string>
     <string name="media_host_wallpaper_sync_pending">云端显示正在使用自定义壁纸，但列表尚未标出具体项；请刷新核对。</string>
     <string name="media_host_wallpaper_slot_main">仪表主页大图</string>
     <string name="media_host_wallpaper_slot_speed">速度卡</string>
-    <string name="media_host_wallpaper_slot_selected">已选择 %1$d / %2$d 个槽位</string>
     <string name="media_host_wallpaper_slots">壁纸槽位</string>
     <string name="media_host_wallpaper_preview">成品完整预览</string>
     <string name="media_host_wallpaper_adjust">图片位置调节</string>

@@ -6,6 +6,7 @@ data class GaugePreferences(
     val useGpsAbove45: Boolean = false,
     val gpsMode: String = CouiGaugePowerPolicy.GPS_MODE_OFF,
     val maxPowerW: Int = CouiGaugePowerPolicy.DEFAULT_MAX_POWER_W,
+    val maxInputPowerW: Int = CouiGaugePowerPolicy.DEFAULT_MAX_INPUT_POWER_W,
     val boostStyle: String = CouiGaugePowerPolicy.BOOST_STYLE_WARP,
     val boostThresholdW: Int = CouiGaugePowerPolicy.DEFAULT_BOOST_THRESHOLD_W,
 )
@@ -14,12 +15,14 @@ data class GaugePreferences(
 object CouiGaugePowerPolicy {
     const val DEFAULT_POWER_FORMULA = "(x - 1500)*20"
     const val DEFAULT_MAX_POWER_W = 8000
+    const val DEFAULT_MAX_INPUT_POWER_W = 4000
     const val DEFAULT_BOOST_THRESHOLD_W = 5000
     const val MIN_MAX_POWER_W = 500
     const val MAX_MAX_POWER_W = 50000
     const val PREFERENCES_NAME = "coui-gauge"
     const val KEY_POWER_FORMULA = "power_formula"
     const val KEY_MAX_POWER_W = "max_power_w"
+    const val KEY_MAX_INPUT_POWER_W = "max_input_power_w"
     const val KEY_BOOST_STYLE = "boost_style"
     const val KEY_BOOST_THRESHOLD_W = "boost_threshold_w"
     const val KEY_GPS_ABOVE_45 = "gps_above_45"

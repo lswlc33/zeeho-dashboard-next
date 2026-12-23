@@ -35,7 +35,6 @@ private fun requiresSecondaryPage(row: ResolvedVehicleEntry): Boolean {
         setting.rowKey == "batteryInfo" && row.canOpen
 }
 // Independent expected row-to-mode wiring; never derive these pairs from production metadata.
-private val speedModes = listOf("ecoMaxSpeed" to "eco", "streetMaxSpeed" to "street", "sportMaxSpeed" to "sport")
 private val text: (Int, List<Any>) -> String = { id, args -> OfflineResources.name(id) + if (args.isEmpty()) "" else ":" + args.joinToString("|") }
 private fun resolve(id: String, context: VehicleSettingsContext = VehicleSettingsContext(model = "AE7"),
     snapshot: VehicleSettingsSnapshot = VehicleSettingsSnapshot()) = CouiVehicleSettingResolver.resolve(spec(id), context, snapshot, text)
@@ -47,10 +46,10 @@ private fun electronicSeatValues(legacy: Int, electronic: Int? = null): JSONObje
 
 private fun catalogContract() {
     val catalog = CouiVehicleSettingCatalog
-    eq(catalog.settings.size, 60, "exact protocol setting count")
-    eq(catalog.entries.size, 74, "exact full entry count")
-    eq(catalog.entries.map { it.id }.toSet().size, 74, "unique static entry IDs")
-    eq(catalog.settings.map { it.rowKey }.toSet().size, 60, "unique protocol row IDs")
+    eq(catalog.settings.size, 55, "exact protocol setting count")
+    eq(catalog.entries.size, 69, "exact full entry count")
+    eq(catalog.entries.map { it.id }.toSet().size, 69, "unique static entry IDs")
+    eq(catalog.settings.map { it.rowKey }.toSet().size, 55, "unique protocol row IDs")
     eq(catalog.visibleEntries.size, 69, "exact visible layout count")
     eq(catalog.visibleEntries, catalog.entries.filter { it.visibleInLayout }, "visible inventory projects layout flag")
     eq(catalog.orderedGroups.map { it.name }, listOf("Key", "Ride", "Assist", "Meter", "Battery", "Shortcut", "Sound", "Light", "Safety", "Smart"), "stable ten-group order")
@@ -60,7 +59,6 @@ private fun catalogContract() {
     for ((group, count) in groupCounts) eq(catalog.visibleEntries.count { it.group == group }, count, "visible entry count " + group)
     eq(catalog.entries.count { it.slot == VehicleEntrySlot.Independent }, 1, "one retained independent widget entry")
     eq(catalog.visibleEntries.last().id, "widget_entry", "widget stable visible position")
-    eq(catalog.entries.last().id, "drivingRecorderSetting.privacyMode", "hidden recorder follows visible layout")
     // Freeze the user-reviewed display sequence independently of Catalog/DisplayPolicy.
     val expectedOrder = linkedMapOf(
         VehicleGroup.Key to listOf("inductive-unlock", "inductive-unlock-3", "inductiveDistance", "passwordUnlocking", "originNfc", "vehicleShare", "easyReadyGo", "easyReadyGoV2", "cushionSensor", "edgeSupportSensing", "local-seat-visibility"),
@@ -75,7 +73,7 @@ private fun catalogContract() {
         VehicleGroup.Smart to listOf("tireBand", "local-external-device"),
     )
     val visibleIds = expectedOrder.values.flatten() + "widget_entry"
-    val retainedIds = visibleIds + listOf("ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "buttonTest", "drivingRecorderSetting.privacyMode")
+    val retainedIds = visibleIds
     val movedGroups = mapOf(
         "easyReadyGo" to (VehicleGroup.Sensor to VehicleGroup.Key),
         "easyReadyGoV2" to (VehicleGroup.Sensor to VehicleGroup.Key),
@@ -104,8 +102,8 @@ private fun catalogContract() {
     val fullPage = CouiVehicleSettingResolver.resolvePage(VehicleSettingsContext(model = "AE7", demo = true, showUnavailable = true), VehicleSettingsSnapshot(), text)
     eq(catalog.orderedGroups, expectedOrder.keys.toList(), "independent complete group sequence")
     eq(catalog.visibleEntries.map { it.id }, visibleIds, "independent visible 69-entry sequence")
-    eq(catalog.entries.map { it.id }, retainedIds, "independent full 74-entry sequence")
-    eq(catalog.entries.map { it.id }.toSet(), retainedIds.toSet(), "independent full 74-entry set")
+    eq(catalog.entries.map { it.id }, retainedIds, "independent full 69-entry sequence")
+    eq(catalog.entries.map { it.id }.toSet(), retainedIds.toSet(), "independent full 69-entry set")
     eq(fullPage.visibleCount, 68, "demo renders visible layout only")
     eq(fullPage.groups.keys.toList(), expectedOrder.keys.toList(), "resolved active groups match independent baseline")
     for (group in listOf(VehicleGroup.Sensor, VehicleGroup.Recorder)) {
@@ -132,20 +130,6 @@ private fun catalogContract() {
     eq(fullPage.groups[VehicleGroup.Battery]!!.first().definition.id, "precisionEndurance", "precision endurance is first resolved battery row")
     eq(fullPage.independent.map { it.definition.id }, listOf("widget_entry"), "independent standalone order")
     fun entry(id: String) = catalog.entries.single { it.id == id }
-    eq(catalog.entries.filterNot { it.visibleInLayout }.map { it.id }, listOf("ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "buttonTest", "drivingRecorderSetting.privacyMode"), "five explicitly hidden retained definitions")
-    val buttonTest = entry("buttonTest")
-    eq(buttonTest.group, VehicleGroup.Shortcut, "hidden button test retains display group metadata")
-    eq(buttonTest.setting, spec("buttonTest"), "hidden button test remains in setting API inventory")
-    eq(buttonTest.setting!!.group, VehicleGroup.Shortcut, "hidden button test retains business group")
-    eq(buttonTest.setting.command, "142", "hidden button test retains original protocol command")
-    eq(buttonTest.setting.bodyKind, "button_test", "hidden button test retains original body kind")
-    eq(buttonTest.naming.value, VehicleValueNaming.RawTestValue, "hidden button test retains raw-value naming")
-    eq(buttonTest.actionRef.kind, VehicleActionKind.PropertyWrite, "hidden button test retains original action")
-    val recorder = entry("drivingRecorderSetting.privacyMode")
-    eq(recorder.group, VehicleGroup.Recorder, "hidden recorder retains display group metadata")
-    eq(recorder.setting, spec("drivingRecorderSetting.privacyMode"), "hidden recorder remains in setting API inventory")
-    eq(recorder.setting!!.group, VehicleGroup.Recorder, "hidden recorder retains business group")
-    expect(recorder.setting.noWrite, "hidden recorder still has no cloud write channel")
     for ((id, groups) in movedGroups) {
         val definition = entry(id)
         eq(definition.group, groups.second, "moved definition uses display group " + id)
@@ -158,13 +142,11 @@ private fun catalogContract() {
     eq(entry("widget_entry").visibilityRule, VehicleVisibilityRule.Independent, "independent metadata maps real widget")
     eq(entry("local-external-device").visibilityRule, VehicleVisibilityRule.ExternalDeviceFallback, "external device fallback metadata")
     eq(entry("customButtonLeft").visibilityRule, VehicleVisibilityRule.CustomKey, "custom button metadata uses shortcut rule")
-    eq(entry("ecoMaxSpeed").eligibilityRule, VehicleEligibilityRule.Speed, "speed eligibility metadata")
     eq(entry("vehicleShare").eligibilityRule, VehicleEligibilityRule.Management, "management eligibility metadata")
     eq(entry("radarRcw").eligibilityRule, VehicleEligibilityRule.RearCollision, "rear collision metadata")
     eq(entry("batteryInfo").eligibilityRule, VehicleEligibilityRule.ReadOnly, "read-only metadata")
     eq(entry("chargePower").optionsRule, VehicleOptionsRule.ChargePowers, "real charge options metadata")
     eq(entry("customButtonSingle").optionsRule, VehicleOptionsRule.CustomButtons, "real custom button options metadata")
-    eq(entry("ecoMaxSpeed").optionsRule, VehicleOptionsRule.SpeedPresets, "real speed presets metadata")
     eq(entry("local-seat-visibility").naming.value, VehicleValueNaming.LocalChoice, "local row naming metadata")
     eq(entry("tireBand").kind, VehicleEntryKind.CloudSetting, "tire thresholds are cloud settings")
     eq(entry("tireBand").naming.value, VehicleValueNaming.CloudRange, "cloud range naming metadata")
@@ -207,7 +189,7 @@ private fun catalogContract() {
             eq(entry.id, entry.setting.rowKey, "row identity projects setting")
             eq(entry.setting.group, movedGroups[entry.id]?.first ?: entry.group, "business group unchanged " + entry.id)
         }
-        eq(entry.visibleInLayout, entry.id !in setOf("ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "buttonTest", "drivingRecorderSetting.privacyMode"), "every layout flag explicitly checked " + entry.id)
+        eq(entry.visibleInLayout, true, "every layout flag explicitly checked " + entry.id)
         if (entry.kind == VehicleEntryKind.Navigation) expect(!entry.destination.isNullOrBlank(), "navigation destination " + entry.id)
     }
 }
@@ -284,16 +266,10 @@ private fun previewContract() {
     }
     eq(rows.map { it.definition.id }.toSet().size, 68, "preview has no duplicate row identities")
     eq(page.independent.map { it.definition.id }, listOf("widget_entry"), "preview retains standalone widget")
-    expect(rows.none { it.definition.id in setOf("ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "buttonTest", "drivingRecorderSetting.privacyMode") },
-        "preview never restores the five hidden retained definitions")
     eq(rows.filter { it.setting == null }.map { it.definition.id }.toSet(), setOf("inductive-unlock", "inductive-unlock-3", "custom-drive-mode",
         "local-seat-visibility", "local-controller", "action-cast", "action-carlife", "action-wallpaper", "action-theme", "action-firmware",
         "action-audio", "local-external-device", "widget_entry"), "preview retains every local and navigation row")
 
-    val hiddenSamples = mapOf("ecoMaxSpeed" to "42", "streetMaxSpeed" to "58", "sportMaxSpeed" to "78")
-    for ((id, expected) in hiddenSamples) {
-        eq(CouiVehicleSettingPreview.rawValue(spec(id)), expected, "independent hidden stable synthetic sample " + id)
-    }
     val stableSamples = mapOf("chargePower" to "350", "current" to "9.8", "batteryInfo" to "702", "lowPower" to "40",
         "soundEffectSetting.soundSize" to "70", "ckMode" to "independent", "tireBand" to "1.9–2.8",
         "originNfc" to "", "vehicleShare" to "")
@@ -346,7 +322,7 @@ private fun previewContract() {
 
 private fun resolverContract() {
     val ae7 = VehicleSettingsContext(model = "AE7")
-    val values = json("mileageUnit" to 1, "powerMode" to 1, "ecoMaxSpeed" to 49, "streetMaxSpeed" to 49, "sportMaxSpeed" to 49, "customButtonLeft" to 5,
+    val values = json("mileageUnit" to 1, "powerMode" to 1, "customButtonLeft" to 5,
         "chargingPower" to 750, "maximumSpeed" to 1, "maximumSpeedLimit" to 20)
     val snapshot = VehicleSettingsSnapshot(values = values)
     for (shared in listOf(false, true)) {
@@ -368,8 +344,6 @@ private fun resolverContract() {
         for (id in listOf("originNfc", "vehicleShare")) eq(resolve(id, context, snapshot).canOpen, !shared, "management restriction " + id)
         val charge = snapshot.copy(capabilities = listOf(capability("CHARGING_POWER_STANDARD")))
         expect(resolve("chargePower", context, charge).canEdit, "charge available to both roles")
-        val speed = snapshot.copy(capabilities = listOf(capability("CUSTOMIZE_MAX_SPEED")), speedReadValid = true)
-        for ((id, _) in speedModes) eq(resolve(id, context, speed).canEdit, !shared, "speed special role restriction " + id)
     }
     expect(!resolve("mileageUnit", ae7.copy(loading = true), snapshot).canEdit, "loading disables cloud editing")
     expect(!resolve("mileageUnit", ae7.copy(writing = true), snapshot).canEdit, "writing disables cloud editing")
@@ -381,38 +355,6 @@ private fun resolverContract() {
     val invalidSwitch = resolve("cruiseControlHold", ae7, snapshot.copy(values = json("cruiseControlHold" to "unknown")))
     expect(!invalidSwitch.canEdit, "unknown switch cannot write")
     eq(invalidSwitch.issue, CouiSettingDisplayPolicy.Issue.InvalidValue, "invalid switch diagnosed")
-    val speedSnapshot = snapshot.copy(capabilities = listOf(capability("CUSTOMIZE_MAX_SPEED")), speedReadValid = true)
-    for ((id, mode) in speedModes) {
-        eq(spec(id).key, id, "speed catalog field " + mode)
-        eq(spec(id).bodyKind, "speed:" + mode, "speed catalog mode " + mode)
-        eq(spec(id).command, "63", "speed catalog command " + mode)
-        expect(resolve(id, ae7, speedSnapshot.copy(values = json(id to 49))).canEdit, "own valid speed enables only its row " + mode)
-        expect(!resolve(id, ae7, speedSnapshot.copy(speedReadValid = false)).canEdit, "speed requires current read evidence " + mode)
-        expect(!resolve(id, ae7, speedSnapshot.copy(values = json(id to true))).canEdit, "Boolean speed is not a valid speed " + mode)
-        val perMode = speedSnapshot.copy(values = json(id to 49))
-        for (model in listOf("AE4", "AE4 SE+", "AE4 MY25", "AE5", "AE6 昔涟", " ae7 PRO ")) {
-            val allowed = resolve(id, ae7.copy(model = model), perMode)
-            expect(allowed.visible && allowed.supported && allowed.canOpen && allowed.canEdit, "non-i model shows and enables its valid mode $model $mode")
-        }
-        for (model in listOf("AE5i Pro", "AE5I Pro", "ae5i pro", "AE7i", "i-AE4", "", " ", "\t\n")) {
-            val blocked = resolve(id, ae7.copy(model = model), perMode)
-            expect(!blocked.supported && !blocked.canOpen && !blocked.canEdit, "i or blank model disables mode $model $mode")
-            if (CouiVehicleSettingPolicy.isAe5Family(model)) expect(!blocked.visible, "AE5i hides unsupported speed mode $mode")
-        }
-        val nonI = ae7.copy(model = "AE4 SE+")
-        for (context in listOf(nonI.copy(shared = true), nonI.copy(demo = true), nonI.copy(loading = true), nonI.copy(writing = true))) {
-            expect(!resolve(id, context, perMode).canEdit, "newly allowed model retains session/role guards $mode $context")
-        }
-        for (caps in listOf(emptyList(), listOf(capability("CUSTOMIZE_MAX_SPEED", false)), listOf(capability("CUSTOMIZE_MAX_SPEED").put("isSupportSetting", false)))) {
-            expect(!resolve(id, nonI, perMode.copy(capabilities = caps)).canEdit, "non-i model still requires explicit capability $mode")
-        }
-        expect(!resolve(id, nonI, perMode.copy(speedReadValid = false)).canEdit, "non-i model still needs a successful current read $mode")
-        expect(!resolve(id, nonI, perMode.copy(values = json(id to true))).canEdit, "non-i model still needs its own valid speed $mode")
-        expect(!resolve(id, ae7.copy(demo = true), speedSnapshot).canEdit, "demo does not enable speed write " + mode)
-        val adjacent = JSONObject().apply { speedModes.filter { it.first != id }.forEach { put(it.first, 49) } }
-        val missing = resolve(id, ae7, speedSnapshot.copy(values = adjacent))
-        expect(!missing.supported && !missing.canEdit && missing.raw.isEmpty(), "adjacent valid modes cannot supply missing speed " + mode)
-    }
     eq(CouiVehicleSettingResolver.valueOf(spec("maximumSpeed"), snapshot), "20", "maximum speed gate resolves display value")
     eq(CouiVehicleSettingResolver.valueOf(spec("maximumSpeed"), snapshot.copy(values = json("maximumSpeed" to 0, "maximumSpeedLimit" to 20))), "0", "closed speed gate resolves off")
     for (missing in listOf(json("maximumSpeedLimit" to 20), json("maximumSpeed" to "unknown", "maximumSpeedLimit" to 20))) {
@@ -440,12 +382,6 @@ private fun resolverContract() {
         val actualRow = actualPage.groups.values.flatten().single { it.definition.id == id }
         eq(actualRow.setting, resolved, "page delegates moved setting to unchanged resolver " + id)
     }
-    val recorderSnapshot = snapshot.copy(values = field(JSONObject(), "drivingRecorderSetting.privacyMode", 1))
-    val recorderSetting = resolve("drivingRecorderSetting.privacyMode", ae7, recorderSnapshot)
-    expect(recorderSetting.supported && !recorderSetting.canEdit, "hidden recorder remains directly resolvable read-only setting API spec")
-    eq(recorderSetting.issue, CouiSettingDisplayPolicy.Issue.ReadOnly, "hidden recorder read-only diagnosis retained")
-    val actualPage = CouiVehicleSettingResolver.resolvePage(ae7, recorderSnapshot, text)
-    expect((actualPage.groups.values.flatten() + actualPage.independent).none { it.definition.id == "drivingRecorderSetting.privacyMode" }, "hidden recorder absent from actualPage with valid readback")
     val noVehicle = CouiVehicleSettingResolver.resolvePage(ae7.copy(hasVehicle = false), snapshot, text)
     expect(noVehicle.groups.isEmpty() && noVehicle.independent.isEmpty(), "no-vehicle page contains no vehicle rows")
     eq(noVehicle.visibleCount, 0, "no-vehicle count zero")
@@ -459,15 +395,15 @@ private fun resolverContract() {
         eq(page.editableCount, rows.count { it.canEdit }, "editable count derives from actual rows")
         eq(rows.map { it.definition.id }.toSet().size, rows.size, "resolved rows remain unique")
         expect(rows.all { it.definition.visibleInLayout }, "page only renders layout-visible definitions")
-        expect(rows.none { it.definition.id in setOf("buttonTest", "drivingRecorderSetting.privacyMode") }, "hidden button test and recorder absent for every model/mode/demo")
         if (demo) eq(page.visibleCount, 68, "demo shows complete visible layout")
         else {
             // 眼睛开启时恢复灰显条目。自定义电池续航须收到当前仪表回执。
             val catalogIds = CouiVehicleSettingCatalog.orderedGroups.flatMap { group ->
                 CouiVehicleSettingCatalog.rows(group, CouiVehicleSettingPolicy.isJoystick(model), combo, false).map { it.id }
             } + CouiVehicleSettingCatalog.visibleEntries.filter { it.slot == VehicleEntrySlot.Independent }.map { it.id }
-            val modelGated = if (io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy.customDriveModeSupported(model)) emptySet() else setOf("custom-drive-mode")
-            eq(rows.map { it.definition.id }.toSet(), catalogIds.toSet() - "local-meter-battery" - modelGated, "eye-on page lists every layout row " + model)
+            eq(rows.map { it.definition.id }.toSet(), catalogIds.toSet() - "local-meter-battery", "eye-on page lists every layout row " + model)
+            val customMode = rows.single { it.definition.id == "custom-drive-mode" }
+            eq(customMode.enabled, io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy.customDriveModeSupported(model), "custom-drive-mode greyed, not removed, on unsupported model " + model)
         }
         expect(rows.all { it.setting?.visible != false || (!it.enabled && !it.canOpen) },
             "inapplicable rows are grey instead of removed")
@@ -481,7 +417,7 @@ private fun resolverContract() {
         "driverAssistSetting.reverseImage", 0)
     val withoutHardware = snapshot.copy(values = assistValues, capabilities = emptyList())
     val hardwareIds = setOf("radarBsd", "radarRcw", "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage")
-    val unsupportedIds = hardwareIds + setOf("dualPower", "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed",
+    val unsupportedIds = hardwareIds + setOf("dualPower",
         "local-controller", "ckMode", "customButtonLeft", "customButtonRight", "customButtonCombination",
         "lightEffectSetting.ecoColor")
     for (context in listOf(ae5, ae5i)) {
@@ -603,8 +539,7 @@ private fun resolverContract() {
 
 private fun activityProjectionContract() {
     val values = json("mileageUnit" to 1, "chargingPower" to 350, "current" to 3.5,
-        "customButtonSingle" to 7, "customButtonLeft" to 7, "customButtonRight" to 11,
-        "ecoMaxSpeed" to 49, "streetMaxSpeed" to 59, "sportMaxSpeed" to 69)
+        "customButtonSingle" to 7, "customButtonLeft" to 7, "customButtonRight" to 11)
     val powers = CouiVehicleSettingResolver.parseChargePowerOptions(JSONArray()
         .put(json("key" to "350", "value" to "9")).put(json("key" to "1900", "value" to "0")))
     val evidence = VehicleSettingsSnapshot(values = values, powers = powers, inductiveGeneration = 3,
@@ -695,16 +630,6 @@ private fun actionContract() {
     expect(requests("maximumSpeed", "26").isEmpty(), "invalid maximum speed produces no write")
     eq(CouiVehicleSettingActions.verifyTargets(spec("maximumSpeed"), "25"), listOf("maximumSpeed" to "1", "maximumSpeedLimit" to "25"), "two-field maximum speed verification")
     eq(CouiVehicleSettingActions.verifyTargets(spec("maximumSpeed"), "0"), listOf("maximumSpeed" to "0"), "off verifies gate only")
-    for ((id, mode) in speedModes) {
-        val request = requests(id, "049").single()
-        eq(request.endpoint, "set_property", "speed endpoint " + mode)
-        eq(request.body.optString("commond"), "63", "speed wire command " + mode)
-        val speedParam = JSONObject(request.body.optString("commondParam"))
-        eq(speedParam.optString("rideModel"), mode, "speed ride model " + mode)
-        expect(speedParam.opt("speed") is Number, "speed inner value is numeric " + mode)
-        eq(speedParam.optInt("speed"), 49, "speed leading zeros normalized " + mode)
-        eq(CouiVehicleSettingActions.verifyTargets(spec(id), "49"), listOf(id to "49"), "speed reads back its own field " + mode)
-    }
     val power = requests("chargePower", "1900").single().body
     eq(power.optString("commondParam"), "1900", "charge sends watts not gear")
     eq(power.optString("version"), "", "charge version empty")
@@ -720,7 +645,7 @@ private fun actionContract() {
     expect(phone.body.opt("lowPowerPhoneReminder") is Number, "phone wire switch numeric")
     eq(phone.body.optString("lowPowerPhoneReminderStartTime"), "08:12:00", "phone preserves start")
     eq(phone.body.optString("lowPowerPhoneReminderEndTime"), "20:45:00", "phone preserves end")
-    for (id in listOf("tireBand", "ckMode", "originNfc", "vehicleShare", "easterEggSwitch", "batteryInfo", "current", "drivingRecorderSetting.privacyMode")) expect(requests(id, "1").isEmpty(), "dedicated/local/navigation/read-only avoids generic property plan " + id)
+    for (id in listOf("tireBand", "ckMode", "originNfc", "vehicleShare", "easterEggSwitch", "batteryInfo", "current")) expect(requests(id, "1").isEmpty(), "dedicated/local/navigation/read-only avoids generic property plan " + id)
     eq(CouiVehicleSettingActions.verifyTargets(spec("customButtonLeft"), "5"), listOf("customButtonLeft" to "5", "customButtonSingle" to "5", "customButtonLongPress" to "5"), "136 verifies all three affected keys")
     eq(CouiVehicleSettingActions.observedFields(spec("customButtonCombination")), listOf("passwordUnlockSwitch", "lightEffectSetting.pixelLight"), "149 observes side effects")
     eq(CouiVehicleSettingActions.verifyTargets(spec("customButtonCombination"), "5"), listOf("customButtonCombination" to "5"), "observed fields do not become required targets")
@@ -785,10 +710,6 @@ private fun guardContract() {
     expect(prepare(accountEpoch = 99) == null && prepare(vehicleEpoch = 99) == null, "changed epochs before confirmation reject prepare")
     expect(prepare(frozen = state.copy(currentAccountId = "synthetic-missing")) == null, "missing active identity rejects prepare")
     expect(prepare(frozen = state.copy(vehicles = emptyList())) == null, "missing owner identity rejects prepare")
-    expect(prepare(setting = spec("buttonTest"), value = "9999", current = "") != null, "button test valid synthetic value prepares")
-    expect(prepare(setting = spec("buttonTest"), value = "10000", current = "") == null, "button test invalid value rejected")
-    expect(prepare(setting = spec("ecoMaxSpeed"), value = "49", current = "48") != null, "speed valid custom value prepares")
-    expect(prepare(setting = spec("ecoMaxSpeed"), value = "49.5", current = "48") == null, "speed decimal rejected")
 }
 
 private data class Step(val id: String, val reply: CouiReply = CouiReply(ok = true, data = true), val effect: () -> Unit = {},
@@ -893,19 +814,6 @@ private suspend fun serviceContract() {
         eq(host.writes.map { it.optString("commond") }, listOf("71", "69"), "service executes both maxspeed commands in order"); eq(host.finalStatus(), "cv_verified", "both maxspeed readback fields verify") }
     run { val host = SyntheticHost(); host.read(before); host.write(); host.pauseEffect = { host.receipt = 0 }; host.execute(write)
         eq(host.calls.size, 2, "receipt revoked during delay prevents verification read"); eq(host.finalStatus(), "cv_stale", "receipt revocation diagnosis") }
-    for ((id, mode) in speedModes) {
-        val speedBefore = json(id to 48)
-        run { val host = SyntheticHost(); host.read(json(id to true)); host.execute(pending(spec(id), "49", speedBefore))
-            expect(host.writes.isEmpty(), "fresh Boolean speed blocks write " + mode); eq(host.speedValidity.first(), false, "speed invalidates old evidence before read " + mode); eq(host.finalStatus(), "cvs_speed_not_applicable", "invalid speed diagnosis " + mode) }
-        run { val host = SyntheticHost()
-            host.read(JSONObject().apply { speedModes.filter { it.first != id }.forEach { put(it.first, 49) } })
-            host.execute(pending(spec(id), "49", speedBefore))
-            expect(host.writes.isEmpty(), "fresh adjacent modes cannot supply missing speed " + mode); eq(host.finalStatus(), "cvs_speed_not_applicable", "fresh missing mode diagnosis " + mode) }
-        run { val host = SyntheticHost(); host.read(speedBefore); host.write(); host.read(json(id to 49)); host.execute(pending(spec(id), "49", speedBefore))
-            eq(host.speedValidity, listOf(false, true), "fresh speed read restores evidence " + mode); eq(host.finalStatus(), "cv_verified", "numeric speed verifies " + mode)
-            val sent = JSONObject(host.writes.single().optString("commondParam"))
-            eq(sent.optString("rideModel"), mode, "service sends the selected mode " + mode) }
-    }
     val phoneSpec = spec("lowPowerPhoneReminder")
     val phoneBefore = json("withdrawalStartTime" to "08:00:00", "withdrawalEndTime" to "20:00:00")
     run { val host = SyntheticHost(); host.read(json("withdrawalStartTime" to "09:00:00", "withdrawalEndTime" to "20:00:00")); host.execute(pending(phoneSpec, "1", phoneBefore))
@@ -1003,5 +911,5 @@ private fun exportCatalog() {
 fun main(args: Array<String>) = runBlocking {
     if (args.toList() == listOf("--catalog-json")) { exportCatalog(); return@runBlocking }
     catalogContract(); previewContract(); resolverContract(); activityProjectionContract(); actionContract(); guardContract(); serviceContract(); loaderContract()
-    println("PASS vehicle settings architecture: " + checks + " assertions; 60 production settings / 74 retained entries / 69 in layout / 10 active groups / 5 hidden; synthetic identities and offline boundary only")
+    println("PASS vehicle settings architecture: " + checks + " assertions; 55 production settings / 69 retained entries / 69 in layout / 10 active groups / 0 hidden; synthetic identities and offline boundary only")
 }

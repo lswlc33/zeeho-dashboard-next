@@ -107,6 +107,7 @@ final class StatusFeed {
     }
 
     static void apply(Context c, JSONObject j, MonitorIdentity.AccountTicket ticket, AppLog.Scope scope) {
+        final boolean[] changed = {false};
         MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
             try {
                 NativeStore.Status old = NativeStore.statusFor(c, ticket);
@@ -116,8 +117,10 @@ final class StatusFeed {
                 NativeStore.saveStatusFor(c, ticket, s);
                 MonitorSink sink = monitorSink;
                 if (sink != null) sink.account(c, ticket, s, j, scope);
+                changed[0] = true;
             } catch (Exception failure) { Log.w(TAG, "monitor message merge failed: " + failure.getClass().getSimpleName()); }
         });
+        if (changed[0]) WidgetProviders.updateAll(c);
     }
 
     private static boolean acceptMonitorTire(Context c, MonitorIdentity.VehicleTicket ticket,
@@ -245,7 +248,12 @@ final class StatusFeed {
     }
 
     private static void fields(JSONObject to, JSONObject from, String[] fields) throws Exception {
-        for (String field : fields) if (from.has(field)) to.put(field, from.opt(field));
+        for (String field : fields) {
+            if (!from.has(field)) continue;
+            if (!from.isNull(field) || "chargedMin".equals(field) || "eta".equals(field) || "charged".equals(field)) {
+                to.put(field, from.opt(field));
+            }
+        }
     }
 
     /** 一个迟到域只丢自己的字段，不能让同时到达的消息或电量也一起丢掉。 */
@@ -272,8 +280,9 @@ final class StatusFeed {
             long at = j.optLong("fullMinAt", 0);
             boolean accepted = "vehicle".equals(source) && m.vehicle && at == m.vehicleAt
                 || "battery".equals(source) && m.battery && at == m.batteryAt;
-            m.json.remove("fullMin"); m.json.remove("fullMinAt");
-            if (accepted) m.json.put("fullMin", j.opt("fullMin")).put("fullMinAt", at);
+            if (accepted) {
+                m.json.put("fullMin", j.opt("fullMin")).put("fullMinAt", j.isNull("fullMin") ? 0L : at);
+            }
         }
         if (m.battery) fields(m.json, j, BATTERY_FIELDS);
         if (m.message) fields(m.json, j, MESSAGE_FIELDS);
@@ -329,10 +338,12 @@ final class StatusFeed {
         if (state < 0 || state > 2) return -1;
         if (!source.isEmpty()) {
             Object raw = sample.opt("chargeCode");
-            if (!(raw instanceof String) || ((String) raw).trim().isEmpty()) return -1;
-            // chargeCode 是真实原始码，boolean/未知值不得通过 charging=1 给自己洗白。
-            boolean charging = "1".equals(((String) raw).trim());
-            if (charging != (state == 1)) return -1;
+            if (raw instanceof String && !((String) raw).trim().isEmpty()) {
+                // chargeCode 是真实原始码，boolean/未知值不得通过 charging=1 给自己洗白。
+                boolean charging = "1".equals(((String) raw).trim());
+                if (charging != (state == 1)) return -1;
+            } else if (!"battery".equals(source)
+                || BatteryReading.chargeState(null, null, sample.optString("chargeText", "")) != state) return -1;
         }
         return state;
     }
@@ -355,6 +366,7 @@ final class StatusFeed {
         NativeStore.Status old = own == null ? page.copy() : own.copy();
         old.noRead = page.noRead; old.msgTitle = page.msgTitle; old.msgId = page.msgId; old.msgTime = page.msgTime;
         old.msgAt = page.msgAt; old.msgRequestAt = page.msgRequestAt; old.integral = page.integral;
+        old.fans = page.fans; old.follows = page.follows; old.posts = page.posts;
         Merge m = merge(j, old, vehicle, account);
         if (!m.vehicle && !m.battery && !m.message && !m.score && !m.extra) return null;
         JSONObject sample = j.optJSONObject("sample");
@@ -370,7 +382,7 @@ final class StatusFeed {
     private static NativeStore.Status physicalStatus(NativeStore.Status status) {
         NativeStore.Status s = status.copy();
         s.noRead = -1; s.msgTitle = ""; s.msgId = ""; s.msgTime = "";
-        s.msgAt = 0; s.msgRequestAt = 0; s.integral = -1;
+        s.msgAt = 0; s.msgRequestAt = 0; s.integral = -1; s.fans = -1; s.follows = -1; s.posts = -1;
         return s;
     }
 
@@ -388,7 +400,7 @@ final class StatusFeed {
                     try {
                         PageUpdate update = pageUpdate(j, session, page, own, true, account);
                         pageAccepted[0] = update;
-                        return update != null && (update.merge.vehicle || update.merge.battery)
+                        return update != null && (update.merge.vehicle || update.merge.battery || update.merge.extra)
                             ? physicalStatus(update.status) : null;
                     } catch (Exception failure) { throw new IllegalStateException(failure); }
                 });

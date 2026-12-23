@@ -319,4 +319,7 @@
     <string name="vs_cvs_speed_ae7_only">暂只支持AE7</string>
     <string name="vs_cvs_speed_not_applicable">不适用于该车型</string>
     <string name="vs_meter_key_oem_failed">仪表未确认切回原车按键，车辆设置未发送。</string>
+    <string name="vs_search_history">搜索历史</string>
+    <string name="vs_search_hint">搜索车辆设置</string>
+    <string name="vs_search_empty">没有匹配的设置项</string>
 </resources>

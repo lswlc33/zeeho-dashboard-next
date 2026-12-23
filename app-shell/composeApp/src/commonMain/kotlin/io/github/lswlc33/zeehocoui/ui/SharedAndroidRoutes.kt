@@ -26,7 +26,7 @@ internal val sharedAndroidDestinations: List<AppRoute> = listOf(
     AppRoute.AddToken,
     AppRoute.Vehicles,
     AppRoute.History,
-    AppRoute.Settings,
+    AppRoute.Settings, AppRoute.VehicleSettingsFocus("focus"),
     AppRoute.Appearance,
     AppRoute.SystemSurfaces,
     AppRoute.Capabilities,
@@ -117,9 +117,9 @@ internal fun SharedAndroidRoutePage(
         route is AppRoute.VehicleDetail -> VehicleDetailPage(repository, state, route.ownerAccountId, route.vin, onBack)
         root == "vehicle_bind" -> BindVehiclePage(repository, state, onBack)
         root == "vehicles" -> VehiclesPage(repository, state, onBack, onOpen)
-        root == "settings" -> VehicleSettingsPage(settingsPort, onBack = onBack, onOpen = onOpen)
+        root == "settings" -> VehicleSettingsPage(settingsPort, onBack = onBack, onOpen = onOpen, initialSearchFocus = (route as? AppRoute.VehicleSettingsFocus)?.focus)
         route is AppRoute.CustomDriveModeDetail -> CustomDriveModeDetailRoutePage(route.mode, repository, state, onBack)
-        root == "custom_drive_mode" -> CustomDriveModePage(repository, state, onBack, onOpenMode = { onOpen("custom_drive_mode/" + it.wire) })
+        root == "custom_drive_mode" -> CustomDriveModePage(repository, state, onBack, onOpenMode = { onOpen("custom_drive_mode/" + it.wire) }, searchFocus = path.substringAfter("?focus=", "").takeIf(String::isNotBlank))
         root == "app_settings" ->
             AndroidSecondaryAppSettingsPage(repository, state, onBack, onOpen, onUnsupported = onUnsupported,
                 nativeEntries = { openAfterDismiss -> SharedNativeSettingsEntries(LocalAppHostCapabilities.current.widgets, openAfterDismiss) })
@@ -147,7 +147,7 @@ internal fun SharedAndroidRoutePage(
         root in AndroidMediaRoutes -> AndroidMediaPage(path, state, repository, onBack, onOpen)
         root in setOf("controller", "external_devices", "inductive", "inductive3", "gauge", "gauge_settings",
             "vehicle_share", "vehicle_nfc", "ota", "ota_push", "ota_settings", "tire") ->
-            AndroidDevicePage(root, onBack, onOpen, state = state, repository = repository)
+            AndroidDevicePage(root, onBack, onOpen, state = state, repository = repository, searchFocus = path.substringAfter("?focus=", "").takeIf(String::isNotBlank))
         root in setOf("ride", "ride_day", "ride_trip", "charge", "big_map", "location", "battery_telemetry_history") ->
             AndroidRidePage(path, state, onBack, onOpen, repository = repository)
         else -> SharedUnregisteredRoutePage(onBack)

@@ -83,7 +83,7 @@ test('controller, gauge and sharing retain original control structures', () => {
 
 test('firmware center routes to subscriptions and retains explicit flash confirmation', () => {
   const ota = pages['AndroidDeviceOtaPages.kt'];
-  for (const token of ['device_parity_cmota_pick', 'ota_connect', 'device_parity_cmota_stop_connect', 'CircularProgressIndicator(size = 24.dp)', 'device_parity_cmota_confirm_flash', 'DeviceHostAction.MeterPickPackage']) assert.ok(ota.includes(token), token);
+  for (const token of ['device_parity_cmota_pick', 'ota_connect', 'device_parity_cmota_stop_connect', 'LinearProgressIndicator(', 'device_parity_cmota_confirm_flash', 'DeviceHostAction.MeterPickPackage']) assert.ok(ota.includes(token), token);
   assert.doesNotMatch(ota, /device_parity_cmota_push_only|AndroidDeviceOtaSettingsPage/);
   assert.match(pages['AndroidDevicePage.kt'], /"ota_settings" -> AndroidDeviceFirmwareSourcesPage\(/);
 });

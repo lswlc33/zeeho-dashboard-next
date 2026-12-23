@@ -14,6 +14,7 @@ private class JvmCouiThemePreferenceStore : CouiThemePreferenceStore {
         storage.getBoolean(CouiThemePreferenceKeys.MONET, false),
         storage.getBoolean(CouiThemePreferenceKeys.MUSIC_CARD_VISIBLE, true),
         storage.getBoolean(CouiThemePreferenceKeys.CURRENT_MEDIA_ARTWORK_BACKGROUND, false),
+        wsVehicles = storage.get(CouiThemePreferenceKeys.WS_VEHICLES, ""),
     ))
     override val preferences: StateFlow<CouiThemePreferences> = mutablePreferences.asStateFlow()
 
@@ -23,6 +24,7 @@ private class JvmCouiThemePreferenceStore : CouiThemePreferenceStore {
         storage.putBoolean(CouiThemePreferenceKeys.MONET, preferences.monetEnabled)
         storage.putBoolean(CouiThemePreferenceKeys.MUSIC_CARD_VISIBLE, preferences.musicCardVisible)
         storage.putBoolean(CouiThemePreferenceKeys.CURRENT_MEDIA_ARTWORK_BACKGROUND, preferences.currentMediaArtworkBackgroundEnabled)
+        storage.put(CouiThemePreferenceKeys.WS_VEHICLES, preferences.wsVehicles)
         storage.flush()
         mutablePreferences.value = preferences
     }

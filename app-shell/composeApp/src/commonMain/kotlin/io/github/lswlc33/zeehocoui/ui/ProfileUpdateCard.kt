@@ -10,7 +10,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.CouiOverlayDialog
-import io.github.lswlc33.zeehocoui.ui.LocalCouiAppFeedback
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
@@ -44,7 +43,6 @@ internal fun ProfileUpdateCard(
     cardSurface: @Composable (Modifier, @Composable () -> Unit) -> Unit,
 ) {
     val downloading = model.phase == ProfileUpdatePhase.DOWNLOADING
-    val inlineFallback = LocalCouiAppFeedback.current == null
     val available = model.phase == ProfileUpdatePhase.AVAILABLE && !readOnly && actions.download != null
     fun invoke(action: (() -> Unit)?) { if (action != null) action() else overlays.unavailable = true }
     Column {
@@ -66,18 +64,14 @@ internal fun ProfileUpdateCard(
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        // 可用版本是后续动作的依据；纯检查反馈只在缺少根宿主时保留。
                         val status = when {
                             model.phase == ProfileUpdatePhase.AVAILABLE -> stringResource(Res.string.profile_update_cuu_available, model.availableVersion)
-                            inlineFallback && model.phase == ProfileUpdatePhase.LATEST -> stringResource(Res.string.profile_update_cuu_latest)
-                            inlineFallback && model.phase == ProfileUpdatePhase.FAILED -> stringResource(Res.string.profile_update_cuu_failed)
+                            model.phase == ProfileUpdatePhase.FAILED -> stringResource(Res.string.profile_update_cuu_failed)
                             else -> null
                         }
                         if (status != null) Text(status, style = COUITheme.textStyles.bodyS,
                             color = COUITheme.colorScheme.labelSecondary)
-                        // AVAILABLE 的附注包含测试包只读更新说明，属于持续提示。
-                        if (model.error.isNotBlank() && (model.phase == ProfileUpdatePhase.AVAILABLE ||
-                                inlineFallback && model.phase != ProfileUpdatePhase.FAILED)) {
+                        if (model.error.isNotBlank() && model.phase != ProfileUpdatePhase.FAILED) {
                             Text(model.error, style = COUITheme.textStyles.bodyS,
                                 color = COUITheme.colorScheme.error)
                         }
@@ -96,7 +90,7 @@ internal fun ProfileUpdateCard(
                                 },
                             )
                             Button(onClick = { invoke(actions.cancel) }, modifier = Modifier.fillMaxWidth(),
-                                enabled = !readOnly, colors = ButtonDefaults.buttonColorsPrimary()) {
+                                enabled = !readOnly, colors = ButtonDefaults.buttonColors(), materialBackdrop = false) {
                                 Text(stringResource(Res.string.profile_update_cuu_cancel_download))
                             }
                         } else LoadingButton(
@@ -105,6 +99,7 @@ internal fun ProfileUpdateCard(
                                     if (model.stableChannel) Res.string.profile_update_stable_open
                                     else Res.string.profile_update_ci_open
                                 } else if (available) Res.string.profile_update_cuu_download
+                                else if (model.phase == ProfileUpdatePhase.LATEST) Res.string.profile_update_cuu_latest
                                 else Res.string.profile_update_cuu_check),
                             onClick = { invoke(if (available) actions.download else actions.check) },
                             modifier = Modifier.fillMaxWidth(),

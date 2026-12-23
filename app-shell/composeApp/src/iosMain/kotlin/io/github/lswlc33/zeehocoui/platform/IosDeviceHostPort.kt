@@ -84,6 +84,7 @@ private class IosDeviceHostSession(
     private fun initialSnapshot(): DeviceHostSnapshot {
         val formula = defaults.stringForKey(KEY_POWER_FORMULA).orEmpty()
         val maxPower = defaults.integerForKey(KEY_MAX_POWER).toInt().takeIf { it in 1000..30000 } ?: 8000
+        val maxInputPower = defaults.integerForKey(KEY_MAX_INPUT_POWER).toInt().takeIf { it in 500..50000 } ?: 4000
         val boostStyle = defaults.stringForKey(KEY_BOOST_STYLE).orEmpty().ifBlank { "warp" }
         val boostThreshold = defaults.integerForKey(KEY_BOOST_THRESHOLD).toInt().takeIf { it in 1000..30000 } ?: 5000
         val gpsMode = defaults.stringForKey(KEY_GPS_MODE).orEmpty().ifBlank { "off" }
@@ -91,6 +92,7 @@ private class IosDeviceHostSession(
         return DeviceHostSnapshot(
             powerFormula = formula,
             maxPowerW = maxPower,
+            maxInputPowerW = maxInputPower,
             boostStyle = boostStyle,
             boostThresholdW = boostThreshold,
             useGpsAbove45 = gpsMode != "off",
@@ -112,6 +114,7 @@ private class IosDeviceHostSession(
         return when (command.action) {
             DeviceHostAction.GaugeFormula -> handleGaugeFormula(command.params["formula"].orEmpty())
             DeviceHostAction.GaugeMaxPower -> handleGaugeMaxPower(command.params["watts"].orEmpty())
+            DeviceHostAction.GaugeMaxInputPower -> handleGaugeMaxInputPower(command.params["watts"].orEmpty())
             DeviceHostAction.GaugeBoostStyle -> handleGaugeBoostStyle(command.params["style"].orEmpty())
             DeviceHostAction.GaugeBoostThreshold -> handleGaugeBoostThreshold(command.params["watts"].orEmpty())
             DeviceHostAction.GaugeGps -> handleGaugeGps(command.params["mode"].orEmpty())
@@ -144,6 +147,7 @@ private class IosDeviceHostSession(
             DeviceHostAction.MeterConnect -> handleMeterConnect(command.params["id"].orEmpty())
             DeviceHostAction.MeterDetect -> handleMeterDetect()
             DeviceHostAction.MeterPickPackage -> handleMeterPickPackage()
+            DeviceHostAction.MeterBluetoothPeers, DeviceHostAction.MeterBluetoothPush -> DeviceHostResult("DEVICE_SPP_UNAVAILABLE")
             DeviceHostAction.MeterFlash -> handleMeterPushOta(command, phoneOta = false)
             DeviceHostAction.MeterPhoneOta -> handleMeterPushOta(command, phoneOta = true)
             DeviceHostAction.MeterActualSpeed -> handleMeterDisplayCmd("ACTUAL_SPEED " + (command.params["enabled"] ?: "0"))
@@ -170,6 +174,15 @@ private class IosDeviceHostSession(
         defaults.setInteger(watts.toLong(), forKey = KEY_MAX_POWER)
         defaults.synchronize()
         mutable.update { it.copy(maxPowerW = watts) }
+        return DeviceHostResult("DEVICE_SAVED", true)
+    }
+
+    private fun handleGaugeMaxInputPower(wattsStr: String): DeviceHostResult {
+        val watts = wattsStr.trim().toIntOrNull()?.takeIf { it in 500..50000 }
+            ?: return DeviceHostResult("FAILED", false)
+        defaults.setInteger(watts.toLong(), forKey = KEY_MAX_INPUT_POWER)
+        defaults.synchronize()
+        mutable.update { it.copy(maxInputPowerW = watts) }
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
@@ -772,6 +785,7 @@ private class IosDeviceHostSession(
     private companion object {
         private const val KEY_POWER_FORMULA = "zeehocoui.gauge.formula.v1"
         private const val KEY_MAX_POWER = "zeehocoui.gauge.max_power.v1"
+        private const val KEY_MAX_INPUT_POWER = "zeehocoui.gauge.max_input_power.v1"
         private const val KEY_BOOST_STYLE = "zeehocoui.gauge.boost_style.v1"
         private const val KEY_BOOST_THRESHOLD = "zeehocoui.gauge.boost_threshold.v1"
         private const val KEY_GPS_MODE = "zeehocoui.gauge.gps_mode.v1"

@@ -255,13 +255,11 @@ internal fun AndroidMediaWallpaperNewPage(state:AppState,onBack:()->Unit,onOpen:
     val activeType=slots[activeIndex].type
     val activeDraft=drafts.getValue(activeType)
     val activeRaster=slotRasters.getValue(activeType)
-    val filledCount=slots.count { drafts[it.type]?.source != null }
     LaunchedEffect(session) { if(state.vehicle!=null) session.launch { read("vehicle_home");read("vehicle_set_items") } }
     AndroidMediaFloatingPage(title=stringResource(Res.string.media_cw_new),modifier=modifier,onBack=onBack,overlays={ AndroidMediaSessionOverlays(session) },snackbarHostState=session.snackbar) {
         item("name") {
             AndroidMediaCard { item { InputPreference(title=stringResource(Res.string.media_cw_name),value=name,hint=stringResource(Res.string.media_host_wallpaper_name_hint),maxCount=ANDROID_WALLPAPER_NAME_MAX,onValueChange={ name=it.take(ANDROID_WALLPAPER_NAME_MAX);session.dismissReview() }) } }
         }
-        item("name_limit") { AndroidMediaNote(stringResource(Res.string.media_host_wallpaper_name_limit)) }
         item("preview") {
             PreferenceCategory(title=stringResource(Res.string.media_host_wallpaper_preview))
             Card(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=16.dp),insideMargin=PaddingValues(0.dp)) {
@@ -326,7 +324,6 @@ internal fun AndroidMediaWallpaperNewPage(state:AppState,onBack:()->Unit,onOpen:
                 onSelectedIndexChange = { activeSlot = it; session.dismissReview() },
                 modifier = Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp),
             )
-            AndroidMediaNote(stringResource(Res.string.media_host_wallpaper_slot_selected, filledCount, slots.size))
         }
         item("layer_adjust") {
             PreferenceCategory(title=stringResource(Res.string.media_host_wallpaper_adjust))
@@ -377,7 +374,8 @@ internal fun AndroidMediaWallpaperNewPage(state:AppState,onBack:()->Unit,onOpen:
                 Button(
                     onClick = {
                         session.launch {
-                            val title=name.trim();require(title.length in 1..ANDROID_WALLPAPER_NAME_MAX)
+                            val title=name.trim().ifBlank { kotlin.time.Clock.System.now().toEpochMilliseconds().toString().takeLast(13) }
+                            require(title.length in 1..ANDROID_WALLPAPER_NAME_MAX)
                             // 主页大图是壁纸主体，必须选择；速度卡可留空。files/types 固定按 2、1 同序。
                             require(mainDraft?.source != null) { "WALLPAPER_MAIN_REQUIRED" }
                             val files=mutableListOf<AppFeatureUploadFile>();val types=mutableListOf<String>()
@@ -402,7 +400,7 @@ internal fun AndroidMediaWallpaperNewPage(state:AppState,onBack:()->Unit,onOpen:
                             }
                         }
                     },
-                    enabled = !session.busy && name.trim().length in 1..ANDROID_WALLPAPER_NAME_MAX && mainDraft?.source != null && state.vehicle?.shared == false,
+                    enabled = !session.busy && mainDraft?.source != null && state.vehicle?.shared == false,
                     colors = ButtonDefaults.buttonColorsPrimary(),
                     modifier = Modifier.weight(1f),
                 ) { Text(stringResource(Res.string.media_host_wallpaper_submit)) }
@@ -1168,6 +1166,8 @@ internal fun AndroidMediaWallpaperExperimentalPage(state:AppState,onBack:()->Uni
 @Composable
 internal fun AndroidMediaHomeWallpaperPage(onBack:()->Unit,modifier:Modifier) {
     val session=rememberAndroidMediaSession();val snapshot by session.host.snapshot.collectAsState()
+    val themePreferences = LocalCouiThemePreferences.current
+    val updateThemePreferences = LocalCouiThemePreferencesUpdater.current
     var config by remember(session) { mutableStateOf(MediaHomeAppearance()) }
     LaunchedEffect(session) { session.host.loadAppearance(session.identity);config=session.host.snapshot.value.home }
     fun save(value:MediaHomeAppearance,image:MediaAsset?=null,remove:Boolean=false) { session.launch {
@@ -1177,6 +1177,7 @@ internal fun AndroidMediaHomeWallpaperPage(onBack:()->Unit,modifier:Modifier) {
     CouiPage(title=stringResource(Res.string.media_app_custom_wallpaper_title),modifier=modifier,onBack=onBack,overlays={ AndroidMediaSessionOverlays(session) },snackbarHostState=session.snackbar) {
         if(session.unconfirmed) item("unconfirmed") { AndroidMediaNote(stringResource(Res.string.media_host_unconfirmed)) }
         item("home_wallpaper_controls") { AndroidMediaCard {
+            item { SwitchPreference(title=stringResource(Res.string.device_parity_cgs_media_artwork_background),summary=stringResource(Res.string.device_parity_cgs_media_artwork_background_summary),checked=themePreferences.currentMediaArtworkBackgroundEnabled,onCheckedChange={ updateThemePreferences(themePreferences.copy(currentMediaArtworkBackgroundEnabled=it)) }) }
             item { SwitchPreference(title=stringResource(Res.string.media_home_wallpaper_enabled),summary=stringResource(Res.string.media_home_wallpaper_enabled_summary),checked=config.enabled,enabled=!session.busy,onCheckedChange={ val next=config.copy(enabled=it);config=next;save(next) }) }
             item { ArrowPreference(title=stringResource(Res.string.media_home_wallpaper_choose),summary=config.imageName.ifBlank { stringResource(Res.string.media_home_wallpaper_no_image) },enabled=config.enabled && !session.busy,onClick={ session.launch {
                 if(MediaCapability.Files !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch }

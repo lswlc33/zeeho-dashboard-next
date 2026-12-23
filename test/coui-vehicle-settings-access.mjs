@@ -76,25 +76,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     else {
       const result = compiled.run();
       const rows = compiled.run(['--catalog-json']).trim().split(/\r?\n/).map(line => JSON.parse(line));
-      assert.equal(rows.length, 74, 'catalog JSON row count');
-      assert.equal(new Set(rows.map(row => row.id)).size, 74, 'catalog JSON unique IDs');
-      assert.equal(rows.filter(row => row.setting !== null).length, 60, 'catalog JSON setting count');
+      assert.equal(rows.length, 69, 'catalog JSON row count');
+      assert.equal(new Set(rows.map(row => row.id)).size, 69, 'catalog JSON unique IDs');
+      assert.equal(rows.filter(row => row.setting !== null).length, 55, 'catalog JSON setting count');
       const visible = rows.filter(row => row.visibleInLayout);
       const hidden = rows.filter(row => !row.visibleInLayout);
       assert.equal(visible.length, 69, 'catalog JSON visible row count');
       assert.equal(visible.filter(row => row.setting !== null).length, 55, 'catalog JSON visible setting count');
       assert.equal(visible.filter(row => row.group !== null).length, 68, 'catalog JSON visible grouped row count');
       assert.equal(new Set(visible.map(row => row.group).filter(Boolean)).size, 10, 'catalog JSON active display group count');
-      assert.equal(hidden.length, 5, 'catalog JSON hidden retained row count');
-      assert.deepEqual(hidden.map(row => row.id), ['ecoMaxSpeed', 'streetMaxSpeed', 'sportMaxSpeed', 'buttonTest', 'drivingRecorderSetting.privacyMode'], 'catalog JSON hidden definitions retained in protocol order');
-      for (const [id, group] of [['ecoMaxSpeed', 'Ride'], ['streetMaxSpeed', 'Ride'], ['sportMaxSpeed', 'Ride'], ['buttonTest', 'Shortcut'], ['drivingRecorderSetting.privacyMode', 'Recorder']]) {
-        const row = hidden.find(row => row.id === id);
-        assert.equal(row.group, group, 'hidden display metadata retained: ' + id);
-        assert.equal(row.businessGroup, group, 'hidden business metadata retained: ' + id);
-      }
-      assert.ok(visible.every(row => row.id !== 'buttonTest'), 'button test never enters visible catalog');
+      assert.equal(hidden.length, 0, 'catalog JSON has no hidden retained rows');
       assert.equal(visible.at(-1).id, 'widget_entry', 'visible catalog ends with independent widget');
-      assert.deepEqual(rows.slice(visible.length).map(row => row.id), hidden.map(row => row.id), 'hidden definitions follow all visible entries');
       for (const row of rows) {
         assert.equal(row.resourceIdScope, 'offline-symbols');
         assert.equal(typeof row.visibleInLayout, 'boolean', 'catalog JSON Boolean layout flag: ' + row.id);
@@ -105,7 +97,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
           assert.ok(row[key], 'catalog JSON metadata ' + key + ': ' + row.id);
       }
       process.stdout.write(result);
-      process.stdout.write('PASS catalog JSON export: 74 unique rows / 60 settings / 69 in layout / 10 active groups / 5 hidden; Boolean flags and original business groups; same compiled production classes; offline resource symbols\n');
+      process.stdout.write('PASS catalog JSON export: 69 unique rows / 55 settings / 69 in layout / 10 active groups / 0 hidden; Boolean flags and original business groups; same compiled production classes; offline resource symbols\n');
     }
   }
   finally { compiled.dispose(); }

@@ -68,8 +68,9 @@ internal fun AndroidMediaCastPage(state: AppState, onBack: () -> Unit, modifier:
     val snapshot by session.host.snapshot.collectAsState()
     var manualMode by remember(session) { mutableStateOf(false) }
     var tier by remember { mutableIntStateOf(0) }
-    var displayMode by remember { mutableIntStateOf(0) }
-    val displayModeId = if (displayMode == 1) "fullscreen" else "original"
+    val ws = usesWsFirmware(state)
+    var displayMode by remember(state.selectedVin, ws) { mutableIntStateOf(0) }
+    val displayModeId = if (ws && displayMode == 1) "fullscreen" else "original"
     val tierId = listOf("auto", "compatibility", "performance", "safe")[tier]
     val home = session.obj("vehicle_home").ifEmpty { androidMediaVehicleHome(state) }
     val available = state.vehicle != null && session.identity != null && MediaCapability.ScreenCast in session.host.capabilities
@@ -164,7 +165,7 @@ internal fun AndroidMediaCastPage(state: AppState, onBack: () -> Unit, modifier:
                     stringResource(Res.string.media_cm_quality_performance), stringResource(Res.string.media_cm_quality_safe)),
                     selectedIndex = tier, onSelectedIndexChange = { if (!session.busy) { tier = it } },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
-                SegmentButton(items = listOf(stringResource(Res.string.media_cm_display_original), stringResource(Res.string.media_cm_display_fullscreen)),
+                if (ws) SegmentButton(items = listOf(stringResource(Res.string.media_cm_display_original), stringResource(Res.string.media_cm_display_fullscreen)),
                     selectedIndex = displayMode, onSelectedIndexChange = { if (!session.busy) displayMode = it },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
                 AndroidMediaNote(stringResource(if (stage.canStart) Res.string.media_cmc_start_hint else Res.string.media_meter_wifi_required))
@@ -367,6 +368,16 @@ internal fun AndroidMediaCarLifePage(
         if (session.unconfirmed) item("unconfirmed") { AndroidMediaNote(stringResource(Res.string.media_host_unconfirmed)) }
         if (settings) {
             item("settings") {
+                if (usesWsFirmware(state)) {
+                    SegmentButton(items = listOf(stringResource(Res.string.media_cm_display_original), stringResource(Res.string.media_cm_display_fullscreen)),
+                        selectedIndex = if (status.text("displayMode") == "fullscreen") 1 else 0,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        onSelectedIndexChange = { index ->
+                            if (available && !session.busy && status.text("carLifeRunning") != "true" && status.text("outputRunning") != "true")
+                                native("display-mode", mediaJson("displayMode" to if (index == 1) "fullscreen" else "original"))
+                        })
+                    AndroidMediaNote(stringResource(Res.string.media_cl_mode_help))
+                }
                 AndroidMediaCarLifeSettings(status, available && !session.busy, ::native, width, height, area,
                     { area = it }, { saveArea() }, { resetArea() })
             }
@@ -699,3 +710,10 @@ private val mediaCarLifeActions = listOf(
     "PLAY_PAUSE" to Res.string.media_cl_action_play_pause, "VOICE" to Res.string.media_cl_action_voice,
     "PREVIOUS" to Res.string.media_cl_action_previous, "NEXT" to Res.string.media_cl_action_next,
 )
+
+
+@Composable
+internal fun usesWsFirmware(state: AppState, repository: AppRepository? = LocalMediaRepository.current): Boolean {
+    val key = vehicleModeKey(repository, state.selectedVin) ?: return false
+    return key in LocalCouiThemePreferences.current.wsVehicles.split(',')
+}

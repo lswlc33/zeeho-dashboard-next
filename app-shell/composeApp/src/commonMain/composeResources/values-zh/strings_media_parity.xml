@@ -840,4 +840,6 @@
     <string name="media_cm_local_test_capture">屏幕采集测试</string>
     <string name="media_cm_local_test_start">开始本机画面投屏</string>
     <string name="media_cm_local_test_stop">停止本机画面投屏</string>
+    <string name="media_mk_upload_to_mine">上传到我的</string>
+    <string name="media_mk_offline_use">离线使用</string>
 </resources>

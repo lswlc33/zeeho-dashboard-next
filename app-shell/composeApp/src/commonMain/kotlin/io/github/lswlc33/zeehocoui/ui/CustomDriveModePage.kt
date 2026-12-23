@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -106,7 +107,11 @@ internal fun CustomDriveModePage(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenMode: ((DrivingModeCode) -> Unit)? = null,
+    searchFocus: String? = null,
 ) {
+    val listState = rememberLazyListState()
+    val flashAlpha = rememberSubpageSearchFlashAlpha(searchFocus != null, listState, if ((state.accountsLoaded && state.accounts.isEmpty()) || state.vehicle == null) 2 else 1)
+    val highlightColor = searchFocusHighlightColor()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val registerBack = LocalRideBackHandler.current
@@ -542,8 +547,9 @@ internal fun CustomDriveModePage(
                 val speedRange = capabilities.modeSpeedRanges[item.mode]
                 val title = cdmModeTitle(item)
                 val desc = cdmModeDescription(item.mode)
+                val focusModeCard = searchFocus != null && (item.mode == DrivingModeCode.CUSTOM_M1 || (searchFocus == "custom-drive-mode" && displayModes.firstOrNull()?.mode == item.mode))
 
-                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).searchFocusFlashOverlay(if (focusModeCard) flashAlpha else 0f, highlightColor, 18.dp)) {
                     CardListGroup {
                         if (item.mode.toggleable) {
                             item {

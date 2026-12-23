@@ -15,6 +15,8 @@ import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
@@ -26,17 +28,58 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
     val task = rememberUiTask(snackbar)
     val scope = rememberCoroutineScope()
     var reportedError by remember(snackbar) { mutableStateOf("") }
+    var inFlightKeys by remember(controller, app.accountEpoch, app.vehicleEpoch) {
+        mutableStateOf(emptySet<SystemSurfaceActionKey>())
+    }
+    var initialSyncBusy by remember(controller) { mutableStateOf(false) }
+    val presentationMutex = remember(controller, app.accountEpoch, app.vehicleEpoch) { Mutex() }
+    var editingSlot by remember { mutableStateOf<WidgetStatSlot?>(null) }
+    var statsSegment by remember { mutableStateOf(WidgetStatsSegment.Default) }
 
-    fun runAction(notifySuccess: Boolean = true, action: suspend () -> SystemSurfacesResult) {
+    val pageWideBusy = initialSyncBusy || (!state.loaded && (task.busy || state.busy))
+
+    fun actionBusy(key: SystemSurfaceActionKey): Boolean = key in inFlightKeys
+
+    fun runAction(
+        key: SystemSurfaceActionKey? = null,
+        notifySuccess: Boolean = true,
+        pageWide: Boolean = false,
+        action: suspend () -> SystemSurfacesResult,
+    ) {
+        if (key != null && (pageWideBusy || actionBusy(key))) return
+        if (key == null && task.busy) return
         val identity = controller.repository.captureFeatureIdentity()
-        task.run {
-            val result = try { action() }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { SystemSurfacesResult(false, "SURFACE_HOST_ERROR") }
-            if (!controller.repository.featureIdentityCurrent(identity)) return@run
-            reportedError = controller.state.value.errorCode
-            val message = if (!result.ok) Res.string.widget_error else if (notifySuccess) Res.string.sys_done else null
-            if (message != null) scope.launch { snackbar.showSnackbar(getString(message)) }
+        if (key != null) inFlightKeys += key
+
+        suspend fun execute() {
+            try {
+                val result = try {
+                    kotlinx.coroutines.withTimeoutOrNull(60_000) { action() }
+                        ?: SystemSurfacesResult(false, "TIMEOUT")
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    SystemSurfacesResult(false, "SURFACE_HOST_ERROR")
+                }
+                if (controller.repository.featureIdentityCurrent(identity)) {
+                    reportedError = controller.state.value.errorCode
+                    val message = if (!result.ok) Res.string.widget_error
+                        else if (notifySuccess) Res.string.sys_done else null
+                    if (message != null) scope.launch { snackbar.showSnackbar(getString(message)) }
+                }
+            } finally {
+                if (key != null && controller.repository.featureIdentityCurrent(identity)) inFlightKeys -= key
+            }
+        }
+
+        if (key == null) {
+            if (pageWide) initialSyncBusy = true
+            task.run {
+                try { execute() }
+                finally { if (pageWide) initialSyncBusy = false }
+            }
+        } else {
+            scope.launch { execute() }
         }
     }
 
@@ -50,10 +93,6 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
         }
     }
 
-    var editingSlot by remember { mutableStateOf<WidgetStatSlot?>(null) }
-    var statsSegment by remember { mutableStateOf(WidgetStatsSegment.Default) }
-
-    val busy = task.busy || state.busy
     val chargingStatsActive = statsSegment == WidgetStatsSegment.Charging
     val displayedStats = remember(state.stats) { visibleWidgetStats(state.stats) }
     val displayedMediumStats = remember(state.mediumStats) { visibleMediumStats(state.mediumStats) }
@@ -61,30 +100,41 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
     val displayedMediumChargingStats = remember(state.mediumChargingStats, state.mediumStats) {
         visibleMediumChargingStats(state.mediumChargingStats, state.mediumStats)
     }
-    LaunchedEffect(controller) { runAction(notifySuccess = false) { controller.synchronize() } }
+    LaunchedEffect(controller) { runAction(notifySuccess = false, pageWide = true) { controller.synchronize() } }
     LaunchedEffect(controller, app.accountEpoch, app.vehicleEpoch) {
+        inFlightKeys = emptySet()
         editingSlot = null
         statsSegment = WidgetStatsSegment.Default
     }
 
     fun presentation(
-        vehicle: Boolean = state.liveVehicle,
-        charging: Boolean = state.liveCharging,
-        name: Boolean = state.showName,
-        time: Boolean = state.showTime,
-        dark: Int = state.darkMode,
-        stats: List<String> = state.stats,
-        chargingStats: List<String> = state.chargingStats,
-        mediumStats: List<String> = state.mediumStats,
-        mediumChargingStats: List<String> = state.mediumChargingStats,
+        key: SystemSurfaceActionKey,
+        vehicle: Boolean? = null,
+        charging: Boolean? = null,
+        name: Boolean? = null,
+        time: Boolean? = null,
+        dark: Int? = null,
+        stats: List<String>? = null,
+        chargingStats: List<String>? = null,
+        mediumStats: List<String>? = null,
+        mediumChargingStats: List<String>? = null,
     ) {
-        runAction {
-            controller.setPresentation(
-                liveVehicle = vehicle, liveCharging = charging, showName = name,
-                showTime = time, darkMode = dark, stats = stats, statsHidden = false,
-                chargingStats = chargingStats, mediumStats = mediumStats,
-                mediumChargingStats = mediumChargingStats,
-            )
+        runAction(key) {
+            presentationMutex.withLock {
+                val latest = controller.state.value
+                controller.setPresentation(
+                    liveVehicle = vehicle ?: latest.liveVehicle,
+                    liveCharging = charging ?: latest.liveCharging,
+                    showName = name ?: latest.showName,
+                    showTime = time ?: latest.showTime,
+                    darkMode = dark ?: latest.darkMode,
+                    stats = stats ?: latest.stats,
+                    statsHidden = latest.statsHidden,
+                    chargingStats = chargingStats,
+                    mediumStats = mediumStats,
+                    mediumChargingStats = mediumChargingStats,
+                )
+            }
         }
     }
 
@@ -185,16 +235,16 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                     SwitchPreference(
                         title = stringResource(Res.string.widget_vehicle_activity),
                         checked = state.liveVehicle,
-                        enabled = !busy && state.enabled,
-                        onCheckedChange = { presentation(vehicle = it) },
+                        enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.LiveVehicle) && state.enabled,
+                        onCheckedChange = { presentation(SystemSurfaceActionKey.LiveVehicle, vehicle = it) },
                     )
                 }
                 item {
                     SwitchPreference(
                         title = stringResource(Res.string.widget_charging_activity),
                         checked = state.liveCharging,
-                        enabled = !busy && state.enabled,
-                        onCheckedChange = { presentation(charging = it) },
+                        enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.LiveCharging) && state.enabled,
+                        onCheckedChange = { presentation(SystemSurfaceActionKey.LiveCharging, charging = it) },
                     )
                 }
             }
@@ -215,16 +265,16 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                     item {
                         val selected = state.keepAliveMode == mode
                         val select = {
-                            if (!busy && !selected) runAction { controller.setKeepAliveMode(mode) }
+                            if (!selected) runAction(SystemSurfaceActionKey.KeepAliveMode) { controller.setKeepAliveMode(mode) }
                         }
                         BasicComponent(
                             title = stringResource(titleRes),
                             summary = stringResource(hintRes),
-                            enabled = !busy && state.supported && state.enabled,
+                            enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.KeepAliveMode) && state.supported && state.enabled,
                             endActions = {
                                 RadioButton(
                                     selected = selected,
-                                    enabled = !busy && state.supported && state.enabled,
+                                    enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.KeepAliveMode) && state.supported && state.enabled,
                                     onClick = select,
                                 )
                             },
@@ -260,16 +310,16 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                     SwitchPreference(
                         title = stringResource(Res.string.widget_show_name),
                         checked = state.showName,
-                        enabled = !busy && state.enabled,
-                        onCheckedChange = { presentation(name = it) },
+                        enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.ShowName) && state.enabled,
+                        onCheckedChange = { presentation(SystemSurfaceActionKey.ShowName, name = it) },
                     )
                 }
                 item {
                     SwitchPreference(
                         title = stringResource(Res.string.widget_show_time),
                         checked = state.showTime,
-                        enabled = !busy && state.enabled,
-                        onCheckedChange = { presentation(time = it) },
+                        enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.ShowTime) && state.enabled,
+                        onCheckedChange = { presentation(SystemSurfaceActionKey.ShowTime, time = it) },
                     )
                 }
                 item {
@@ -278,10 +328,10 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                             title = stringResource(Res.string.widget_theme),
                             items = themeItems,
                             selectedIndex = themeIndex,
-                            enabled = !busy && state.enabled,
+                            enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.Theme) && state.enabled,
                             onSelectedIndexChange = { index ->
                                 val value = themeValues.getOrNull(index) ?: return@OverlayDropdownPreference
-                                if (!busy && state.darkMode != value) presentation(dark = value)
+                                if (state.darkMode != value) presentation(SystemSurfaceActionKey.Theme, dark = value)
                             },
                         )
                     }
@@ -300,10 +350,10 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                 ),
                 selectedIndex = statsSegment.ordinal,
                 onSelectedIndexChange = { index ->
-                    if (!busy) statsSegment = WidgetStatsSegment.entries.getOrNull(index)
+                    if (!pageWideBusy) statsSegment = WidgetStatsSegment.entries.getOrNull(index)
                         ?: WidgetStatsSegment.Default
                 },
-                enabled = state.enabled,
+                enabled = state.enabled && !pageWideBusy,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
             )
         }
@@ -321,7 +371,7 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                         item(key = "medium_$slotIndex") {
                             ArrowPreference(
                                 title = stringResource(titleRes),
-                                enabled = !busy,
+                                enabled = !pageWideBusy,
                                 endActions = { SurfaceTrailingText(stringResource(fieldLabel)) },
                                 onClick = { editingSlot = WidgetStatSlot(WidgetStatSize.Medium, slotIndex) },
                             )
@@ -342,7 +392,7 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                         item(key = "large_$slotIndex") {
                             ArrowPreference(
                                 title = stringResource(titleRes),
-                                enabled = !busy,
+                                enabled = !pageWideBusy,
                                 endActions = { SurfaceTrailingText(stringResource(fieldLabel)) },
                                 onClick = { editingSlot = WidgetStatSlot(WidgetStatSize.Large, slotIndex) },
                             )
@@ -365,6 +415,15 @@ private fun SurfaceTrailingText(text: String, error: Boolean = false) {
 }
 
 /** 当前正在编辑的统计格：4×2 两格与 4×4 六格各自定位，不共用槽位编号。 */
+private enum class SystemSurfaceActionKey {
+    LiveVehicle,
+    LiveCharging,
+    KeepAliveMode,
+    ShowName,
+    ShowTime,
+    Theme,
+}
+
 private enum class WidgetStatsSegment { Default, Charging }
 
 private enum class WidgetStatSize { Medium, Large }

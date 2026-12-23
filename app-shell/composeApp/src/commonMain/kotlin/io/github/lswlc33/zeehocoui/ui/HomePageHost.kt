@@ -122,6 +122,7 @@ internal fun HomePage(
     onOpen: (AppRoute) -> Unit,
     iosDiagnosticsEnabled: Boolean = false,
     pageActive: Boolean = true,
+    onFirmwareChanged: () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
     overlays: @Composable () -> Unit = {},
 ) {
@@ -400,6 +401,12 @@ internal fun HomePage(
             if (liveHome && liveBattery) startup.mark(StartupTiming.Stage.COMPLETE_DRAW)
         }
     }
+    val preferences = LocalCouiThemePreferences.current
+    val updatePreferences = LocalCouiThemePreferencesUpdater.current
+    val vehicleKey = vehicleModeKey(repository, state.selectedVin)
+    val wsKeys = preferences.wsVehicles.split(',').filter(String::isNotEmpty).toSet()
+    val ws = vehicleKey in wsKeys
+    var modeChanged by remember(vehicleKey) { mutableStateOf(false) }
     HomeSharedPage(
         title = "", modifier = homeModifier, topBarStyle = CouiTopBarStyle.Small,
         topBarContainer = { topBar -> BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { coordinates ->
@@ -476,6 +483,12 @@ internal fun HomePage(
             HomeChargePanels(repository, state, chargeSheet && !readOnlyPreview, initialRecords = chargeRecords) { chargeSheet = false }
             CouiBottomSheet(show = vehiclePicker && !readOnlyPreview, title = stringResource(Res.string.ios_vehicles),
                 onDismiss = { vehiclePicker = false },
+                onDismissFinished = {
+                    if (modeChanged) {
+                        modeChanged = false
+                        onFirmwareChanged()
+                    }
+                },
                 // Match the compact vehicle picker toolbar: refresh left, add (+) right.
                 startAction = {
                     IconButton(
@@ -493,6 +506,23 @@ internal fun HomePage(
                         Icon(COUIIcons.Add, stringResource(Res.string.vman_add_vehicle), Modifier.size(24.dp))
                     }
                 }) {
+                if (vehicleKey != null && state.vehicle != null) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(Res.string.home_firmware, vehicleName), style = COUITheme.textStyles.bodyM)
+                        SegmentButton(items = listOf(stringResource(Res.string.home_stock), stringResource(Res.string.home_ws)),
+                            selectedIndex = if (ws) 1 else 0, modifier = Modifier.fillMaxWidth(),
+                            onSelectedIndexChange = { index ->
+                                if (!selectionTask.busy && (index == 1) != ws && repository.state.value.selectedVin == state.selectedVin) {
+                                    val keys = if (index == 1) wsKeys + vehicleKey else wsKeys - vehicleKey
+                                    updatePreferences(preferences.copy(wsVehicles = keys.joinToString(",")))
+                                    haptic(CouiHapticEffect.Switch)
+                                    modeChanged = true
+                                    vehiclePicker = false
+                                }
+                            })
+                        Text(stringResource(Res.string.home_ws_hint), color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyS)
+                    }
+                }
                 VehiclePickerContent(state, selectionTask.busy, onSelect = { vehicle ->
                     vehiclePicker = false; control = null
                     if (vehicle.ownerAccountId != state.selectedVehicleAccountId || vehicle.vin != state.selectedVin)

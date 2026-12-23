@@ -30,9 +30,8 @@ concurrency:
 jobs:
   build-ios:
     name: Release iphoneos (unsigned)
-    # Intel x64 runner avoids the capacity-limited Apple Silicon macOS-15 queue;
-    # the image includes Xcode 26.2 (see DEVELOPER_DIR below).
-    runs-on: macos-15-intel
+    # Apple Silicon macOS-15 runner has the Xcode 26.2 image used below.
+    runs-on: macos-15
     timeout-minutes: 90
     env:
       # Compose UIKit native code references iOS 26 SDK symbols.

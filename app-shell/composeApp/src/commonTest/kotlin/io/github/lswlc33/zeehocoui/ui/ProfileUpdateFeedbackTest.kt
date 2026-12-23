@@ -2,7 +2,6 @@ package io.github.lswlc33.zeehocoui.profile
 
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.platform.ProfileHostPort
-import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
@@ -13,7 +12,6 @@ import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -46,57 +44,47 @@ class ProfileUpdateFeedbackTest {
         releaseNotes = "Release notes", ciChannel = true, releasePage = "https://example.invalid/release",
     )
 
-    @Test fun identicalChecksEachReachTheHostWhilePreviousSnackbarIsStillVisible() = runTest {
+    @Test fun repeatedChecksUpdateTheCardWithoutBlockingAnotherCheck() = runTest {
         val port = UpdatePort()
-        val host = SnackbarHostState()
-        val runner = ProfileUpdateRunner(backgroundScope, port, { true }) { feedback ->
-            val checked = feedback as ProfileUpdateFeedback.Checked
-            host.showSnackbar(checked.result.phase.name)
+        val runner = ProfileUpdateRunner(backgroundScope, port) { true }
+        repeat(2) {
+            runner.check()
+            runCurrent()
+            assertEquals(ProfileUpdatePhase.LATEST, runner.model.phase)
+            assertFalse(runner.model.busy)
+            assertFalse(runner.busy)
         }
-        runner.check()
-        runCurrent()
-        val first = host.newestSnackbarData()
-        assertEquals("LATEST", first?.visuals?.message)
-        assertFalse(runner.busy)
-        assertFalse(runner.model.busy)
-
-        runner.check()
-        runCurrent()
-        val second = host.newestSnackbarData()
         assertEquals(2, port.checks)
-        assertEquals("LATEST", second?.visuals?.message)
-        assertNotSame(first, second)
-        assertFalse(runner.busy)
-        runner.cancel()
-        first?.dismiss()
-        second?.dismiss()
     }
 
     @Test fun availableCheckKeepsVersionNotesAndReleaseAction() = runTest {
         val port = UpdatePort().apply { check = { available } }
-        val feedback = mutableListOf<ProfileUpdateFeedback>()
-        val runner = ProfileUpdateRunner(backgroundScope, port, { true }) { feedback += it }
+        val runner = ProfileUpdateRunner(backgroundScope, port) { true }
         runner.check()
         runCurrent()
         assertEquals(available, runner.model)
-        assertEquals(listOf<ProfileUpdateFeedback>(ProfileUpdateFeedback.Checked(available)), feedback)
+        assertNull(runner.actionFailure)
         runner.openRelease()
         runCurrent()
         assertEquals(available, runner.model)
-        assertEquals(1, feedback.size)
+        assertNull(runner.actionFailure)
     }
 
-    @Test fun returnedAndThrownCheckFailuresBothAnnounceEveryAttempt() = runTest {
+    @Test fun returnedAndThrownCheckFailuresBothSetInlineStatus() = runTest {
         val port = UpdatePort()
-        val feedback = mutableListOf<ProfileUpdateFeedback>()
-        val runner = ProfileUpdateRunner(backgroundScope, port, { true }) { feedback += it }
+        val runner = ProfileUpdateRunner(backgroundScope, port) { true }
         port.check = { ProfileUpdateModel(phase = ProfileUpdatePhase.FAILED, error = "CI_RELEASE_CHECK_FAILED") }
         runner.check()
         runCurrent()
+        assertEquals(ProfileUpdatePhase.FAILED, runner.model.phase)
         port.check = { error("private transport detail") }
-        repeat(2) { runner.check(); runCurrent() }
-        assertEquals(listOf(ProfileUpdatePhase.FAILED, ProfileUpdatePhase.FAILED, ProfileUpdatePhase.FAILED),
-            feedback.map { (it as ProfileUpdateFeedback.Checked).result.phase })
+        repeat(2) {
+            runner.check()
+            runCurrent()
+            assertEquals(ProfileUpdatePhase.FAILED, runner.model.phase)
+            assertNull(runner.actionFailure)
+        }
+        assertEquals(3, port.checks)
         assertEquals("", runner.model.error)
         assertFalse(runner.busy)
     }
@@ -106,8 +94,7 @@ class ProfileUpdateFeedbackTest {
             status = { ProfileUpdateModel(phase = ProfileUpdatePhase.LATEST) }
             select = { available.copy(source = it) }
         }
-        val feedback = mutableListOf<ProfileUpdateFeedback>()
-        val runner = ProfileUpdateRunner(backgroundScope, port, { true }) { feedback += it }
+        val runner = ProfileUpdateRunner(backgroundScope, port) { true }
         runner.loadStatus()
         assertEquals(ProfileUpdatePhase.LATEST, runner.model.phase)
         runner.selectSource(ProfileUpdateSource.GITHUB_FILE)
@@ -115,17 +102,16 @@ class ProfileUpdateFeedbackTest {
         assertEquals(ProfileUpdateSource.GITHUB_FILE, runner.model.source)
         assertEquals(available.releaseNotes, runner.model.releaseNotes)
         runner.cancel()
-        assertTrue(feedback.isEmpty())
+        assertNull(runner.actionFailure)
         assertEquals(0, port.checks)
     }
 
     @Test fun cancellationDoesNotBecomeFailureFeedback() = runTest {
         val port = UpdatePort().apply { check = { throw CancellationException("cancelled") } }
-        val feedback = mutableListOf<ProfileUpdateFeedback>()
-        val runner = ProfileUpdateRunner(backgroundScope, port, { true }) { feedback += it }
+        val runner = ProfileUpdateRunner(backgroundScope, port) { true }
         runner.check()
         runCurrent()
-        assertTrue(feedback.isEmpty())
+        assertNull(runner.actionFailure)
         assertFalse(runner.busy)
         assertFalse(runner.model.busy)
     }
@@ -140,8 +126,7 @@ class ProfileUpdateFeedbackTest {
                     ProfileUpdateModel(phase = ProfileUpdatePhase.LATEST)
                 }
             }
-            val feedback = mutableListOf<ProfileUpdateFeedback>()
-            val runner = ProfileUpdateRunner(backgroundScope, port, { true }) { feedback += it }
+            val runner = ProfileUpdateRunner(backgroundScope, port) { true }
             runner.check()
             runCurrent()
             runner.cancel()
@@ -151,7 +136,7 @@ class ProfileUpdateFeedbackTest {
             release.complete(Unit)
             runCurrent()
             assertEquals(available, runner.model)
-            assertEquals(listOf<ProfileUpdateFeedback>(ProfileUpdateFeedback.Checked(available)), feedback)
+            assertNull(runner.actionFailure)
             assertFalse(runner.busy)
         }
     }
@@ -167,33 +152,26 @@ class ProfileUpdateFeedbackTest {
             var focused = true
             val release = CompletableDeferred<Unit>()
             val port = UpdatePort().apply { check = { release.await(); available } }
-            val feedback = mutableListOf<ProfileUpdateFeedback>()
-            val runner = ProfileUpdateRunner(backgroundScope, port, { focused && identity == captured }) { feedback += it }
+            val runner = ProfileUpdateRunner(backgroundScope, port) { focused && identity == captured }
             runner.check()
             runCurrent()
             if (replacement == captured) focused = false else identity = replacement
             release.complete(Unit)
             runCurrent()
-            assertTrue(feedback.isEmpty())
+            assertNull(runner.actionFailure)
             assertEquals("", runner.model.availableVersion)
             runner.cancel()
         }
     }
 
-    @Test fun focusLossCancelsFeedbackThatHasNotReachedTheHostYet() = runTest {
-        val host = SnackbarHostState()
-        val release = CompletableDeferred<Unit>()
-        val runner = ProfileUpdateRunner(backgroundScope, UpdatePort(), { true }) {
-            release.await()
-            host.showSnackbar("old check")
-        }
-        runner.check()
+    @Test fun focusLossClearsInlineActionErrors() = runTest {
+        val port = UpdatePort().apply { select = { error("offline") } }
+        val runner = ProfileUpdateRunner(backgroundScope, port) { true }
+        runner.selectSource(ProfileUpdateSource.GITHUB_FILE)
         runCurrent()
-        assertFalse(runner.busy)
+        assertEquals(ProfileUpdateFeedback.SourceSelectionFailed, runner.actionFailure)
         runner.cancel()
-        release.complete(Unit)
-        runCurrent()
-        assertNull(host.newestSnackbarData())
+        assertNull(runner.actionFailure)
     }
 
     @Test fun initialStatusCannotOverwriteACompletedExplicitCheck() = runTest {
@@ -202,8 +180,7 @@ class ProfileUpdateFeedbackTest {
             status = { release.await(); ProfileUpdateModel(currentVersion = "old status") }
             check = { available }
         }
-        val feedback = mutableListOf<ProfileUpdateFeedback>()
-        val runner = ProfileUpdateRunner(backgroundScope, port, { true }) { feedback += it }
+        val runner = ProfileUpdateRunner(backgroundScope, port) { true }
         val status = launch { runner.loadStatus() }
         runCurrent()
         runner.check()
@@ -211,23 +188,22 @@ class ProfileUpdateFeedbackTest {
         release.complete(Unit)
         status.join()
         assertEquals(available, runner.model)
-        assertEquals(listOf<ProfileUpdateFeedback>(ProfileUpdateFeedback.Checked(available)), feedback)
+        assertNull(runner.actionFailure)
     }
 
-    @Test fun releaseOpenFailuresRetainTheAvailableUpdateAndAnnounceTheRealAction() = runTest {
+    @Test fun releaseOpenFailuresRetainTheAvailableUpdateAndSetInlineError() = runTest {
         val port = UpdatePort().apply { check = { available } }
-        val feedback = mutableListOf<ProfileUpdateFeedback>()
-        val runner = ProfileUpdateRunner(backgroundScope, port, { true }) { feedback += it }
+        val runner = ProfileUpdateRunner(backgroundScope, port) { true }
         runner.check()
         runCurrent()
-        feedback.clear()
         port.open = { false }
         runner.openRelease()
         runCurrent()
+        assertEquals(ProfileUpdateFeedback.OpenReleaseFailed, runner.actionFailure)
         port.open = { error("private platform detail") }
         runner.openRelease()
         runCurrent()
-        assertEquals(listOf<ProfileUpdateFeedback>(ProfileUpdateFeedback.OpenReleaseFailed, ProfileUpdateFeedback.OpenReleaseFailed), feedback)
+        assertEquals(ProfileUpdateFeedback.OpenReleaseFailed, runner.actionFailure)
         assertEquals(available.phase, runner.model.phase)
         assertEquals(available.availableVersion, runner.model.availableVersion)
         assertEquals(available.releaseNotes, runner.model.releaseNotes)
@@ -237,7 +213,7 @@ class ProfileUpdateFeedbackTest {
 
     @Test fun absentHostStillKeepsTheResultForInlineFallback() = runTest {
         val port = UpdatePort()
-        val runner = ProfileUpdateRunner(backgroundScope, port, { true }) { /* 根反馈宿主缺省。 */ }
+        val runner = ProfileUpdateRunner(backgroundScope, port) { true }
         runner.check()
         runCurrent()
         assertEquals(ProfileUpdatePhase.LATEST, runner.model.phase)
@@ -246,6 +222,35 @@ class ProfileUpdateFeedbackTest {
         runCurrent()
         assertEquals(ProfileUpdatePhase.FAILED, runner.model.phase)
         assertFalse(runner.busy)
+    }
+
+    @Test fun cancelCanInterruptDownloadStartAfterProgressAppearsImmediately() = runTest {
+        val pendingStart = CompletableDeferred<Boolean>()
+        val releaseAvailable = ProfileUpdateModel(
+            currentVersion = "0.17.0 (57)", phase = ProfileUpdatePhase.AVAILABLE, availableVersion = "0.18.0",
+            releaseNotes = "Notes", canDownload = true,
+        )
+        val port = UpdatePort().apply {
+            inAppDownloadSupported = true
+            check = { releaseAvailable }
+            startDownload = { pendingStart.await() }
+        }
+        val runner = ProfileUpdateRunner(backgroundScope, port) { true }
+        runner.check()
+        runCurrent()
+        runner.download()
+        assertEquals(ProfileUpdatePhase.DOWNLOADING, runner.model.phase)
+        runCurrent()
+        assertTrue(runner.busy)
+
+        runner.cancelDownload()
+        assertEquals(1, port.cancelled)
+        assertEquals(ProfileUpdatePhase.AVAILABLE, runner.model.phase)
+        pendingStart.complete(true)
+        runCurrent()
+        assertEquals(ProfileUpdatePhase.AVAILABLE, runner.model.phase)
+        assertFalse(runner.busy)
+        runner.cancel()
     }
 
     @Test fun releaseBuildSupportsInAppDownloadAndCancel() = runTest {
@@ -262,8 +267,7 @@ class ProfileUpdateFeedbackTest {
             check = { releaseAvailable }
             startDownload = { progress = 0.25f; true }
         }
-        val feedback = mutableListOf<ProfileUpdateFeedback>()
-        val runner = ProfileUpdateRunner(backgroundScope, port, { true }) { feedback += it }
+        val runner = ProfileUpdateRunner(backgroundScope, port) { true }
         runner.check()
         runCurrent()
         assertEquals(ProfileUpdatePhase.AVAILABLE, runner.model.phase)

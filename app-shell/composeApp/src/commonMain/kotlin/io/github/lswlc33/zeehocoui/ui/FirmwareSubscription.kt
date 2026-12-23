@@ -16,8 +16,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
 internal const val firmwareLimit = 512L * 1024 * 1024
-internal const val stockFeedUrl = "https://zeeho-firmware.pages.dev/subscriptions/stock.json"
-internal const val wsFeedUrl = "https://zeeho-firmware.pages.dev/subscriptions/ws.json"
+internal const val stockFeedUrl = "https://cdn.jsdelivr.net/gh/wintsa123/zeeho-firmware@gh-pages/docs/subscriptions/stock.json"
+internal const val wsFeedUrl = "https://cdn.jsdelivr.net/gh/wintsa123/zeeho-firmware@gh-pages/docs/subscriptions/ws.json"
+private fun currentFeedUrl(url: String) = when (url) {
+    "https://zeeho-firmware.pages.dev/subscriptions/stock.json" -> stockFeedUrl
+    "https://zeeho-firmware.pages.dev/subscriptions/ws.json" -> wsFeedUrl
+    else -> url
+}
 private val shaPattern = Regex("[a-f0-9]{64}")
 internal val firmwareNamePattern = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 
@@ -31,6 +36,7 @@ internal fun storedFirmwareSources(value: String): List<FirmwareSource> =
     if (value.isEmpty()) listOf(FirmwareSource(wsFeedUrl, "WS 固件"))
     else (runCatching { Json.decodeFromString<List<FirmwareSource>>(value) }.getOrNull()
         ?: value.lines().mapNotNull { url -> firmwareHost(url)?.let { FirmwareSource(url, it) } })
+        .map { it.copy(url = currentFeedUrl(it.url)) }
         .filter { it.url != stockFeedUrl && firmwareHost(it.url) != null }.distinctBy { it.url }.take(8)
 
 internal fun firmwareHost(raw: String): String? {
@@ -201,14 +207,32 @@ internal class FirmwareCenter(private val files: PlatformFileExchange?, val acti
     var sources by mutableStateOf(storedFirmwareSources(files?.firmwareSources.orEmpty()))
         private set
     val feeds = mutableStateMapOf<Pair<String, String>, FirmwareFeed?>()
+    var lastOfficial by mutableStateOf<Pair<AppFeatureIdentity, DeviceFirmwareMetadata>?>(null)
     var downloadInProgress by mutableStateOf(false)
 
     fun saveSources(next: List<FirmwareSource>) {
         checkNotNull(files).firmwareSources = Json.encodeToString(next)
         sources = next
+        feeds.keys.filter { (_, url) -> url != stockFeedUrl && next.none { it.url == url } }.forEach { feeds.remove(it) }
+    }
+
+    fun saveSource(previousUrl: String?, address: String, title: String): FirmwareSource? {
+        val url = currentFeedUrl(address.trim())
+        val host = firmwareHost(url) ?: return null
+        val name = title.trim()
+        if (url == stockFeedUrl || sources.any { it.url == url && url != previousUrl } ||
+            name.length > 60 || name.any(Char::isISOControl)) return null
+        val previous = sources.firstOrNull { it.url == previousUrl }
+        if (previous == null && (previousUrl != null || sources.size >= 8)) return null
+        val autoName = name.isBlank() || previous?.useFeedName == true && name == previous.name
+        val label = if (autoName) previous?.takeIf { it.url == url && it.useFeedName }?.name ?: host else name
+        val source = FirmwareSource(url, label, enabled = previous?.enabled ?: true, useFeedName = autoName)
+        saveSources(if (previous == null) sources + source else sources.map { if (it == previous) source else it })
+        return source
     }
 
     fun recordFeed(model: String, url: String, feed: FirmwareFeed?) {
+        if (url != stockFeedUrl && sources.none { it.url == url }) return
         feeds[model to url] = feed
         if (feed != null && sources.any { it.url == url && it.useFeedName && it.name != feed.name }) {
             saveSources(sources.map { if (it.url == url && it.useFeedName) it.copy(name = feed.name) else it })

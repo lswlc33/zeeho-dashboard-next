@@ -16,7 +16,7 @@ public class AndroidCouiThemePreferenceStore(context: Context) : CouiThemePrefer
     private val mutablePreferences = MutableStateFlow(read())
     override val preferences: StateFlow<CouiThemePreferences> = mutablePreferences.asStateFlow()
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == CouiThemePreferenceKeys.MODE || key == CouiThemePreferenceKeys.ACCENT || key == CouiThemePreferenceKeys.MONET || key == CouiThemePreferenceKeys.MUSIC_CARD_VISIBLE || key == CouiThemePreferenceKeys.CURRENT_MEDIA_ARTWORK_BACKGROUND) {
+        if (key == null || key == CouiThemePreferenceKeys.WS_VEHICLES || key == CouiThemePreferenceKeys.MODE || key == CouiThemePreferenceKeys.ACCENT || key == CouiThemePreferenceKeys.MONET || key == CouiThemePreferenceKeys.MUSIC_CARD_VISIBLE || key == CouiThemePreferenceKeys.CURRENT_MEDIA_ARTWORK_BACKGROUND) {
             mutablePreferences.value = read()
         }
     }
@@ -34,6 +34,7 @@ public class AndroidCouiThemePreferenceStore(context: Context) : CouiThemePrefer
         monetEnabled = storage.getBoolean(CouiThemePreferenceKeys.MONET, false),
         musicCardVisible = storage.getBoolean(CouiThemePreferenceKeys.MUSIC_CARD_VISIBLE, true),
         currentMediaArtworkBackgroundEnabled = storage.getBoolean(CouiThemePreferenceKeys.CURRENT_MEDIA_ARTWORK_BACKGROUND, false),
+        wsVehicles = storage.getString(CouiThemePreferenceKeys.WS_VEHICLES, "") ?: "",
     )
 
     override fun update(preferences: CouiThemePreferences) {
@@ -43,6 +44,7 @@ public class AndroidCouiThemePreferenceStore(context: Context) : CouiThemePrefer
             .putBoolean(CouiThemePreferenceKeys.MONET, preferences.monetEnabled)
             .putBoolean(CouiThemePreferenceKeys.MUSIC_CARD_VISIBLE, preferences.musicCardVisible)
             .putBoolean(CouiThemePreferenceKeys.CURRENT_MEDIA_ARTWORK_BACKGROUND, preferences.currentMediaArtworkBackgroundEnabled)
+            .putString(CouiThemePreferenceKeys.WS_VEHICLES, preferences.wsVehicles)
             .apply()
         mutablePreferences.value = preferences
     }

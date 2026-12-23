@@ -479,10 +479,12 @@ private fun AndroidSystemServicesPage(state: AppState, onBack: () -> Unit, modif
         if (busy || repository == null || identity == null || state.vehicle == null) return
         busy = true
         scope.launch {
+            var failed = false
             try { repository.callFeature(identity, "service_recharge") }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { feedback.snackbar.showSnackbar(getString(Res.string.sys_failed)) }
+            catch (_: Exception) { failed = true }
             finally { busy = false }
+            if (failed) feedback.snackbar.showSnackbar(getString(Res.string.sys_failed))
         }
     }
     LaunchedEffect(identity) { refresh() }

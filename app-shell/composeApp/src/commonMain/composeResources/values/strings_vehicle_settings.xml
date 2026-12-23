@@ -319,4 +319,7 @@
     <string name="vs_cvs_speed_ae7_only">Currently available only on AE7</string>
     <string name="vs_cvs_speed_not_applicable">Not available for this model</string>
     <string name="vs_meter_key_oem_failed">The instrument did not confirm factory-button control. The vehicle setting was not sent.</string>
+    <string name="vs_search_history">Search history</string>
+    <string name="vs_search_hint">Search vehicle settings</string>
+    <string name="vs_search_empty">No matching settings</string>
 </resources>

@@ -241,12 +241,12 @@ def generate(root):
         draw.polygon(points, fill=shape.attrib[ns + "fillColor"])
     foreground = Image.open(root / FOREGROUND).convert("RGBA")
     # Android's adaptive layer already includes transparent mask/motion padding.
-    # Fit the visible brand artwork once: 68% width leaves 16% on each side,
+    # Fit the visible brand artwork once: 60% width leaves 20% on each side,
     # with its short height well clear of the iOS system-rounded corners.
     artwork_bounds = foreground.getchannel("A").getbbox()
     assert artwork_bounds is not None, "Android foreground has no visible artwork"
     foreground = foreground.crop(artwork_bounds)
-    artwork_width = round(1024 * 0.68)
+    artwork_width = round(1024 * 0.60)
     artwork_height = round(artwork_width * foreground.height / foreground.width)
     foreground = foreground.resize((artwork_width, artwork_height), Image.Resampling.LANCZOS)
     offset = ((1024 - artwork_width) // 2, (1024 - artwork_height) // 2)

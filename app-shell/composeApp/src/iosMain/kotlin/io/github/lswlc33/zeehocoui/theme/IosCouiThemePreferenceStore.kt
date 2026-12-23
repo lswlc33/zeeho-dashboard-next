@@ -17,6 +17,7 @@ public class IosCouiThemePreferenceStore : CouiThemePreferenceStore {
         monetEnabled = storage.boolForKey(CouiThemePreferenceKeys.MONET),
         musicCardVisible = storage.objectForKey(CouiThemePreferenceKeys.MUSIC_CARD_VISIBLE)?.let { storage.boolForKey(CouiThemePreferenceKeys.MUSIC_CARD_VISIBLE) } ?: true,
         currentMediaArtworkBackgroundEnabled = storage.objectForKey(CouiThemePreferenceKeys.CURRENT_MEDIA_ARTWORK_BACKGROUND)?.let { storage.boolForKey(CouiThemePreferenceKeys.CURRENT_MEDIA_ARTWORK_BACKGROUND) } ?: false,
+        wsVehicles = storage.stringForKey(CouiThemePreferenceKeys.WS_VEHICLES) ?: "",
     ))
     override val preferences: StateFlow<CouiThemePreferences> = mutablePreferences.asStateFlow()
 
@@ -26,6 +27,7 @@ public class IosCouiThemePreferenceStore : CouiThemePreferenceStore {
         storage.setBool(preferences.monetEnabled, forKey = CouiThemePreferenceKeys.MONET)
         storage.setBool(preferences.musicCardVisible, forKey = CouiThemePreferenceKeys.MUSIC_CARD_VISIBLE)
         storage.setBool(preferences.currentMediaArtworkBackgroundEnabled, forKey = CouiThemePreferenceKeys.CURRENT_MEDIA_ARTWORK_BACKGROUND)
+        storage.setObject(preferences.wsVehicles, forKey = CouiThemePreferenceKeys.WS_VEHICLES)
         mutablePreferences.value = preferences
     }
 }

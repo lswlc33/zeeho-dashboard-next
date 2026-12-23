@@ -43,9 +43,13 @@ internal object BatteryReading {
         return chargeStateNormalized(code, description)
     }
     fun chargeStateNormalized(code: String, description: String): Int {
-        if ((code.isEmpty() || code == "-1") && description.isEmpty()) return -1
         if (code == "1") return 1
-        return if (description.contains("\u5145\u6ee1")) 2 else 0
+        if (code.isNotEmpty() && code != "-1") return if (description.contains("\u5145\u6ee1")) 2 else 0
+        if (description.contains("\u5145\u6ee1")) return 2
+        if (description.contains("\u5145\u7535\u4e2d") || description.contains("\u6b63\u5728\u5145\u7535")
+            || description.contains("charging", ignoreCase = true)) return 1
+        if (code.isEmpty() || code == "-1") return -1
+        return 0
     }
     fun reading(json: JsonObject): JsonObject {
         val voltage = voltage(number(json["voltage"]))

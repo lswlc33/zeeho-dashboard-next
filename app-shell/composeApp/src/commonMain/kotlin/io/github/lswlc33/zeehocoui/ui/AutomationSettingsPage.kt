@@ -41,14 +41,24 @@ internal fun AutomationSettingsPage(
     val initialScrollPolicy = remember(model) { AutomationSettingsInitialScrollPolicy() }
     val scope = rememberCoroutineScope()
     val snackbar = remember(model) { SnackbarHostState() }
-    fun reportOutcome() {
+    fun reportOutcome(includeSaved: Boolean = true) {
         if (!identity.matches(latestState) || port.repository?.state?.value?.let(identity::matches) == false) return
         val message = when (model.outcome) {
-            AutomationSettingsOutcome.Saved -> Res.string.automation_readback_ok
+            AutomationSettingsOutcome.Saved -> if (includeSaved) Res.string.automation_readback_ok else return
             AutomationSettingsOutcome.ReadFailed -> Res.string.automation_read_failed
+            AutomationSettingsOutcome.SaveUnconfirmed -> Res.string.automation_save_unconfirmed
+            AutomationSettingsOutcome.ReadbackMismatch -> Res.string.automation_readback_mismatch
             else -> return
         }
         scope.launch { snackbar.showSnackbar(getString(message)) }
+    }
+    fun saveGlobal(key: String, value: JsonElement) {
+        val revision = model.patch(key, value) ?: return
+        scope.launch { model.saveKey(AutomationSettingKey.global(key), revision); reportOutcome(includeSaved = false) }
+    }
+    fun saveAccount(accountId: String, key: String, value: JsonElement) {
+        val revision = model.patchAccount(accountId, key, value) ?: return
+        scope.launch { model.saveKey(AutomationSettingKey.account(accountId, key), revision); reportOutcome(includeSaved = false) }
     }
     var confirmation by remember(model) { mutableStateOf("") }
     var destination by remember(model) { mutableStateOf("") }
@@ -66,12 +76,12 @@ internal fun AutomationSettingsPage(
         if (target == "back") onBack() else onOpen(target)
     }
     fun requestLeave(target: String) {
-        if (model.dirty || model.pendingReadback != null) { destination = target; confirmation = "leave" }
+        if (model.dirty || model.pendingReadback != null || model.hasPendingKeyReadbacks || model.hasSavingKeys) { destination = target; confirmation = "leave" }
         else navigate(target)
     }
     fun refresh() {
-        if (model.busy) return
-        if (model.dirty || model.pendingReadback != null) confirmation = "reload"
+        if (model.busy || model.hasSavingKeys) return
+        if (model.dirty || model.pendingReadback != null || model.hasPendingKeyReadbacks) confirmation = "reload"
         else scope.launch { model.reload(); reportOutcome() }
     }
     val back by rememberUpdatedState({
@@ -91,11 +101,12 @@ internal fun AutomationSettingsPage(
         if (initialScrollPolicy.shouldScrollToTop(data != null)) listState.scrollToItem(0)
     }
     val ready = data != null && !model.busy && model.pendingReadback == null
+    val savingNotice = model.hasSavingKeys
     val notice = when (model.outcome) {
         AutomationSettingsOutcome.SaveUnconfirmed -> Res.string.automation_save_unconfirmed
         AutomationSettingsOutcome.ReadbackMismatch -> Res.string.automation_readback_mismatch
         else -> when {
-            model.pendingReadback != null -> Res.string.automation_unconfirmed
+            model.pendingReadback != null || model.hasPendingKeyReadbacks -> Res.string.automation_unconfirmed
             model.dirty -> Res.string.automation_unsaved
             else -> null
         }
@@ -106,6 +117,9 @@ internal fun AutomationSettingsPage(
     val selectedName = state.accounts.firstOrNull { it.id == model.selectedAccountId }?.let {
         it.name.ifBlank { it.confirmedName }
     }.orEmpty().ifBlank { stringResource(Res.string.asp_cu_account) }
+    fun globalEnabled(key: String) = ready && !model.isSaving(AutomationSettingKey.global(key))
+    fun accountEnabled(accountId: String, key: String) = editableAccount &&
+        (key == "content" || key == "gap" || !model.isSaving(AutomationSettingKey.account(accountId, key)))
 
     CouiPage(
         title = stringResource(Res.string.asp_cu_automation),
@@ -135,33 +149,22 @@ internal fun AutomationSettingsPage(
                     negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { timeDialog = false },
                     positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm), enabled = timeConfirmed, recommended = true) {
                         if (timeConfirmed) automationTimeText(timeDraft.hour, timeDraft.minute)?.let {
-                            model.patch("time", JsonPrimitive(it)); timeDialog = false
+                            saveGlobal("time", JsonPrimitive(it)); timeDialog = false
                         }
                     },
                 )
             }
             CouiOverlayDialog(
                 show = confirmation.isNotEmpty(),
-                title = stringResource(if (confirmation == "save") Res.string.automation_save_title else Res.string.automation_discard_title),
-                summary = when (confirmation) {
-                    "save" -> stringResource(Res.string.automation_save_summary,
-                        automationFlagLabel(data?.automationBoolean("background")),
-                        automationFlagLabel(data?.automationBoolean("enabled")),
-                        data?.systemText("time").orEmpty(),
-                        accounts.count { it.automationBoolean("available") == true && it.automationBoolean("participating") == true &&
-                            (it.automationBoolean("sign") == true || it.automationBoolean("tasks") == true) })
-                    "reload" -> stringResource(Res.string.automation_discard_refresh)
-                    else -> stringResource(Res.string.automation_discard_leave)
-                },
+                title = stringResource(Res.string.automation_discard_title),
+                summary = stringResource(if (confirmation == "reload") Res.string.automation_discard_refresh else Res.string.automation_discard_leave),
                 onDismissRequest = { confirmation = "" },
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { confirmation = "" },
-                    positive = DialogButtonBarAction(stringResource(if (confirmation == "save") Res.string.asp_cu_save else Res.string.automation_discard),
-                        enabled = confirmation != "save" || model.canSave, recommended = confirmation == "save") {
+                    positive = DialogButtonBarAction(stringResource(Res.string.automation_discard), recommended = true) {
                         val action = confirmation; confirmation = ""
                         when (action) {
-                            "save" -> scope.launch { model.save(); reportOutcome() }
                             "reload" -> scope.launch { model.reload(discardDraft = true); reportOutcome() }
                             "leave" -> navigate(destination)
                         }
@@ -170,6 +173,9 @@ internal fun AutomationSettingsPage(
             }
         },
     ) {
+        if (savingNotice) item("automation_saving") {
+            BasicComponent(summary = stringResource(Res.string.automation_saving_keys))
+        }
         if (notice != null) item("automation_state") {
             AndroidSystemCard {
                 item { BasicComponent(summary = stringResource(notice)) }
@@ -184,7 +190,7 @@ internal fun AutomationSettingsPage(
                 PreferenceCategory(title = stringResource(Res.string.automation_sync_section))
                 AndroidSystemCard {
                     item { AutomationSettingsSwitch(Res.string.asp_cu_auto_background, Res.string.automation_sync_hint,
-                        data.automationBoolean("background"), ready) { model.patch("background", JsonPrimitive(it)) } }
+                        data.automationBoolean("background"), globalEnabled("background")) { saveGlobal("background", JsonPrimitive(it)) } }
                     if (data.automationBoolean("background") != model.baseline?.automationBoolean("background")) item {
                         BasicComponent(summary = stringResource(Res.string.automation_effective_setting,
                             automationFlagLabel(model.baseline?.automationBoolean("background"))))
@@ -195,32 +201,28 @@ internal fun AutomationSettingsPage(
             }
             item("automation_account_picker") {
                 PreferenceCategory(title = stringResource(Res.string.automation_account_section))
-                val options = listOf(stringResource(Res.string.automation_choose_account)) + state.accounts.map {
-                    it.name.ifBlank { it.confirmedName }.ifBlank { stringResource(Res.string.asp_cu_account) }
-                }
+                if (state.accounts.isNotEmpty()) {
+                    ChipTabRow(tabs = state.accounts.map { it.name.ifBlank { it.confirmedName }.ifBlank { stringResource(Res.string.asp_cu_account) } },
+                        selectedTabIndex = state.accounts.indexOfFirst { it.id == model.selectedAccountId }.coerceAtLeast(0),
+                        onTabSelected = { index -> state.accounts.getOrNull(index)?.let { model.selectAccount(it.id) } },
+                        enabled = ready,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
+                } else AndroidSystemCard { item { BasicComponent(summary = stringResource(Res.string.asp_cu_need_account)) } }
                 AndroidSystemCard {
-                    item { CouiOverlayLifetime {
-                        OverlayDropdownPreference(title = stringResource(Res.string.asp_cu_auto_current_account), items = options,
-                            selectedIndex = state.accounts.indexOfFirst { it.id == model.selectedAccountId } + 1,
-                            enabled = ready && state.accounts.isNotEmpty(), onSelectedIndexChange = { index ->
-                                state.accounts.getOrNull(index - 1)?.let { model.selectAccount(it.id) }
-                            })
-                    } }
                     item { BasicComponent(summary = stringResource(Res.string.automation_account_hint)) }
-                    if (state.accounts.isEmpty()) item { BasicComponent(summary = stringResource(Res.string.asp_cu_need_account)) }
-                    else if (account?.automationBoolean("available") != true) item { BasicComponent(summary = stringResource(Res.string.automation_account_unavailable)) }
-                    else if (account.automationBoolean("participating") != true) item { BasicComponent(summary = stringResource(Res.string.automation_account_excluded)) }
+                    if (state.accounts.isNotEmpty() && account?.automationBoolean("available") != true) item { BasicComponent(summary = stringResource(Res.string.automation_account_unavailable)) }
+                    else if (account?.automationBoolean("participating") != true) item { BasicComponent(summary = stringResource(Res.string.automation_account_excluded)) }
                 }
             }
             item("automation_schedule") {
                 PreferenceCategory(title = stringResource(Res.string.automation_schedule_section))
                 AndroidSystemCard {
                     item { AutomationSettingsSwitch(Res.string.asp_cu_auto_enabled, Res.string.automation_schedule_hint,
-                        data.automationBoolean("enabled"), ready) { model.patch("enabled", JsonPrimitive(it)) } }
+                        data.automationBoolean("enabled"), globalEnabled("enabled")) { saveGlobal("enabled", JsonPrimitive(it)) } }
                     item { BasicComponent(title = stringResource(Res.string.asp_cu_auto_time),
                         summary = if (automationTimeParts(data.systemText("time")) == null) stringResource(Res.string.automation_invalid_time)
                             else data.systemText("time") + " · " + stringResource(Res.string.asp_cu_auto_time_hint),
-                        enabled = ready, onClick = {
+                        enabled = globalEnabled("time"), onClick = {
                             val parts = automationTimeParts(data.systemText("time"))
                             timeWasInvalid = parts == null
                             timeConfirmed = parts != null
@@ -228,14 +230,14 @@ internal fun AutomationSettingsPage(
                             timeDialog = true
                         }) }
                     item { AutomationSettingsSwitch(Res.string.asp_cu_auto_random_enabled, Res.string.automation_random_hint,
-                        data.automationBoolean("random"), ready) { model.patch("random", JsonPrimitive(it)) } }
+                        data.automationBoolean("random"), globalEnabled("random")) { saveGlobal("random", JsonPrimitive(it)) } }
                     if (data.automationBoolean("random") == true || data.systemText("range").toIntOrNull() !in listOf(30, 60)) item {
                         val ranges = listOf(30, 60)
                         val labels = listOf(stringResource(Res.string.automation_choose_range)) + ranges.map { stringResource(Res.string.asp_cu_auto_random_minutes, it) }
                         CouiOverlayLifetime {
                             OverlayDropdownPreference(title = stringResource(Res.string.asp_cu_auto_random_range), items = labels,
                                 selectedIndex = ranges.indexOfFirst { it == data.systemText("range").toIntOrNull() } + 1,
-                                enabled = ready, onSelectedIndexChange = { index -> ranges.getOrNull(index - 1)?.let { model.patch("range", JsonPrimitive(it)) } })
+                                enabled = globalEnabled("range"), onSelectedIndexChange = { index -> ranges.getOrNull(index - 1)?.let { saveGlobal("range", JsonPrimitive(it)) } })
                         }
                     }
                 }
@@ -245,40 +247,39 @@ internal fun AutomationSettingsPage(
                     PreferenceCategory(title = stringResource(Res.string.automation_tasks_section, selectedName))
                     AndroidSystemCard {
                         item { AutomationSettingsSwitch(Res.string.automation_sign, Res.string.automation_sign_hint,
-                            account.automationBoolean("sign"), editableAccount) { model.patchAccount(account.systemText("id"), "sign", JsonPrimitive(it)) } }
+                            account.automationBoolean("sign"), accountEnabled(account.systemText("id"), "sign")) { saveAccount(account.systemText("id"), "sign", JsonPrimitive(it)) } }
                         item { AutomationSettingsSwitch(Res.string.automation_tasks, Res.string.asp_cu_auto_tasks_hint,
-                            account.automationBoolean("tasks"), editableAccount) { model.patchAccount(account.systemText("id"), "tasks", JsonPrimitive(it)) } }
+                            account.automationBoolean("tasks"), accountEnabled(account.systemText("id"), "tasks")) { saveAccount(account.systemText("id"), "tasks", JsonPrimitive(it)) } }
                     }
                 }
                 item("automation_account_parameters") {
                     PreferenceCategory(title = stringResource(Res.string.automation_params_section, selectedName))
                     AndroidSystemCard {
                         item { InputPreference(title = stringResource(Res.string.asp_cu_auto_content), hint = stringResource(Res.string.asp_cu_auto_content_hint),
-                            value = account.systemText("content"), maxCount = 2000, enabled = editableAccount,
-                            onValueChange = { model.patchAccount(account.systemText("id"), "content", JsonPrimitive(it)) }) }
+                            value = account.systemText("content"), maxCount = 2000, enabled = accountEnabled(account.systemText("id"), "content"),
+                            onValueChange = { saveAccount(account.systemText("id"), "content", JsonPrimitive(it)) }) }
                         item { AutomationSettingsSwitch(Res.string.asp_cu_auto_delete, Res.string.automation_delete_hint,
-                            account.automationBoolean("delete"), editableAccount) { model.patchAccount(account.systemText("id"), "delete", JsonPrimitive(it)) } }
+                            account.automationBoolean("delete"), accountEnabled(account.systemText("id"), "delete")) { saveAccount(account.systemText("id"), "delete", JsonPrimitive(it)) } }
                         item { InputPreference(title = stringResource(Res.string.asp_cu_auto_gap), hint = stringResource(Res.string.asp_cu_auto_gap_hint),
-                            value = account.systemText("gap"), maxCount = 5, enabled = editableAccount,
-                            onValueChange = { model.patchAccount(account.systemText("id"), "gap", JsonPrimitive(it)) }) }
+                            value = account.systemText("gap"), maxCount = 5, enabled = accountEnabled(account.systemText("id"), "gap"),
+                            onValueChange = { saveAccount(account.systemText("id"), "gap", JsonPrimitive(it)) }) }
                     }
                 }
             }
-            item("automation_save") {
-                Column(Modifier.fillMaxWidth()) {
-                    model.issue?.let { issue ->
-                        BasicComponent(summary = stringResource(when (issue) {
-                            AutomationSettingsIssue.Time -> Res.string.automation_invalid_time
-                            AutomationSettingsIssue.Range -> Res.string.automation_invalid_range
-                            AutomationSettingsIssue.Accounts -> Res.string.automation_invalid_accounts
-                            AutomationSettingsIssue.Gap -> Res.string.automation_invalid_gap
-                            AutomationSettingsIssue.Content -> Res.string.automation_invalid_content
-                            AutomationSettingsIssue.Fields -> Res.string.automation_invalid_fields
-                        }))
-                    }
-                    LoadingButton(text = stringResource(Res.string.automation_save_all), isLoading = model.busy,
-                        enabled = model.canSave, colors = ButtonDefaults.textButtonColorsPrimary(),
-                        modifier = Modifier.fillMaxWidth().padding(16.dp), onClick = { confirmation = "save" })
+            item("automation_save_status") {
+                model.issue?.let { issue ->
+                    BasicComponent(summary = stringResource(when (issue) {
+                        AutomationSettingsIssue.Time -> Res.string.automation_invalid_time
+                        AutomationSettingsIssue.Range -> Res.string.automation_invalid_range
+                        AutomationSettingsIssue.Accounts -> Res.string.automation_invalid_accounts
+                        AutomationSettingsIssue.Gap -> Res.string.automation_invalid_gap
+                        AutomationSettingsIssue.Content -> Res.string.automation_invalid_content
+                        AutomationSettingsIssue.Fields -> Res.string.automation_invalid_fields
+                    }))
+                }
+                if (model.hasPendingKeyReadbacks) AndroidSystemCard {
+                    item { BasicComponent(title = stringResource(Res.string.automation_retry_readback), enabled = !model.hasSavingKeys,
+                        onClick = { scope.launch { model.retryKeyReadbacks(); reportOutcome() } }) }
                 }
             }
             item("automation_history") {

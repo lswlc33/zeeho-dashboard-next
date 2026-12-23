@@ -26,6 +26,8 @@
     <string name="ride_parity_daily_trend">Daily mileage</string>
     <string name="ride_parity_data_unavailable">No recorded data is available for this account and vehicle.</string>
     <string name="ride_parity_day">Daily ride</string>
+    <string name="ride_parity_today">Today's ride</string>
+    <string name="ride_parity_yesterday">Yesterday's ride</string>
     <string name="ride_parity_duration">Duration</string>
     <string name="ride_parity_end">End</string>
     <string name="ride_parity_eta_unavailable">Live charging status and completion estimate are unavailable in the shared UI.</string>

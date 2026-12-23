@@ -7,18 +7,16 @@ import io.github.lswlc33.zeehocoui.platform.ProfileHostPort
 import kotlinx.coroutines.*
 
 internal sealed interface ProfileUpdateFeedback {
-    data class Checked(val result: ProfileUpdateModel) : ProfileUpdateFeedback
     data object OpenReleaseFailed : ProfileUpdateFeedback
     data object SourceSelectionFailed : ProfileUpdateFeedback
     data class DownloadFailed(val message: String = "") : ProfileUpdateFeedback
 }
 
-/** 管理当前页面的请求；反馈生命周期独立于请求忙碌状态。 */
+/** 版本检查和后续操作只更新当前页面的卡片状态。 */
 internal class ProfileUpdateRunner(
     private val scope: CoroutineScope,
     private val port: ProfileHostPort,
     private val current: () -> Boolean,
-    private val feedback: suspend (ProfileUpdateFeedback) -> Unit,
 ) {
     var model by mutableStateOf(ProfileUpdateModel())
         private set
@@ -28,19 +26,9 @@ internal class ProfileUpdateRunner(
     private var downloadMonitor: Job? = null
     private var beforeRequest: ProfileUpdateModel? = null
     private var generation = 0L
-    private val feedbackJobs = mutableSetOf<Job>()
     val busy: Boolean get() = request?.isActive == true || model.phase == ProfileUpdatePhase.DOWNLOADING
 
     private fun allowed() = current() && port.updatesAvailable
-
-    private fun announce(value: ProfileUpdateFeedback) {
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            if (allowed()) feedback(value)
-        }
-        feedbackJobs += job
-        job.invokeOnCompletion { feedbackJobs -= job }
-        job.start()
-    }
 
     suspend fun loadStatus() {
         if (!allowed()) return
@@ -67,24 +55,18 @@ internal class ProfileUpdateRunner(
         actionFailure = null
         if (check) model = before.copy(phase = ProfileUpdatePhase.CHECKING, error = "")
         request = scope.launch(start = CoroutineStart.LAZY) {
-            var completed: ProfileUpdateFeedback? = null
             try {
                 val next = if (source != null) port.selectUpdateSource(source) else port.checkUpdate()
                 ensureActive()
-                if (captured == generation && allowed()) {
-                    model = next
-                    if (check) completed = ProfileUpdateFeedback.Checked(next)
-                }
+                if (captured == generation && allowed()) model = next
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 ensureActive()
                 if (captured == generation && allowed()) {
                     if (check) {
                         model = before.copy(phase = ProfileUpdatePhase.FAILED, error = "")
-                        completed = ProfileUpdateFeedback.Checked(model)
                     } else {
                         actionFailure = ProfileUpdateFeedback.SourceSelectionFailed
-                        completed = actionFailure
                     }
                 }
             } finally {
@@ -94,7 +76,6 @@ internal class ProfileUpdateRunner(
                     request = null
                 }
             }
-            completed?.let(::announce)
         }
         request?.start()
     }
@@ -115,7 +96,6 @@ internal class ProfileUpdateRunner(
             } finally {
                 if (captured == generation) request = null
             }
-            if (captured == generation) actionFailure?.let(::announce)
         }
         request?.start()
     }
@@ -125,6 +105,7 @@ internal class ProfileUpdateRunner(
         val captured = ++generation
         val before = model
         actionFailure = null
+        model = before.copy(phase = ProfileUpdatePhase.DOWNLOADING, downloadProgress = null, error = "")
         request = scope.launch(start = CoroutineStart.LAZY) {
             var started = false
             var failureMessage = ""
@@ -149,10 +130,9 @@ internal class ProfileUpdateRunner(
                 )
                 watchDownload(captured)
             } else {
-                val failure = ProfileUpdateFeedback.DownloadFailed(failureMessage)
-                actionFailure = failure
+                model = before
+                actionFailure = ProfileUpdateFeedback.DownloadFailed(failureMessage)
                 if (failureMessage.isNotBlank()) model = before.copy(error = failureMessage)
-                announce(failure)
             }
         }
         request?.start()
@@ -165,14 +145,12 @@ internal class ProfileUpdateRunner(
                 val p = port.updateDownloadProgress()
                 val err = port.consumeUpdateDownloadError()
                 if (err.isNotBlank()) {
-                    val failure = ProfileUpdateFeedback.DownloadFailed(err)
-                    actionFailure = failure
+                    actionFailure = ProfileUpdateFeedback.DownloadFailed(err)
                     model = model.copy(
                         phase = if (model.availableVersion.isNotBlank()) ProfileUpdatePhase.AVAILABLE else ProfileUpdatePhase.IDLE,
                         downloadProgress = null,
                         error = err,
                     )
-                    announce(failure)
                     return@launch
                 }
                 if (p < -1f) {
@@ -193,8 +171,11 @@ internal class ProfileUpdateRunner(
 
     fun cancelDownload() {
         if (!port.inAppDownloadSupported) return
+        generation++
         downloadMonitor?.cancel()
         downloadMonitor = null
+        request?.cancel()
+        request = null
         port.cancelUpdateDownload()
         if (model.phase == ProfileUpdatePhase.DOWNLOADING) {
             model = model.copy(
@@ -210,8 +191,6 @@ internal class ProfileUpdateRunner(
         downloadMonitor = null
         request?.cancel()
         request = null
-        feedbackJobs.toList().forEach { it.cancel() }
-        feedbackJobs.clear()
         if (model.phase == ProfileUpdatePhase.CHECKING) model = beforeRequest ?: ProfileUpdateModel()
         beforeRequest = null
         actionFailure = null

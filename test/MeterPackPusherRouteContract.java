@@ -30,6 +30,9 @@ public final class MeterPackPusherRouteContract {
             checkFlash(address, file, "reply", MeterPackPusher.Result.FLASH_REPLY);
             checkFlash(address, file, "route-change", MeterPackPusher.Result.FAILED);
             checkFlash(address, file, "drain-ack", MeterPackPusher.Result.FLASH_DISCONNECTED);
+            checkFlash(address, file, "retry-reply", MeterPackPusher.Result.FLASH_REPLY);
+            checkFlash(address, file, "retry-route-change", MeterPackPusher.Result.FAILED);
+            checkFlash(address, file, "read-error", MeterPackPusher.Result.FLASH_DISCONNECTED);
             checkFlash(address, file, "timeout", MeterPackPusher.Result.FLASH_NO_REPLY);
             return;
         }
@@ -63,7 +66,7 @@ public final class MeterPackPusherRouteContract {
 
     private static void checkFlash(InetAddress address, File file, String mode, MeterPackPusher.Result expected) {
         Attempt socket = new Attempt(address, false);
-        socket.input = new GatedInput(socket, mode, mode.equals("reply")
+        socket.input = new GatedInput(socket, mode, mode.endsWith("reply")
                 ? "ERROR".getBytes(StandardCharsets.US_ASCII) : new byte[0]);
         List<String> events = new ArrayList<>();
         List<String> logs = new ArrayList<>();
@@ -73,21 +76,24 @@ public final class MeterPackPusherRouteContract {
         }, file, true, new MeterPackPusher.Callback() {
             public void onLog(String line) {
                 logs.add(line);
-                if (line.equals("→ OTA")) events.add(line);
+                if (line.startsWith("→ OTA")) events.add(line);
                 if (line.contains("no reply (normal)")) throw new AssertionError("Silence is not an acknowledgment");
             }
             public void onProgress(long sent, long total) { if (sent == total) events.add("100%"); }
             public void onPhase(String phase) { events.add(phase); }
             public void checkCurrent() throws IOException {
                 if (mode.equals("route-change") && events.contains("drain")) throw new IOException("Lost before trigger");
+                if (mode.equals("retry-route-change") && events.contains("wait")) throw new IOException("Lost before retry");
             }
         });
         String body = "7GEMINI_PACK.BINfixture";
         boolean interrupted = mode.equals("route-change");
+        int attempts = interrupted ? 0 : mode.equals("timeout") ? 3 : mode.equals("retry-reply") ? 2 : 1;
         List<String> sequence = new ArrayList<>(List.of("port_wait", "connect", "data", "drain"));
         if (!interrupted) sequence.addAll(List.of("trigger", "→ OTA", "wait", "100%"));
+        for (int i = 2; i <= attempts; i++) sequence.add("→ OTA; attempt=" + i);
         if (!socket.closed || result != expected || !events.equals(sequence) ||
-                !socket.body.toString(StandardCharsets.US_ASCII).equals(interrupted ? body : body + "OTA")) {
+                !socket.body.toString(StandardCharsets.US_ASCII).equals(body + "OTA".repeat(attempts))) {
             throw new AssertionError(mode + ": " + result + " " + events + " " + socket.body);
         }
         List<String> expectedLog = new ArrayList<>(List.of("push begin; bytes=7; flash=true", "✓ pack check ok",
@@ -102,12 +108,21 @@ public final class MeterPackPusherRouteContract {
             expectedLog.add("drain complete; acks=" + (mode.equals("drain-ack") ? 10 : 0)
                     + "; received=" + (mode.equals("drain-ack") ? 30 : 0));
             expectedLog.addAll(List.of("trigger write begin; connection=upload", "→ OTA", "trigger write complete; holdMs=2000"));
-            expectedLog.add(mode.equals("timeout") ? "observation ended; received=0" :
-                    "closed by meter; received=" + (mode.equals("reply") ? 5 : 0));
+            for (int i = 2; i <= attempts; i++) {
+                expectedLog.add("→ OTA; attempt=" + i);
+                expectedLog.add("trigger write complete; holdMs=2000");
+            }
+            expectedLog.add(switch (mode) {
+                case "timeout" -> "observation ended; received=0";
+                case "retry-route-change" -> "push failed; stage=wait; sent=7; error=IOException";
+                case "read-error" -> "read error=IOException; received=0";
+                case "retry-reply" -> "observation ended; received=5";
+                default -> "closed by meter; received=" + (mode.equals("reply") ? 5 : 0);
+            });
         }
         if (!logs.stream().map(MeterPackPusherRouteContract::normalize).filter(expectedLog::contains).toList().equals(expectedLog))
             throw new AssertionError(mode + ": incomplete or out-of-order log " + logs);
-        for (String secret : List.of("ERROR", "Lost before trigger", address.getHostAddress(), "fixture", file.getPath())) {
+        for (String secret : List.of("ERROR", "Lost before", address.getHostAddress(), "fixture", file.getPath())) {
             if (logs.toString().contains(secret)) throw new AssertionError("Raw data in offline log");
         }
         System.out.println("PASS offline OTA " + mode + " -> " + result + " " + events);
@@ -145,7 +160,8 @@ public final class MeterPackPusherRouteContract {
         }
 
         @Override public int read(byte[] b, int off, int len) throws IOException {
-            if (mode.equals("timeout")) {
+            if (mode.equals("timeout") || mode.equals("retry-route-change") ||
+                    (mode.equals("retry-reply") && (socket.triggers < 2 || position > 0))) {
                 try { Thread.sleep(200); } catch (InterruptedException e) { throw new IOException(e); }
                 throw new SocketTimeoutException();
             }
@@ -156,7 +172,7 @@ public final class MeterPackPusherRouteContract {
                 }
                 while (true) {
                     if (socket.closed) throw new IOException("socket closed");
-                    if (socket.triggered) return -1;
+                    if (socket.triggers > 0) return -1;
                     if (acksEmitted < 10) {
                         if (System.nanoTime() >= nextAckNanos) {
                             acksEmitted++;
@@ -172,10 +188,11 @@ public final class MeterPackPusherRouteContract {
             }
             while (true) {
                 if (socket.closed) throw new IOException("socket closed");
-                if (socket.triggered) break;
+                if (socket.triggers > 0) break;
                 try { Thread.sleep(20); } catch (InterruptedException e) { throw new IOException(e); }
             }
-            if (mode.equals("reply") && position < reply.length) {
+            if (mode.equals("read-error")) throw new IOException("Synthetic read error");
+            if (position < reply.length) {
                 int n = Math.min(len, reply.length - position);
                 System.arraycopy(reply, position, b, off, n);
                 position += n;
@@ -195,7 +212,7 @@ public final class MeterPackPusherRouteContract {
         final InetAddress address;
         final boolean refuse;
         final TriggerAwareOutput body = new TriggerAwareOutput();
-        volatile boolean triggered;
+        volatile int triggers;
         long triggerAt;
         InputStream input = InputStream.nullInputStream();
         @Override public InputStream getInputStream() { return input; }
@@ -216,7 +233,7 @@ public final class MeterPackPusherRouteContract {
         @Override public void setSoTimeout(int timeout) { }
         @Override public OutputStream getOutputStream() { return body; }
         @Override public void close() {
-            if (triggered && System.nanoTime() - triggerAt < 1_990_000_000L)
+            if (triggers > 0 && System.nanoTime() - triggerAt < 1_990_000_000L)
                 throw new AssertionError("Closed before the two-second hold");
             closed = true;
         }
@@ -236,8 +253,10 @@ public final class MeterPackPusherRouteContract {
                 byte[] data = buf;
                 int n = count;
                 if (n >= 3 && data[n - 3] == 'O' && data[n - 2] == 'T' && data[n - 1] == 'A') {
+                    if (triggers > 0 && System.nanoTime() - triggerAt < 1_990_000_000L)
+                        throw new AssertionError("Repeated OTA before the two-second hold");
                     triggerAt = System.nanoTime();
-                    triggered = true;
+                    triggers++;
                 }
             }
         }

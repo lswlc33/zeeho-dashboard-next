@@ -35,6 +35,8 @@ public final class MeterPackPusher {
 
     private static final int OBSERVE_WAIT_MS = 2000;
 
+    private static final int MAX_TRIGGER_ATTEMPTS = 3;
+
     private static final int READ_TIMEOUT_MS = 500;
 
     private static final int PORT_WAIT_MS = 30000;
@@ -207,13 +209,26 @@ public final class MeterPackPusher {
             cb.onPhase("trigger");
             cb.onLog("trigger write begin; connection=upload");
             long beforeTrigger = receiver.receivedBytes();
-            os.write("OTA".getBytes(StandardCharsets.US_ASCII));
-            os.flush();
-            cb.onLog("→ OTA");
-            stage = "wait";
-            cb.onPhase("wait");
-            cb.onProgress(sent, total);
-            return observeFlash(receiver, cb, beforeTrigger);
+            byte[] trigger = "OTA".getBytes(StandardCharsets.US_ASCII);
+            for (int attempt = 1; attempt <= MAX_TRIGGER_ATTEMPTS; attempt++) {
+                if (attempt > 1) {
+                    // 复核路由期间也可能收到迟到回包，只有原连接一直静默才补发。
+                    if (!receiver.silentSince(beforeTrigger)) break;
+                    checkCurrent(cb);
+                    if (!receiver.silentSince(beforeTrigger)) break;
+                }
+                os.write(trigger);
+                os.flush();
+                cb.onLog(attempt == 1 ? "→ OTA" : "→ OTA; attempt=" + attempt);
+                if (attempt == 1) {
+                    stage = "wait";
+                    cb.onPhase("wait");
+                    cb.onProgress(sent, total);
+                }
+                cb.onLog("trigger write complete; holdMs=" + OBSERVE_WAIT_MS);
+                pause(OBSERVE_WAIT_MS);
+            }
+            return flashObservation(receiver, cb, beforeTrigger);
         } catch (Exception e) {
             cb.onFailure(e);
             if (receiver != null && (stage.equals("drain") || stage.equals("pre_trigger_check"))) {
@@ -282,10 +297,7 @@ public final class MeterPackPusher {
         }
     }
 
-    private static Result observeFlash(Receiver receiver, Callback cb, long base) throws IOException {
-        cb.onLog("trigger write complete; holdMs=" + OBSERVE_WAIT_MS);
-        // 保持上传连接满两秒，后台线程继续记录回包，断线也不重发。
-        pause(OBSERVE_WAIT_MS);
+    private static Result flashObservation(Receiver receiver, Callback cb, long base) {
         IOException error = receiver.error();
         boolean disconnected = receiver.disconnected();
         long received = receiver.receivedBytes() - base;
@@ -420,6 +432,10 @@ public final class MeterPackPusher {
 
         boolean disconnected() {
             return disconnected;
+        }
+
+        boolean silentSince(long base) {
+            return !disconnected && error == null && receivedBytes() == base;
         }
 
         IOException error() {

@@ -6,6 +6,7 @@ import org.json.JSONArray;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.*;
+import java.time.LocalDate;
 
 /** Shared monitor execution. A work item is one account message page or one owner's vehicle sample. */
 final class MonitorPolling {
@@ -43,13 +44,13 @@ final class MonitorPolling {
             NativeStore.Session s = MonitorIdentity.session(ticket);
             AppLog.Scope scope = ApiClient.accountScope(c, s, source, UUID.randomUUID().toString(), false);
             tasks.add(new MonitorQueue.Task("message|" + ticket.accountKey, ticket.accountKey, ticket.credentialVersion,
-                subscriber, shared -> account(c, ticket, shared, scope)));
+                subscriber, shared -> account(c, ticket, shared, scope, manual)));
         }
         for (MonitorIdentity.VehicleTicket ticket : vehicles) {
             NativeStore.Session s = MonitorIdentity.session(ticket);
             AppLog.Scope scope = ApiClient.accountScope(c, s, source, UUID.randomUUID().toString(), true);
             tasks.add(new MonitorQueue.Task("vehicle|" + MonitorIdentity.physicalVehicleKey(ticket.vin), ticket.accountTicket.accountKey,
-                ticket.accountTicket.credentialVersion, ticket.selectionVersion, subscriber, shared -> vehicle(c, ticket, shared, scope)));
+                ticket.accountTicket.credentialVersion, ticket.selectionVersion, subscriber, shared -> vehicle(c, ticket, shared, scope, manual)));
         }
         List<CompletableFuture<MonitorQueue.Result>> requests = QUEUE.submit(tasks, manual);
         // Service is a continuing subscriber: its next tick must replenish due objects even while
@@ -72,7 +73,7 @@ final class MonitorPolling {
         if (!active(guard)) { if (result != null) result.discard("monitor_revoked"); return NONE; }
         return new Poller.TimedResult(result, before, after);
     }
-    private static MonitorQueue.Result vehicle(Context c, MonitorIdentity.VehicleTicket ticket, BooleanSupplier caller, AppLog.Scope scope) throws Exception {
+    private static MonitorQueue.Result vehicle(Context c, MonitorIdentity.VehicleTicket ticket, BooleanSupplier caller, AppLog.Scope scope, boolean manual) throws Exception {
         BooleanSupplier guard = () -> caller.getAsBoolean() && MonitorIdentity.currentVehicle(c, ticket);
         if (!active(guard)) return new MonitorQueue.Result(true, false, 0);
         NativeStore.Session s = MonitorIdentity.session(ticket);
@@ -87,13 +88,26 @@ final class MonitorPolling {
         android.content.SharedPreferences prefs = NativeStore.scopeSp(c, ticket.vehicleKey);
         long now = System.currentTimeMillis();
         JSONObject ride = null;
-        if (home.ok() && now - prefs.getLong("rideFetchedAt", 0) >= Poller.RIDE_INTERVAL_MS) {
+        JSONObject rideMonth = null;
+        String month = LocalDate.now().toString().substring(0, 7);
+        if (home.ok() && (manual || now - prefs.getLong("rideFetchedAt", 0) >= Poller.RIDE_INTERVAL_MS)) {
             Poller.TimedResult r = request(guard, () -> api.rideHome(ticket.vin));
             if (r.auth()) return new MonitorQueue.Result(false, true, 1_800_000);
             ride = r.object(0);
             if (ride != null) MonitorIdentity.commitVehicle(c, ticket, () -> prefs.edit().putLong("rideFetchedAt", r.receivedAt).apply());
         }
-        if (home.ok() && now - prefs.getLong("tireFetchedAt", 0) >= Poller.TIRE_INTERVAL_MS) {
+        if (home.ok() && (manual || now - prefs.getLong("rideMonthFetchedAt", 0) >= Poller.RIDE_INTERVAL_MS)) {
+            Poller.TimedResult r = request(guard, () -> api.rideMonth(ticket.vin, month));
+            if (r.auth()) return new MonitorQueue.Result(false, true, 1_800_000);
+            rideMonth = r.object(0);
+            if (rideMonth != null) {
+                Poller.putRideMonthDays(json, rideMonth, month);
+                if (json.has("monthDays")) {
+                    MonitorIdentity.commitVehicle(c, ticket, () -> prefs.edit().putLong("rideMonthFetchedAt", r.receivedAt).apply());
+                }
+            }
+        }
+        if (home.ok() && (manual || now - prefs.getLong("tireFetchedAt", 0) >= Poller.TIRE_INTERVAL_MS)) {
             Poller.TimedResult items = request(guard, () -> api.vehicleSetItems(ticket.vin));
             if (items.auth()) return new MonitorQueue.Result(false, true, 1_800_000);
             if (items.ok() && ApiClient.tireSensorType(home.result, items.result, ticket.vin) != null) {
@@ -117,7 +131,7 @@ final class MonitorPolling {
         return new MonitorQueue.Result(home.ok() && battery.ok(), false,
             MonitorQueue.vehicleInterval(status.charge, status.lock, status.chargeKnown));
     }
-    private static MonitorQueue.Result account(Context c, MonitorIdentity.AccountTicket ticket, BooleanSupplier caller, AppLog.Scope scope) throws Exception {
+    private static MonitorQueue.Result account(Context c, MonitorIdentity.AccountTicket ticket, BooleanSupplier caller, AppLog.Scope scope, boolean manual) throws Exception {
         BooleanSupplier guard = () -> caller.getAsBoolean() && MonitorIdentity.authorized(c, ticket, "request_or_response");
         if (!active(guard)) return new MonitorQueue.Result(true, false, 0);
         NativeStore.Session s = MonitorIdentity.session(ticket);
@@ -157,11 +171,22 @@ final class MonitorPolling {
         json.put("messagePage", first).put("messagePages", pages).put("messagePagesComplete", complete);
         final int resumePage = complete ? 2 : nextPage;
         if (success) MonitorIdentity.commitIfAuthorized(c, ticket, () -> prefs.edit().putInt("messageNextPage", resumePage).apply());
-        if (!auth && System.currentTimeMillis() - prefs.getLong("scoreFetchedAt", 0) >= Poller.RIDE_INTERVAL_MS) {
+        if (!auth && (manual || System.currentTimeMillis() - prefs.getLong("scoreFetchedAt", 0) >= Poller.RIDE_INTERVAL_MS)) {
             Poller.TimedResult score = request(guard, () -> api.integralTotal(s.uid));
             auth = score.auth();
             Poller.putExtras(json, null, score.object(0), null);
             if (score.ok()) MonitorIdentity.commitIfAuthorized(c, ticket, () -> prefs.edit().putLong("scoreFetchedAt", score.receivedAt).apply());
+        }
+        if (!auth && (manual || System.currentTimeMillis() - prefs.getLong("userInfoFetchedAt", 0) >= Poller.RIDE_INTERVAL_MS)) {
+            Poller.TimedResult user = request(guard, () -> api.userInfo(s.uid));
+            auth = user.auth();
+            JSONObject userObj = user.object(0);
+            if (userObj != null) {
+                Poller.putUserFields(json, userObj);
+                if (json.has("fans") || json.has("follows") || json.has("posts")) {
+                    MonitorIdentity.commitIfAuthorized(c, ticket, () -> prefs.edit().putLong("userInfoFetchedAt", user.receivedAt).apply());
+                }
+            }
         }
         if (!active(guard)) return new MonitorQueue.Result(true, false, 0);
         StatusFeed.apply(c, json, ticket, scope);

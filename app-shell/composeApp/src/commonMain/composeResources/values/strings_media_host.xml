@@ -37,13 +37,11 @@
     <string name="media_host_no_account">Add an account before using cloud features.</string>
     <string name="media_host_quote_required">Calculate and review a fresh server quote before creating an order.</string>
     <string name="media_host_wallpaper_name_hint">Enter a wallpaper name</string>
-    <string name="media_host_wallpaper_name_limit">Up to 15 characters</string>
     <string name="media_host_wallpaper_theme_conflict_title">Dashboard theme conflict</string>
     <string name="media_host_wallpaper_theme_conflict">The current dashboard theme does not support custom wallpapers. Confirm to apply the wallpaper and restore the default theme.</string>
     <string name="media_host_wallpaper_sync_pending">The cloud reports a custom wallpaper in use, but the list has not marked which one. Refresh to check again.</string>
     <string name="media_host_wallpaper_slot_main">Dashboard main image</string>
     <string name="media_host_wallpaper_slot_speed">Speed card</string>
-    <string name="media_host_wallpaper_slot_selected">%1$d of %2$d slots selected</string>
     <string name="media_host_wallpaper_slots">Wallpaper slots</string>
     <string name="media_host_wallpaper_preview">Final preview</string>
     <string name="media_host_wallpaper_adjust">Image framing</string>

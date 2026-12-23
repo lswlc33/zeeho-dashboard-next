@@ -53,7 +53,6 @@ object CouiVehicleSettingPolicy {
         if (demo) return true
         return when (rowKey) {
             "ckMode" -> joystick
-            "buttonTest" -> true
             "customButtonSingle" -> !joystick
             "customButtonLeft", "customButtonRight" -> joystick && !combo
             "customButtonCombination" -> joystick && combo

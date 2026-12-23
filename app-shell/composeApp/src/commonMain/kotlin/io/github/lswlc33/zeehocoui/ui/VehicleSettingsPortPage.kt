@@ -6,12 +6,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
 import io.github.lswlc33.zeehocoui.platform.*
 import io.github.lswlc33.zeehocoui.ui.rememberCouiPullRefresh
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.ui.CouiPage
+import io.github.lswlc33.zeehocoui.ui.CouiTopBarStyle
+import io.github.lswlc33.zeehocoui.ui.MediaHomeSurfaceCard
 import io.github.lswlc33.zeehocoui.ui.CouiOverlayDialog
 import io.github.lswlc33.zeehocoui.ui.home.HomeDashboardPreviewNotice
 import io.github.lswlc33.zeehocoui.resources.*
@@ -81,6 +85,7 @@ fun VehicleSettingsPage(
     onOpen: (String) -> Unit = port::open,
     overlays: @Composable () -> Unit = {},
     pageActive: Boolean = true,
+    initialSearchFocus: String? = null,
 ) {
     val state by port.state.collectAsState()
     val identity = state.identity
@@ -98,12 +103,19 @@ fun VehicleSettingsPage(
     val scope = remember(port, identity, model, pageActive) { CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job])) }
     DisposableEffect(scope) { onDispose { scope.cancel() } }
     val snackbar = remember { SnackbarHostState() }
+    var searching by rememberSaveable(identity) { mutableStateOf(false) }
+    var query by rememberSaveable(identity) { mutableStateOf("") }
+    var searchFocus by remember(identity, initialSearchFocus) { mutableStateOf(initialSearchFocus) }
+    var searchFocusNonce by remember(identity) { mutableIntStateOf(0) }
+    var pendingSearchDestination by remember(identity) { mutableStateOf<Pair<String, String>?>(null) }
+    var searchHistory by rememberSaveable(identity) { mutableStateOf(emptyList<String>()) }
+    val searchState = rememberTopAppBarSearchState(active = searching)
     var snapshot by remember(port, identity, model) {
         val cached = port.cachedRead(identity)
         mutableStateOf(vehicleSettingsReadSnapshot(cached, identity, live = cached != null))
     }
     var loading by remember(port, identity, model) { mutableStateOf(false) }
-    var writingKey by remember(port, identity, model) { mutableStateOf<String?>(null) }
+    var writingKeys by remember(port, identity, model) { mutableStateOf<Set<String>>(emptySet()) }
     var status by remember(port, identity, model) { mutableStateOf("") }
     var reload by remember(port, identity, model) { mutableStateOf(0) }
     var showUnavailable by remember(port) { mutableStateOf(false) }
@@ -136,8 +148,10 @@ fun VehicleSettingsPage(
         if (platformSnapshotLoaded && livePlatformSnapshot.identity == identity)
             retainedPlatformSnapshot = livePlatformSnapshot
     }
-    var localSaving by remember(port, identity, model) { mutableStateOf(false) }
-    var platformSaving by remember(port, identity, model) { mutableStateOf(false) }
+    var localSavingKeys by remember(port, identity, model) { mutableStateOf<Set<String>>(emptySet()) }
+    var platformSavingKeys by remember(port, identity, model) { mutableStateOf<Set<String>>(emptySet()) }
+    val localSaving = localSavingKeys.isNotEmpty()
+    val platformSaving = platformSavingKeys.isNotEmpty()
     var seatOpen by remember(port, identity, model) { mutableStateOf(false) }
     var seatDraft by remember(port, identity, model) { mutableStateOf<CouiVehicleSettingPolicy.SeatVisibility?>(null) }
     var tireOpen by remember(port, identity, model) { mutableStateOf(false) }
@@ -148,7 +162,7 @@ fun VehicleSettingsPage(
     var batteryOpen by remember(port, identity, model) { mutableStateOf(false) }
     val localSupported = native.localPreferencesSupported
     val seat = CouiVehicleSettingPolicy.SeatVisibility.entries.firstOrNull { it.key == native.local["local-seat-visibility"] }
-    val writing = writingKey != null || localSaving || platformSaving || native.saving
+    val writing = writingKeys.isNotEmpty() || localSaving || platformSaving || native.saving
     val liveSnapshot = snapshot.copy(battery = state.battery ?: snapshot.battery,
         tireSettingsLoaded = native.tires?.identity == identity, meterBatteryConfirmed = native.meterBattery != null)
     val batterySummary = vehicleSettingsBatterySummary(liveSnapshot.battery)
@@ -157,9 +171,9 @@ fun VehicleSettingsPage(
     val hasStableStructure = snapshot.capabilities.isNotEmpty() || snapshot.values != null
     val initialLoading = loading && !hasStableStructure
     val settingsContext = VehicleSettingsContext(model = model, demo = state.demo || preview,
-        shared = state.shared, loading = initialLoading, writing = writing, hasVehicle = hasVehicle,
+        shared = state.shared, loading = initialLoading, writing = false, writingKeys = writingKeys, hasVehicle = hasVehicle,
         combo = native.local["ck_mode"] == CouiVehicleSettingPolicy.CkMode.Combo.key,
-        seatLoaded = seat != null, seatEditable = native.seatEditable && !native.localReadFailed, seatSaving = localSaving,
+        seatLoaded = seat != null, seatEditable = native.seatEditable && !native.localReadFailed, seatSaving = "local-seat-visibility" in localSavingKeys,
         showUnavailable = showUnavailable,
         vehicleLinkAvailable = LocalAppHostCapabilities.current.allowsRoute("vehicle_link"))
     // Gate the refresh inside the gesture instead of removing the handler: a null handler swaps
@@ -196,9 +210,122 @@ fun VehicleSettingsPage(
         else remember(settingsContext, liveSnapshot, text) {
             CouiVehicleSettingResolver.resolvePage(settingsContext, liveSnapshot, text)
         }
-
-    LaunchedEffect(status, writingKey) {
-        if (status.isNotBlank() && writingKey == null) snackbar.showSnackbar(status)
+    val searchHintLabel = stringResource(Res.string.vs_search_hint)
+    val searchHistoryTitle = stringResource(Res.string.vs_search_history)
+    val searchEmptyLabel = stringResource(Res.string.vs_search_empty)
+    val subVoltageTitle = stringResource(Res.string.device_parity_cvs_ae4_voltage)
+    val subCurrentTitle = stringResource(Res.string.device_parity_cvs_ae4_current)
+    val subNitroTitle = stringResource(Res.string.device_parity_cc_nitro_preset)
+    val subInductivePairTitle = stringResource(Res.string.device_parity_ciu_pair_step_pair)
+    val subInductive3PairTitle = stringResource(Res.string.device_parity_ciu3_pair_action)
+    val subOtaSourcesTitle = stringResource(Res.string.ota_sources)
+    val subExtRememberedTitle = stringResource(Res.string.device_parity_cext_remembered_title)
+    val subExtScanTitle = stringResource(Res.string.device_parity_cext_scan_title)
+    val subCdmEnergyTitle = stringResource(Res.string.cdm_param_energy_title)
+    val subCdmCurveTitle = stringResource(Res.string.cdm_param_curve_title)
+    val searchEntries = buildList {
+        val visibleParentTitles = mutableMapOf<String, Pair<String, String>>()
+        pageModel.groups.forEach { (group, rows) ->
+            val groupTitle = text(group.title, emptyList())
+            rows.forEach { row ->
+                val title = text(row.definition.title, emptyList())
+                val hint = vehicleEntryHint(row.definition.id)?.let { text(it, emptyList()) }.orEmpty()
+                visibleParentTitles[row.definition.id] = groupTitle to title
+                add(VehicleSettingsSearchItem(
+                    key = "entry_${row.definition.id}",
+                    title = title,
+                    subtitle = groupTitle,
+                    parentEntryId = row.definition.id,
+                    destination = row.definition.destination.takeIf { row.canOpen && !preview },
+                    focusId = row.definition.id,
+                    keywords = "$title $groupTitle $hint",
+                ))
+            }
+        }
+        pageModel.independent.forEach { row ->
+            val title = text(row.definition.title, emptyList())
+            val groupTitle = string(VehicleSettingsText.cv_title)
+            val hint = vehicleEntryHint(row.definition.id)?.let { text(it, emptyList()) }.orEmpty()
+            visibleParentTitles[row.definition.id] = groupTitle to title
+            add(VehicleSettingsSearchItem(
+                key = "entry_${row.definition.id}",
+                title = title,
+                subtitle = groupTitle,
+                parentEntryId = row.definition.id,
+                destination = row.definition.destination.takeIf { row.canOpen && !preview },
+                focusId = row.definition.id,
+                keywords = "$title $groupTitle $hint",
+            ))
+        }
+        if (!preview) {
+            fun addSubItem(parentId: String, destination: String, focusId: String, title: String) {
+                val (groupTitle, parentTitle) = visibleParentTitles[parentId] ?: return
+                add(VehicleSettingsSearchItem(
+                    key = "sub_${parentId}_$focusId",
+                    title = title,
+                    subtitle = "$groupTitle · $parentTitle",
+                    parentEntryId = parentId,
+                    destination = destination,
+                    focusId = focusId,
+                    keywords = "$title $parentTitle $groupTitle",
+                ))
+            }
+            addSubItem("local-controller", "controller", "controller-voltage", subVoltageTitle)
+            addSubItem("local-controller", "controller", "controller-current", subCurrentTitle)
+            addSubItem("local-controller", "controller", "controller-nitro", subNitroTitle)
+            addSubItem("inductive-unlock", "inductive", "inductive-pair", subInductivePairTitle)
+            addSubItem("inductive-unlock-3", "inductive3", "inductive3-pair", subInductive3PairTitle)
+            addSubItem("action-firmware", "ota", "firmware-sources", subOtaSourcesTitle)
+            addSubItem("local-external-device", "external_devices", "external-remembered", subExtRememberedTitle)
+            addSubItem("local-external-device", "external_devices", "external-scan", subExtScanTitle)
+            addSubItem("custom-drive-mode", "custom_drive_mode", "cdm-modes", subCdmEnergyTitle)
+            addSubItem("custom-drive-mode", "custom_drive_mode", "cdm-modes", subCdmCurveTitle)
+        }
+    }
+    val needle = query.trim().lowercase()
+    val searchResults = if (needle.isEmpty()) emptyList() else searchEntries.filter {
+        it.keywords.lowercase().contains(needle)
+    }.take(30)
+    fun rememberSearchTerm(value: String) {
+        val term = value.trim()
+        if (term.isNotEmpty()) searchHistory = (listOf(term) + searchHistory.filter { it != term }).take(8)
+    }
+    fun selectSearch(item: VehicleSettingsSearchItem) {
+        rememberSearchTerm(query.ifBlank { item.title })
+        searching = false
+        query = ""
+        pendingSearchDestination = item.destination?.let { it to item.focusId }
+        searchFocus = item.parentEntryId
+        searchFocusNonce++
+    }
+    fun finishSearchFocus() {
+        searchFocus = null
+        pendingSearchDestination?.let { (destination, id) ->
+            pendingSearchDestination = null
+            port.open(destination, id)
+        }
+    }
+    val searchRows: LazyListScope.() -> Unit = {
+        if (needle.isEmpty() && searchHistory.isNotEmpty()) item("vehicle_settings_search_history") {
+            SearchHistory(searchHistoryTitle, searchHistory, { query = it }, { searchHistory = emptyList() })
+        }
+        if (needle.isNotEmpty() && searchResults.isEmpty()) item("vehicle_settings_search_empty") {
+            EmptyState(title = searchEmptyLabel, modifier = Modifier.fillMaxWidth().padding(16.dp))
+        }
+        if (searchResults.isNotEmpty()) item("vehicle_settings_search_results") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    searchResults.forEach { item ->
+                        item(key = item.key) {
+                            BasicComponent(title = item.title, summary = item.subtitle, enabled = true, onClick = { selectSearch(item) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(status, writingKeys) {
+        if (status.isNotBlank() && writingKeys.isEmpty()) snackbar.showSnackbar(status)
     }
     LaunchedEffect(port, identity, model, pageActive, state.accountsLoaded, state.preview, state.noVehicleConfirmed, state.demo, reload) {
         if (!active) return@LaunchedEffect
@@ -225,7 +352,7 @@ fun VehicleSettingsPage(
         if (frozen.identity != identity) { status = string(VehicleSettingsText.cv_stale); return }
         val prepared = CouiVehicleWriteGuard.prepare(spec, value, latestSnapshot.values,
             CouiVehicleSettingResolver.valueOf(spec, latestSnapshot),
-            CouiVehicleSettingResolver.supported(spec, latestContext, latestSnapshot), frozen, loading, writing)
+            CouiVehicleSettingResolver.supported(spec, latestContext, latestSnapshot), frozen, loading, spec.rowKey in writingKeys)
             ?: return
         scope.launch {
             try {
@@ -238,27 +365,35 @@ fun VehicleSettingsPage(
         }
     }
     fun execute(write: PendingVehicleWrite) {
-        if (!active) return
+        if (!active || write.setting.rowKey in writingKeys) return
+        writingKeys = writingKeys + write.setting.rowKey
         scope.launch {
-            CouiVehicleSettingsService(object : CouiVehicleSettingsService.Host {
-                override fun validIdentity(write: PendingVehicleWrite) = CouiVehicleWriteGuard.validIdentity(write,
-                    port.state.value, port.validReceipt(write.identity, write.receipt))
-                override fun supported(spec: VehicleSetting) = CouiVehicleSettingResolver.supported(spec, latestContext, latestSnapshot)
-                override suspend fun call(id: String, body: JsonObject?, isCurrent: (() -> Boolean)?) =
-                    port.call(id, write.identity, write.receipt, body = body,
-                        isCurrent = { validIdentity(write) && (isCurrent?.invoke() ?: true) })
-                override fun updateValues(values: JsonObject) { if (validIdentity(write)) snapshot = snapshot.copy(values = values) }
-                override fun speedReadValid(valid: Boolean) { snapshot = snapshot.copy(speedReadValid = valid) }
-                override fun writing(key: String?) { writingKey = key }
-                override fun status(message: String) { status = message }
-                override fun text(resource: Int, vararg args: Any) = latestText(resource, args.toList())
-            }).execute(write)
+            try {
+                CouiVehicleSettingsService(object : CouiVehicleSettingsService.Host {
+                    override fun validIdentity(write: PendingVehicleWrite) = CouiVehicleWriteGuard.validIdentity(write,
+                        port.state.value, port.validReceipt(write.identity, write.receipt))
+                    override fun supported(spec: VehicleSetting) = CouiVehicleSettingResolver.supported(spec, latestContext, latestSnapshot)
+                    override suspend fun call(id: String, body: JsonObject?, isCurrent: (() -> Boolean)?) =
+                        port.call(id, write.identity, write.receipt, body = body,
+                            isCurrent = { validIdentity(write) && (isCurrent?.invoke() ?: true) })
+                    override fun updateValues(values: JsonObject) { if (validIdentity(write)) snapshot = snapshot.copy(values = values) }
+                    override fun speedReadValid(valid: Boolean) { snapshot = snapshot.copy(speedReadValid = valid) }
+                    override fun writing(key: String?) {
+                        writingKeys = if (key == null) writingKeys - write.setting.rowKey else writingKeys + key
+                    }
+                    override fun status(message: String) { status = message }
+                    override fun text(resource: Int, vararg args: Any) = latestText(resource, args.toList())
+                }).execute(write)
+            } finally {
+                writingKeys = writingKeys - write.setting.rowKey
+            }
         }
     }
+
     fun saveLocal(key: String, value: String) {
-        if (!localSupported || !active || writing || loading) return
+        if (!localSupported || !active || key in localSavingKeys || loading) return
         val error = if (key == "local-seat-visibility") VehicleSettingsText.cvs_seat_save_failed else VehicleSettingsText.cv_ck_mode_save_failed
-        localSaving = true
+        localSavingKeys = localSavingKeys + key
         scope.launch {
             val frozen = identity
             try {
@@ -273,12 +408,12 @@ fun VehicleSettingsPage(
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (port.state.value.identity == frozen) status = latestText(error, emptyList()) }
-            finally { localSaving = false }
+            finally { localSavingKeys = localSavingKeys - key }
         }
     }
     fun openTires() {
         val session = platform ?: return
-        if (!active || writing || tireOpening) return
+        if (!active || "tire-band" in platformSavingKeys || tireOpening) return
         tireOpen = true; tireDraft = null; tireError = null; tireOpening = true
         scope.launch {
             try {
@@ -295,8 +430,8 @@ fun VehicleSettingsPage(
     fun saveMeter(volts: Int?, ampHours: Int?, restore: Boolean = false) {
         val session = platform ?: return
         val expected = meterDraft ?: return
-        if (!active || writing || state.shared) return
-        platformSaving = true
+        if (!active || "meter-battery" in platformSavingKeys || state.shared) return
+        platformSavingKeys = platformSavingKeys + "meter-battery"
         scope.launch {
             try {
                 val result = session.saveMeterBattery(expected, volts, ampHours, restore)
@@ -306,7 +441,7 @@ fun VehicleSettingsPage(
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (port.state.value.identity == identity) { status = latestText(VehicleSettingsText.ae5i_unconfirmed, emptyList()); meterDraft = null } }
-            finally { platformSaving = false }
+            finally { platformSavingKeys = platformSavingKeys - "meter-battery" }
         }
     }
 
@@ -314,13 +449,13 @@ fun VehicleSettingsPage(
     if (preview) {
         val firstRun = state.preview && identity.accountId.isBlank()
         VehicleSettingsPage(model = pageModel, text = text, onBack = onBack, modifier = modifier,
-            bottomBar = bottomBar, stateKey = identity, readOnly = true,
+            bottomBar = bottomBar, stateKey = identity, readOnly = true, leadingItemCount = 1, searchContentVisible = searchState.isContentVisible, searchResultsVisible = searchState.isResultsVisible, searchFocus = searchFocus, searchFocusNonce = searchFocusNonce, onSearchFocusHandled = ::finishSearchFocus,
             onOffer = { _, _ -> }, onEdit = {}, onOpen = {},
-            pageHost = { rows, sharedOverlays ->
-                CouiPage(title = string(VehicleSettingsText.cv_title), modifier = modifier, onBack = onBack,
-                    bottomBar = bottomBar, overlays = sharedOverlays,
+            pageHost = { rows, sharedOverlays, listState ->
+                CouiPage(title = string(VehicleSettingsText.cv_title), modifier = modifier, onBack = onBack, topBarStyle = CouiTopBarStyle.SettingsHome,
+                    bottomBar = bottomBar, overlays = sharedOverlays, listState = listState, searchResults = searchRows, topBarSearchState = searchState, topBarBottomContent = { TopAppBarSearchBar(query = query, onQueryChange = { query = it }, expanded = searching, onExpandedChange = { expanded -> searching = expanded; if (!expanded) { rememberSearchTerm(query); query = "" } }, cancelText = stringResource(Res.string.secondary_coui_cancel), onSearch = { rememberSearchTerm(it) }, label = searchHintLabel, hints = searchHistory) },
                     actions = {
-                        if (firstRun) IconButton(onClick = { onOpen("accounts") }) {
+                        if (firstRun) IconButton(onClick = { onOpen("accounts") }, material = true) {
                             Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings))
                         }
                     }) {
@@ -352,7 +487,7 @@ fun VehicleSettingsPage(
     }
 
     VehicleSettingsPage(model = pageModel, text = text, onBack = onBack, modifier = modifier, bottomBar = bottomBar,
-        loading = initialLoading || (!preview && !hasStableStructure), writingKey = writingKey, stateKey = identity, readOnly = preview,
+        loading = initialLoading || (!preview && !hasStableStructure), writingKeys = writingKeys, stateKey = identity, readOnly = preview, leadingItemCount = if (preview || state.demo || !hasVehicle) 1 else 0, searchContentVisible = searchState.isContentVisible, searchResultsVisible = searchState.isResultsVisible, searchFocus = searchFocus, searchFocusNonce = searchFocusNonce, onSearchFocusHandled = ::finishSearchFocus,
         onOffer = ::offer, onEdit = { editor = it; editorChoice = null; editorOpen = true }, onOpen = onOpen,
         platformRow = { row ->
             val spec = row.setting?.spec
@@ -360,24 +495,24 @@ fun VehicleSettingsPage(
                 row.definition.id == "local-seat-visibility" -> {
                     ArrowPreference(title = string(row.definition.title), summary = seat?.let { string(vehicleSettingsSeatLabel(it)) },
                         enabled = row.canOpen,
-                        onClick = { if (!localSaving) { seatDraft = seat ?: CouiVehicleSettingPolicy.SeatVisibility.ShowAll; seatOpen = true } })
+                        onClick = { if ("local-seat-visibility" !in localSavingKeys) { seatDraft = seat ?: CouiVehicleSettingPolicy.SeatVisibility.ShowAll; seatOpen = true } })
                     true
                 }
                 row.definition.id == CouiVehicleSettingCatalog.meterBatteryId -> {
                     val current = native.meterBattery
                     ArrowPreference(title = string(row.definition.title), summary = current?.let {
                         if (it.oem) string(VehicleSettingsText.ae5i_battery_oem) else string(VehicleSettingsText.ae5i_battery_value, it.volts, it.ampHours)
-                    }, enabled = row.canOpen && current != null && !writing, onClick = { meterDraft = current })
+                    }, enabled = row.canOpen && current != null && "meter-battery" !in platformSavingKeys, onClick = { meterDraft = current })
                     true
                 }
                 spec?.bodyKind == "tire_band" -> {
                     ArrowPreference(title = string(row.definition.title), summary = vehicleSettingsTireSummary(native.tires, text),
-                        enabled = active && platform != null && !writing && !native.tireLoading, onClick = ::openTires)
+                        enabled = active && platform != null && "tire-band" !in platformSavingKeys && !native.tireLoading, onClick = ::openTires)
                     true
                 }
                 spec?.rowKey == "batteryInfo" && CouiVehicleSettingResolver.hasLithiumReadings(liveSnapshot) -> {
                     ArrowPreference(title = string(row.definition.title), summary = batterySummary,
-                        enabled = row.canOpen && !writing, onClick = { batteryOpen = true })
+                        enabled = row.canOpen, onClick = { batteryOpen = true })
                     true
                 }
                 spec?.bodyKind == "ck_mode" -> {
@@ -385,7 +520,7 @@ fun VehicleSettingsPage(
                         summary = string(if (localSupported) VehicleSettingsText.cv_ck_mode_hint else VehicleSettingsText.csd_read_only),
                         items = listOf(string(VehicleSettingsText.cv_ck_mode_independent), string(VehicleSettingsText.cv_ck_mode_combo)),
                         selectedIndex = if (settingsContext.combo) 1 else 0,
-                        enabled = row.canEdit && active && localSupported && !writing,
+                        enabled = row.canEdit && active && localSupported && "ck_mode" !in localSavingKeys,
                         onSelectedIndexChange = { index -> if (row.canEdit && localSupported && !preview && index in 0..1) saveLocal("ck_mode",
                             if (index == 1) CouiVehicleSettingPolicy.CkMode.Combo.key else CouiVehicleSettingPolicy.CkMode.Independent.key)
                             else status = string(VehicleSettingsText.csd_read_only) })
@@ -400,11 +535,19 @@ fun VehicleSettingsPage(
                     modifier = Modifier.padding(horizontal = 20.dp))
             }
         },
-        pageHost = { rows, sharedOverlays ->
-            CouiPage(title = string(VehicleSettingsText.cv_title), modifier = modifier, onBack = onBack, bottomBar = bottomBar,
+        pageHost = { rows, sharedOverlays, listState ->
+            CouiPage(title = string(VehicleSettingsText.cv_title), modifier = modifier, onBack = onBack, topBarStyle = CouiTopBarStyle.SettingsHome, bottomBar = bottomBar,
+                listState = listState,
                 snackbarHostState = snackbar, refreshing = pullRefreshing, onRefresh = pullRefresh,
+                topBarSearchState = searchState,
+                searchResults = searchRows,
+                topBarBottomContent = { TopAppBarSearchBar(query = query, onQueryChange = { query = it }, expanded = searching,
+                    onExpandedChange = { expanded -> searching = expanded; if (!expanded) { rememberSearchTerm(query); query = "" } },
+                    cancelText = stringResource(Res.string.secondary_coui_cancel),
+                    onSearch = { rememberSearchTerm(it) },
+                    label = searchHintLabel, hints = searchHistory) },
                 actions = {
-                    IconButton(onClick = { showUnavailable = !showUnavailable }, enabled = hasVehicle) {
+                    IconButton(onClick = { showUnavailable = !showUnavailable }, enabled = hasVehicle, material = true) {
                         Icon(if (showUnavailable) COUIIcons.Hide else COUIIcons.Show,
                             string(if (showUnavailable) VehicleSettingsText.csd_hide_unavailable else VehicleSettingsText.csd_show_unavailable))
                     }
@@ -414,20 +557,20 @@ fun VehicleSettingsPage(
                     CompositionLocalProvider(LocalVehicleSettingsPlatformReadback provides native,
                         LocalVehicleSettingsBatteryReadback provides liveSnapshot.battery) { sharedOverlays() }
                     overlays()
-                    VehicleSettingsSeatVisibilitySheet(seatOpen, seatDraft, localSaving, seat,
-                        onDismiss = { if (!localSaving) seatOpen = false }, onChoose = { seatDraft = it },
+                    VehicleSettingsSeatVisibilitySheet(seatOpen, seatDraft, "local-seat-visibility" in localSavingKeys, seat,
+                        onDismiss = { if ("local-seat-visibility" !in localSavingKeys) seatOpen = false }, onChoose = { seatDraft = it },
                         onSave = { seatDraft?.let { saveLocal("local-seat-visibility", it.key) } }, text = text,
                         readOnly = !native.seatEditable)
                     VehicleSettingsMeterBatteryEditor(meterDraft != null, meterDraft?.volts, meterDraft?.ampHours, meterDraft?.oem,
-                        onDismiss = { if (!platformSaving) meterDraft = null }, onSave = { volts, ampHours -> saveMeter(volts, ampHours) },
-                        onReset = { saveMeter(null, null, true) }, text = text, readOnly = state.shared, busy = platformSaving)
-                    VehicleSettingsTireBandSheet(tireOpen, tireDraft, tireOpening || native.tireLoading, platformSaving,
+                        onDismiss = { if ("meter-battery" !in platformSavingKeys) meterDraft = null }, onSave = { volts, ampHours -> saveMeter(volts, ampHours) },
+                        onReset = { saveMeter(null, null, true) }, text = text, readOnly = state.shared, busy = "meter-battery" in platformSavingKeys)
+                    VehicleSettingsTireBandSheet(tireOpen, tireDraft, tireOpening || native.tireLoading, "tire-band" in platformSavingKeys,
                         editable = active && !state.shared && platform != null, error = tireError,
-                        onDismiss = { if (!platformSaving) { tireOpen = false; tireDraft = null } },
+                        onDismiss = { if ("tire-band" !in platformSavingKeys) { tireOpen = false; tireDraft = null } },
                         onSave = { expected, bands ->
                             val session = platform
-                            if (session != null && !platformSaving && !state.shared && active) {
-                                platformSaving = true; tireError = null
+                            if (session != null && "tire-band" !in platformSavingKeys && !state.shared && active) {
+                                platformSavingKeys = platformSavingKeys + "tire-band"; tireError = null
                                 scope.launch {
                                     try {
                                         val result = session.saveTireBands(expected, bands)
@@ -439,7 +582,7 @@ fun VehicleSettingsPage(
                                         }
                                     } catch (cancelled: CancellationException) { throw cancelled }
                                     catch (_: Exception) { if (port.state.value.identity == identity) tireError = VehicleSettingsPlatformResult.Unverified }
-                                    finally { platformSaving = false }
+                                    finally { platformSavingKeys = platformSavingKeys - "tire-band" }
                                 }
                             }
                         }, text = text)
@@ -448,7 +591,7 @@ fun VehicleSettingsPage(
                             if (port.state.value.identity == identity) { batteryOpen = false; onOpen("battery_telemetry_history") }
                         }, text = text)
                     VehicleSettingEditor(show = editorOpen, spec = editor,
-                        current = editor?.let { CouiVehicleSettingResolver.valueOf(it, latestSnapshot) }.orEmpty(), busy = loading || writing,
+                        current = editor?.let { CouiVehicleSettingResolver.valueOf(it, latestSnapshot) }.orEmpty(), busy = loading || (editor?.rowKey?.let { it in writingKeys } == true),
                         onDismiss = { editorOpen = false; editorChoice = null },
                         onSelect = { spec, value -> editorChoice = spec to value; editorOpen = false },
                         onDismissFinished = { val choice = editorChoice; editorChoice = null; editor = null; if (choice != null) offer(choice.first, choice.second) }, text = text)
@@ -456,7 +599,7 @@ fun VehicleSettingsPage(
                     CouiOverlayDialog(show = change != null, title = string(VehicleSettingsText.cv_confirm_title),
                         summary = change?.let { vehicleSettingsConfirmation(it, latestSnapshot.values, text) }, onDismissRequest = { pending = null }) {
                         DialogButtonBar(negative = DialogButtonBarAction(string(VehicleSettingsText.cv_cancel), onClick = { pending = null }),
-                            positive = DialogButtonBarAction(string(VehicleSettingsText.cv_confirm), recommended = true, enabled = !writing,
+                            positive = DialogButtonBarAction(string(VehicleSettingsText.cv_confirm), recommended = true, enabled = change?.setting?.rowKey?.let { it !in writingKeys } == true,
                                 onClick = { val selected = pending; pending = null; if (selected != null) execute(selected) }))
                     }
                 }, content = rows)
@@ -483,11 +626,11 @@ private fun VehicleSettingsLoadingSkeleton() {
         label = "vs_skeleton_alpha",
     )
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         repeat(6) {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 18.dp, insideMargin = PaddingValues(0.dp)) {
+            MediaHomeSurfaceCard(Modifier.fillMaxWidth(), cornerRadius = 18.dp, insideMargin = PaddingValues(0.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 18.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -506,3 +649,13 @@ private fun VehicleSettingsLoadingSkeleton() {
         }
     }
 }
+
+private data class VehicleSettingsSearchItem(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val parentEntryId: String,
+    val destination: String?,
+    val focusId: String,
+    val keywords: String,
+)

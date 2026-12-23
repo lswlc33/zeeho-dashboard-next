@@ -104,35 +104,6 @@ class AppVehicleSettingsPortTest {
         assertEquals(1, f.wire.requests.size)
     }
 
-    @Test fun productionOwnerOnlySpeedRejectsSharedRoleDespiteValidReadbackAndCapability() = runTest {
-        val speed = CouiVehicleSettingCatalog.settings.first { it.bodyKind == "speed:eco" }
-        for (shared in listOf(false, true)) {
-            val f = verified(twoAccounts = false, shared = shared, model = "AE3")
-            val identity = f.port.state.value.identity
-            val receipt = assertNotNull(f.port.captureReceipt(identity))
-            val info = JsonObject(f.info + ("ecoMaxSpeed" to JsonPrimitive(60)))
-            f.wire.handler = { request -> when (request.endpointId) {
-                "vehicle_set_info" -> f.wire.reply(request).copy(data = info)
-                "vehicle_set_items" -> f.wire.reply(request).copy(data = buildJsonArray {
-                    add(buildJsonObject { put("functionCode", "CUSTOMIZE_MAX_SPEED"); put("isSupport", true); put("isSupportSetting", true) })
-                })
-                else -> f.wire.reply(request)
-            } }
-            f.port.call("vehicle_set_info", identity, null)
-            f.port.call("vehicle_set_items", identity, null)
-            f.wire.requests.clear()
-            val request = CouiVehicleSettingActions.requests(speed, "65", SYNTHETIC_VEHICLE, info).single()
-            if (shared) {
-                assertEquals("SETTING_BODY_INVALID", assertFailsWith<AppFailure> {
-                    f.port.call(request.endpoint, identity, receipt, body = request.body)
-                }.code)
-                assertTrue(f.wire.requests.isEmpty())
-            } else {
-                assertTrue(f.port.call(request.endpoint, identity, receipt, body = request.body).ok)
-                assertEquals(1, f.wire.requests.size)
-            }
-        }
-    }
 
     @Test fun trustedHomeModelAndWrongVinUseTheSameWriteGateAsPortState() = runTest {
         val f = verified(twoAccounts = false, model = "", homeModel = "AE7")

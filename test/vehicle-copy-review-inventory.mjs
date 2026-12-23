@@ -9,10 +9,10 @@ const data = JSON.parse(readFileSync(path.join(output, 'inventory.json'), 'utf8'
 const html = readFileSync(path.join(output, 'index.html'), 'utf8');
 assert.equal(data.schemaVersion, 1);
 assert.ok(data.duplicateTextGroups.every(group => group.text.trim()), 'An absent description is not a duplicate sentence');
-assert.equal(data.entries.length, 69);
-assert.equal(data.summary.settings, 60);
-assert.equal(data.summary.visibleEntries, 67);
-assert.equal(data.summary.hiddenEntries, 2);
+assert.equal(data.entries.length, 64);
+assert.equal(data.summary.settings, 55);
+assert.equal(data.summary.visibleEntries, 64);
+assert.equal(data.summary.hiddenEntries, 0);
 assert.equal(data.summary.groups, 10);
 assert.equal(new Set(data.entries.map(e => e.id)).size, data.entries.length);
 const row = id => { const result = data.entries.find(e => e.id === id); assert.ok(result, id); return result; };
@@ -20,23 +20,15 @@ const keys = id => new Set(row(id).variants.map(v => v.key));
 const has = (id, key) => assert.ok(keys(id).has(key), id + ' missing ' + key);
 const no = (id, key) => assert.ok(!keys(id).has(key), id + ' impossible ' + key);
 const removedChinese = new Set(['cvs_list_inductive_hint', 'cvs_list_share_hint', 'cvs_list_nfc_hint', 'cvs_list_easy_hint', 'cvs_list_easy_two_hint', 'cvs_list_cast_hint', 'cvs_list_wallpaper_hint', 'cvs_list_firmware_hint']);
-assert.deepEqual(data.entries.filter(entry => !entry.visibleInLayout).map(entry => entry.id), ['buttonTest', 'drivingRecorderSetting.privacyMode']);
+assert.deepEqual(data.entries.filter(entry => !entry.visibleInLayout).map(entry => entry.id), []);
 assert.deepEqual(data.entries.filter(entry => entry.visibleInLayout && entry.group === 'Shortcut').map(entry => entry.id), ['ckMode', 'customButtonSingle', 'customButtonLeft', 'customButtonRight', 'customButtonCombination']);
 assert.equal(data.entries.find(entry => entry.visibleInLayout && entry.group === 'Battery').id, 'precisionEndurance');
-assert.match(row('buttonTest').notes.join(' '), /当前页面不会实际显示/);
 assert.ok(!data.entries.some(entry => entry.notes.some(note => /试验按钮始终保留|demo 保留所有定义/.test(note))), 'Hidden shortcut definitions must not be described as visible');
 has('batteryInfo', 'cbt_live_summary');
 has('batteryInfo', '@raw:W');
 has('current', '@raw:A');
 has('mediaBluetoothMusicChannel', 'csd_channel_unrecognized');
 no('mediaBluetoothMusicChannel', 'csd_unknown_value');
-for (const id of ['ecoMaxSpeed', 'streetMaxSpeed', 'sportMaxSpeed']) {
-  assert.deepEqual(keys(id), new Set(['cvs_speed_not_applicable', 'cv_unlimited', 'cv_speed']));
-  const unsupported = row(id).variants.find(v => v.key === 'cvs_speed_not_applicable').condition;
-  assert.match(unsupported, /AE5i Pro/, 'The reviewer must identify an unsupported i-model');
-  assert.match(unsupported, /含字母 i/, 'The non-i rule must be reflected in every mode');
-  assert.match(row(id).notes.join(' '), /非空且不含 i/, 'The reviewer must preserve the nonempty model guard');
-}
 for (const id of ['customButtonLeft', 'customButtonRight', 'customButtonCombination']) {
   no(id, 'cvs_speed_ae7_only'); no(id, 'csd_model_unavailable'); has(id, 'csd_unknown_option');
 }

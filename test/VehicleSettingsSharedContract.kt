@@ -76,10 +76,6 @@ fun main() = runBlocking {
     verify(regularSupported && CouiVehicleWriteGuard.prepare(regular, "2", regularValues, "1", regularSupported, sharedState, false, false) != null,
         "ordinary shared-vehicle setting retains Android edit permission")
     verify(CouiVehicleWriteGuard.validIdentity(write, sharedState, true), "shared role retains frozen identity validation")
-    val speed = CouiVehicleSettingCatalog.settings.first { it.bodyKind == "speed:eco" }
-    verify(!CouiVehicleSettingResolver.supported(speed, sharedContext, VehicleSettingsSnapshot(values = json("ecoMaxSpeed" to 49),
-        capabilities = listOf(json("functionCode" to "CUSTOMIZE_MAX_SPEED", "isSupport" to true)), speedReadValid = true)),
-        "production Resolver retains speed owner-only restriction")
     // 坐垫感知显隐只是本机显示偏好：共享车辆仍应出现该入口且可点击，仅由 seatEditable 决定。
     val seatContext = VehicleSettingsContext(model = "AE7", shared = true, seatLoaded = true, seatEditable = true)
     fun seatRows(context: VehicleSettingsContext) = CouiVehicleSettingResolver.resolvePage(context,

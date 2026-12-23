@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.platform.LocalAppHostCapabilities
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.CouiPage
+import io.github.lswlc33.zeehocoui.ui.MediaHomeSurfaceCard
 import io.github.lswlc33.zeehocoui.ui.rememberCouiPullRefresh
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -59,7 +60,7 @@ public fun SharedProfilePage(
     updateModel: ProfileUpdateModel = ProfileUpdateModel(),
     updateActions: ProfileUpdateActions = ProfileUpdateActions(),
     cardSurface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { cardModifier, cardContent ->
-        Card(modifier = cardModifier) { cardContent() }
+        MediaHomeSurfaceCard(modifier = cardModifier) { cardContent() }
     },
     pageHost: (@Composable (content: LazyListScope.() -> Unit) -> Unit)? = null,
 ) {

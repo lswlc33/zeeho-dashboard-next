@@ -55,14 +55,16 @@ internal class AndroidMediaSession(
 ) {
     val identity = repository?.captureFeatureIdentity()
     val snackbar = SnackbarHostState()
-    var busy by mutableStateOf(false); private set
+    private var busyKeys by mutableStateOf<Set<String>>(emptySet())
+    val busy: Boolean get() = busyKeys.isNotEmpty()
+    fun isBusy(key: String): Boolean = key in busyKeys
     var unconfirmed by mutableStateOf(false); private set
     private var confirmingReview = false
     var review by mutableStateOf<AndroidMediaReview?>(null); private set
     var records by mutableStateOf<Map<String, JsonElement?>>(emptyMap()); private set
     private var open = true
     private val sent = mutableSetOf<String>()
-    private var operation: Job? = null
+    private val operations = mutableMapOf<String, Job>()
     private val client = host.createResourceClient()
     val publicCloud = client?.let { AndroidMediaPublicCloud(it, ::current) }
     private val feedbackEvents = Channel<StringResource>(Channel.UNLIMITED)
@@ -115,14 +117,14 @@ internal class AndroidMediaSession(
     }
     fun current(): Boolean = open && (identity == null || repository?.featureIdentityCurrent(identity) == true)
     fun requireCurrent() { if (!current()) throw CancellationException("media_identity_changed") }
-    fun launch(block: suspend AndroidMediaSession.() -> Unit) {
-        if (busy || !current()) return
-        busy = true
-        operation = scope.launch {
+    fun launch(key: String = "global", block: suspend AndroidMediaSession.() -> Unit) {
+        if (!current() || key in busyKeys || (key == "global" && busy) || (key != "global" && "global" in busyKeys)) return
+        busyKeys = busyKeys + key
+        operations[key] = scope.launch {
             try { requireCurrent(); block(); requireCurrent() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { feedback(Res.string.media_host_failed) }
-            finally { busy = false }
+            finally { busyKeys = busyKeys - key; operations.remove(key) }
         }
     }
     suspend fun read(id: String, params: Map<String, String> = emptyMap(), body: JsonObject? = null): AppReply {
@@ -186,7 +188,7 @@ internal class AndroidMediaSession(
         open = false
         unconfirmed = false
         feedbackEvents.cancel(); feedbackJob.cancel(); identityJob?.cancel()
-        dismissReview(); operation?.cancel(); host.cancel(); client?.close()
+        dismissReview(); operations.values.forEach { it.cancel() }; operations.clear(); busyKeys = emptySet(); host.cancel(); client?.close()
     }
 }
 

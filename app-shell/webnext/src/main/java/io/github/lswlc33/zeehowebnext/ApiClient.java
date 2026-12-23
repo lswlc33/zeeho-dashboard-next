@@ -229,11 +229,30 @@ final class ApiClient {
         return call("GET", "/v1.0/app/cfmotoserverapp/homeRideInfo", q, null);
     }
 
+    /** 月度逐日骑行记录（myRideInfo）：后台用它补齐本月骑行天数。 */
+    Result rideMonth(String vin, String month) {
+        Map<String, String> q = new TreeMap<>();
+        q.put("month", month.replace('-', '.'));
+        q.put("vinNo", vin);
+        return call("GET", "/v1.0/app/cfmotoserverapp/myRideInfo", q, null);
+    }
+
     /** 积分总数（totalIntegral）。4x4 微件用；失败不影响其它数据。 */
     Result integralTotal(String uid) {
         Map<String, String> q = new TreeMap<>();
         q.put("userId", uid);
         return call("GET", "/v1.0/mine/cfmotoservermine/integral/totalIntegral", q, null);
+    }
+
+    /** 账号资料（setting/other/{uid}）：后台补齐粉丝/关注/发帖数。 */
+    Result userInfo(String uid) {
+        if (uid == null || uid.trim().isEmpty()) return new Result();
+        try {
+            String encoded = java.net.URLEncoder.encode(uid.trim(), "UTF-8").replace("+", "%20");
+            return call("GET", "/v1.0/mine/cfmotoservermine/setting/other/" + encoded, null, null);
+        } catch (Exception e) {
+            return new Result();
+        }
     }
 
     /** 兼容旧入口；生产调用者自行逐步守卫，并复用同轮首页，不能在这里绕过取消检查。 */

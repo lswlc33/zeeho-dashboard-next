@@ -38,7 +38,6 @@
     <string name="device_wiring_check_current">The server reports the current version is up to date.</string>
     <string name="device_wiring_check_unknown">The server did not return a known update result.</string>
     <string name="device_wiring_partial">Some information could not be read.</string>
-    <string name="device_wiring_software">Installed version</string>
     <string name="device_wiring_target">Target version</string>
     <string name="device_wiring_upgrade_status">Upgrade status</string>
     <string name="device_wiring_packages">Official packages</string>
@@ -63,11 +62,11 @@
     <string name="device_wiring_package_ready">Package verified</string>
     <string name="device_wiring_package_failed">Package verification failed</string>
     <string name="device_wiring_transfer_started">Transfer started; installation has not been confirmed.</string>
-    <string name="device_wiring_flash_drain">Firmware data sent. Keep this page open while the installation request is prepared.</string>
-    <string name="device_wiring_flash_wait">Installation requested. Keeping the connection open for 2 seconds…</string>
+    <string name="device_wiring_flash_drain">Transfer complete. Preparing to flash</string>
+    <string name="device_wiring_flash_wait">Installation requested. Waiting for the meter</string>
     <string name="device_wiring_flash_not_sent">Transfer interrupted before the installation request was sent. Check the transfer log.</string>
     <string name="device_wiring_flash_unconfirmed">Installation requested, but monitoring was interrupted. Keep power on and check the instrument before any further transfer.</string>
-    <string name="device_wiring_flash_no_reply">Installation requested. No response within 2 seconds. Installation status is unknown. Keep power on and do not resend.</string>
+    <string name="device_wiring_flash_no_reply">No reply after 3 installation requests. Keep power on, check the meter and do not resend.</string>
     <string name="device_wiring_flash_disconnected">Installation requested. The connection closed without a reply. Keep power on and check for a restart and a version change.</string>
     <string name="device_wiring_flash_reply">Installation requested. Data received, installation unconfirmed. Keep power on, check the instrument and verify the version after restart.</string>
     <string name="device_wiring_transfer_complete">Transfer completed. Check the instrument for the installation result.</string>
@@ -98,8 +97,9 @@
     <string name="device_wiring_wifi_direct">Scan Wi-Fi Direct</string>
     <string name="device_wiring_wifi_candidate">Unconfirmed instrument address</string>
     <string name="device_wiring_wifi_addresses">Phone %1$s → instrument %2$s</string>
-    <string name="device_wiring_wifi_read">Read instrument version</string>
-    <string name="device_wiring_wifi_reading">Reading instrument version…</string>
+    <string name="device_wiring_wifi_read">Check meter connection</string>
+    <string name="device_wiring_wifi_reading">Checking meter connection…</string>
+    <string name="device_wiring_wifi_verified">The meter responded. Check that its screen shows OTA Update.</string>
     <string name="device_wiring_wifi_known">Instrument hotspot recognized. Check that the display shows OTA Update. Offline flashing does not require a version query.</string>
     <string name="device_wiring_wifi_optional_failed">Could not read the phone OTA version. Offline flashing is still available on this recognized hotspot.</string>
     <string name="device_wiring_wifi_hint">Make sure this is your instrument hotspot. Tap to read the version without scanning or sending firmware.</string>
@@ -111,4 +111,18 @@
     <string name="device_wiring_client">Client</string>
     <string name="device_wiring_version_pending">Transfer acknowledged; waiting for the installed version.</string>
     <string name="device_wiring_transfer_unknown">The transfer was interrupted after sending began. The instrument outcome is unknown; do not assume it was rolled back.</string>
+    <string name="ota_wifi">Wi-Fi</string>
+    <string name="ota_bluetooth">Bluetooth</string>
+    <string name="ota_spp_devices">Load paired devices</string>
+    <string name="ota_spp_pair">Pair the instrument in system Bluetooth settings, then tap here and select it.</string>
+    <string name="ota_spp_empty">No paired Classic Bluetooth devices found. Pair the instrument in system settings, then tap here to refresh.</string>
+    <string name="ota_spp_unavailable">This device does not support Bluetooth serial transfer (SPP). Use Wi-Fi.</string>
+    <string name="ota_spp_package">Bluetooth requires a complete AE5i SW15 GEMINI firmware file. Check the selected package.</string>
+    <string name="ota_spp_failed">Transfer or receipt verification failed. No installation request was sent. Check the connection, instrument status and firmware.</string>
+    <string name="ota_spp_warn" formatted="false">Requires an AE5i instrument running WS.2.89 or later. No need to open OTA Update. Park in P with at least 20% charge. Verify the firmware source and target. Installation starts automatically after transfer and verification. Keep this page open and the instrument powered on.</string>
+    <string name="ota_spp_send">Flash via Bluetooth</string>
+    <string name="ota_spp_confirm">Send the selected firmware to %1$s and automatically start installation after verification? No further confirmation on the instrument is required. Installation cannot be undone. Keep the instrument powered on.</string>
+    <string name="ota_spp_install">Waiting for the instrument to accept the installation request</string>
+    <string name="ota_spp_installing">The instrument accepted the installation request. Keep it powered on and check the version after restart.\nSHA-256\n%1$s</string>
+    <string name="ota_spp_unknown">Installation may have started. The outcome is unknown. Keep the instrument powered on and check its status and version after restart. Do not send again until verified.</string>
 </resources>

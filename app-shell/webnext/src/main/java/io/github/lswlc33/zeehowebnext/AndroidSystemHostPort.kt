@@ -427,6 +427,8 @@ public class AndroidSystemHostPort(
                     withContext(Dispatchers.Main.immediate) { activity.startActivity(intent) }
                 }
                 "capture.start" -> {
+                    val officialIntent = app.packageManager.getLaunchIntentForPackage("com.cfmoto")
+                        ?: error("SYSTEM_OFFICIAL_APP_MISSING")
                     val prepared = withContext(Dispatchers.Main.immediate) { VpnService.prepare(activity) }
                     val granted = prepared == null || withContext(Dispatchers.Main.immediate) {
                         suspendCancellableCoroutine<Boolean> { continuation ->
@@ -441,9 +443,13 @@ public class AndroidSystemHostPort(
                     CaptureLog.begin(app, "shared capture start")
                     NativeStore.setCaptureState(app, "waiting", null)
                     AutoCaptureService.start(app)
+                    withContext(Dispatchers.Main.immediate) { activity.startActivity(officialIntent) }
                 }
                 "capture.stop" -> {
-                    if (AutoCaptureService.isRunning()) AutoCaptureService.stop(app)
+                    AutoCaptureService.stop(app)
+                    withTimeout(5_000) {
+                        while (AutoCaptureService.isRunning() || NativeStore.captureState(app) != "idle") delay(50)
+                    }
                     check(!AutoCaptureService.isRunning()) { "SYSTEM_CAPTURE_STOP_FAILED" }
                     NativeStore.setCaptureState(app, "idle", null)
                 }

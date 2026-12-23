@@ -153,8 +153,6 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
                 item { AndroidSystemDropdown(Res.string.asp_cs_widget_theme,
                     listOf(Res.string.asp_cs_widget_dark_system, Res.string.asp_cs_widget_dark_light, Res.string.asp_cs_widget_dark_dark, Res.string.asp_cws_theme_white, Res.string.asp_cws_theme_black).map { stringResource(it) },
                     ((widget?.systemLong("dark") ?: -1) + 1).toInt(), { set("dark", (it - 1).toString()) }, ready) }
-                item { SwitchPreference(title = stringResource(Res.string.asp_cs_widget_name), checked = widget?.systemFlag("showName") == true, enabled = ready, onCheckedChange = { set("showName", if (it) "1" else "0") }) }
-                item { SwitchPreference(title = stringResource(Res.string.asp_cs_widget_time), checked = widget?.systemFlag("showTime") == true, enabled = ready, onCheckedChange = { set("showTime", if (it) "1" else "0") }) }
                 item { AndroidSystemDropdown(Res.string.asp_cws_time_mode, listOf(stringResource(Res.string.asp_cws_time_relative), stringResource(Res.string.asp_cws_time_absolute)),
                     widget?.systemLong("timeMode")?.toInt() ?: 0, { set("timeMode", it.toString()) }, ready && widget?.systemFlag("showTime") == true) }
                 item { AndroidSystemDropdown(Res.string.asp_cws_tap, listOf(stringResource(Res.string.asp_cws_tap_open), stringResource(Res.string.asp_cws_tap_refresh)),

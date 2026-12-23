@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cmota_title">OTA推送</string>
-    <string name="cmota_warn_title">危险功能，请谨慎使用</string>
-    <string name="cmota_warn_lines">- 进入仪表升级模式：先按住 DOWN，再按住 SET/Enter 约 10 秒，直到屏幕显示 OTA Update；按键顺序反了会进入 BT960 升级模式。\n- 用本机连接仪表 Wi-Fi，或在本页扫描并连接仪表。\n- 推送并刷写需电量≧25%、非充电、非Ready；刷写不可逆，请保持仪表供电。\n- 请确认固件包来源，不明来源的固件可能导致变砖。</string>
-    <string name="cmota_pack">选择升级包</string>
+    <string name="cmota_warn_title">刷写前请确认</string>
+    <string name="cmota_warn_lines">• 先按住 DOWN，再按住 SET/Enter 约 10 秒，直到显示 OTA Update。顺序反了会进入 BT960。\n• 连接仪表 Wi-Fi，或在本页扫描并连接仪表。\n• 电量 ≥ 25%，停止充电并退出 Ready 状态。\n• 刷写不可逆，请保持供电。核对固件来源，不明固件可能导致仪表变砖。</string>
+    <string name="cmota_pack">固件包</string>
     <string name="cmota_pick">选择文件</string>
     <string name="cmota_ok">✔ 包自检通过</string>
     <string name="cmota_bad">✖ 不可推送</string>
@@ -43,7 +43,7 @@
     <string name="cmota_done_push">✔ 已推送（未触发刷写）</string>
     <string name="cmota_done_flash">已发送刷写指令，尚未确认安装。请保持供电，重启后核对版本。</string>
     <string name="cmota_done_fail">✖ 失败（详见日志）</string>
-    <string name="cmota_confirm_flash">确认推送并请求刷写？传完后将自动发送刷写指令。刷写不可逆，请保持本页打开和仪表供电。</string>
+    <string name="cmota_confirm_flash">确认推送并刷写？传输后自动请求刷写。若仪表无响应，Android 最多补发两次指令。刷写不可逆，请保持本页打开和仪表供电。</string>
     <string name="cmota_start">开始</string>
     <string name="cmota_log">运行日志</string>
     <string name="cmota_copy">复制</string>

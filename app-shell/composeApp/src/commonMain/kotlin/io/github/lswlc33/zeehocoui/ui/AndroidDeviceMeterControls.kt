@@ -21,7 +21,8 @@ internal data class AndroidDeviceMeterSnapshot(
     val version: String? = null, val actualSpeed: Boolean? = null, val cardCount: Int? = null,
     val opacity: Int? = null, val audioVersion: String? = null, val key: AndroidDeviceMeterKeyDraft? = null,
 )
-internal data class AndroidDeviceMeterReview(val title: StringResource, val command: DeviceHostCommand, val summary: StringResource)
+internal data class AndroidDeviceMeterReview(val title: StringResource, val command: DeviceHostCommand, val summary: StringResource,
+    val target: String? = null)
 
 /**
  * 仪表固件版本按数字比较：只接受完整的 `WS.<数字>.<数字>`，与 Android 端 MeterDisplayWire.atLeast 同规则。
@@ -52,10 +53,16 @@ internal fun AndroidDeviceMeterReviewDialog(review: AndroidDeviceMeterReview?, f
     val host = deviceHostSnapshot()
     val valid = review != null && host.foreground && host.meter["busy"] != JsonPrimitive(true) &&
         review.command.params["revision"] == host.meter.text("revision")
+    val confirm = when (review?.command?.action) {
+        DeviceHostAction.MeterFlash, DeviceHostAction.MeterPhoneOta -> Res.string.ota_flash_start
+        DeviceHostAction.MeterBluetoothPush -> Res.string.ota_spp_send
+        else -> Res.string.device_parity_cap_confirm
+    }
     CouiOverlayDialog(show = review != null, title = review?.let { stringResource(it.title) }.orEmpty(),
-        summary = review?.let { stringResource(it.summary) }, onDismissRequest = dismiss) {
+        summary = review?.let { if (it.target == null) stringResource(it.summary) else stringResource(it.summary, it.target) },
+        onDismissRequest = dismiss) {
         DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_cancel)) { dismiss() },
-            positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_confirm), enabled = valid, recommended = true) {
+            positive = DialogButtonBarAction(stringResource(confirm), enabled = valid, recommended = true) {
                 val request = review; dismiss()
                 if (request != null) feedback.host(request.command.action, request.command.params)
             })

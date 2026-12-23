@@ -1709,12 +1709,12 @@ public class AppRepository(
                 return VehicleSettingsReply(reply.ok,reply.data,reply.code,reply.auth)
             }
 
-            override fun open(destination: String) {
+            override fun open(destination: String, focus: String?) {
                 val now=repository.state.value
                 if (!now.accountsLoaded || now.account==null || now.vehicle==null) return
                 val known=CouiVehicleSettingCatalog.entries.any { it.destination==destination } ||
                     CouiVehicleSettingCatalog.entries.any { it.actionRef.destination==destination }
-                if (known) onOpen(destination)
+                if (known) onOpen(destination + focus?.takeIf { it.isNotBlank() }?.let { "?focus=$it" }.orEmpty())
             }
 
             override suspend fun setLocal(

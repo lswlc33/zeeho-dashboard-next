@@ -22,6 +22,7 @@ internal data class VehicleSettingsContext(
     val shared: Boolean = false,
     val loading: Boolean = false,
     val writing: Boolean = false,
+    val writingKeys: Set<String> = emptySet(),
     val hasVehicle: Boolean = true,
     val combo: Boolean = false,
     val seatLoaded: Boolean = false,

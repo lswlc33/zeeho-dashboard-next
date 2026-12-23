@@ -33,7 +33,13 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
     val share = if (day?.mileage != null && monthMiles != null && monthMiles > 0) round(day.mileage!! / monthMiles * 100) else null
     val feedback = rememberAndroidRideFeedback(load.copy(loading = load.loading || local.loading, error = load.error || local.error,
         refresh = { load.refresh(); local.refresh() }))
-    val title = if (date == null) stringResource(Res.string.ride_parity_day) else date.substring(5).replace('-', '.') + " " + androidRideWeekdayLabel(date)
+    val today = androidRideToday(source)
+    val title = when {
+        date == today -> stringResource(Res.string.ride_parity_today)
+        date == androidRideShiftDay(today, -1) -> stringResource(Res.string.ride_parity_yesterday)
+        date == null -> stringResource(Res.string.ride_parity_day)
+        else -> date.substring(5).replace('-', '.') + " " + androidRideWeekdayLabel(date)
+    }
     AndroidRideScaffold(title, state, onBack, modifier, feedback, showVehicleSubtitle = false) {
         item("ride_day_primary") {
             val metrics = listOf(

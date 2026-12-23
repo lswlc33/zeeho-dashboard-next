@@ -167,6 +167,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
     val power = metric("powerDeltaRaw")?.plus(1500)?.let { AndroidDeviceGaugeFormula.evaluate(host.powerFormula, it) }
     val current = AndroidDeviceGaugeFormula.currentAmps(power, metric("voltageV"))
     val maxPowerW = host.maxPowerW.coerceIn(500, 50_000).toDouble()
+    val maxInputPowerW = host.maxInputPowerW.coerceIn(500, 50_000).toDouble()
     val boostThresholdW = host.boostThresholdW.coerceIn(500, 50_000).toDouble()
     val boostStyle = host.boostStyle
     // Effective discharge power for the power arc & Boost detector (vehicle formula preferred; fallback external BMS positive discharge).
@@ -176,7 +177,8 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         formatGaugeRideMode(metric("modeRaw")?.toInt()), androidDeviceNumber(metric("voltageV"), 1, "V"), androidDeviceNumber(current, 1, "A"), androidDeviceNumber(power, 0, "W"))
     val currentMediaHost = LocalCurrentMediaHostPort.current
     val currentMediaSnapshot by currentMediaHost.snapshot.collectAsState()
-    val musicCardVisible = LocalCouiThemePreferences.current.musicCardVisible
+    val themePreferences = LocalCouiThemePreferences.current
+    val musicCardVisible = themePreferences.musicCardVisible
     var mediaAccessRequired by remember { mutableStateOf(currentMediaHost.accessRequired) }
     var showCurrentMediaAccessDialog by remember { mutableStateOf(false) }
     var currentMediaAccessPrompted by remember { mutableStateOf(false) }
@@ -209,8 +211,9 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         }
     }
     CurrentMediaArtworkBackgroundHost(
-        enabled = true,
+        enabled = themePreferences.currentMediaArtworkBackgroundEnabled,
         artwork = currentMediaSnapshot?.artwork,
+        playing = currentMediaSnapshot?.playing == true,
     ) {
         Box(modifier.fillMaxSize().background(if (LocalMediaRootWallpaper.current) Color.Transparent else COUITheme.colorScheme.background)) {
     CouiPage(title = stringResource(Res.string.device_parity_cg_title), onBack = onBack,
@@ -293,7 +296,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
             val vehicleName = state?.vehicle?.name?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.device_parity_cg_vehicle)
             val isGps = live["gps"] == JsonPrimitive(true)
             val speedSource = stringResource(if (isGps) Res.string.device_wiring_gps_speed else Res.string.device_parity_cg_speed_vehicle)
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = GAUGE_CARD_BOTTOM_SPACING), cornerRadius = 18.dp) {
+            MediaHomeSurfaceCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = GAUGE_CARD_BOTTOM_SPACING), cornerRadius = 18.dp) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -328,6 +331,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                         hasSpeed = metric("speedKph") != null,
                         powerW = effectivePowerW,
                         maxPowerW = maxPowerW,
+                        maxInputPowerW = maxInputPowerW,
                         boosting = boostState.active,
                     )
                 }
@@ -355,7 +359,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                 stringResource(Res.string.device_parity_cg_current_calculated), stringResource(Res.string.device_parity_cg_power_calculated))
             val rawValues = listOf<String?>(null, null, modeRawText, null, null, null)
             val rows = labels.indices.map { i -> Triple(labels[i], values[i], rawValues[i]) }.chunked(3)
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = GAUGE_CARD_BOTTOM_SPACING), cornerRadius = 18.dp) {
+            MediaHomeSurfaceCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = GAUGE_CARD_BOTTOM_SPACING), cornerRadius = 18.dp) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
                     rows.forEachIndexed { idx, row ->
                         Row(Modifier.fillMaxWidth()) {
@@ -374,7 +378,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
             }
         }
         item("tires") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = GAUGE_CARD_BOTTOM_SPACING), cornerRadius = 18.dp) {
+            MediaHomeSurfaceCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = GAUGE_CARD_BOTTOM_SPACING), cornerRadius = 18.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -531,8 +535,8 @@ private fun CurrentMediaSurface(
         (seekPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
     val cardShape = RoundedCornerShape(20.dp)
-    val surfaceModifier = modifier
-        .clip(cardShape)
+    val mediaWallpaperActive = LocalMediaRootWallpaper.current
+    val surfaceModifier = (if (mediaWallpaperActive) modifier.mediaHomeSurfaceBackground(cardShape) else modifier.clip(cardShape))
         .combinedClickable(
             enabled = interactive && host.supported && !accessRequired,
             onClick = {
@@ -591,7 +595,9 @@ private fun CurrentMediaSurface(
     Card(
         surfaceModifier,
         cornerRadius = 20.dp,
-        colors = CardDefaults.defaultColors(),
+        colors = CardDefaults.defaultColors().let { defaults ->
+            if (mediaWallpaperActive) defaults.copy(color = Color.Transparent) else defaults
+        },
     ) {
         Box(
             Modifier.fillMaxWidth().height(108.dp).clip(cardShape),
@@ -837,6 +843,7 @@ private fun DeviceGaugeSpeedDial(
     hasSpeed: Boolean,
     powerW: Double?,
     maxPowerW: Double,
+    maxInputPowerW: Double,
     boosting: Boolean,
 ) {
     val track = COUITheme.colorScheme.labelTertiary.copy(alpha = 0.18f)
@@ -845,7 +852,7 @@ private fun DeviceGaugeSpeedDial(
     val isRegen = powerW != null && powerW < -50.0
     val targetFraction = when {
         powerW == null || !powerW.isFinite() -> 0f
-        isRegen -> (abs(powerW) / (maxPowerW * 0.5)).coerceIn(0.0, 1.0).toFloat()
+        isRegen -> (abs(powerW) / maxInputPowerW).coerceIn(0.0, 1.0).toFloat()
         else -> (powerW / maxPowerW).coerceIn(0.0, 1.0).toFloat()
     }
     val animatedFraction by animateFloatAsState(
@@ -861,7 +868,7 @@ private fun DeviceGaugeSpeedDial(
     }
     val powerLabel = powerW?.takeIf { it.isFinite() }?.let {
         val kw = androidDeviceNumber(it / 1000.0, 1)
-        val maxKw = androidDeviceNumber(maxPowerW / 1000.0, 1)
+        val maxKw = androidDeviceNumber((if (isRegen) maxInputPowerW else maxPowerW) / 1000.0, 1)
         "$kw / $maxKw kW"
     }
     // 240-deg power arc spanning 150..390 deg drawn inside a strict square so it stays a true circle.
@@ -876,7 +883,7 @@ private fun DeviceGaugeSpeedDial(
             if (animatedFraction > 0.004f) {
                 val sweep = 240f * animatedFraction
                 if (isRegen) {
-                    drawArc(regenColor, 150f, sweep, false, Offset(left, top), arc, style = Stroke(stroke, cap = StrokeCap.Round))
+                    drawArc(regenColor, 390f, -sweep, false, Offset(left, top), arc, style = Stroke(stroke, cap = StrokeCap.Round))
                 } else {
                     val brush = Brush.linearGradient(
                         colors = listOf(Color(0xFF00D2FF), arcColor, if (animatedFraction >= 0.72f) Color(0xFFFF2D55) else arcColor),
@@ -1010,6 +1017,9 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
     var maxPowerShown by remember { mutableStateOf(false) }
     var maxPowerInput by remember { mutableStateOf(host.maxPowerW.toString()) }
     val validMaxPower = remember(maxPowerInput) { maxPowerInput.trim().toIntOrNull()?.let { it in 500..50_000 } == true }
+    var maxInputPowerShown by remember { mutableStateOf(false) }
+    var maxInputPowerInput by remember { mutableStateOf(host.maxInputPowerW.toString()) }
+    val validMaxInputPower = remember(maxInputPowerInput) { maxInputPowerInput.trim().toIntOrNull()?.let { it in 500..50_000 } == true }
     var boostThresholdShown by remember { mutableStateOf(false) }
     var boostThresholdInput by remember { mutableStateOf(host.boostThresholdW.toString()) }
     val validBoostThreshold = remember(boostThresholdInput) { boostThresholdInput.trim().toIntOrNull()?.let { it in 500..50_000 } == true }
@@ -1053,6 +1063,27 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
                     positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_save), enabled = validMaxPower, recommended = true) {
                         maxPowerShown = false
                         feedback.host(DeviceHostAction.GaugeMaxPower, mapOf("watts" to maxPowerInput.trim()))
+                    })
+            }
+            CouiOverlayDialog(show = maxInputPowerShown, title = stringResource(Res.string.device_parity_cgs_input_power),
+                summary = (if (validMaxInputPower) "" else stringResource(Res.string.device_parity_cgs_max_power_error) + "\n") +
+                    stringResource(Res.string.device_parity_cgs_input_power_summary),
+                onDismissRequest = { maxInputPowerShown = false }, customContent = {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
+                        InputPreference(
+                            value = maxInputPowerInput,
+                            onValueChange = { maxInputPowerInput = it.filter(Char::isDigit).take(5) },
+                            title = stringResource(Res.string.device_parity_cgs_input_power),
+                            hint = "4000",
+                            maxCount = 5,
+                        )
+                    }
+                }) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_cancel)) { maxInputPowerShown = false },
+                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_save), enabled = validMaxInputPower, recommended = true) {
+                        maxInputPowerShown = false
+                        feedback.host(DeviceHostAction.GaugeMaxInputPower, mapOf("watts" to maxInputPowerInput.trim()))
                     })
             }
             CouiOverlayDialog(show = boostThresholdShown, title = stringResource(Res.string.device_parity_cgs_boost_threshold),
@@ -1113,6 +1144,13 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
                             title = stringResource(Res.string.device_parity_cgs_max_power),
                             summary = host.maxPowerW.toString() + " W",
                             onClick = { maxPowerInput = host.maxPowerW.toString(); maxPowerShown = true },
+                        )
+                    }
+                    item {
+                        ArrowPreference(
+                            title = stringResource(Res.string.device_parity_cgs_input_power),
+                            summary = host.maxInputPowerW.toString() + " W",
+                            onClick = { maxInputPowerInput = host.maxInputPowerW.toString(); maxInputPowerShown = true },
                         )
                     }
                     item {
