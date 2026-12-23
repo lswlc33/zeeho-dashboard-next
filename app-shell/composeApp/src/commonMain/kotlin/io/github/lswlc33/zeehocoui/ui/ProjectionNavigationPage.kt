@@ -23,7 +23,6 @@ import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.text
-import io.github.lswlc33.zeehocoui.navigation.CouiRoute
 import io.github.lswlc33.zeehocoui.platform.MediaCapability
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
@@ -136,14 +135,6 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     fun logProjection(event: String, result: String) {
         pageLogs = (pageLogs + event.take(40) + " · " + result.take(40)).takeLast(30)
         historyHost?.logProjectionNavigation(event, result)
-    }
-    fun goToCarLife() {
-        cameraAction = ProjectionMapCameraAction.None
-        showSettings = false
-        showResolution = false
-        if (fullscreen) fullscreen = false
-        logProjection("open-carlife", "opened")
-        onOpen(CouiRoute.CarLife.path)
     }
     fun navigationArgs(): JsonObject = buildJsonObject {
         put("width", width)
