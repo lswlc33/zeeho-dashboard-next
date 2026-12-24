@@ -204,7 +204,20 @@ class ProjectionService : Service() {
     /** Selects the first peer matching the selected instrument family after a scan. */
     internal fun connectDiscoveredTarget(): Boolean {
         if (state.value.connected || state.value.connecting) return state.value.connected
-        val device = state.value.peers.firstOrNull { state.value.model.matches(it.deviceName) } ?: return false
+        // Keep retries pinned to the last verified instrument when one exists. A
+        // model-only match can otherwise jump to a different nearby vehicle during
+        // navigation's automatic P2P fallback.
+        val savedTarget = runCatching {
+            val key = state.value.model.name
+            val name = settings.getString("target_name_" + key, null)
+            val mac = settings.getString("target_mac_" + key, null)
+            if (name.isNullOrBlank() || mac.isNullOrBlank()) null else Target(name, mac)
+        }.getOrNull()
+        val device = if (savedTarget != null) {
+            state.value.peers.firstOrNull { savedTarget.matches(it.deviceName, it.deviceAddress) }
+        } else {
+            state.value.peers.firstOrNull { state.value.model.matches(it.deviceName) }
+        } ?: return false
         connect(device)
         return true
     }

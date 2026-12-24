@@ -22,6 +22,10 @@ assert.match(page, /host\.carLife\(currentIdentity, "navigation-connect"/,
 assert.match(host, /"navigation-connect"/);
 assert.match(host, /withTimeoutOrNull\(45_000\)/,
   'connection orchestration has a bounded timeout');
+assert.match(host, /var nextScanAt = 0L/,
+  'navigation keeps a throttled P2P fallback scan after the initial Wi-Fi attempt');
+assert.match(host, /if \(!held\.state\.value\.connecting && now >= nextScanAt\)/,
+  'fallback scanning waits for the current attempt before retrying');
 assert.match(service, /ensureNavigationConnection\(canReconnect: Boolean\)/);
 assert.match(service, /startCarLife\(withInstrument = true, canReconnect = canReconnect\)/);
 assert.match(wifi, /public static boolean hasConnectedVehicleWifi\(Context context\)/,

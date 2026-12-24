@@ -17,6 +17,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
@@ -484,6 +486,9 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             item("projection_settings_logs") { ProjectionNavSection(stringResource(Res.string.proj_nav_logs)) { ProjectionLogsCard(visibleLogs.takeLast(12), Modifier.fillMaxWidth()) } }
         }
     } else if (fullscreen) {
+        // The map is the primary surface in landscape. HUD elements sit in four
+        // predictable zones so they do not compete for the centre of the map or
+        // cover the route when the window is wide.
         Box(Modifier.fillMaxSize().background(if (dark) Color(0xFF07131F) else Color(0xFFDDE9EC))) {
             ProjectionMapCanvas(
                 historyHost = historyHost, identity = identity, origin = origin, destination = selectedPlace,
@@ -493,35 +498,96 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                 modifier = Modifier.fillMaxSize(),
                 onCameraIdle = { newBearing, newZoom -> cameraBearing = newBearing; mapZoom = newZoom },
             )
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    IconButton(onClick = ::requestFullscreenExit) { Text("×", style = COUITheme.textStyles.headlineS) }
-                    ProjectionInstructionCard(Modifier.weight(1f), title = instructionTitle, detail = instructionDetail, error = instructionError, onRetry = instructionRetry)
-                    ProjectionCompass(bearing = visibleBearing ?: 0.0, onClick = ::recenterMap)
+            Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Row(
+                    Modifier.align(Alignment.TopStart).fillMaxWidth(0.72f),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ProjectionHudIconButton("×", ::requestFullscreenExit, dark, contentDescription = stringResource(Res.string.proj_nav_exit))
+                    ProjectionInstructionCard(
+                        Modifier.weight(1f),
+                        title = instructionTitle,
+                        detail = instructionDetail,
+                        error = instructionError,
+                        onRetry = instructionRetry,
+                        dark = dark,
+                    )
                 }
-                Spacer(Modifier.weight(1f))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f).widthIn(max = 330.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.mapVisible) ProjectionTripCard(currentRoute, routeLoading, traffic, trafficLoading, Modifier.fillMaxWidth())
-                        Card(Modifier.fillMaxWidth()) {
-                            SegmentButton(items = modeLabels, selectedIndex = modeIndex, onSelectedIndexChange = { modeIndex = it; saveNavigationSettings(modeValue = it); cameraAction = ProjectionMapCameraAction.None }, modifier = Modifier.fillMaxWidth().padding(4.dp))
-                        }
-                        Text(listOfNotNull(headingLabel, stringResource(Res.string.proj_nav_zoom_hint)).joinToString(" · "), Modifier.clip(RoundedCornerShape(10.dp)).background(COUITheme.colorScheme.card.copy(alpha = 0.9f)).padding(horizontal = 8.dp, vertical = 4.dp), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+
+                Column(
+                    Modifier.align(Alignment.CenterEnd).widthIn(min = 116.dp, max = 146.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ProjectionHudAction(
+                        icon = "↗",
+                        label = stringResource(Res.string.proj_nav_route_overview),
+                        onClick = ::overviewMap,
+                        enabled = currentRoute != null,
+                        selected = cameraAction == ProjectionMapCameraAction.Overview,
+                        dark = dark,
+                    )
+                    ProjectionHudAction(
+                        icon = "⌖",
+                        label = stringResource(Res.string.proj_nav_recenter),
+                        onClick = ::recenterMap,
+                        enabled = origin != null || currentRoute != null,
+                        selected = cameraAction == ProjectionMapCameraAction.Follow,
+                        dark = dark,
+                    )
+                    ProjectionCompass(bearing = visibleBearing ?: 0.0, onClick = ::recenterMap, dark = dark)
+                    ProjectionHudAction(
+                        icon = "⚙",
+                        label = stringResource(Res.string.proj_nav_settings_short),
+                        onClick = { showSettings = true },
+                        enabled = true,
+                        selected = false,
+                        dark = dark,
+                    )
+                }
+
+                Row(
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth(0.88f),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.widthIn(min = 280.dp, max = 430.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.mapVisible) ProjectionTripCard(
+                            currentRoute,
+                            routeLoading,
+                            traffic,
+                            trafficLoading,
+                            destinationName = selectedPlace?.name,
+                            dark = dark,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        ProjectionHudModeSwitcher(
+                            items = modeLabels,
+                            selectedIndex = modeIndex,
+                            onSelectedIndexChange = { modeIndex = it; saveNavigationSettings(modeValue = it); cameraAction = ProjectionMapCameraAction.None },
+                            dark = dark,
+                        )
+                        Text(
+                            listOfNotNull(headingLabel, stringResource(Res.string.proj_nav_zoom_hint)).joinToString(" · "),
+                            Modifier.clip(RoundedCornerShape(10.dp)).background(ProjectionHudSurface(dark).copy(alpha = 0.92f)).padding(horizontal = 10.dp, vertical = 5.dp),
+                            style = COUITheme.textStyles.bodyXS,
+                            color = ProjectionHudSecondary(dark),
+                        )
                     }
                     Spacer(Modifier.weight(1f))
-                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (routeLoading) ProjectionChip(stringResource(Res.string.proj_nav_loading), onClick = {}, enabled = false)
-                        ProjectionChip(fullscreenCastLabel, onClick = ::fullscreenProjectionAction, enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading, primary = !navigationRunning && carConnected && !carLifeBlocked)
-                    }
+                    ProjectionHudCastCard(
+                        label = fullscreenCastLabel,
+                        status = castStatus,
+                        active = navigationRunning,
+                        enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading,
+                        onClick = ::fullscreenProjectionAction,
+                        dark = dark,
+                    )
                 }
             }
-            Column(Modifier.align(Alignment.CenterEnd).navigationBarsPadding().padding(end = 14.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProjectionChip(stringResource(Res.string.proj_nav_route_overview), onClick = ::overviewMap, enabled = currentRoute != null, primary = cameraAction == ProjectionMapCameraAction.Overview)
-                ProjectionChip(stringResource(Res.string.proj_nav_recenter), onClick = ::recenterMap, enabled = origin != null || currentRoute != null, primary = cameraAction == ProjectionMapCameraAction.Follow)
-                IconButton(onClick = { showSettings = true }) { Text(stringResource(Res.string.proj_nav_settings_short), style = COUITheme.textStyles.bodyS) }
-            }
             AndroidMediaSessionOverlays(mediaSession)
-            SnackbarHost(state = mediaSession.snackbar, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 98.dp))
+            SnackbarHost(state = mediaSession.snackbar, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 112.dp))
             CouiBottomSheet(show = showSettings, onDismiss = { showSettings = false }, title = stringResource(Res.string.proj_nav_settings)) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(Res.string.proj_nav_direction), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
@@ -706,26 +772,39 @@ private fun ProjectionWeatherCard(weather: ProjectionNavWeather?, loading: Boole
 }
 
 @Composable
-private fun ProjectionTripCard(route: ProjectionNavRoute?, loading: Boolean, traffic: ProjectionNavTraffic?, trafficLoading: Boolean, modifier: Modifier = Modifier) {
-    Card(modifier) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+private fun ProjectionTripCard(
+    route: ProjectionNavRoute?,
+    loading: Boolean,
+    traffic: ProjectionNavTraffic?,
+    trafficLoading: Boolean,
+    destinationName: String?,
+    dark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Card(modifier.clip(RoundedCornerShape(20.dp))) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (route != null) {
-                Text(stringResource(Res.string.proj_nav_trip_minutes, (route.durationSeconds / 60).toInt().coerceAtLeast(1)), style = COUITheme.textStyles.headlineS, color = COUITheme.colorScheme.primary)
-                Text(stringResource(Res.string.proj_nav_trip_km, projectionKilometers(route.distanceMeters)), style = COUITheme.textStyles.bodyS)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(stringResource(Res.string.proj_nav_trip_minutes, (route.durationSeconds / 60).toInt().coerceAtLeast(1)), style = COUITheme.textStyles.headlineS, color = COUITheme.colorScheme.primary)
+                    Text(stringResource(Res.string.proj_nav_trip_km, projectionKilometers(route.distanceMeters)), style = COUITheme.textStyles.bodyS, color = ProjectionHudSecondary(dark), modifier = Modifier.padding(bottom = 2.dp))
+                }
+                if (!destinationName.isNullOrBlank()) {
+                    Text(destinationName, style = COUITheme.textStyles.bodyS, color = ProjectionHudPrimary(dark), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 val trafficSummary = traffic?.summary?.takeIf { it.isNotBlank() }
-                Text(trafficSummary?.let { stringResource(Res.string.proj_nav_traffic) + ": " + it } ?: stringResource(if (trafficLoading) Res.string.proj_nav_loading else Res.string.proj_nav_traffic_unavailable), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(trafficSummary?.let { stringResource(Res.string.proj_nav_traffic) + ": " + it } ?: stringResource(if (trafficLoading) Res.string.proj_nav_loading else Res.string.proj_nav_traffic_unavailable), style = COUITheme.textStyles.bodyXS, color = ProjectionHudSecondary(dark), maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else {
-                Text(stringResource(if (loading) Res.string.proj_nav_loading else Res.string.proj_nav_no_destination), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                Text(stringResource(if (loading) Res.string.proj_nav_loading else Res.string.proj_nav_no_destination), style = COUITheme.textStyles.bodyS, color = ProjectionHudSecondary(dark))
             }
         }
     }
 }
 
 @Composable
-private fun ProjectionCompass(bearing: Double, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Box(modifier.size(44.dp).clip(CircleShape).background(COUITheme.colorScheme.card.copy(alpha = 0.94f)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+private fun ProjectionCompass(bearing: Double, onClick: () -> Unit, dark: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.size(52.dp).clip(CircleShape).background(ProjectionHudSurface(dark)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Column(Modifier.rotate((-bearing).toFloat()), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("N", style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+            Text("N", style = COUITheme.textStyles.bodyXS, color = ProjectionHudSecondary(dark))
             Text("▲", style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.error)
         }
     }
@@ -737,15 +816,70 @@ private fun ProjectionChip(label: String, onClick: () -> Unit, modifier: Modifie
 }
 
 @Composable
-private fun ProjectionInstructionCard(modifier: Modifier, title: String, detail: String, error: Boolean, onRetry: (() -> Unit)?) {
-    Card(modifier) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = COUITheme.textStyles.headlineXS, color = if (error) COUITheme.colorScheme.error else COUITheme.colorScheme.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (detail.isNotBlank()) Text(detail, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun ProjectionInstructionCard(modifier: Modifier, title: String, detail: String, error: Boolean, onRetry: (() -> Unit)?, dark: Boolean) {
+    Card(modifier.clip(RoundedCornerShape(20.dp))) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = COUITheme.textStyles.headlineS, color = if (error) COUITheme.colorScheme.error else ProjectionHudPrimary(dark), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotBlank()) Text(detail, style = COUITheme.textStyles.bodyS, color = ProjectionHudSecondary(dark), maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (onRetry != null) ProjectionChip(stringResource(Res.string.proj_nav_retry), onClick = onRetry, primary = true, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }
+
+@Composable
+private fun ProjectionHudIconButton(icon: String, onClick: () -> Unit, dark: Boolean, contentDescription: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(52.dp).clip(CircleShape).background(ProjectionHudSurface(dark)).semantics { this.contentDescription = contentDescription }.clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(icon, style = COUITheme.textStyles.headlineS, color = ProjectionHudPrimary(dark))
+    }
+}
+
+@Composable
+private fun ProjectionHudAction(icon: String, label: String, onClick: () -> Unit, enabled: Boolean, selected: Boolean, dark: Boolean, modifier: Modifier = Modifier) {
+    Row(
+        modifier.widthIn(min = 116.dp).clip(RoundedCornerShape(16.dp))
+            .background(if (selected) COUITheme.colorScheme.primary.copy(alpha = 0.92f) else ProjectionHudSurface(dark))
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(icon, style = COUITheme.textStyles.bodyM, color = if (selected) Color.White else ProjectionHudPrimary(dark))
+        Text(label, style = COUITheme.textStyles.bodyXS, color = if (selected) Color.White else ProjectionHudPrimary(dark), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ProjectionHudModeSwitcher(items: List<String>, selectedIndex: Int, onSelectedIndexChange: (Int) -> Unit, dark: Boolean, modifier: Modifier = Modifier) {
+    Card(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
+        SegmentButton(items = items, selectedIndex = selectedIndex, onSelectedIndexChange = onSelectedIndexChange, modifier = Modifier.fillMaxWidth().padding(4.dp))
+    }
+}
+
+@Composable
+private fun ProjectionHudCastCard(label: String, status: String, active: Boolean, enabled: Boolean, onClick: () -> Unit, dark: Boolean, modifier: Modifier = Modifier) {
+    Column(
+        modifier.widthIn(min = 170.dp, max = 230.dp).clip(RoundedCornerShape(18.dp)).background(ProjectionHudSurface(dark)).padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(if (active) COUITheme.colorScheme.primary else ProjectionHudSecondary(dark)))
+            Text(if (active) stringResource(Res.string.proj_nav_cast_active) else stringResource(Res.string.proj_nav_cast), style = COUITheme.textStyles.bodyXS, color = ProjectionHudSecondary(dark), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(status, style = COUITheme.textStyles.bodyXS, color = ProjectionHudSecondary(dark), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        ProjectionChip(label, onClick = onClick, enabled = enabled, primary = active || enabled, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun ProjectionHudSurface(dark: Boolean) = COUITheme.colorScheme.card.copy(alpha = if (dark) 0.96f else 0.94f)
+
+@Composable
+private fun ProjectionHudPrimary(dark: Boolean) = COUITheme.colorScheme.labelPrimary
+
+@Composable
+private fun ProjectionHudSecondary(dark: Boolean) = COUITheme.colorScheme.labelSecondary
 
 @Composable
 private fun ProjectionLogsCard(lines: List<String>, modifier: Modifier = Modifier) {

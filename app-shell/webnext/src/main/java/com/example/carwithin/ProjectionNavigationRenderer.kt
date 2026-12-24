@@ -196,19 +196,25 @@ internal class ProjectionNavigationRenderer(
         val scale = layoutScale()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = (1f * scale).coerceAtLeast(1f)
-            color = if (dark) Color.argb(55, 170, 210, 230) else Color.argb(55, 70, 100, 110)
+            strokeWidth = (0.8f * scale).coerceAtLeast(1f)
+            // Keep the offline canvas calm enough for the route and cards to remain
+            // the visual focus. The previous grid looked like a debug screen.
+            color = if (dark) Color.argb(24, 170, 210, 230) else Color.argb(30, 70, 100, 110)
         }
-        val step = (96f * scale).coerceAtLeast(48f)
+        val step = (112f * scale).coerceAtLeast(56f)
         var x = 0f
         while (x <= width) { canvas.drawLine(x, 0f, x, height.toFloat(), paint); x += step }
         var y = 0f
         while (y <= height) { canvas.drawLine(0f, y, width.toFloat(), y, paint); y += step }
-        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) Color.argb(170, 200, 225, 235) else Color.argb(170, 45, 70, 80)
-            textSize = (18f * scale).coerceAtLeast(12f)
+        // A couple of broad road bands add depth to the offline frame without
+        // competing with the real route. They are intentionally provider-neutral.
+        val road = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (18f * scale).coerceAtLeast(8f)
+            color = if (dark) Color.argb(18, 180, 214, 230) else Color.argb(22, 70, 110, 120)
         }
-        canvas.drawText("离线导航图", 34f * scale, height - 116f * scale, label)
+        canvas.drawLine(width * .08f, height * .82f, width * .88f, height * .18f, road)
+        canvas.drawLine(width * .05f, height * .24f, width * .84f, height * .78f, road)
     }
 
     private fun drawFrame() {
@@ -240,11 +246,24 @@ internal class ProjectionNavigationRenderer(
         if (routePixels.size > 1) {
             val path = Path().apply { moveTo(routePixels.first().x, routePixels.first().y) }
             routePixels.drop(1).forEach { path.lineTo(it.x, it.y) }
-            val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 17f * scale; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = Color.argb(110, 30, 138, 255) }
-            canvas.drawPath(path, glow)
-            glow.strokeWidth = 7f * scale
-            glow.color = if (dark) Color.rgb(115, 214, 255) else Color.rgb(22, 107, 255)
-            canvas.drawPath(path, glow)
+            // A pale casing keeps the route legible over both map styles, while
+            // the saturated center line provides the navigation accent.
+            val casing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 18f * scale
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                color = if (dark) Color.argb(145, 7, 27, 46) else Color.argb(175, 255, 255, 255)
+            }
+            canvas.drawPath(path, casing)
+            val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 9f * scale
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                color = if (dark) Color.rgb(102, 205, 255) else Color.rgb(21, 102, 235)
+            }
+            canvas.drawPath(path, routePaint)
         }
         originPixel?.let { drawPin(canvas, it, Color.rgb(26, 116, 255), scale) }
         destinationPixel?.let { drawPin(canvas, it, Color.rgb(240, 67, 67), scale) }
@@ -252,52 +271,99 @@ internal class ProjectionNavigationRenderer(
 
     private fun drawPlaces(canvas: Canvas, scale: Float) {
         val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(245, 158, 11); style = Paint.Style.FILL }
-        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 21f * scale; setShadowLayer(5f * scale, 0f, 1f * scale, Color.BLACK) }
+        val labelBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(190, 10, 28, 44) else Color.argb(205, 255, 255, 255) }
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (dark) Color.WHITE else Color.rgb(30, 44, 54)
+            textSize = 16f * scale
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
         placePixels.forEachIndexed { index, (point, name) ->
-            canvas.drawCircle(point.x, point.y, 6f * scale, dot)
-            if (index < 3 && name.isNotBlank()) canvas.drawText(name.take(12), point.x + 9f * scale, point.y - 8f * scale, text)
+            // Showing every nearby POI made the map noisy. Two labels are enough
+            // to give context while preserving a clean route view.
+            if (index >= 2) return@forEachIndexed
+            canvas.drawCircle(point.x, point.y, 5f * scale, dot)
+            if (name.isNotBlank()) {
+                val label = name.take(10)
+                val padding = 8f * scale
+                val textWidth = text.measureText(label)
+                val rect = RectF(point.x + 10f * scale, point.y - 24f * scale, point.x + 10f * scale + textWidth + padding * 2f, point.y + 2f * scale)
+                canvas.drawRoundRect(rect, 10f * scale, 10f * scale, labelBg)
+                canvas.drawText(label, rect.left + padding, rect.bottom - 7f * scale, text)
+            }
         }
     }
 
     private fun drawTopCard(canvas: Canvas, scale: Float) {
-        val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(226, 11, 24, 39) }
-        val left = 24f * scale
-        val top = 22f * scale
-        val right = min(width.toFloat() - 24f * scale, 560f * scale)
-        val bottom = 132f * scale
-        canvas.drawRoundRect(RectF(left, top, right, bottom), 22f * scale, 22f * scale, card)
-        val arrow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 48f * scale; typeface = android.graphics.Typeface.DEFAULT_BOLD }
-        canvas.drawText("↗", left + 18f * scale, top + 58f * scale, arrow)
-        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 26f * scale; typeface = android.graphics.Typeface.DEFAULT_BOLD }
-        val detail = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 220, 232, 241); textSize = 18f * scale }
-        canvas.drawText(if (instruction.isBlank()) "沿路线行驶" else instruction.take(24), left + 86f * scale, top + 38f * scale, title)
-        canvas.drawText(if (instructionDistance > 0) "${instructionDistance} 米后" else modeLabel(), left + 86f * scale, top + 77f * scale, detail)
-        if (destinationName.isNotBlank()) canvas.drawText(destinationName.take(22), left + 86f * scale, top + 105f * scale, detail)
+        val landscape = width >= height
+        val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(232, 10, 25, 40) else Color.argb(232, 255, 255, 255); setShadowLayer(18f * scale, 0f, 6f * scale, Color.argb(90, 0, 0, 0)) }
+        val left = 28f * scale
+        val top = 24f * scale
+        val cardWidth = if (landscape) 520f else width.toFloat() - 48f * scale
+        val right = min(width.toFloat() - 24f * scale, left + cardWidth * scale)
+        val cardHeight = if (landscape) 122f else 138f
+        val bottom = top + cardHeight * scale
+        canvas.drawRoundRect(RectF(left, top, right, bottom), 24f * scale, 24f * scale, card)
+
+        // Turn glyph sits in a coloured circular well, which remains readable at
+        // a glance even when the map behind it is busy.
+        val well = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.rgb(30, 117, 220) else Color.rgb(27, 101, 220) }
+        val cx = left + 48f * scale
+        val cy = top + 49f * scale
+        canvas.drawCircle(cx, cy, 29f * scale, well)
+        val arrow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 39f * scale; textAlign = Paint.Align.CENTER; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        canvas.drawText("↗", cx, cy + 14f * scale, arrow)
+
+        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.WHITE else Color.rgb(17, 30, 42); textSize = 25f * scale; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        val detail = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(225, 220, 232, 241) else Color.rgb(65, 81, 93); textSize = 17f * scale }
+        val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(170, 205, 220, 230) else Color.rgb(100, 114, 124); textSize = 15f * scale }
+        val textLeft = left + 91f * scale
+        canvas.drawText(if (instruction.isBlank()) "沿路线行驶" else instruction.take(22), textLeft, top + 39f * scale, title)
+        canvas.drawText(if (instructionDistance > 0) "${instructionDistance} 米后 · ${modeLabel()}" else modeLabel(), textLeft, top + 69f * scale, detail)
+        if (destinationName.isNotBlank()) canvas.drawText(destinationName.take(24), textLeft, top + 98f * scale, muted)
+        val navTag = if (fallbackMode) "离线地图" else "实时导航"
+        val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(170, 255, 255, 255) else Color.rgb(80, 97, 108); textSize = 13f * scale; textAlign = Paint.Align.RIGHT }
+        canvas.drawText(navTag, right - 18f * scale, top + 24f * scale, tagPaint)
     }
 
     private fun drawBottomCard(canvas: Canvas, scale: Float) {
-        val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(226, 11, 24, 39) }
-        val left = 24f * scale
-        val bottom = height - 20f * scale
-        val top = bottom - 82f * scale
-        val right = min(width.toFloat() - 24f * scale, 610f * scale)
-        canvas.drawRoundRect(RectF(left, top, right, bottom), 20f * scale, 20f * scale, card)
-        val primary = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 24f * scale; typeface = android.graphics.Typeface.DEFAULT_BOLD }
-        val secondary = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 220, 232, 241); textSize = 17f * scale }
+        val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(232, 10, 25, 40) else Color.argb(232, 255, 255, 255); setShadowLayer(18f * scale, 0f, 6f * scale, Color.argb(90, 0, 0, 0)) }
+        val left = 28f * scale
+        val bottom = height - 24f * scale
+        val cardHeight = if (width >= height) 102f else 118f
+        val top = bottom - cardHeight * scale
+        val cardWidth = if (width >= height) 580f else width.toFloat() - 48f * scale
+        val right = min(width.toFloat() - 24f * scale, left + cardWidth * scale)
+        canvas.drawRoundRect(RectF(left, top, right, bottom), 22f * scale, 22f * scale, card)
+
+        val primary = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.WHITE else Color.rgb(17, 30, 42); textSize = 27f * scale; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        val secondary = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(220, 220, 232, 241) else Color.rgb(65, 81, 93); textSize = 17f * scale }
+        val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(175, 205, 220, 230) else Color.rgb(100, 114, 124); textSize = 14f * scale }
         val minutes = max(1L, durationSeconds / 60L)
-        canvas.drawText("${minutes} 分钟", left + 18f * scale, top + 31f * scale, primary)
-        canvas.drawText(if (distanceMeters > 0) "${formatDistance(distanceMeters)} · ${modeLabel()}" else modeLabel(), left + 18f * scale, top + 61f * scale, secondary)
-        canvas.drawText("导航帧投放中", right - 148f * scale, top + 31f * scale, secondary)
+        canvas.drawText("${minutes} 分钟", left + 20f * scale, top + 36f * scale, primary)
+        canvas.drawText(if (distanceMeters > 0) "${formatDistance(distanceMeters)} · ${modeLabel()}" else modeLabel(), left + 20f * scale, top + 67f * scale, secondary)
+        val destination = destinationName.takeIf { it.isNotBlank() } ?: "目的地"
+        canvas.drawText("前往 $destination", left + 205f * scale, top + 36f * scale, secondary)
+        canvas.drawText("导航帧投放中", left + 205f * scale, top + 67f * scale, muted)
+        // A compact progress rail gives the card a clear visual anchor even when
+        // the vehicle has not supplied live location updates yet.
+        val rail = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(60, 190, 220, 240) else Color.argb(80, 90, 115, 130); strokeWidth = 4f * scale; strokeCap = Paint.Cap.ROUND }
+        canvas.drawLine(left + 20f * scale, bottom - 15f * scale, right - 20f * scale, bottom - 15f * scale, rail)
+        val progress = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.rgb(102, 205, 255) else Color.rgb(21, 102, 235); strokeWidth = 4f * scale; strokeCap = Paint.Cap.ROUND }
+        canvas.drawLine(left + 20f * scale, bottom - 15f * scale, left + (20f + (right - left - 40f) * .22f) * scale, bottom - 15f * scale, progress)
     }
 
     private fun drawCompass(canvas: Canvas, scale: Float) {
         val cx = width - 58f * scale
         val cy = 58f * scale
-        val circle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 11, 24, 39); style = Paint.Style.FILL }
-        canvas.drawCircle(cx, cy, 27f * scale, circle)
-        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 18f * scale; textAlign = Paint.Align.CENTER; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        val circle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(228, 10, 25, 40) else Color.argb(235, 255, 255, 255); style = Paint.Style.FILL; setShadowLayer(12f * scale, 0f, 4f * scale, Color.argb(80, 0, 0, 0)) }
+        canvas.drawCircle(cx, cy, 30f * scale, circle)
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.WHITE else Color.rgb(17, 30, 42); textSize = 17f * scale; textAlign = Paint.Align.CENTER; typeface = android.graphics.Typeface.DEFAULT_BOLD }
         canvas.drawText("N", cx, cy - 4f * scale, text)
-        canvas.drawText("${heading.toInt()}°", cx, cy + 17f * scale, text)
+        val north = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(238, 74, 74); style = Paint.Style.FILL }
+        val needle = Path().apply { moveTo(cx, cy - 20f * scale); lineTo(cx - 4f * scale, cy - 10f * scale); lineTo(cx + 4f * scale, cy - 10f * scale); close() }
+        canvas.drawPath(needle, north)
+        val degrees = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(175, 205, 220, 230) else Color.rgb(100, 114, 124); textSize = 11f * scale; textAlign = Paint.Align.CENTER }
+        canvas.drawText("${heading.toInt()}°", cx, cy + 20f * scale, degrees)
     }
 
     private fun drawPin(canvas: Canvas, point: PointF, color: Int, scale: Float) {

@@ -775,16 +775,30 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 // Prefer the already validated vehicle Wi-Fi route. CarLife gets first chance to
                 // complete its direct handshake; discovery remains the bounded fallback when no
                 // route is present or the direct handshake does not produce an instrument route.
-                held.record(if (vehicleWifi) "车辆 Wi-Fi 已就绪，优先尝试直连" else "未检测到车辆 Wi-Fi，回退 P2P 扫描")
+                // This host currently uses the CarLife instrument route for navigation;
+                // the CastP2pLink Wi-Fi Network is only used as a readiness signal here.
+                // Keep the wording explicit so the UI/logs do not claim a direct socket
+                // handoff that has not been wired into ProjectionService yet.
+                held.record(if (vehicleWifi) "已检测到车辆 Wi-Fi，启动车联并保留 P2P 回退" else "未检测到车辆 Wi-Fi，启动 P2P 扫描")
                 if (!vehicleWifi) held.scan()
                 // Keep the connection attempt inside this operation so the navigation page can
                 // present one clear connecting/failed state instead of asking the user to switch
                 // to CarLife and guess when it is ready.
+                // A direct Wi-Fi route is only a first attempt.  CarLife can still fail to
+                // expose the instrument route (or the initial P2P discovery can fail on a
+                // transient Android Wi-Fi state), so keep a bounded, throttled discovery
+                // fallback for both paths.  The old branch scanned only when `vehicleWifi`
+                // was true, which left a failed first scan stuck until the 45 second timeout.
                 val ready = withTimeoutOrNull(45_000) {
+                    var nextScanAt = 0L
                     while (!held.state.value.connected) {
-                        if (vehicleWifi && (held.state.value.peers.isEmpty() || !held.state.value.connecting)) held.scan()
+                        val now = SystemClock.elapsedRealtime()
+                        if (!held.state.value.connecting && now >= nextScanAt) {
+                            held.scan()
+                            nextScanAt = now + 3_000L
+                        }
                         held.connectDiscoveredTarget()
-                        delay(800)
+                        delay(300)
                     }
                     true
                 } != null
