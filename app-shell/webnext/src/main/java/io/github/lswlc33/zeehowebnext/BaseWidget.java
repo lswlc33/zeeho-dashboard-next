@@ -107,12 +107,36 @@ abstract class BaseWidget extends AppWidgetProvider {
     // ---------------- 绘制 ----------------
 
     static void bind(Context c, AppWidgetManager m, int id, boolean dark, WidgetTheme.Size nominal) {
+        // The vehicle API is the primary source for a finish time.  When it omits
+        // that field, use the same recent battery-history estimator as the app.
+        // Compute this outside NativeStore.LOCK: a cold widget process may ask
+        // BatteryHistory to warm its in-memory ring asynchronously.
+        int estimatedFullMin = estimateFullMinutes(c, id);
         synchronized (NativeStore.LOCK) {
-            bindLocked(c, m, id, dark, nominal);
+            bindLocked(c, m, id, dark, nominal, estimatedFullMin);
         }
     }
 
-    private static void bindLocked(Context c, AppWidgetManager m, int id, boolean dark, WidgetTheme.Size nominal) {
+    private static int estimateFullMinutes(Context c, int id) {
+        try {
+            String vin;
+            NativeStore.Status s;
+            synchronized (NativeStore.LOCK) {
+                vin = NativeStore.widgetEffectiveVin(c, id);
+                s = NativeStore.statusFor(c, vin);
+                if (s == null && vin.equals(NativeStore.vin(c))) s = NativeStore.status(c);
+            }
+            if (s == null || !s.chargeKnown || s.charge != 1 || s.soc < 0 || s.soc >= 100) return -1;
+            if (s.fullMin > 0 && s.fullMin <= 12 * 60) return -1;
+            if (validEtaClock(s.eta)) return -1;
+            return ChargeLog.estimateMinutes(c, vin, s.soc);
+        } catch (Exception ignored) {
+            return -1;
+        }
+    }
+
+    private static void bindLocked(Context c, AppWidgetManager m, int id, boolean dark,
+                                   WidgetTheme.Size nominal, int estimatedFullMin) {
         NativeStore.Session session = NativeStore.snapshot(c);
         // 每个小组件是独立实例：按 id 取它自己的配置与它所显示那台车的数据。
         final String myVin = NativeStore.widgetEffectiveVin(c, id);
@@ -126,6 +150,15 @@ abstract class BaseWidget extends AppWidgetProvider {
         WidgetTheme.Size size = WidgetTheme.sizeOf(c, m, id, nominal);
         // -1 沿用调用者捕获的系统深浅；2/3 只扩充外观，布尔深浅链仍供布局与点击复用。
         Config config = configFor(c, id);
+        if (estimatedFullMin > 0 && s.chargeKnown && s.charge == 1
+            && (s.fullMin <= 0 || s.fullMin > 12 * 60) && !validEtaClock(s.eta)) {
+            // Keep the estimate local to this render. The next accepted battery
+            // sample recomputes it, while a vehicle-provided value always wins.
+            s = s.copy();
+            s.fullMin = estimatedFullMin;
+            s.fullMinAt = config.now;
+            s.eta = "";
+        }
         if (config.darkPref >= 0) dark = config.darkPref == 1 || config.darkPref == 3;
         Bitmap car = hasCar(size) ? WidgetCar.load(c, myVin) : null;
         RemoteViews rv = WidgetTheme.forHost(c, m, id, size, config, dark, myVin, s, car, session);
@@ -675,11 +708,8 @@ abstract class BaseWidget extends AppWidgetProvider {
         }
         if (f == WidgetStats.FULL_AT) {
             if (!s.chargeKnown || s.charge != 1) return new StatCell("", "—", "");
-            java.util.regex.Matcher clock = java.util.regex.Pattern.compile("(?:^|[^0-9])([0-2][0-9]:[0-5][0-9])(?:$|[^0-9])")
-                .matcher(s.eta == null ? "" : s.eta);
-            if (clock.find() && Integer.parseInt(clock.group(1).substring(0, 2)) < 24) {
-                return new StatCell("", clock.group(1), "");
-            }
+            String etaClock = etaClock(s.eta);
+            if (!etaClock.isEmpty()) return new StatCell("", etaClock, "");
             int min = s.fullMin;
             long sampledAt = s.fullMinAt > 0 ? s.fullMinAt : s.updatedAt;
             if (min > 0 && min <= 12 * 60 && sampledAt > 0) {
@@ -1064,9 +1094,9 @@ abstract class BaseWidget extends AppWidgetProvider {
     }
 
     private static String time(Context c, NativeStore.Status s, long now) {
-        if (s.eta != null && !s.eta.isEmpty()) return s.eta;
+        String etaClock = etaClock(s.eta);
+        if (!etaClock.isEmpty()) return c.getString(R.string.widget_eta, etaClock);
         int min = s.fullMin;
-        // 只用接口真正给了的值；历史充电曲线外推是 App 内的估算，不放到桌面冒充"预计"。
         long sampledAt = s.fullMinAt > 0 ? s.fullMinAt : s.updatedAt;
         if (min > 0 && min <= 12 * 60 && sampledAt > 0) {
             String clock = new SimpleDateFormat("HH:mm", Locale.CHINA)
@@ -1082,6 +1112,19 @@ abstract class BaseWidget extends AppWidgetProvider {
                 (s.chargedMin / 60 > 0 ? s.chargedMin / 60 + " 小时 " : "") + (s.chargedMin % 60) + " 分");
         }
         return "";
+    }
+
+    private static boolean validEtaClock(String eta) {
+        return !etaClock(eta).isEmpty();
+    }
+
+    private static String etaClock(String eta) {
+        java.util.regex.Matcher clock = java.util.regex.Pattern
+            .compile("(?:^|[^0-9])([0-2][0-9]:[0-5][0-9])(?:$|[^0-9])")
+            .matcher(eta == null ? "" : eta);
+        if (!clock.find()) return "";
+        String value = clock.group(1);
+        return Integer.parseInt(value.substring(0, 2)) < 24 ? value : "";
     }
 
     /** 1×1/2×2 空间小，只给短时间；4×2/4×4 可以带"可能已过期"提示。 */
