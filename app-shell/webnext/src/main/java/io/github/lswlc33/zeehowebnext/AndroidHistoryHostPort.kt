@@ -351,7 +351,20 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
         caller.ensureActive()
         if (!allowed()) return null
-        return CouiAmapRegeo.projectionCity(point.latitude, point.longitude, ::allowed)
+        CouiAmapRegeo.projectionCity(point.latitude, point.longitude, ::allowed)?.let { return it }
+        if (!Geocoder.isPresent() || !allowed()) return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val address = Geocoder(context, Locale.CHINA)
+                    .getFromLocation(point.latitude, point.longitude, 1).orEmpty().firstOrNull()
+                    ?: return@runCatching null
+                if (!allowed()) return@runCatching null
+                val name = listOf(address.locality, address.subAdminArea, address.adminArea)
+                    .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }.firstOrNull() ?: return@runCatching null
+                val code = address.postalCode?.trim().orEmpty()
+                ProjectionNavCity(name, code, code)
+            }.getOrNull()
+        }
     }
 
     override suspend fun searchProjectionPlaces(identity: AppFeatureIdentity, city: ProjectionNavCity, keyword: String): List<ProjectionNavPlace>? {
