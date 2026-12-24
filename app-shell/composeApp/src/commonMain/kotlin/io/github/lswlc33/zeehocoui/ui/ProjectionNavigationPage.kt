@@ -74,6 +74,8 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     var traffic by remember(identity) { mutableStateOf<ProjectionNavTraffic?>(null) }
     var trafficLoading by remember(identity) { mutableStateOf(false) }
     var query by rememberSaveable(identity) { mutableStateOf("") }
+    var searching by rememberSaveable(identity) { mutableStateOf(false) }
+    val searchState = rememberTopAppBarSearchState(active = searching)
     var submittedQuery by rememberSaveable(identity) { mutableStateOf("") }
     var searchNonce by rememberSaveable(identity) { mutableIntStateOf(0) }
     var searchHistoryRaw by rememberSaveable(identity) { mutableStateOf("[]") }
@@ -541,12 +543,35 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                 IconButton(onClick = { showSettings = true }) { Text("⚙", style = COUITheme.textStyles.bodyM) }
             },
             topBarBottomContent = {
-                SearchBar(
-                    inputField = {
-                        InputField(query = query, onQueryChange = { query = it.take(100) }, onSearch = { value -> submitSearch(value); keyboardController?.hide() }, expanded = true, onExpandedChange = {}, label = stringResource(Res.string.proj_nav_search_hint), enabled = state.mapVisible)
-                    },
-                    expanded = true, onExpandedChange = {}, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                ) {}
+                TopAppBarSearchBar(
+                    query = query,
+                    onQueryChange = { query = it.take(100) },
+                    expanded = searching,
+                    onExpandedChange = { expanded -> searching = expanded; if (!expanded) query = "" },
+                    cancelText = stringResource(Res.string.proj_nav_search_cancel),
+                    onSearch = { value -> submitSearch(value); keyboardController?.hide() },
+                    label = stringResource(Res.string.proj_nav_search_hint),
+                )
+            },
+            topBarSearchState = searchState,
+            searchResults = {
+                item(key = "projection_topbar_results") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(Res.string.proj_nav_search_results), style = COUITheme.textStyles.headlineXS)
+                        if (searchLoading) Text(stringResource(Res.string.proj_nav_loading), style = COUITheme.textStyles.bodyXS)
+                        if (searchFailed) Text(stringResource(Res.string.proj_nav_search_failed), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.error)
+                        if (searchResults?.isEmpty() == true) Text(stringResource(Res.string.proj_nav_search_empty), style = COUITheme.textStyles.bodyXS)
+                        searchResults.orEmpty().take(10).forEach { place ->
+                            Card(Modifier.fillMaxWidth()) {
+                                BasicComponent(
+                                    title = place.name,
+                                    summary = listOf(place.district, place.address, projectionAwayText(origin, place.point)).filter { it.isNotBlank() }.joinToString(" · "),
+                                    onClick = { choosePlace(place); searching = false },
+                                )
+                            }
+                        }
+                    }
+                }
             },
             snackbarHostState = mediaSession.snackbar,
             overlays = {
@@ -564,7 +589,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                 }
             }
             item(key = "projection_search_results") {
-                if (state.mapVisible) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.mapVisible && !searchState.isResultsVisible) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(Res.string.proj_nav_search_results), Modifier.padding(horizontal = 2.dp), style = COUITheme.textStyles.headlineXS)
                     Row(Modifier.fillMaxWidth().horizontalScroll(quickScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         quickFilters.forEach { (label, keyword) -> Chip(selected = query == keyword, onClick = { query = keyword; submitSearch(keyword); keyboardController?.hide() }, label = label, enabled = searchReady) }
