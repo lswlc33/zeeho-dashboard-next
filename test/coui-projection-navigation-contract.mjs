@@ -9,6 +9,7 @@ const read = relative => readFileSync(path.join(root, relative), 'utf8');
 const page = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProjectionNavigationPage.kt');
 const metadata = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/navigation/CouiRouteMetadata.kt');
 const host = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/AndroidMediaHostPort.kt');
+const mediaPort = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/platform/MediaHostPort.kt');
 const service = read('app-shell/webnext/src/main/java/com/example/carwithin/ProjectionService.kt');
 const wifi = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/cast/CastP2pLink.java');
 
@@ -17,7 +18,7 @@ assert.match(page, /selectedPlace != null && route != null && !routeLoading/,
   'full screen and projection actions require a planned route');
 assert.match(page, /cameraAction = ProjectionMapCameraAction\.Overview/,
   'opening full screen starts with a route overview');
-assert.match(page, /host\.carLife\(currentIdentity, "navigation-connect"/,
+assert.match(page, /unifiedProjection\(currentIdentity, UnifiedProjectionTarget\.Navigation, "connect"\)/,
   'navigation uses the one click connection action');
 assert.match(host, /"navigation-connect"/);
 assert.match(host, /withTimeoutOrNull\(45_000\)/,
@@ -31,5 +32,13 @@ assert.match(service, /startCarLife\(withInstrument = true, canReconnect = canRe
 assert.match(wifi, /public static boolean hasConnectedVehicleWifi\(Context context\)/,
   'navigation can detect a validated vehicle Wi-Fi route');
 assert.match(host, /connectedVehicleWifi\(\)/);
+assert.match(mediaPort, /enum class UnifiedProjectionTarget \{ Screen, CarLife, Navigation \}/,
+  'screen cast, CarLife and navigation share one projection target contract');
+assert.match(mediaPort, /suspend fun unifiedProjection\(/,
+  'shared media host exposes one projection operation');
+assert.match(host, /override suspend fun unifiedProjection\(/,
+  'Android host implements the shared projection boundary');
+assert.match(host, /UnifiedProjectionTarget\.Navigation -> carLife\(identity, when \(action\)/,
+  'navigation uses the same native CarLife transport boundary');
 
 console.log('projection navigation contract: ok');

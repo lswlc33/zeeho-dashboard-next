@@ -86,6 +86,13 @@
     <string name="vs_cf_widgets">桌面小组件</string>
     <string name="vs_cf_widgets_hint">已有小组件与系统添加入口</string>
     <string name="vs_cl_title">车机互联</string>
+    <string name="vs_vehicle_link_subtitle">投屏、车联和导航共用同一车机投放通道</string>
+    <string name="vs_vehicle_link_cast">投屏</string>
+    <string name="vs_vehicle_link_cast_hint">手机屏幕</string>
+    <string name="vs_vehicle_link_carlife">车联</string>
+    <string name="vs_vehicle_link_carlife_hint">CarLife</string>
+    <string name="vs_vehicle_link_navigation">导航</string>
+    <string name="vs_vehicle_link_navigation_hint">横屏地图</string>
     <string name="vs_cm_cast_title">车机投屏</string>
     <string name="vs_coui_cancel">取消</string>
     <string name="vs_coui_confirm">确认</string>

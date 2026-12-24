@@ -8,10 +8,20 @@ import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 
 /** Native work only. Cloud requests and their confirmation/readback live in common UI. */
 enum class MediaCapability { Files, Playback, AudioEditing, SoundTransfer, SoundDirect, WallpaperRendering, WallpaperTransfer, ScreenCast, CarLife, HomeWallpaper, VehicleArtwork }
 enum class MediaAssetKind { Audio, Image, Model }
+
+/**
+ * The three phone-to-instrument surfaces share one projection transport.  The
+ * target only selects the content producer; connection, identity and lifecycle
+ * remain owned by the native host.
+ */
+enum class UnifiedProjectionTarget { Screen, CarLife, Navigation }
 
 /** sourceRef is opaque to common UI; bytes are bounded and belong to this selection. */
 class MediaAsset(
@@ -71,6 +81,30 @@ interface MediaHostPort {
      * only when the native capture and transport actually accept the request.
      */
     suspend fun cast(identity: AppFeatureIdentity, action: String, home: JsonObject, tier: String = "auto", displayMode: String = "original", fps: Int = 60, bitrate: Int = 6_291_456): Boolean = false
+    /** Unified entry point for screen cast, CarLife and navigation projection. */
+    suspend fun unifiedProjection(
+        identity: AppFeatureIdentity,
+        target: UnifiedProjectionTarget,
+        action: String,
+        args: JsonObject = JsonObject(emptyMap()),
+    ): Boolean = when (target) {
+        UnifiedProjectionTarget.Screen -> cast(
+            identity = identity,
+            action = action,
+            home = args,
+            tier = (args["tier"] as? JsonPrimitive)?.contentOrNull ?: "auto",
+            displayMode = (args["displayMode"] as? JsonPrimitive)?.contentOrNull ?: "original",
+            fps = (args["fps"] as? JsonPrimitive)?.intOrNull ?: 60,
+            bitrate = (args["bitrate"] as? JsonPrimitive)?.intOrNull ?: 6_291_456,
+        )
+        UnifiedProjectionTarget.CarLife -> carLife(identity, action, args)
+        UnifiedProjectionTarget.Navigation -> carLife(identity, when (action) {
+            "connect" -> "navigation-connect"
+            "start" -> "navigation-start"
+            "stop" -> "navigation-stop"
+            else -> action
+        }, args)
+    }
     @Composable
     fun ScreenCastPicker(modifier: Modifier) {}
     suspend fun carLife(identity: AppFeatureIdentity, action: String, args: JsonObject = JsonObject(emptyMap())): Boolean = false

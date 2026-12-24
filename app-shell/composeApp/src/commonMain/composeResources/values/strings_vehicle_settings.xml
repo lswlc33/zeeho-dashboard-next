@@ -86,6 +86,13 @@
     <string name="vs_cf_widgets">Home-screen widgets</string>
     <string name="vs_cf_widgets_hint">Existing widgets and the system pin flow</string>
     <string name="vs_cl_title">Vehicle Link</string>
+    <string name="vs_vehicle_link_subtitle">Screen casting, CarLife and navigation use the same vehicle output channel</string>
+    <string name="vs_vehicle_link_cast">Cast</string>
+    <string name="vs_vehicle_link_cast_hint">Phone screen</string>
+    <string name="vs_vehicle_link_carlife">Car link</string>
+    <string name="vs_vehicle_link_carlife_hint">CarLife</string>
+    <string name="vs_vehicle_link_navigation">Navigation</string>
+    <string name="vs_vehicle_link_navigation_hint">Landscape map</string>
     <string name="vs_cm_cast_title">Vehicle casting</string>
     <string name="vs_coui_cancel">Cancel</string>
     <string name="vs_coui_confirm">Confirm</string>

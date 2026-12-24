@@ -559,6 +559,36 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         editor.apply()
     }
 
+    /**
+     * Single native projection boundary used by the three projection surfaces.
+     * The existing cast and CarLife implementations remain the protocol owners;
+     * this adapter only normalizes target and action names so pages cannot grow
+     * separate connection lifecycles.
+     */
+    override suspend fun unifiedProjection(
+        identity: AppFeatureIdentity,
+        target: UnifiedProjectionTarget,
+        action: String,
+        args: JsonObject,
+    ): Boolean = when (target) {
+        UnifiedProjectionTarget.Screen -> cast(
+            identity = identity,
+            action = action,
+            home = args,
+            tier = (args["tier"] as? JsonPrimitive)?.contentOrNull ?: "auto",
+            displayMode = (args["displayMode"] as? JsonPrimitive)?.contentOrNull ?: "original",
+            fps = (args["fps"] as? JsonPrimitive)?.intOrNull ?: 60,
+            bitrate = (args["bitrate"] as? JsonPrimitive)?.intOrNull ?: 6_291_456,
+        )
+        UnifiedProjectionTarget.CarLife -> carLife(identity, action, args)
+        UnifiedProjectionTarget.Navigation -> carLife(identity, when (action) {
+            "connect" -> "navigation-connect"
+            "start" -> "navigation-start"
+            "stop" -> "navigation-stop"
+            else -> action
+        }, args)
+    }
+
     override suspend fun cast(identity:AppFeatureIdentity,action:String,home:JsonObject,tier:String,displayMode:String,fps:Int,bitrate:Int):Boolean {
         if (!current(identity)) return false
         if(action=="stop") {

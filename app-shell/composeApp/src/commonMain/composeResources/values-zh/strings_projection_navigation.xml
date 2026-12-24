@@ -20,6 +20,10 @@
     <string name="proj_nav_direction_landscape">横屏</string>
     <string name="proj_nav_direction_portrait">竖屏</string>
     <string name="proj_nav_direction_auto">自动</string>
+    <string name="proj_nav_heading_mode">地图朝向</string>
+    <string name="proj_nav_heading_phone">手机朝向</string>
+    <string name="proj_nav_heading_north">北朝向</string>
+    <string name="proj_nav_heading_route">路线朝前</string>
     <string name="proj_nav_theme">地图主题</string>
     <string name="proj_nav_night">黑夜</string>
     <string name="proj_nav_day">白天</string>
@@ -95,4 +99,10 @@
     <string name="proj_nav_route_overview">路线全览</string>
     <string name="proj_nav_settings">导航设置</string>
     <string name="proj_nav_settings_short">设置</string>
+    <string name="proj_nav_orientation_phone">手机朝向</string>
+    <string name="proj_nav_orientation_north">北朝向</string>
+    <string name="proj_nav_orientation_route">路线朝前</string>
+    <string name="proj_nav_speed">当前速度</string>
+    <string name="proj_nav_speed_unavailable">速度暂不可用</string>
+    <string name="proj_nav_speed_unit">公里/小时</string>
 </resources>

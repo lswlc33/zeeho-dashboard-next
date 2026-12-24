@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.ui.CouiPage
 import io.github.lswlc33.zeehocoui.ui.CouiTopBarStyle
 import io.github.lswlc33.zeehocoui.ui.MediaHomeSurfaceCard
+import io.github.lswlc33.zeehocoui.ui.VehicleLinkEntry
 import io.github.lswlc33.zeehocoui.ui.CouiOverlayDialog
 import io.github.lswlc33.zeehocoui.ui.home.HomeDashboardPreviewNotice
 import io.github.lswlc33.zeehocoui.resources.*
@@ -530,6 +531,7 @@ fun VehicleSettingsPage(
             }
         },
         before = {
+            if (hasVehicle && !preview && !state.demo) item("vehicle-link-entry") { VehicleLinkEntry(onOpen = onOpen) }
             if (preview || state.demo || !hasVehicle) item("settings-read-only") {
                 BasicComponent(title = string(if (!hasVehicle && !preview) VehicleSettingsText.cv_no_vehicle else VehicleSettingsText.csd_read_only),
                     modifier = Modifier.padding(horizontal = 20.dp))

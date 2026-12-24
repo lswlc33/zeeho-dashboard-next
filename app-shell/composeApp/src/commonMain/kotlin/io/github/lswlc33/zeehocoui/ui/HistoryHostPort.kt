@@ -66,6 +66,8 @@ data class ProjectionNavigationPreferences(
     val height: Int = 720,
 )
 enum class ProjectionMapCameraAction { None, Follow, Overview }
+/** Camera orientation for the interactive projection map. */
+enum class ProjectionMapHeadingMode { Phone, North, Route }
 data class ProjectionNavWeather(val weather: String, val temperature: String, val wind: String, val humidity: String, val reportTime: String)
 data class ProjectionNavTrafficRoad(val status: Int, val points: List<HistoryMapPoint>)
 data class ProjectionNavTraffic(val summary: String, val roads: List<ProjectionNavTrafficRoad>)
@@ -85,6 +87,8 @@ data class ProjectionMapRequest(
     val traffic: List<ProjectionNavTrafficRoad> = emptyList(),
     val cameraAction: ProjectionMapCameraAction = ProjectionMapCameraAction.None,
     val cameraActionId: Int = 0,
+    /** Phone keeps the current device/map heading, North locks north to the top, and Route follows the next leg. */
+    val headingMode: ProjectionMapHeadingMode = ProjectionMapHeadingMode.Route,
     /** Receives camera gesture results so the shared HUD can show the real map bearing and zoom. */
     val onCameraIdle: (bearing: Double, zoom: Double) -> Unit = { _, _ -> },
 )

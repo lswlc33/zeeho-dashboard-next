@@ -225,6 +225,10 @@ internal class ProjectionNavigationRenderer(
         val scale = layoutScale()
         drawRoute(canvas, scale)
         drawPlaces(canvas, scale)
+        // Keep the map visible across the whole frame, but reserve a calm left
+        // information zone.  This is an opaque surface rather than a washed out
+        // translucent overlay, so the route never shows through the text cards.
+        drawLeftInformationRail(canvas, scale)
         drawTopCard(canvas, scale)
         drawBottomCard(canvas, scale)
         drawCompass(canvas, scale)
@@ -293,9 +297,32 @@ internal class ProjectionNavigationRenderer(
         }
     }
 
+    private fun drawLeftInformationRail(canvas: Canvas, scale: Float) {
+        if (width < height) return
+        val right = min(width - 22f * scale, 626f * scale)
+        val top = 14f * scale
+        val bottom = height - 14f * scale
+        val rail = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            // Deliberately opaque.  The projected navigation frame has no
+            // backdrop blur pipeline, and a translucent rail makes labels muddy.
+            color = if (dark) Color.rgb(9, 21, 34) else Color.rgb(247, 249, 251)
+            style = Paint.Style.FILL
+            setShadowLayer(22f * scale, 0f, 6f * scale, Color.argb(95, 0, 0, 0))
+        }
+        canvas.drawRoundRect(RectF(14f * scale, top, right, bottom), 28f * scale, 28f * scale, rail)
+        val separator = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (dark) Color.rgb(36, 58, 76) else Color.rgb(219, 226, 232)
+            strokeWidth = max(1f, scale)
+        }
+        canvas.drawLine(34f * scale, height * .53f, right - 34f * scale, height * .53f, separator)
+    }
+
     private fun drawTopCard(canvas: Canvas, scale: Float) {
         val landscape = width >= height
-        val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(232, 10, 25, 40) else Color.argb(232, 255, 255, 255); setShadowLayer(18f * scale, 0f, 6f * scale, Color.argb(90, 0, 0, 0)) }
+        val card = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (dark) Color.rgb(12, 29, 46) else Color.rgb(250, 251, 252)
+            setShadowLayer(18f * scale, 0f, 6f * scale, Color.argb(90, 0, 0, 0))
+        }
         val left = 28f * scale
         val top = 24f * scale
         val cardWidth = if (landscape) 520f else width.toFloat() - 48f * scale
@@ -326,7 +353,10 @@ internal class ProjectionNavigationRenderer(
     }
 
     private fun drawBottomCard(canvas: Canvas, scale: Float) {
-        val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(232, 10, 25, 40) else Color.argb(232, 255, 255, 255); setShadowLayer(18f * scale, 0f, 6f * scale, Color.argb(90, 0, 0, 0)) }
+        val card = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (dark) Color.rgb(12, 29, 46) else Color.rgb(250, 251, 252)
+            setShadowLayer(18f * scale, 0f, 6f * scale, Color.argb(90, 0, 0, 0))
+        }
         val left = 28f * scale
         val bottom = height - 24f * scale
         val cardHeight = if (width >= height) 102f else 118f

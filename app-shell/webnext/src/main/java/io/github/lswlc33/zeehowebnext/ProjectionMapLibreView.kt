@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.widget.FrameLayout
 import io.github.lswlc33.zeehocoui.ui.HistoryMapPoint
 import io.github.lswlc33.zeehocoui.ui.ProjectionMapCameraAction
+import io.github.lswlc33.zeehocoui.ui.ProjectionMapHeadingMode
 import io.github.lswlc33.zeehocoui.ui.ProjectionMapRequest
 import io.github.lswlc33.zeehocoui.ui.ProjectionNavPlace
 import org.maplibre.android.MapLibre
@@ -146,7 +147,7 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
     }
 
     private fun applyCamera(ready: MapLibreMap, value: ProjectionMapRequest) {
-        val key = listOf(value.resetKey, value.interactive, value.route.hashCode(), value.origin, value.destination?.id, value.cameraAction, value.cameraActionId).joinToString("|")
+        val key = listOf(value.resetKey, value.interactive, value.route.hashCode(), value.origin, value.destination?.id, value.cameraAction, value.cameraActionId, value.headingMode, value.headingDegrees).joinToString("|")
         if (key == cameraKey) return
         cameraKey = key
         val route = value.route.map(::wgs84LatLng)
@@ -156,7 +157,16 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
             val overview = value.cameraAction == ProjectionMapCameraAction.Overview ||
                 (!value.interactive && value.cameraAction != ProjectionMapCameraAction.Follow)
             if (!overview) {
-                val heading = bearing(value.origin, value.route.getOrNull(1))
+                val routeHeading = bearing(value.origin, value.route.getOrNull(1))
+                // North-up is stable at zero degrees. Route-forward follows the
+                // next leg. Phone mode preserves the current map/device heading
+                // supplied by the shared HUD and falls back to the route heading
+                // until a heading sample is available.
+                val heading = when (value.headingMode) {
+                    ProjectionMapHeadingMode.North -> 0.0
+                    ProjectionMapHeadingMode.Phone -> value.headingDegrees ?: routeHeading
+                    ProjectionMapHeadingMode.Route -> routeHeading
+                }
                 val target = origin ?: route.first()
                 val position = CameraPosition.Builder()
                     .target(target)
@@ -184,11 +194,16 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
             return
         }
         val target = origin ?: destination ?: return
+        val heading = when (value.headingMode) {
+            ProjectionMapHeadingMode.North -> 0.0
+            ProjectionMapHeadingMode.Phone -> value.headingDegrees ?: 0.0
+            ProjectionMapHeadingMode.Route -> value.headingDegrees ?: 0.0
+        }
         val position = CameraPosition.Builder()
             .target(target)
             .zoom(value.zoom)
             .tilt(if (value.interactive) 58.0 else 38.0)
-            .bearing(if (value.interactive) value.headingDegrees ?: 0.0 else 0.0)
+            .bearing(if (value.interactive) heading else 0.0)
             .build()
         ready.moveCamera(CameraUpdateFactory.newCameraPosition(position))
     }

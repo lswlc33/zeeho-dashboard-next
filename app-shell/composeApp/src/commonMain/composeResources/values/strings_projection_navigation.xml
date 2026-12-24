@@ -20,6 +20,10 @@
     <string name="proj_nav_direction_landscape">Landscape</string>
     <string name="proj_nav_direction_portrait">Portrait</string>
     <string name="proj_nav_direction_auto">Auto</string>
+    <string name="proj_nav_heading_mode">Map orientation</string>
+    <string name="proj_nav_heading_phone">Phone heading</string>
+    <string name="proj_nav_heading_north">North up</string>
+    <string name="proj_nav_heading_route">Route forward</string>
     <string name="proj_nav_theme">Map theme</string>
     <string name="proj_nav_night">Night</string>
     <string name="proj_nav_day">Day</string>
@@ -95,4 +99,10 @@
     <string name="proj_nav_route_overview">Route overview</string>
     <string name="proj_nav_settings">Navigation settings</string>
     <string name="proj_nav_settings_short">Settings</string>
+    <string name="proj_nav_orientation_phone">Phone heading</string>
+    <string name="proj_nav_orientation_north">North up</string>
+    <string name="proj_nav_orientation_route">Route ahead</string>
+    <string name="proj_nav_speed">Current speed</string>
+    <string name="proj_nav_speed_unavailable">Speed unavailable</string>
+    <string name="proj_nav_speed_unit">km/h</string>
 </resources>
