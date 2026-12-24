@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.location.LocationManager
+import android.location.Address
+import android.location.Geocoder
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -65,6 +67,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.pow
@@ -356,7 +359,33 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
         caller.ensureActive()
         if (!allowed()) return null
-        return CouiAmapRegeo.searchProjectionPlaces(city, keyword, ::allowed)
+        val amap = CouiAmapRegeo.searchProjectionPlaces(city, keyword, ::allowed)
+        if (!amap.isNullOrEmpty()) return amap
+        // A local geocoder keeps search usable on a vehicle Wi-Fi network without Internet or
+        // without a configured AMap identity. It is only a fallback; route planning still uses
+        // the verified map provider and never fabricates a route from this result.
+        if (!Geocoder.isPresent() || !allowed()) return amap
+        val fallback = withContext(Dispatchers.IO) {
+            runCatching {
+                Geocoder(context, Locale.CHINA).getFromLocationName(keyword.trim().take(100), 8)
+                    .orEmpty().mapIndexedNotNull { index, address ->
+                        if (!allowed()) return@runCatching emptyList()
+                        val lat = address.latitude
+                        val lon = address.longitude
+                        if (!lat.isFinite() || !lon.isFinite()) return@mapIndexedNotNull null
+                        val label = address.featureName?.trim().orEmpty().ifBlank { keyword.trim() }.take(160)
+                        val line = address.getAddressLine(0)?.trim().orEmpty().take(512)
+                        ProjectionNavPlace(
+                            id = "geocoder-$index-${lat.toBits()}-${lon.toBits()}",
+                            name = label,
+                            district = address.locality?.trim().orEmpty().ifBlank { city.name }.take(160),
+                            address = line,
+                            point = HistoryMapPoint(lat, lon),
+                        )
+                    }
+            }.getOrNull()
+        }
+        return fallback ?: amap
     }
 
     override suspend fun nearbyProjectionPlaces(identity: AppFeatureIdentity, point: HistoryMapPoint): List<ProjectionNavPlace>? {
