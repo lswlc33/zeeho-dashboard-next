@@ -47,7 +47,7 @@
     <string name="proj_nav_route_failed">此模式暂无可用路线。</string>
     <string name="proj_nav_route_distance">%1$d 米 · 约 %2$d 分钟</string>
     <string name="proj_nav_cast">投屏到车机</string>
-    <string name="proj_nav_cast_hint">连接 CarLife 后返回此页，可将独立导航画面投放到车机；离开本页后投放继续。</string>
+    <string name="proj_nav_cast_hint">点击一次会先检查车辆 Wi-Fi，再连接 CarLife；失败时自动回退 Wi-Fi Direct。</string>
     <string name="proj_nav_cast_connect">连接车机</string>
     <string name="proj_nav_cast_fullscreen">进入横屏导航</string>
     <string name="proj_nav_cast_start">投放当前导航画面</string>
@@ -57,7 +57,7 @@
     <string name="proj_nav_cast_ready">车机已连接。进入导航全屏后可启动独立导航帧投放，手机可离开此页。</string>
     <string name="proj_nav_cast_active">当前导航画面正在投放。</string>
     <string name="proj_nav_cast_blocked">CarLife 或其他投屏正在输出；请先在 CarLife 页面停止。</string>
-    <string name="proj_nav_cast_connect_hint">请先在 CarLife 页面连接车机，完成后返回此页。</string>
+    <string name="proj_nav_cast_connect_hint">点击投屏即可自动连接；没有车辆 Wi-Fi 时会回退到 Wi-Fi Direct。</string>
     <string name="proj_nav_fullscreen">横屏导航</string>
     <string name="proj_nav_zoom_hint">双指缩放，拖动平移</string>
     <string name="proj_nav_logs">投屏日志</string>

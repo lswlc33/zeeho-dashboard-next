@@ -47,7 +47,7 @@
     <string name="proj_nav_route_failed">Route unavailable for this mode.</string>
     <string name="proj_nav_route_distance">%1$d m · about %2$d min</string>
     <string name="proj_nav_cast">Cast to car</string>
-    <string name="proj_nav_cast_hint">Connect CarLife, then cast the independently rendered navigation frame; projection continues after leaving this page.</string>
+    <string name="proj_nav_cast_hint">One tap verifies vehicle Wi-Fi first, then connects CarLife or falls back to Wi-Fi Direct.</string>
     <string name="proj_nav_cast_connect">Connect vehicle</string>
     <string name="proj_nav_cast_fullscreen">Open landscape navigation</string>
     <string name="proj_nav_cast_start">Cast this navigation screen</string>
@@ -57,7 +57,7 @@
     <string name="proj_nav_cast_ready">Vehicle connected. Open the full-screen navigation view to start independent navigation-frame projection; you can leave this page.</string>
     <string name="proj_nav_cast_active">This navigation screen is being cast.</string>
     <string name="proj_nav_cast_blocked">CarLife or another cast is active. Stop it on the CarLife page first.</string>
-    <string name="proj_nav_cast_connect_hint">Connect the vehicle on the CarLife page, then return here.</string>
+    <string name="proj_nav_cast_connect_hint">Tap cast to connect automatically; Wi-Fi Direct is used if vehicle Wi-Fi is unavailable.</string>
     <string name="proj_nav_fullscreen">Landscape navigation</string>
     <string name="proj_nav_zoom_hint">Pinch to zoom and drag to move</string>
     <string name="proj_nav_logs">Projection logs</string>

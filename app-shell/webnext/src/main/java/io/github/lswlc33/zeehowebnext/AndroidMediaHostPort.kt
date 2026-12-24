@@ -782,7 +782,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 // to CarLife and guess when it is ready.
                 val ready = withTimeoutOrNull(45_000) {
                     while (!held.state.value.connected) {
-                        if (vehicleWifi && !held.state.value.carLifeRunning) held.scan()
+                        if (vehicleWifi && (held.state.value.peers.isEmpty() || !held.state.value.connecting)) held.scan()
                         held.connectDiscoveredTarget()
                         delay(800)
                     }

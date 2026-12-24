@@ -242,6 +242,12 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         route = null
         routeFailed = false
         routeLoading = false
+        query = ""
+        submittedQuery = ""
+        searchResults = null
+        searchFailed = false
+        searchLoading = false
+        searchNonce = 0
         cameraAction = ProjectionMapCameraAction.None
         cameraActionId++
         logProjection("destination", "cleared")
@@ -474,7 +480,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             item("projection_settings_theme") { ProjectionNavSection(stringResource(Res.string.proj_nav_theme)) { SegmentButton(items = themeLabels, selectedIndex = themeIndex, onSelectedIndexChange = { themeIndex = it; saveNavigationSettings(themeValue = it) }, modifier = Modifier.fillMaxWidth()) } }
             item("projection_settings_mode") { ProjectionNavSection(stringResource(Res.string.proj_nav_mode)) { SegmentButton(items = modeLabels, selectedIndex = modeIndex, onSelectedIndexChange = { modeIndex = it; saveNavigationSettings(modeValue = it) }, modifier = Modifier.fillMaxWidth()) } }
             item("projection_settings_resolution") { ProjectionNavSection(stringResource(Res.string.proj_nav_resolution)) { BasicComponent(title = stringResource(Res.string.proj_nav_resolution), summary = width.toString() + " × " + height, onClick = ::openResolution) } }
-            item("projection_settings_cast") { ProjectionNavSection(stringResource(Res.string.proj_nav_cast)) { Text(castStatus, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary); BasicComponent(title = overviewCastLabel, summary = stringResource(Res.string.proj_nav_cast_hint), enabled = carLifeAvailable && !mediaSession.busy, onClick = ::beginProjection) } }
+            item("projection_settings_cast") { ProjectionNavSection(stringResource(Res.string.proj_nav_cast)) { Text(castStatus, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary); BasicComponent(title = overviewCastLabel, summary = stringResource(Res.string.proj_nav_cast_hint), enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading, onClick = ::beginProjection) } }
             item("projection_settings_logs") { ProjectionNavSection(stringResource(Res.string.proj_nav_logs)) { ProjectionLogsCard(visibleLogs.takeLast(12), Modifier.fillMaxWidth()) } }
         }
     } else if (fullscreen) {
@@ -505,7 +511,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                     Spacer(Modifier.weight(1f))
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (routeLoading) ProjectionChip(stringResource(Res.string.proj_nav_loading), onClick = {}, enabled = false)
-                        ProjectionChip(fullscreenCastLabel, onClick = ::fullscreenProjectionAction, enabled = carLifeAvailable && !mediaSession.busy, primary = !navigationRunning && carConnected && !carLifeBlocked)
+                        ProjectionChip(fullscreenCastLabel, onClick = ::fullscreenProjectionAction, enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading, primary = !navigationRunning && carConnected && !carLifeBlocked)
                     }
                 }
             }
@@ -526,7 +532,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                     SegmentButton(items = themeLabels, selectedIndex = themeIndex, onSelectedIndexChange = { themeIndex = it; saveNavigationSettings(themeValue = it) }, modifier = Modifier.fillMaxWidth())
                     BasicComponent(title = stringResource(Res.string.proj_nav_resolution), summary = width.toString() + " × " + height, onClick = { showSettings = false; openResolution() })
                     Text(castStatus, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    BasicComponent(title = fullscreenCastLabel, summary = stringResource(Res.string.proj_nav_cast_hint), enabled = carLifeAvailable && !mediaSession.busy, onClick = ::fullscreenProjectionAction)
+                    BasicComponent(title = fullscreenCastLabel, summary = stringResource(Res.string.proj_nav_cast_hint), enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading, onClick = ::fullscreenProjectionAction)
                     ProjectionLogsCard(visibleLogs.takeLast(12), Modifier.fillMaxWidth())
                 }
             }
@@ -547,7 +553,17 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                     query = query,
                     onQueryChange = { query = it.take(100) },
                     expanded = searching,
-                    onExpandedChange = { expanded -> searching = expanded; if (!expanded) query = "" },
+                    onExpandedChange = { expanded ->
+                        searching = expanded
+                        if (!expanded) {
+                            query = ""
+                            submittedQuery = ""
+                            searchResults = null
+                            searchFailed = false
+                            searchLoading = false
+                            searchNonce = 0
+                        }
+                    },
                     cancelText = stringResource(Res.string.proj_nav_search_cancel),
                     onSearch = { value -> submitSearch(value); keyboardController?.hide() },
                     label = stringResource(Res.string.proj_nav_search_hint),
