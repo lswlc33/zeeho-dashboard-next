@@ -25,6 +25,7 @@ import android.os.SystemClock
 import android.view.Surface
 import com.example.carwithin.vendor.carlife.CarLifeLink
 import com.example.carwithin.vendor.media.H264Decoder
+import io.github.lswlc33.zeehowebnext.cast.CastP2pLink
 import io.github.lswlc33.zeehowebnext.CouiCarLifeActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -315,6 +316,9 @@ class ProjectionService : Service() {
         }
         return true
     }
+
+    /** A validated vehicle Wi-Fi route is preferred before starting the P2P discovery fallback. */
+    internal fun connectedVehicleWifi(): Boolean = CastP2pLink.hasConnectedVehicleWifi(this)
 
     private fun prepareInstrument(canReconnect: Boolean) {
         if (route != null) {

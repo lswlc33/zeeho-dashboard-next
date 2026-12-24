@@ -235,6 +235,15 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         logProjection("destination", "selected")
         scope.launch { listState.animateScrollToItem(2) }
     }
+    fun clearDestination() {
+        selectedPlaceRaw = ""
+        route = null
+        routeFailed = false
+        routeLoading = false
+        cameraAction = ProjectionMapCameraAction.None
+        cameraActionId++
+        logProjection("destination", "cleared")
+    }
     fun openFullscreen() {
         // A full-screen navigation surface is useful only after a destination has a
         // route. Opening it earlier produced an empty map and hid the search controls.
@@ -570,7 +579,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                 }
             }
             item(key = "projection_preview") {
-                ProjectionNavSection(stringResource(Res.string.proj_nav_preview), modifier = Modifier.clickable { openFullscreen() }) {
+                ProjectionNavSection(stringResource(Res.string.proj_nav_preview)) {
                     Text(cityStatus, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                     if (!state.mapVisible) BasicComponent(
                         title = stringResource(Res.string.proj_nav_open_map_settings),
@@ -583,11 +592,32 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                         if (state.mapVisible) ProjectionWeatherCard(weather, weatherLoading, Modifier.align(Alignment.TopStart).padding(10.dp))
                         if (state.mapVisible) Text(width.toString() + " × " + height, Modifier.align(Alignment.TopEnd).padding(10.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 3.dp), style = COUITheme.textStyles.bodyXS, color = Color.White)
                     }
-                    if (state.mapVisible) Text(selectedPlace?.let { stringResource(Res.string.proj_nav_destination) + ": " + it.name } ?: stringResource(Res.string.proj_nav_no_destination), style = COUITheme.textStyles.bodyM, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (state.mapVisible && selectedPlace != null) {
+                        Text(stringResource(Res.string.proj_nav_destination_selected), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                        Text(selectedPlace.name, style = COUITheme.textStyles.bodyM, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val destinationSummary = listOf(selectedPlace.district, selectedPlace.address)
+                            .filter { it.isNotBlank() }.joinToString(" · ")
+                        if (destinationSummary.isNotBlank()) Text(destinationSummary, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        BasicComponent(title = stringResource(Res.string.proj_nav_clear_destination), onClick = ::clearDestination)
+                    } else if (state.mapVisible) {
+                        Text(stringResource(Res.string.proj_nav_no_destination), style = COUITheme.textStyles.bodyM)
+                    }
                     Text(stringResource(Res.string.proj_nav_preview_hint), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-                    when { routeLoading -> Text(stringResource(Res.string.proj_nav_loading), style = COUITheme.textStyles.bodyXS); routeFailed -> Text(stringResource(Res.string.proj_nav_route_failed), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.error); currentRoute != null -> Text(stringResource(Res.string.proj_nav_route_distance, currentRoute.distanceMeters.toInt(), (currentRoute.durationSeconds / 60).toInt()), style = COUITheme.textStyles.bodyS) }
+                    when {
+                        routeLoading -> Text(stringResource(Res.string.proj_nav_loading), style = COUITheme.textStyles.bodyXS)
+                        routeFailed -> Text(stringResource(Res.string.proj_nav_route_failed), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.error)
+                        currentRoute != null -> {
+                            Text(stringResource(Res.string.proj_nav_route_distance, currentRoute.distanceMeters.toInt(), (currentRoute.durationSeconds / 60).toInt()), style = COUITheme.textStyles.bodyS)
+                            Text(stringResource(Res.string.proj_nav_route_ready_hint), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                        }
+                    }
                     if (state.mapVisible && currentRoute != null) Text(traffic?.summary?.takeIf { it.isNotBlank() }?.let { stringResource(Res.string.proj_nav_traffic) + ": " + it } ?: stringResource(if (trafficLoading) Res.string.proj_nav_loading else Res.string.proj_nav_traffic_unavailable), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (routeFailed) BasicComponent(title = stringResource(Res.string.proj_nav_retry), onClick = { routeRetry++ })
+                    BasicComponent(
+                        title = stringResource(Res.string.proj_nav_fullscreen_action),
+                        enabled = state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading,
+                        onClick = ::openFullscreen,
+                    )
                     BasicComponent(
                         title = if (navigationRunning) stringResource(Res.string.proj_nav_cast_stop) else stringResource(Res.string.proj_nav_cast_fullscreen),
                         summary = castStatus,

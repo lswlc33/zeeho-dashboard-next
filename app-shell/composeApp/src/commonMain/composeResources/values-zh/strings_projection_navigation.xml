@@ -38,6 +38,11 @@
     <string name="proj_nav_nearby_empty">没有返回周边地点。</string>
     <string name="proj_nav_data_unavailable">导航数据暂不可用。</string>
     <string name="proj_nav_destination">目的地</string>
+    <string name="proj_nav_destination_selected">已选择目的地</string>
+    <string name="proj_nav_change_destination">更换目的地</string>
+    <string name="proj_nav_clear_destination">清除目的地</string>
+    <string name="proj_nav_route_ready_hint">路线已准备好，可以查看全屏导航或投屏到车机。</string>
+    <string name="proj_nav_fullscreen_action">查看全屏导航</string>
     <string name="proj_nav_route">路线</string>
     <string name="proj_nav_route_failed">此模式暂无可用路线。</string>
     <string name="proj_nav_route_distance">%1$d 米 · 约 %2$d 分钟</string>

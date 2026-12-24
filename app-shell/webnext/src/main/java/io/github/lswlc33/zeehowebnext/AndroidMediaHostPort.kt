@@ -770,13 +770,19 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES
                     else Manifest.permission.ACCESS_FINE_LOCATION
                 check(requestPermissions(arrayOf(permission))); check(current(identity))
+                val vehicleWifi = held.connectedVehicleWifi()
                 if (!held.ensureNavigationConnection(canReconnect = true)) return false
-                held.scan()
+                // Prefer the already validated vehicle Wi-Fi route. CarLife gets first chance to
+                // complete its direct handshake; discovery remains the bounded fallback when no
+                // route is present or the direct handshake does not produce an instrument route.
+                held.record(if (vehicleWifi) "车辆 Wi-Fi 已就绪，优先尝试直连" else "未检测到车辆 Wi-Fi，回退 P2P 扫描")
+                if (!vehicleWifi) held.scan()
                 // Keep the connection attempt inside this operation so the navigation page can
                 // present one clear connecting/failed state instead of asking the user to switch
                 // to CarLife and guess when it is ready.
                 val ready = withTimeoutOrNull(45_000) {
                     while (!held.state.value.connected) {
+                        if (vehicleWifi && !held.state.value.carLifeRunning) held.scan()
                         held.connectDiscoveredTarget()
                         delay(800)
                     }

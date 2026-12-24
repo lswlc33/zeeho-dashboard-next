@@ -257,6 +257,15 @@ public final class CastP2pLink {
         return target != null && connectedWifiRoute(context, target) != null;
     }
 
+    /**
+     * Reports that the phone is already on a validated vehicle Wi-Fi route. This is deliberately
+     * target agnostic: callers may use it only to choose the first connection strategy, while the
+     * protocol handshake still has to validate the actual target before any data is sent.
+     */
+    public static boolean hasConnectedVehicleWifi(Context context) {
+        return connectedWifiRoute(context, null) != null;
+    }
+
     /** 验证 WifiNetworkSpecifier 回调的应用专用 Network；不能依赖默认 WifiInfo。 */
     public static boolean isTargetWifiConnected(Context context, CastProfile target, Network network) {
         if (target == null || network == null) return false;

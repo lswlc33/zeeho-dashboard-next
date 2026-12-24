@@ -38,6 +38,11 @@
     <string name="proj_nav_nearby_empty">No nearby places were returned.</string>
     <string name="proj_nav_data_unavailable">Navigation data is unavailable.</string>
     <string name="proj_nav_destination">Destination</string>
+    <string name="proj_nav_destination_selected">Destination selected</string>
+    <string name="proj_nav_change_destination">Change destination</string>
+    <string name="proj_nav_clear_destination">Clear destination</string>
+    <string name="proj_nav_route_ready_hint">The route is ready. Open full-screen navigation or cast it to the vehicle.</string>
+    <string name="proj_nav_fullscreen_action">View full-screen navigation</string>
     <string name="proj_nav_route">Route</string>
     <string name="proj_nav_route_failed">Route unavailable for this mode.</string>
     <string name="proj_nav_route_distance">%1$d m · about %2$d min</string>
