@@ -10,6 +10,7 @@ const page = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/
 const metadata = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/navigation/CouiRouteMetadata.kt');
 const host = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/AndroidMediaHostPort.kt');
 const service = read('app-shell/webnext/src/main/java/com/example/carwithin/ProjectionService.kt');
+const wifi = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/cast/CastP2pLink.java');
 
 assert.match(metadata, /CouiRouteMetadata\("projection_navigation",\s*isAndroidOnly\s*=\s*true\)/);
 assert.match(page, /selectedPlace != null && route != null && !routeLoading/,
@@ -23,5 +24,8 @@ assert.match(host, /withTimeoutOrNull\(45_000\)/,
   'connection orchestration has a bounded timeout');
 assert.match(service, /ensureNavigationConnection\(canReconnect: Boolean\)/);
 assert.match(service, /startCarLife\(withInstrument = true, canReconnect = canReconnect\)/);
+assert.match(wifi, /public static boolean hasConnectedVehicleWifi\(Context context\)/,
+  'navigation can detect a validated vehicle Wi-Fi route');
+assert.match(host, /connectedVehicleWifi\(\)/);
 
 console.log('projection navigation contract: ok');
