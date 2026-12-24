@@ -20,6 +20,7 @@ import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.snapshotter.MapSnapshot
 import org.maplibre.android.snapshotter.MapSnapshotter
 import kotlin.math.atan2
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -57,6 +58,8 @@ internal class ProjectionNavigationRenderer(
     private var originPixel: PointF? = null
     private var placePixels: List<Pair<PointF, String>> = emptyList()
     private var running = false
+    private var fallbackMode = false
+    private var fallbackNotified = false
     private val fps = 10L
     private val frameTick = object : Runnable {
         override fun run() {
@@ -70,6 +73,10 @@ internal class ProjectionNavigationRenderer(
         if (running) return true
         val home = origin ?: return false
         running = true
+        // Render a usable route frame immediately. The online vector style is an
+        // enhancement and may be unavailable while the phone is connected to the
+        // vehicle Wi‑Fi, so it must never be the only source of frames.
+        useFallback(null)
         try {
             MapLibre.getInstance(appContext)
             val target = wgs84(home)
@@ -85,6 +92,7 @@ internal class ProjectionNavigationRenderer(
             next.start(object : MapSnapshotter.SnapshotReadyCallback {
                 override fun onSnapshotReady(snapshot: MapSnapshot) {
                     if (!running) return
+                    fallbackMode = false
                     val bitmap = snapshot.bitmap.copy(Bitmap.Config.ARGB_8888, true)
                     base?.recycle()
                     base = bitmap
@@ -96,19 +104,18 @@ internal class ProjectionNavigationRenderer(
                         snapshot.pixelForLatLng(LatLng(value.latitude, value.longitude))?.let { it to name }
                     }
                     drawFrame()
-                    main.post(frameTick)
+                    startFrameLoop()
                 }
             }, object : MapSnapshotter.ErrorHandler {
                 override fun onError(error: String) {
-                    if (running) onError("导航底图生成失败：$error")
+                    if (running) useFallback("导航底图不可用，已切换简化导航图：$error")
                 }
             })
             return true
         } catch (failure: RuntimeException) {
-            running = false
             snapshotter = null
-            onError("导航底图生成失败：" + (failure.message ?: failure.javaClass.simpleName))
-            return false
+            useFallback("导航底图不可用，已切换简化导航图：" + (failure.message ?: failure.javaClass.simpleName))
+            return true
         }
     }
 
@@ -122,12 +129,94 @@ internal class ProjectionNavigationRenderer(
         preview.clear()
     }
 
+    private fun startFrameLoop() {
+        main.removeCallbacks(frameTick)
+        main.post(frameTick)
+    }
+
+    /**
+     * Builds an offline-safe base frame from the route coordinates. This intentionally
+     * contains no labels from an external provider: it is a clear route canvas that keeps
+     * the destination, next turn and distance visible until a real map snapshot arrives.
+     */
+    private fun useFallback(message: String?) {
+        if (!running) return
+        fallbackMode = true
+        if (!message.isNullOrBlank() && !fallbackNotified) {
+            fallbackNotified = true
+            onError(message)
+        }
+        val points = buildList {
+            addAll(route)
+            origin?.let(::add)
+            destination?.let(::add)
+        }
+        val projected = projectFallback(points)
+        routePixels = projected.take(route.size)
+        var cursor = route.size
+        originPixel = origin?.let { projected.getOrNull(cursor++) }
+        destinationPixel = destination?.let { projected.getOrNull(cursor) }
+        placePixels = places.mapNotNull { (place, name) ->
+            projectFallback(listOf(place)).firstOrNull()?.let { it to name }
+        }
+        base?.recycle()
+        base = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
+            val canvas = Canvas(bitmap)
+            val background = if (dark) Color.rgb(9, 20, 31) else Color.rgb(231, 239, 242)
+            canvas.drawColor(background)
+            drawFallbackGrid(canvas)
+        }
+        drawFrame()
+        startFrameLoop()
+    }
+
+    private fun projectFallback(points: List<Point>): List<PointF> {
+        if (points.isEmpty()) return emptyList()
+        val minLon = points.minOf { it.longitude }
+        val maxLon = points.maxOf { it.longitude }
+        val minLat = points.minOf { it.latitude }
+        val maxLat = points.maxOf { it.latitude }
+        val lonSpan = (maxLon - minLon).coerceAtLeast(0.00001)
+        val latSpan = (maxLat - minLat).coerceAtLeast(0.00001)
+        val scale = layoutScale()
+        val left = 42f * scale
+        val right = width - 42f * scale
+        val top = 166f * scale
+        val bottom = height - 166f * scale
+        val usableWidth = (right - left).coerceAtLeast(1f)
+        val usableHeight = (bottom - top).coerceAtLeast(1f)
+        return points.map { point ->
+            val x = left + (((point.longitude - minLon) / lonSpan).toFloat() * usableWidth)
+            val y = bottom - (((point.latitude - minLat) / latSpan).toFloat() * usableHeight)
+            PointF(x, y)
+        }
+    }
+
+    private fun drawFallbackGrid(canvas: Canvas) {
+        val scale = layoutScale()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (1f * scale).coerceAtLeast(1f)
+            color = if (dark) Color.argb(55, 170, 210, 230) else Color.argb(55, 70, 100, 110)
+        }
+        val step = (96f * scale).coerceAtLeast(48f)
+        var x = 0f
+        while (x <= width) { canvas.drawLine(x, 0f, x, height.toFloat(), paint); x += step }
+        var y = 0f
+        while (y <= height) { canvas.drawLine(0f, y, width.toFloat(), y, paint); y += step }
+        val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (dark) Color.argb(170, 200, 225, 235) else Color.argb(170, 45, 70, 80)
+            textSize = (18f * scale).coerceAtLeast(12f)
+        }
+        canvas.drawText("离线导航图", 34f * scale, height - 116f * scale, label)
+    }
+
     private fun drawFrame() {
         val source = base ?: return
         if (!running) return
         val frame = source.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(frame)
-        val scale = min(width / 1280f, height / 720f).coerceAtLeast(0.5f)
+        val scale = layoutScale()
         drawRoute(canvas, scale)
         drawPlaces(canvas, scale)
         drawTopCard(canvas, scale)
@@ -135,6 +224,16 @@ internal class ProjectionNavigationRenderer(
         drawCompass(canvas, scale)
         preview.update(frame)
         frame.recycle()
+    }
+
+    private fun layoutScale(): Float {
+        // Keep the same physical card proportions in portrait and landscape. The
+        // old landscape-only scale made portrait output tiny and left most of the
+        // frame empty.
+        val portrait = height > width
+        val value = if (portrait) min(width / 720f, height / 1280f)
+        else min(width / 1280f, height / 720f)
+        return value.coerceIn(0.5f, 2f)
     }
 
     private fun drawRoute(canvas: Canvas, scale: Float) {
