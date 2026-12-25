@@ -32,6 +32,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -61,8 +62,10 @@ import io.github.suqi8.coui.kmp.basic.VerticalScrollBar
 import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
 import io.github.suqi8.coui.kmp.basic.rememberScrollBarAdapter
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
+import io.github.suqi8.coui.kmp.blur.ProgressiveBlur
 import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.blur.progressiveTextureBlur
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -358,16 +361,34 @@ fun CouiPageTopBar(
     val barColor = if (backdrop != null || artworkBackgroundActive) Color.Transparent else colors.backgroundWithCard
     // Keep the artwork visible through the top bar while blurring only its own backdrop.
     // A transparent base avoids adding the theme tint that formed a hard band over artwork.
-    val glow: (@Composable BoxScope.() -> Unit)? = backdrop?.let { topBarBackdrop ->
-        {
-            TopAppBarGlow(
-                backdrop = topBarBackdrop,
-                scrollOffsetPx = scrollBehavior.glowScrollOffsetPx(),
-                isDark = colors.isDark,
-                baseColor = if (artworkBackgroundActive) Color.Transparent else colors.backgroundWithCard,
-                enabled = true,
-            )
+    val glow: (@Composable BoxScope.() -> Unit)? = when {
+        // TopAppBarGlow's light gradient promotes baseColor's RGB to opaque at the top stop.
+        // Color.Transparent therefore becomes a black strip. Artwork needs only the backdrop
+        // blur and its progressive fade, with no colour sheet over the image.
+        backdrop != null && artworkBackgroundActive && !colors.isDark -> {
+            {
+                Box(
+                    Modifier.fillMaxSize().progressiveTextureBlur(
+                        backdrop = backdrop,
+                        shape = RectangleShape,
+                        blurRadius = 30f / LocalDensity.current.density,
+                        gradient = ProgressiveBlur(90f, 0f, 1f, 3f),
+                    ),
+                )
+            }
         }
+        backdrop != null -> {
+            {
+                TopAppBarGlow(
+                    backdrop = backdrop,
+                    scrollOffsetPx = scrollBehavior.glowScrollOffsetPx(),
+                    isDark = colors.isDark,
+                    baseColor = if (artworkBackgroundActive) Color.Transparent else colors.backgroundWithCard,
+                    enabled = true,
+                )
+            }
+        }
+        else -> null
     }
     val navigationIcon: @Composable () -> Unit = {
         if (onBack != null) {

@@ -10,10 +10,13 @@ struct RunDailyTasksIntent: AppIntent {
     static var openAppWhenRun: Bool = false
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let code: String = await withCheckedContinuation { continuation in
-            IosTaskShortcut.shared.runDaily { result, _ in
-                continuation.resume(returning: result ?? "SHORTCUT_FAILED")
-            }
+        let code: String
+        do {
+            // Kotlin/Native exports the suspend function as an Objective-C completion-handler
+            // method, which Swift imports as `async throws`.
+            code = try await IosTaskShortcut.shared.runDaily()
+        } catch {
+            code = "SHORTCUT_FAILED"
         }
         return .result(dialog: IntentDialog(stringLiteral: Self.message(for: code)))
     }

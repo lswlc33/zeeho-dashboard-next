@@ -40,6 +40,7 @@ data class VehicleSettingsContext(
     val seatEditable: Boolean = false,
     val seatSaving: Boolean = false,
     val showUnavailable: Boolean = false,
+    val wsFirmware: Boolean = false,
     val vehicleLinkAvailable: Boolean = false,
 )
 
@@ -304,6 +305,8 @@ object CouiVehicleSettingResolver {
         }
         // 加载/写入只是临时禁用，不应让原本可用的行在操作期间消失。
         fun visibleEntry(definition: VehicleEntryDefinition): ResolvedVehicleEntry? {
+            if (definition.visibilityRule == VehicleVisibilityRule.WsFirmware &&
+                (!context.wsFirmware || context.demo)) return null
             if (definition.visibilityRule == VehicleVisibilityRule.MeterBattery &&
                 (!snapshot.meterBatteryConfirmed || context.demo || context.shared ||
                     !context.model.filterNot(Char::isWhitespace).uppercase().let {

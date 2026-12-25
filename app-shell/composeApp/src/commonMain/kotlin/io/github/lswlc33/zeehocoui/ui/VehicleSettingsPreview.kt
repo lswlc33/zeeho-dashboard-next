@@ -10,7 +10,7 @@ object CouiVehicleSettingPreview {
 
     fun resolve(text: (Int, List<Any>) -> String = { _, _ -> "" }): VehicleSettingsPageModel {
         val entries = CouiVehicleSettingCatalog.visibleEntries.filterNot {
-            it.visibilityRule == VehicleVisibilityRule.MeterBattery
+            it.visibilityRule == VehicleVisibilityRule.MeterBattery || it.visibilityRule == VehicleVisibilityRule.WsFirmware
         }.map { definition ->
             val setting = definition.setting?.let { original ->
                 val spec = CouiVehicleSettingResolver.options(original, VehicleSettingsSnapshot(), text)

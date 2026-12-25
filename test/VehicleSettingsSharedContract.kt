@@ -161,7 +161,8 @@ fun main() = runBlocking {
     verify(vehicleSettingsInductiveGeneration(null,null)==-1,"missing inductive flag stays unknown")
     val preview = CouiVehicleSettingPreview.resolve { key,_ -> key.toString() }
     val previewIds = (preview.groups.values.flatten() + preview.independent).map { it.definition.id }.toSet()
-    verify(previewIds == CouiVehicleSettingCatalog.visibleEntries.filterNot { it.visibilityRule == VehicleVisibilityRule.MeterBattery }.map { it.id }.toSet(), "preview uses production layout with explicit native meter visibility")
+    verify(previewIds == CouiVehicleSettingCatalog.visibleEntries.map { it.id }.toSet() - setOf("local-meter-battery", "action-app-center"),
+        "preview excludes meter battery settings and WS App Center")
     // 仪表主题入口只服务感应解锁 3.0 的新仪表；旧仪表保留行但不可用，默认眼睛关闭时不出现在页面。
     val themeEntry = CouiVehicleSettingCatalog.entries.single { it.id == "action-theme" }
     verify(themeEntry.group == VehicleGroup.Meter && themeEntry.destination == "themes",

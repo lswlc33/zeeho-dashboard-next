@@ -1,0 +1,18 @@
+<resources>
+    <string name="home_edit_cards">编辑爱车</string>
+    <string name="home_edit_hint">拖动右侧手柄排序，点减号移除</string>
+    <string name="home_add_cards">添加卡片和快捷按钮</string>
+    <string name="home_control_group">快捷车控</string>
+    <string name="home_duo_group">停车位置与骑行</string>
+    <string name="home_links">车机互联与投屏</string>
+    <string name="home_batt_button">电池详情</string>
+    <string name="home_tire_button">胎压详情</string>
+    <string name="home_ride_button">骑行记录</string>
+    <string name="home_done_edit">完成</string>
+    <string name="home_move">拖动排序</string>
+    <string name="home_remove_card">移除 %1$s</string>
+    <string name="home_add_card">添加 %1$s</string>
+    <string name="home_up">上移</string>
+    <string name="home_down">下移</string>
+    <string name="home_charge_group">充电信息与记录</string>
+</resources>

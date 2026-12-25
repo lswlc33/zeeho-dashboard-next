@@ -21,6 +21,12 @@ internal object IosAppLog {
         } finally { lock.unlock() }
     }
 
+    private fun categoryOf(source: String): String = when (source) {
+        "carplay", "screen-cast" -> "background"
+        "meter-pack-push" -> "network"
+        else -> "lifecycle"
+    }
+
     fun read(group: NSUserDefaults?): List<JsonObject> {
         val clearedAt = defaults.doubleForKey("$key.clearedAt")
         val replay = decode(group?.stringForKey(replayKey)).takeLast(100).mapNotNull { entry ->
@@ -64,7 +70,7 @@ internal object IosAppLog {
         put("at", at)
         put("sessionId", session)
         put("kind", "event")
-        put("category", "network")
+        put("category", categoryOf(source))
         put("source", source)
         put("title", title)
         put("detail", detail)

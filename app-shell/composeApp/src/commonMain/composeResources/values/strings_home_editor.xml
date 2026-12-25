@@ -1,0 +1,18 @@
+<resources>
+    <string name="home_edit_cards">Edit dashboard</string>
+    <string name="home_edit_hint">Drag handles to reorder. Tap minus to remove.</string>
+    <string name="home_add_cards">Add cards and shortcuts</string>
+    <string name="home_control_group">Controls</string>
+    <string name="home_duo_group">Parking and rides</string>
+    <string name="home_links">Vehicle link and casting</string>
+    <string name="home_batt_button">Battery details</string>
+    <string name="home_tire_button">Tire pressure</string>
+    <string name="home_ride_button">Ride history</string>
+    <string name="home_done_edit">Done</string>
+    <string name="home_move">Drag to reorder</string>
+    <string name="home_remove_card">Remove %1$s</string>
+    <string name="home_add_card">Add %1$s</string>
+    <string name="home_up">Move up</string>
+    <string name="home_down">Move down</string>
+    <string name="home_charge_group">Charging and history</string>
+</resources>

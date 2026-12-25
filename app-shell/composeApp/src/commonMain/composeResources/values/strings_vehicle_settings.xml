@@ -329,4 +329,5 @@
     <string name="vs_search_history">Search history</string>
     <string name="vs_search_hint">Search vehicle settings</string>
     <string name="vs_search_empty">No matching settings</string>
+    <string name="vs_cv_app_center">App Center</string>
 </resources>

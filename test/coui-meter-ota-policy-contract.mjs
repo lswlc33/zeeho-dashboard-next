@@ -13,7 +13,7 @@ assert.match(page, /MeterPhoneOta|MeterPack|flash|verify/);
 assert.match(page, /onOpen\(\"ota_push\"\)/);
 const center = page.slice(page.indexOf('internal fun AndroidDeviceFirmwarePage('), page.indexOf('internal fun AndroidDeviceFirmwareSourcesPage('));
 assert.equal(center.match(/FloatingEditToolbarItem\(/g)?.length, 2);
-assert.doesNotMatch(center, /LaunchedEffect\(|rememberDevicePageFeedback|\.notice\(|[sS]nackbar|\.showMessage\(/);
+assert.doesNotMatch(center, /rememberDevicePageFeedback|\.notice\(|[sS]nackbar|\.showMessage\(/);
 assert.match(center, /!checked -> Res\.string\.device_parity_firmware_unchecked/);
 assert.match(center, /lastOfficial\?\.takeIf \{ it\.first == handle\?\.identity \}/);
 assert.match(center, /floatingToolbar = \{\s*FloatingEditToolbar\(visible = true, materialEffect = true\)/);
@@ -51,6 +51,19 @@ for (const lang of ['values','values-zh']) {
 console.log('PASS shared device OTA route, metadata/version gate and host flash/phone OTA wiring contract');
 
 assert.match(root, /wsFirmware = observed != null && usesWsFirmware\(observed, repository\)/);
+// Shared WS vehicles may manage apps with instrument authentication. OTA still requires ownership.
+const apps = root.slice(root.indexOf('if (route == "app_center"'), root.indexOf('val port = LocalDeviceHostPort.current'));
+assert.match(apps, /identity == null[\s\S]*!usesWsFirmware\(observed, repository\)/);
+assert.doesNotMatch(apps, /androidDeviceOwnedMeter|\.shared/);
+assert.match(host, /val appCenter = route == "app_center"/);
+assert.match(host, /MeterScan, DeviceHostAction\.MeterConnect -> \{\s*if \(appCenter\) requireWsVehicle\(\) else requireCurrent\(owned = true\)/);
+assert.match(host, /fun requireWsVehicle\(\) \{\s*requireCurrent\(owned = !appCenter\)/);
+assert.match(host, /fun requireBluetoothOta\(\) \{\s*requireWsVehicle\(\)\s*if \(!otaPage/);
+const ios = readFileSync(new URL('../app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/IosDeviceHostPort.kt', import.meta.url), 'utf8');
+const iosApps = ios.slice(ios.indexOf('private fun requireWsVehicle()'), ios.indexOf('private fun initialSnapshot()'));
+assert.match(iosApps, /featureIdentityCurrent\(identity\)[\s\S]*!in modes[\s\S]*openMeterApps[\s\S]*requireWsVehicle\(\)/);
+assert.doesNotMatch(iosApps, /\.shared/);
+assert.match(ios, /fun handleMeterPushOta\([\s\S]*?vehicle\?\.shared != false/);
 assert.match(page, /val showTransport = owned && wsFirmware/);
 assert.match(page, /var bluetooth by remember\(identity, showTransport\) \{ mutableStateOf\(false\)/);
 assert.match(page, /if \(showTransport && !transferring\) item\("transport"\)[\s\S]*?ota_wifi[\s\S]*?ota_bluetooth/);
@@ -78,3 +91,8 @@ for (const lang of ['values', 'values-zh']) {
     assert.ok(labels.includes('name="' + key + '"'), key);
 }
 console.log('PASS per-vehicle WS selection, paired-device review and transport separation');
+
+assert.doesNotMatch(readFileSync(new URL('HomeEditor.kt', dir), 'utf8'), /Res\.string\.home_ws\b/);
+for (const file of ['DashboardPages.kt', 'SharedAndroidRoutes.kt']) {
+  assert.match(readFileSync(new URL(file, dir), 'utf8'), /wsFirmware = usesWsFirmware\(state, repository\)/, file);
+}

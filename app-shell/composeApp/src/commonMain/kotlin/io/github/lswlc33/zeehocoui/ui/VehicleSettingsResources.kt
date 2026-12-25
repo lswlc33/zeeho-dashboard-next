@@ -268,6 +268,7 @@ fun vehicleSettingsResource(key: Int): StringResource = when (key) {
     VehicleSettingsText.cv_toast_not_applied -> Res.string.vs_cv_toast_not_applied
     VehicleSettingsText.cv_tool_audio -> Res.string.vs_cv_tool_audio
     VehicleSettingsText.cv_tool_audio_hint -> Res.string.vs_cv_tool_audio_hint
+    VehicleSettingsText.cv_app_center -> Res.string.vs_cv_app_center
     VehicleSettingsText.cv_tool_firmware -> Res.string.vs_cv_tool_firmware
     VehicleSettingsText.cv_tool_theme -> Res.string.vs_cv_tool_theme
     VehicleSettingsText.cv_tool_wallpaper -> Res.string.vs_cv_tool_wallpaper
@@ -590,6 +591,7 @@ val vehicleSettingsResourceKeys: List<Int> = listOf(
     VehicleSettingsText.cv_toast_not_applied,
     VehicleSettingsText.cv_tool_audio,
     VehicleSettingsText.cv_tool_audio_hint,
+    VehicleSettingsText.cv_app_center,
     VehicleSettingsText.cv_tool_firmware,
     VehicleSettingsText.cv_tool_theme,
     VehicleSettingsText.cv_tool_wallpaper,

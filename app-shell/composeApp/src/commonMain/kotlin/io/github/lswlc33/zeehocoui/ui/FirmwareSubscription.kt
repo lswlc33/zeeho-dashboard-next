@@ -78,7 +78,10 @@ internal suspend fun HttpClient.fetchFirmware(
     var target = url
     repeat(6) {
         val host = requireNotNull(firmwareHost(target))
-        val next = prepareGet(target).execute { response ->
+        val next = prepareGet(target) {
+            headers.append(HttpHeaders.CacheControl, "no-cache, no-store")
+            headers.append(HttpHeaders.Pragma, "no-cache")
+        }.execute { response ->
             if (response.status.value in setOf(301, 302, 303, 307, 308)) {
                 require(limit == firmwareLimit) { "Unexpected subscription redirect" }
                 val location = requireNotNull(response.headers[HttpHeaders.Location])
@@ -209,6 +212,7 @@ internal class FirmwareCenter(private val files: PlatformFileExchange?, val acti
     val feeds = mutableStateMapOf<Pair<String, String>, FirmwareFeed?>()
     var lastOfficial by mutableStateOf<Pair<AppFeatureIdentity, DeviceFirmwareMetadata>?>(null)
     var downloadInProgress by mutableStateOf(false)
+    val checkedModels = mutableSetOf<String>()
 
     fun saveSources(next: List<FirmwareSource>) {
         checkNotNull(files).firmwareSources = Json.encodeToString(next)

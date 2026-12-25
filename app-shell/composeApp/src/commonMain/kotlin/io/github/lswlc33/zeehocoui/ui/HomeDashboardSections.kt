@@ -63,21 +63,28 @@ fun LazyListScope.HomeDashboardSections(
     heroArt: @Composable BoxScope.() -> Unit = { HomeOriginalVehicleArtwork() },
     mapPreview: (@Composable BoxScope.() -> Unit)? = null,
     platform: HomeDashboardPlatformSlots = HomeDashboardPlatformSlots(),
+    order: List<String> = listOf("vehicle_hero", "vehicle_controls", "external_device", "charging", "duo", "last_charge"),
+    shortcut: @Composable (String) -> Unit = {},
 ) {
     model.previewNotice?.let { notice -> item(key = "preview_notice") { HomeDashboardPreviewNotice(notice, surface = platform.cardSurface) } }
-    item(key = "vehicle_hero") {
-        HomeDashboardHero(model, actions, modifier, heroStageHeight = heroStageHeight, surface = platform.cardSurface,
-            heroArt = heroArt, tireBackground = platform.tireBackground)
+    for (id in order) when (id) {
+        "vehicle_hero" -> {
+            item(key = "vehicle_hero") {
+                HomeDashboardHero(model, actions, modifier, heroStageHeight = heroStageHeight, surface = platform.cardSurface,
+                    heroArt = heroArt, tireBackground = platform.tireBackground)
+            }
+            platform.afterHero(this)
+        }
+        "vehicle_controls" -> item(key = "vehicle_controls") { HomeDashboardControlRow(model, actions, surface = platform.controlSurface) }
+        "external_device" -> platform.afterControls(this)
+        "charging" -> model.charging?.let { charging -> item(key = "charging") {
+            HomeDashboardChargingCard(charging, onClick = actions.onCharging, surface = platform.cardSurface)
+        } }
+        "duo" -> item(key = "duo") { HomeDashboardDuo(model, actions, mapPreview = mapPreview, surface = platform.compactSurface,
+            privacyAction = platform.privacyAction, previewBackground = platform.previewBackground) }
+        "last_charge" -> platform.afterDuo(this)
+        else -> item(key = id) { shortcut(id) }
     }
-    platform.afterHero(this)
-    item(key = "vehicle_controls") { HomeDashboardControlRow(model, actions, surface = platform.controlSurface) }
-    platform.afterControls(this)
-    model.charging?.let { charging -> item(key = "charging") {
-        HomeDashboardChargingCard(charging, onClick = actions.onCharging, surface = platform.cardSurface)
-    } }
-    item(key = "duo") { HomeDashboardDuo(model, actions, mapPreview = mapPreview, surface = platform.compactSurface,
-        privacyAction = platform.privacyAction, previewBackground = platform.previewBackground) }
-    platform.afterDuo(this)
     model.footer?.let { footer -> item(key = "home_footer") { HomeDashboardFooter(footer, onClick = actions.onFooter) } }
     platform.afterFooter(this)
     if (platform.includeBottomInset) item(key = "home_bottom_inset") { Spacer(Modifier.height(16.dp)) }

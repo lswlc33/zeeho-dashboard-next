@@ -14,6 +14,7 @@ final class CarPlaySessionController {
     var onPreviewState: ((Bool) -> Void)?
     var onInstrumentVideo: ((Data, VideoCodec, Bool) -> Void)?
     private let queue = DispatchQueue(label: "io.github.lswlc33.zeehocoui.carplay")
+    private let keepAlive = BackgroundKeepAlive()
     private var listener: NWListener?
     private var connections: [UUID: NWConnection] = [:]
     private var probe: SameDeviceProbe?
@@ -74,12 +75,14 @@ final class CarPlaySessionController {
         onPreviewState?(false)
         queue.sync { stopOnQueue(emitIdle: false) }
         // Consume any staged identity before address validation so a failed start cannot leave private key files behind.
-        guard let identity = (try? AccessoryIdentityStore.load()) ?? (try? AccessoryIdentityStore.loadFromBundle()) ?? (try? AccessoryIdentityStore.importFromDocuments()) else { fail("MFi accessory identity is unavailable"); return false }
-        guard let address = options["address"] ?? ReceiverConfiguration.wifiIPv4Address() else { fail("Wi-Fi IPv4 address unavailable"); return false }
+        guard let identity = (try? AccessoryIdentityStore.load()) ?? (try? AccessoryIdentityStore.loadFromBundle()) ?? (try? AccessoryIdentityStore.importFromDocuments()) else { keepAlive.stop(); fail("MFi accessory identity is unavailable"); return false }
+        guard let address = options["address"] ?? ReceiverConfiguration.wifiIPv4Address() else { keepAlive.stop(); fail("Wi-Fi IPv4 address unavailable"); return false }
         let codec: VideoCodec = options["codec"] == "h265" ? .h265 : .h264
         let ssid = options["ssid"] ?? ""
         let password = options["password"] ?? ((try? WiFiCredentials.password(for: ssid)) ?? "")
         let config = ReceiverConfiguration(name: options["name"] ?? "Zeeho CarPlay", address: address, ssid: ssid, password: password, port: UInt16(options["port"] ?? "7000") ?? 7000, width: Int(options["width"] ?? "1280") ?? 1280, height: Int(options["height"] ?? "720") ?? 720, maxFPS: Int(options["fps"] ?? "60") ?? 60, videoCodec: codec, wifiChannel: UInt8(options["channel"] ?? "36") ?? 36, audioEnabled: options["audio"] != "false", browserAudio: false, externalMapEnabled: false, usesLocalIOS16Compatibility: ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 17, widthPhysicalMM: 200, rightHandDrive: false, viewArea: .full, deviceID: options["deviceID"] ?? ReceiverConfiguration.persistentDeviceID())
+        keepAlive.onLog = { [weak self] in self?.log($0) }
+        _ = keepAlive.start()
         queue.async { [weak self] in self?.begin(configuration: config, identity: identity) }
         return true
     }
@@ -119,6 +122,7 @@ final class CarPlaySessionController {
     @discardableResult
     func stop() -> Bool {
         let stoppedGeneration = advanceGeneration()
+        DispatchQueue.main.async { [weak self] in self?.keepAlive.stop() }
         if Thread.isMainThread {
             onState?(.stopping, "正在停止 CarPlay")
         } else {
@@ -361,16 +365,21 @@ final class CarPlaySessionController {
             if var config = self.config, config.maxFPS > 30, let identity = self.identity {
                 config.maxFPS = 30
                 self.log("CarPlay 60 FPS 会话失败，回退 30 FPS：\(message)")
-                self.stopOnQueue(emitIdle: false)
-                DispatchQueue.main.sync {
+                let stopped = self.stopOnQueue(emitIdle: false)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.isCurrent(stopped) else { return }
                     self.previewView.reset()
                     self.onPreviewState?(false)
+                    self.queue.async { [weak self] in
+                        guard let self, self.isCurrent(stopped) else { return }
+                        self.begin(configuration: config, identity: identity)
+                    }
                 }
-                self.begin(configuration: config, identity: identity)
                 return
             }
             let failedGeneration = self.stopOnQueue(emitIdle: false)
             self.setPhase(.failed, message, generation: failedGeneration)
+            DispatchQueue.main.async { [weak self] in self?.keepAlive.stop() }
         }
     }
 }

@@ -76,14 +76,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     else {
       const result = compiled.run();
       const rows = compiled.run(['--catalog-json']).trim().split(/\r?\n/).map(line => JSON.parse(line));
-      assert.equal(rows.length, 69, 'catalog JSON row count');
-      assert.equal(new Set(rows.map(row => row.id)).size, 69, 'catalog JSON unique IDs');
+      assert.equal(rows.length, 70, 'catalog JSON row count');
+      assert.equal(new Set(rows.map(row => row.id)).size, 70, 'catalog JSON unique IDs');
       assert.equal(rows.filter(row => row.setting !== null).length, 55, 'catalog JSON setting count');
       const visible = rows.filter(row => row.visibleInLayout);
       const hidden = rows.filter(row => !row.visibleInLayout);
-      assert.equal(visible.length, 69, 'catalog JSON visible row count');
+      assert.equal(visible.length, 70, 'catalog JSON visible row count');
       assert.equal(visible.filter(row => row.setting !== null).length, 55, 'catalog JSON visible setting count');
-      assert.equal(visible.filter(row => row.group !== null).length, 68, 'catalog JSON visible grouped row count');
+      assert.equal(visible.filter(row => row.group !== null).length, 69, 'catalog JSON visible grouped row count');
       assert.equal(new Set(visible.map(row => row.group).filter(Boolean)).size, 10, 'catalog JSON active display group count');
       assert.equal(hidden.length, 0, 'catalog JSON has no hidden retained rows');
       assert.equal(visible.at(-1).id, 'widget_entry', 'visible catalog ends with independent widget');
@@ -97,7 +97,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
           assert.ok(row[key], 'catalog JSON metadata ' + key + ': ' + row.id);
       }
       process.stdout.write(result);
-      process.stdout.write('PASS catalog JSON export: 69 unique rows / 55 settings / 69 in layout / 10 active groups / 0 hidden; Boolean flags and original business groups; same compiled production classes; offline resource symbols\n');
+      process.stdout.write('PASS catalog JSON export: 70 unique rows / 55 settings / 70 in layout / 10 active groups / 0 hidden; Boolean flags and original business groups; same compiled production classes; offline resource symbols\n');
     }
   }
   finally { compiled.dispose(); }

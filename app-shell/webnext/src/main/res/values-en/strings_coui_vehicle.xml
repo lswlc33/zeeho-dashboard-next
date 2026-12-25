@@ -86,4 +86,5 @@
     <string name="cdm_shared_banner">Shared vehicles cannot modify driving modes or top speed settings.</string>
     <string name="cdm_unsupported_title">Custom driving modes unavailable</string>
     <string name="cdm_unsupported_desc">This vehicle does not report driving mode or custom speed support.</string>
+    <string name="cv_app_center">App Center</string>
 </resources>

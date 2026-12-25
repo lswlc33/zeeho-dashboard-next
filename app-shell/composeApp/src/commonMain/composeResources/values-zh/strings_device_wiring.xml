@@ -39,6 +39,8 @@
     <string name="device_wiring_check_unknown">服务端未返回可识别的更新结果。</string>
     <string name="device_wiring_partial">部分信息读取失败。</string>
     <string name="device_wiring_target">目标版本</string>
+    <string name="device_wiring_firmware_version">固件版本</string>
+    <string name="device_wiring_vehicle_version">车辆版本</string>
     <string name="device_wiring_upgrade_status">升级状态</string>
     <string name="device_wiring_packages">官方升级包</string>
     <string name="device_wiring_no_packages">未返回升级包信息。</string>

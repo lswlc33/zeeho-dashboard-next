@@ -267,6 +267,7 @@ internal fun vehicleSettingsAndroidResource(key: Int): Int = when (key) {
     VehicleSettingsText.cv_toast_not_applied -> R.string.cv_toast_not_applied
     VehicleSettingsText.cv_tool_audio -> R.string.cv_tool_audio
     VehicleSettingsText.cv_tool_audio_hint -> R.string.cv_tool_audio_hint
+    VehicleSettingsText.cv_app_center -> R.string.cv_app_center
     VehicleSettingsText.cv_tool_firmware -> R.string.cv_tool_firmware
     VehicleSettingsText.cv_tool_theme -> R.string.cv_tool_theme
     VehicleSettingsText.cv_tool_wallpaper -> R.string.cv_tool_wallpaper
@@ -589,6 +590,7 @@ internal fun vehicleSettingsCommonKey(resource: Int): Int = when (resource) {
     R.string.cv_toast_not_applied -> VehicleSettingsText.cv_toast_not_applied
     R.string.cv_tool_audio -> VehicleSettingsText.cv_tool_audio
     R.string.cv_tool_audio_hint -> VehicleSettingsText.cv_tool_audio_hint
+    R.string.cv_app_center -> VehicleSettingsText.cv_app_center
     R.string.cv_tool_firmware -> VehicleSettingsText.cv_tool_firmware
     R.string.cv_tool_theme -> VehicleSettingsText.cv_tool_theme
     R.string.cv_tool_wallpaper -> VehicleSettingsText.cv_tool_wallpaper

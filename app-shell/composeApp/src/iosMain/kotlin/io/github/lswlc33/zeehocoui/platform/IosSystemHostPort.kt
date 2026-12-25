@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.lswlc33.zeehocoui.data.AppFailure
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,16 +23,22 @@ public class IosSystemHostPort(
     appGroupIdentifier: String?,
 ) : RepositorySystemHostPort(repository) {
     private val group = appGroupIdentifier?.takeIf { it.startsWith("group.") }?.let { NSUserDefaults(suiteName = it) }
-    override val capabilities = super.capabilities + "logs"
+    // Advertise only what this host really implements: logs use the local ledger and export
+    // picker, tasks/services use the shared repository flow, and capture uses manual paste.
+    override val capabilities = setOf("tasks", "services", "logs", "capture_manual")
+
+    private fun requireCurrent(identity: SystemHostIdentity) {
+        if (repository?.state?.value?.let(identity::matches) != true) throw AppFailure("STALE_RESULT")
+    }
 
     override suspend fun read(section: String, identity: SystemHostIdentity, args: JsonObject): JsonObject {
+        requireCurrent(identity)
         if (section != "logs") return super.read(section, identity, args)
-        check(repository?.state?.value?.let(identity::matches) == true)
         return IosAppLog.page(group, (args["search"] as? JsonPrimitive)?.content.orEmpty())
     }
 
     override suspend fun perform(action: String, identity: SystemHostIdentity, args: JsonObject): JsonObject {
-        check(repository?.state?.value?.let(identity::matches) == true)
+        requireCurrent(identity)
         when (action) {
             "logs.clear" -> IosAppLog.clear()
             "logs.export" -> {
@@ -39,8 +46,10 @@ public class IosSystemHostPort(
                 val version = (bundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String)
                     ?.takeIf { it.matches(Regex("[0-9.]{1,32}")) } ?: "unknown"
                 val build = bundle.objectForInfoDictionaryKey("CFBundleVersion") as? String ?: ""
-                files.exportLog(version, IosAppPlatform().nowMillis(),
-                    "App v$version ($build)\n" + IosAppLog.export(group))
+                if (!files.exportLog(version, IosAppPlatform().nowMillis(),
+                        "App v$version ($build)\n" + IosAppLog.export(group))) {
+                    throw AppFailure("SYSTEM_EXPORT_FAILED")
+                }
             }
             else -> return super.perform(action, identity, args)
         }

@@ -3,6 +3,7 @@
 package io.github.lswlc33.zeehocoui.platform
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -12,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitView
@@ -32,9 +34,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import org.jetbrains.skia.Image as SkiaImage
 import platform.AVFoundation.*
@@ -131,6 +135,7 @@ public class IosMediaHostPort(
         const val AUDIO_PICK_LIMIT = 10 * 1024 * 1024
         const val IMAGE_PICK_LIMIT = 24 * 1024 * 1024
         const val MODEL_PICK_LIMIT = 20 * 1024 * 1024
+        const val IOS_SOUND_MAX_PAYLOAD = 65_000
         const val IMAGE_PIXEL_LIMIT = 32_000_000L
         const val RENDER_PIXEL_LIMIT = 16_000_000L
         const val RENDER_EDGE_LIMIT = 4096
@@ -471,11 +476,21 @@ public class IosMediaHostPort(
         val vin = normVin(identity.vin)
         if (vin.isEmpty()) return false
         if (asset != null && asset.bytes.isNotEmpty()) {
+            if (value.source != "custom") return false
+            val limit = if (value.channel3d) MODEL_PICK_LIMIT else IMAGE_PICK_LIMIT
+            if (asset.bytes.size > limit) return false
             val url = localAssetUrl(vin, value.channel3d) ?: return false
-            val nsData = asset.bytes.usePinned { pinned ->
-                NSData.dataWithBytes(pinned.addressOf(0), asset.bytes.size.toULong())
+            try {
+                iosWriteProtected(url, asset.bytes)
+            } catch (_: Exception) {
+                return false
             }
-            if (!nsData.writeToURL(url, atomically = true)) return false
+            // A previous 2D/3D custom file for the same VIN must not remain selectable after switching.
+            localAssetUrl(vin, !value.channel3d)?.let(::iosRemoveBestEffort)
+        } else if (value.source == "custom") {
+            // A custom choice without bytes can only refer to an already stored file for this VIN.
+            val url = localAssetUrl(vin, value.channel3d)
+            if (url?.path?.let { NSFileManager.defaultManager.fileExistsAtPath(it) } != true) return false
         }
         val obj = buildJsonObject {
             put("channel3d", value.channel3d)
@@ -495,22 +510,37 @@ public class IosMediaHostPort(
 
     override suspend fun scanSound(identity: AppFeatureIdentity): Boolean {
         if (!repository.featureIdentityCurrent(identity)) return false
-        if (!bleSound.isAuthorized() || !bleSound.waitForPoweredOn()) return false
-        val found = mutableListOf<JsonObject>()
-        bleSound.startScan(listOf(ZeehoBleUuids.BLE2_SOUND_SERVICE)) { dev ->
-            found.add(buildJsonObject {
-                put("address", dev.id)
-                put("name", dev.name)
-                put("rssi", dev.rssi)
-            })
+        if (!bleSound.isAuthorized()) {
+            bleSound.requestAuthorizationIfNeeded(true)
+            mutable.update { it.copy(sound = buildJsonObject { put("state", "error"); put("reason", "permission_required") }) }
+            return false
         }
-        delay(3_000L)
-        bleSound.stopScan()
-        mutable.update { snap ->
-            snap.copy(sound = buildJsonObject {
-                put("scanning", false)
-                put("devices", buildJsonArray { found.forEach { add(it) } })
-            })
+        if (!bleSound.waitForPoweredOn()) {
+            mutable.update { it.copy(sound = buildJsonObject { put("state", "error"); put("reason", "bluetooth_unavailable") }) }
+            return false
+        }
+        val found = LinkedHashMap<String, JsonObject>()
+        mutable.update { it.copy(sound = buildJsonObject { put("scanning", true); put("state", "scanning") }) }
+        try {
+            val started = bleSound.startScan(listOf(ZeehoBleUuids.BLE2_SOUND_SERVICE)) { dev ->
+                found[dev.id] = buildJsonObject {
+                    put("address", dev.id)
+                    put("name", dev.name)
+                    put("rssi", dev.rssi)
+                }
+            }
+            if (!started) return false
+            delay(12_000L)
+            if (!repository.featureIdentityCurrent(identity)) return false
+        } finally {
+            bleSound.stopScan()
+            mutable.update { snap ->
+                snap.copy(sound = buildJsonObject {
+                    put("scanning", false)
+                    put("state", "idle")
+                    put("devices", buildJsonArray { found.values.forEach { add(it) } })
+                })
+            }
         }
         return true
     }
@@ -522,24 +552,90 @@ public class IosMediaHostPort(
         audioNo: Int,
         payload: ByteArray,
     ): Boolean {
-        if (!repository.featureIdentityCurrent(identity) || payload.isEmpty()) return false
-        val peripheral = bleSound.findPeripheral(address) ?: return false
-        val chars = bleSound.connect(peripheral) ?: return false
-        if (chars.isEmpty()) return false
-        bleSound.enableNotify(ZeehoBleUuids.NOTIFY_CHAR)
-        val chunkSize = bleSound.maxWriteLength(withResponse = true).coerceIn(20, 200)
-        var offset = 0
-        while (offset < payload.size) {
-            val end = (offset + chunkSize).coerceAtMost(payload.size)
-            val ok = bleSound.write(ZeehoBleUuids.WRITE_CHAR, payload.copyOfRange(offset, end), withResponse = true)
-            if (!ok) {
-                bleSound.disconnect()
+        if (!repository.featureIdentityCurrent(identity) || payload.isEmpty() || payload.size > IOS_SOUND_MAX_PAYLOAD) return false
+        if (audioNo !in 1..255) return false
+        val mac = address.trim().replace('-', ':').uppercase()
+        if (!Regex("[0-9A-F]{2}(:[0-9A-F]{2}){5}").matches(mac)) return false
+        // CoreBluetooth exposes random UUIDs, not MAC addresses. Only a scanned peripheral id can be used.
+        val peripheral = bleSound.findPeripheral(address) ?: bleSound.findPeripheral(mac) ?: return false
+        val acked = CompletableDeferred<Boolean>()
+        val chars = try {
+            bleSound.connect(
+                peripheral = peripheral,
+                timeoutMs = 15_000L,
+                onNotify = { uuid, bytes ->
+                    if (iosSoundAckResult(bytes) >= 0) acked.complete(iosSoundAckResult(bytes) == 0)
+                },
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (chars.isNullOrEmpty()) {
+            mutable.update { it.copy(sound = buildJsonObject { put("state", "error"); put("reason", "connect_failed") }) }
+            return false
+        }
+        try {
+            bleSound.enableNotify(ZeehoBleUuids.NOTIFY_CHAR)
+            val frame = iosSoundFrame(audioNo, payload)
+            val chunkSize = 200
+            var offset = 0
+            while (offset < frame.size) {
+                if (!repository.featureIdentityCurrent(identity)) return false
+                val end = (offset + chunkSize).coerceAtMost(frame.size)
+                val ok = bleSound.write(ZeehoBleUuids.WRITE_CHAR, frame.copyOfRange(offset, end), withResponse = true)
+                if (!ok) {
+                    mutable.update { it.copy(sound = buildJsonObject { put("state", "error"); put("reason", "write_failed") }) }
+                    return false
+                }
+                offset = end
+                if (offset < frame.size) delay(90L)
+            }
+            val acknowledged = withTimeoutOrNull(20_000L) { acked.await() } == true
+            if (!acknowledged) {
+                mutable.update { it.copy(sound = buildJsonObject { put("state", "error"); put("reason", "response_timeout") }) }
                 return false
             }
-            offset = end
+            if (!repository.featureIdentityCurrent(identity)) return false
+            mutable.update { it.copy(sound = buildJsonObject { put("state", "done"); put("reason", "vehicle_acked") }) }
+            return true
+        } finally {
+            bleSound.disconnect()
         }
-        bleSound.disconnect()
-        return true
+    }
+
+    private fun iosSoundFrame(audioNo: Int, payload: ByteArray): ByteArray {
+        val bodySize = 5 + payload.size
+        val frame = ByteArray(5 + bodySize + 2)
+        frame[0] = 0xAB.toByte()
+        frame[1] = 0xCD.toByte()
+        frame[2] = 0x13
+        frame[3] = (bodySize and 0xFF).toByte()
+        frame[4] = ((bodySize shr 8) and 0xFF).toByte()
+        frame[5] = 0
+        frame[6] = 0
+        frame[7] = ((payload.size shr 8) and 0xFF).toByte()
+        frame[8] = (payload.size and 0xFF).toByte()
+        frame[9] = audioNo.toByte()
+        payload.copyInto(frame, 10)
+        var sum = 0
+        for (index in 2 until 5 + bodySize) sum = (sum + (frame[index].toInt() and 0xFF)) and 0xFF
+        frame[frame.size - 2] = sum.toByte()
+        frame[frame.size - 1] = 0xCF.toByte()
+        return frame
+    }
+
+    private fun iosSoundAckResult(bytes: ByteArray): Int {
+        if (bytes.size < 8) return -1
+        if ((bytes[0].toInt() and 0xFF) != 0xAB || (bytes[1].toInt() and 0xFF) != 0xCD) return -1
+        if ((bytes[2].toInt() and 0xFF) != 0x93 || (bytes[bytes.size - 1].toInt() and 0xFF) != 0xCF) return -1
+        val rawLen = ((bytes[4].toInt() and 0xFF) shl 8) or (bytes[3].toInt() and 0xFF)
+        if (5 + rawLen + 2 != bytes.size || rawLen < 1) return -1
+        var sum = 0
+        for (index in 2 until 5 + rawLen) sum = (sum + (bytes[index].toInt() and 0xFF)) and 0xFF
+        if (sum != (bytes[bytes.size - 2].toInt() and 0xFF)) return -1
+        return bytes[5].toInt() and 0xFF
     }
 
     private data class CarWithinNetwork(val host: String, val ssid: String, val password: String, val port: Int)
@@ -856,7 +952,7 @@ public class IosMediaHostPort(
         onDoubleTap: (() -> Unit)?,
         fallback: @Composable (Modifier) -> Unit,
     ) {
-        RenderIosArtwork(identity, modifier, paintColorOverride = null, paintFinishOverride = null, fallback = fallback)
+        RenderIosArtwork(identity, modifier, paintColorOverride = null, paintFinishOverride = null, onDoubleTap = onDoubleTap, fallback = fallback)
     }
 
     @Composable
@@ -876,7 +972,7 @@ public class IosMediaHostPort(
         paintFinishOverride: String?,
         fallback: @Composable (Modifier) -> Unit,
     ) {
-        RenderIosArtwork(identity, modifier, paintColorOverride, paintFinishOverride, fallback)
+        RenderIosArtwork(identity, modifier, paintColorOverride, paintFinishOverride, fallback = fallback)
     }
 
     @Composable
@@ -885,6 +981,7 @@ public class IosMediaHostPort(
         modifier: Modifier,
         paintColorOverride: String?,
         paintFinishOverride: String?,
+        onDoubleTap: (() -> Unit)? = null,
         fallback: @Composable (Modifier) -> Unit,
     ) {
         val appState by repository.state.collectAsState()
@@ -904,6 +1001,13 @@ public class IosMediaHostPort(
         val official3d = home.text("vehiclePic3dUrl").trim().takeIf { it.startsWith("https://") }.orEmpty()
 
         val art = appearance.artwork
+        val localArtUrl = if (art.source == "custom") {
+            identity?.vin?.let { vin ->
+                localAssetUrl(normVin(vin), art.channel3d)
+                    ?.takeIf { url -> url.path?.let { NSFileManager.defaultManager.fileExistsAtPath(it) } == true }
+                    ?.path
+            }
+        } else null
         val active3dUrl = when {
             !art.channel3d -> ""
             art.source == "preset" && art.url.startsWith("https://") -> art.url
@@ -916,28 +1020,46 @@ public class IosMediaHostPort(
         }
         val effectivePaintColor = paintColorOverride ?: art.paintColor
         val effectivePaintFinish = (paintFinishOverride ?: art.paintFinish).ifBlank { "gloss" }
+        val artIdentity = listOf(identity, art.channel3d, art.source, active3dUrl, activePicUrl, localArtUrl, effectivePaintColor, effectivePaintFinish)
+        val currentDoubleTap by rememberUpdatedState(onDoubleTap)
+        val doubleTap = doubleTap@{
+            if (currentDoubleTap != null &&
+                (identity == null || repository.featureIdentityCurrent(identity))) currentDoubleTap?.invoke()
+        }
+
+        if (localArtUrl != null && art.channel3d) {
+            IosModelViewer3D(
+                modelUrl = NSURL.fileURLWithPath(localArtUrl, isDirectory = false).absoluteString ?: "",
+                paintColor = effectivePaintColor,
+                paintFinish = effectivePaintFinish,
+                modifier = modifier.then(Modifier.pointerInput(artIdentity) { detectTapGestures(onDoubleTap = { doubleTap() }) }),
+            )
+            return
+        }
 
         if (active3dUrl.isNotBlank()) {
             IosModelViewer3D(
                 modelUrl = active3dUrl,
                 paintColor = effectivePaintColor,
                 paintFinish = effectivePaintFinish,
-                modifier = modifier,
+                modifier = modifier.then(Modifier.pointerInput(artIdentity) { detectTapGestures(onDoubleTap = { doubleTap() }) }),
             )
             return
         }
 
-        if (activePicUrl.isNotBlank()) {
-            var bitmap by remember(activePicUrl) { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(activePicUrl) {
+        val localPicPath = if (localArtUrl != null && !art.channel3d) localArtUrl else null
+        if (localPicPath != null || activePicUrl.isNotBlank()) {
+            var bitmap by remember(artIdentity) { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(artIdentity) {
                 bitmap = runCatching {
-                    val bytes = client.get(activePicUrl).readRawBytes()
-                    decodeImage(bytes)
+                    val bytes = if (localPicPath != null) iosReadBounded(NSURL.fileURLWithPath(localPicPath, isDirectory = false), IMAGE_PICK_LIMIT)
+                    else client.get(activePicUrl).readRawBytes().takeIf { it.size <= IMAGE_PICK_LIMIT }
+                    bytes?.let { decodeImage(it) }
                 }.getOrNull()
             }
             val bmp = bitmap
             if (bmp != null) {
-                Box(modifier, contentAlignment = Alignment.Center) {
+                Box(modifier.then(Modifier.pointerInput(artIdentity) { detectTapGestures(onDoubleTap = { doubleTap() }) }), contentAlignment = Alignment.Center) {
                     Image(
                         bitmap = bmp,
                         contentDescription = art.name.ifBlank { appState.vehicle?.name },
@@ -960,6 +1082,24 @@ private fun IosModelViewer3D(
     modifier: Modifier = Modifier,
 ) {
     val loadedUrl = remember { mutableStateOf("") }
+    val loadedHtmlPath = remember { mutableStateOf("") }
+    val tempDir = remember { NSTemporaryDirectory().trimEnd('/') + "/coui-model-viewer" }
+    val localModel = modelUrl.startsWith("file://")
+    fun viewerPage(): Pair<NSURL?, String> {
+        if (!localModel) return null to iosModelViewerHtml(modelUrl, paintColor, paintFinish)
+        // A file:// GLB cannot be fetched from an HTML document whose base URL is the CDN.
+        // Stage a tiny page in the same directory and load it with loadFileURL(..., allowingReadAccessToURL:).
+        val manager = NSFileManager.defaultManager
+        val dir = NSURL.fileURLWithPath(tempDir, isDirectory = true)
+        val page = dir.URLByAppendingPathComponent("viewer.html", isDirectory = false) ?: return null to ""
+        val modelPath = NSURL.URLWithString(modelUrl)?.path.orEmpty()
+        val html = iosModelViewerHtml(modelPath, paintColor, paintFinish)
+        runCatching {
+            manager.createDirectoryAtURL(dir, withIntermediateDirectories = true, attributes = null, error = null)
+            if (!html.encodeToByteArray().iosData().writeToURL(page, options = NSDataWritingAtomic, error = null)) return null to ""
+        }.onFailure { return null to "" }
+        return page to html
+    }
     UIKitView(
         modifier = modifier,
         factory = {
@@ -971,13 +1111,36 @@ private fun IosModelViewer3D(
                 scrollView.bounces = false
                 scrollView.backgroundColor = UIColor.clearColor
                 loadedUrl.value = modelUrl
-                loadHTMLString(iosModelViewerHtml(modelUrl, paintColor, paintFinish), baseURL = NSURL.URLWithString("https://cdn.jsdelivr.net/"))
+                if (localModel) {
+                    val (page, html) = viewerPage()
+                    if (page != null) {
+                        val root = NSURL.fileURLWithPath(tempDir, isDirectory = true)
+                        loadedHtmlPath.value = page.path.orEmpty()
+                        loadFileURL(page, allowingReadAccessToURL = root)
+                    } else {
+                        loadHTMLString(html, baseURL = null)
+                    }
+                } else {
+                    loadHTMLString(iosModelViewerHtml(modelUrl, paintColor, paintFinish), baseURL = NSURL.URLWithString("https://cdn.jsdelivr.net/"))
+                }
             }
         },
         update = { webView ->
             if (loadedUrl.value != modelUrl) {
                 loadedUrl.value = modelUrl
-                webView.loadHTMLString(iosModelViewerHtml(modelUrl, paintColor, paintFinish), baseURL = NSURL.URLWithString("https://cdn.jsdelivr.net/"))
+                if (localModel) {
+                    val (page, html) = viewerPage()
+                    if (page != null) {
+                        val root = NSURL.fileURLWithPath(tempDir, isDirectory = true)
+                        loadedHtmlPath.value = page.path.orEmpty()
+                        webView.loadFileURL(page, allowingReadAccessToURL = root)
+                    } else {
+                        webView.loadHTMLString(html, baseURL = null)
+                    }
+                } else {
+                    loadedHtmlPath.value = ""
+                    webView.loadHTMLString(iosModelViewerHtml(modelUrl, paintColor, paintFinish), baseURL = NSURL.URLWithString("https://cdn.jsdelivr.net/"))
+                }
             } else {
                 val c = iosJsEscape(paintColor)
                 val f = iosJsEscape(paintFinish.ifBlank { "gloss" })

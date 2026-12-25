@@ -1,0 +1,29 @@
+<resources>
+    <string name="hk_wifi">Connect to instrument Wi-Fi</string>
+    <string name="hk_help">Park in P and connect to the selected vehicle’s instrument hotspot. Requires WS firmware with App Center, such as WS.2.93. Stay out of upgrade mode.</string>
+    <string name="hk_key">Choose authentication key</string>
+    <string name="hk_change_key">Key selected · Tap to change</string>
+    <string name="hk_key_hint">Choose the unencrypted OpenSSH Ed25519 private key paired with your instrument. Cleared when you leave this page.</string>
+    <string name="hk_refresh">Connect and read apps</string>
+    <string name="hk_working">Working… Keep this page open.</string>
+    <string name="hk_pick">Choose HKP package</string>
+    <string name="hk_package_hint">Choose a trusted application up to 8 MiB.</string>
+    <string name="hk_refresh_first">Connect and read apps first.</string>
+    <string name="hk_install">Install app</string>
+    <string name="hk_remove">Uninstall app</string>
+    <string name="hk_apps">Installed apps</string>
+    <string name="hk_unread">App list unavailable</string>
+    <string name="hk_empty">No apps installed</string>
+    <string name="hk_app_detail">%1$s · %2$s · Tap to uninstall</string>
+    <string name="hk_confirm_install">%1$s\n\nThis replaces any existing version with the same ID. Check the target and source and keep the instrument powered.\nSHA-256\n%2$s</string>
+    <string name="hk_confirm_remove">%1$s\n\nRemove this app from the instrument?</string>
+    <string name="hk_installed">Installation verified on the instrument.</string>
+    <string name="hk_removed">Removal verified on the instrument.</string>
+    <string name="hk_auth_failed">Authentication failed. Check that the key matches your instrument.</string>
+    <string name="hk_key_invalid">Choose a valid unencrypted OpenSSH Ed25519 private key file.</string>
+    <string name="hk_package_invalid">Choose a valid HKP application package. Runtime updates are unsupported.</string>
+    <string name="hk_space">Insufficient instrument storage.</string>
+    <string name="hk_read_failed">Could not read the app list. Check the instrument network and WS App Center support.</string>
+    <string name="hk_rejected">The instrument rejected the request. Read the app list again.</string>
+    <string name="hk_unknown">Result unknown. Read the app list again before retrying.</string>
+</resources>

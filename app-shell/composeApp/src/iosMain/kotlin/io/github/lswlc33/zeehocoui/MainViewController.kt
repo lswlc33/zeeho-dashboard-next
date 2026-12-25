@@ -20,6 +20,7 @@ import io.github.lswlc33.zeehocoui.platform.IosMediaHostPort
 import io.github.lswlc33.zeehocoui.platform.IosCarPlayDelegate
 import io.github.lswlc33.zeehocoui.platform.IosScreenCastDelegate
 import io.github.lswlc33.zeehocoui.platform.IosNativeCarPlayBridge
+import io.github.lswlc33.zeehocoui.platform.IosMeterAppsDelegate
 import io.github.lswlc33.zeehocoui.platform.IosDeviceHostPort
 import io.github.lswlc33.zeehocoui.platform.IosPhoneLoginHostPort
 import io.github.lswlc33.zeehocoui.platform.IosProfileHostPort
@@ -61,14 +62,16 @@ public fun MainViewController(delegate: IosSystemSurfacesDelegate): UIViewContro
 public fun MainViewController(delegate: IosSystemSurfacesDelegate, carPlay: IosCarPlayDelegate): UIViewController =
     createMainViewController(delegate, carPlay = carPlay)
 
-public fun MainViewController(delegate: IosSystemSurfacesDelegate, carPlay: IosCarPlayDelegate, screenCast: IosScreenCastDelegate): UIViewController =
-    createMainViewController(delegate, carPlay = carPlay, screenCast = screenCast)
+public fun MainViewController(delegate: IosSystemSurfacesDelegate, carPlay: IosCarPlayDelegate,
+    screenCast: IosScreenCastDelegate, meterApps: IosMeterAppsDelegate): UIViewController =
+    createMainViewController(delegate, carPlay = carPlay, screenCast = screenCast, meterApps = meterApps)
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 private fun createMainViewController(
     delegate: IosSystemSurfacesDelegate?,
     carPlay: IosCarPlayDelegate? = null,
     screenCast: IosScreenCastDelegate? = null,
+    meterApps: IosMeterAppsDelegate? = null,
 ): UIViewController {
     var controller: UIViewController? = null
     val compose = ComposeUIViewController(configure = { parallelRendering = false }) {
@@ -78,7 +81,7 @@ private fun createMainViewController(
         val repository = remember { AppRepository(KeychainAppStore(), platform, transport, snapshotDispatcher = kotlinx.coroutines.Dispatchers.Default) }
         val files = remember { IosPlatformFileExchange { controller } }
         val systemHostPort = remember(repository, files, delegate) { IosSystemHostPort(repository, files, delegate?.appGroupIdentifier()) }
-        val deviceHostPort = remember(repository) { IosDeviceHostPort(repository) { controller } }
+        val deviceHostPort = remember(repository, meterApps) { IosDeviceHostPort(repository, meterApps) { controller } }
         val profilePort = remember(repository, client) { IosProfileHostPort(repository, client) }
         val mediaPort = remember(repository, client, screenCast) { IosMediaHostPort(repository, client, { controller }, screenCast) }
         val carPlayBridge = remember(carPlay) { carPlay?.let { IosNativeCarPlayBridge(it) } }
@@ -156,7 +159,7 @@ private fun createMainViewController(
             ZeehoCouiApp(repository, files, surfaces = surfaces,
                 iosDiagnosticsEnabled = true,
                 capabilities = io.github.lswlc33.zeehocoui.platform.AppHostCapabilities(
-                    diagnostics = true, widgets = surfaces != null, carWithin = false, carPlay = carPlayBridge != null, tasks = true, captureManual = true, androidProjection = screenCast != null, platform = io.github.lswlc33.zeehocoui.platform.AppHostPlatform.Ios))
+                    meterApps = meterApps != null, diagnostics = true, widgets = surfaces != null, carWithin = false, carPlay = carPlayBridge != null, tasks = true, captureManual = true, androidProjection = screenCast != null, platform = io.github.lswlc33.zeehocoui.platform.AppHostPlatform.Ios))
         }
     }
     controller = compose

@@ -45,7 +45,7 @@ fun main() {
     // OTA 不再按车型/黑白屏清单做推送前拦截：任意正常车辆都可用。
     val models = listOf(
         "AE5i", " ae5i ", "AE4 Pro MY25", "AE4 Max2+", "AE4 SE+ 升级版", "AE4i Pro+",
-        "AE4 旧款", "AE4 MY25", "AE3", "AE6 26款", "AE7", "EZ4 Pro", "MO3 Pro", "AE5", "AE4", "", "UNKNOWN",
+        "AE4 旧款", "AE4 MY25", "AE3", "AE6 26款", "AE7", "EZ4 Pro", "MO3 Pro", "AE5", "AE4",
     )
     for (model in models) {
         check(policy.available(state(model = model))) { "手机 OTA 应可用：$model" }

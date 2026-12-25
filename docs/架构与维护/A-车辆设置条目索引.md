@@ -14,25 +14,25 @@ node tools/vehicle-settings-index.mjs --json
 ~~~
 
 - 默认向 stdout 输出完整 Markdown；--write 更新本文件；--check 只读比较当前生成结果与本文件，缺失或不一致以非零状态退出。
-- --json 输出一个 JSON 对象，含 schemaVersion、scope、summary、entries；entries 是生产 --catalog-json JSONL 逐行解析得到的完整对象，保持生产顺序和全部定义，包括 visibleInLayout=false 的保留项；不把离线资源数字当 APK ID。
-- group 是实际展示组，businessGroup 是原 setting.group（无 setting 时为 null），visibleInLayout 是布局资格布尔值。summary.entries/settings 为完整库存；visibleEntries/visibleSettings/groupedEntries/hiddenEntries 区分展示与保留项，当前 hiddenEntries=0，groups/activeGroups/byGroup 只统计活动展示组。schemaVersion 保持 1，以新增字段扩展。
+- --json 输出一个 JSON 对象，含 schemaVersion、scope、summary、entries；entries 是生产 --catalog-json JSONL 逐行解析得到的完整对象，保持生产顺序和全部定义；当前无 visibleInLayout=false 的保留项；不把离线资源数字当 APK ID。
+- group 是实际展示组，businessGroup 是原 setting.group（无 setting 时为 null），visibleInLayout 是布局资格布尔值。summary.entries/settings 为完整库存；visibleEntries/visibleSettings/groupedEntries/hiddenEntries 区分展示与保留项，当前 hiddenEntries=0；groups/activeGroups/byGroup 只统计活动展示组。schemaVersion 保持 1，以新增字段扩展。
 - 可用 --source-dir <生产 domain 目录> 指定完整源目录。每次调用复用 [离线完整生产类 fixture](<../../test/coui-vehicle-settings-access.mjs>) 的 compileVehicleSettingsContract({sourceDir})，仅编译一次，并 run(['--catalog-json']) 一次，finally 清理临时类。
 - 不通过正则抽取 Compose 目录、不维护另一份逐行指令表、不运行 Gradle、不访问账号/真实车辆/网络；依赖既有本机 JDK 与缓存 Kotlin 编译器。资源读取覆盖 res/values*/strings*.xml，当前中文使用 values、英文使用 values-en，缺少被引用资源立即失败。
 
 ## 静态全量与实际页面计数
 
-完整静态目录保留 **69 项定义 / 55 个协议构造**；其中 **69 个展示项（68 个分组行 + 1 个独立入口）/ 0 个移出展示项 / 10 个活动展示分组**。展示项中有 55 个协议构造和 14 个附加分组行。上述数字及以下分组数全部从本次生产 JSON 导出计算，不是生成器常量。
+完整静态目录保留 **70 项定义 / 55 个协议构造**；其中 **70 个展示项（69 个分组行 + 1 个独立入口 / 10 个活动展示分组**。展示项中有 55 个协议构造和 14 个附加分组行。上述数字及以下分组数全部从本次生产 JSON 导出计算，不是生成器常量。
 
-visibleInLayout=false 只移除页面布局，不删除定义、协议业务组或既有实现；下方单列保留项，继续展示原 action/wire 元数据。展示组调整不改变车型、能力、权限、确认、身份校验、请求字段/类型/顺序或回读语义。businessGroup 不同于 group 时逐项标出；原业务组枚举不计作活动展示组。
+当前所有目录条目均进入展示布局，visibleInLayout 全为 true；展示组调整不改变车型、能力、权限、确认、身份校验、请求字段/类型/顺序或回读语义。businessGroup 不同于 group 时逐项标出；原业务组枚举不计作活动展示组。
 
-这不是某辆车当前可用数量：真实车辆由 [Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>) 基于同一次 context/snapshot 解析 PageModel.visibleCount、openableCount、editableCount；分组徽标使用已解析分组列表大小，而不是可编辑数，loading 或 values 缺失时暂不显示计数。仅账号加载完成且已确认 FirstRun（无账号）、OfficialVehicle（既有指定官方模拟 VIN）或当前全部普通账号成功返回原始空 JSONArray 且当前无车时，由 [Page](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/ui/CouiVehicleSettingsPage.kt>) 提前进入 CouiReadOnlyVehicleSettings，消费纯 CouiVehicleSettingPreview 模型：共 68 个布局行（含独立小组件）/10 组，全部禁用、不可打开、不可编辑，不受眼睛影响；5 个移出定义仍不展示。样例数量由目录计算，合成值不表示真实车辆读数，不写入 state.responses，不伪造账号/VIN。Repository 仅增加成功空车辆列表的非持久化 noVehicleConfirmed 证据，不改变真实车辆门禁；缓存空列表、账号未加载、车辆列表查询未完成或失败不能作为该证据；新车辆列表查询撤销旧确认，普通资料/积分补全的 busy 保留添加账号验证已取得的证据，凭据失效或身份切换仍撤销确认。仅保留既有 FirstRun/OfficialVehicle 提示，普通账号空列表不新增横幅，Home 行为不变。required(preview, accountsLoaded, noVehicleConfirmed) 为 accountsLoaded && (preview || noVehicleConfirmed)；None 且未确认空列表时即使没有匹配车辆也保留原加载、无车或错误处理。账号尚未加载完成（含私有存储读取失败）、账号恢复尚无车辆列表证据、车辆列表查询未完成或失败时，均不能仅因车辆为空而使用样例。
+这不是某辆车当前可用数量：真实车辆由 [Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>) 基于同一次 context/snapshot 解析 PageModel.visibleCount、openableCount、editableCount；分组徽标使用已解析分组列表大小，而不是可编辑数，loading 或 values 缺失时暂不显示计数。仅账号加载完成且已确认 FirstRun（无账号）、OfficialVehicle（既有指定官方模拟 VIN）或当前全部普通账号成功返回原始空 JSONArray 且当前无车时，由 [Page](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/ui/CouiVehicleSettingsPage.kt>) 提前进入 CouiReadOnlyVehicleSettings，消费纯 CouiVehicleSettingPreview 模型：共 68 个布局行（含独立小组件）/10 组，全部禁用、不可打开、不可编辑，不受眼睛影响。样例数量由目录计算，合成值不表示真实车辆读数，不写入 state.responses，不伪造账号/VIN。Repository 仅增加成功空车辆列表的非持久化 noVehicleConfirmed 证据，不改变真实车辆门禁；缓存空列表、账号未加载、车辆列表查询未完成或失败不能作为该证据；新车辆列表查询撤销旧确认，普通资料/积分补全的 busy 保留添加账号验证已取得的证据，凭据失效或身份切换仍撤销确认。仅保留既有 FirstRun/OfficialVehicle 提示，普通账号空列表不新增横幅，Home 行为不变。required(preview, accountsLoaded, noVehicleConfirmed) 为 accountsLoaded && (preview || noVehicleConfirmed)；None 且未确认空列表时即使没有匹配车辆也保留原加载、无车或错误处理。账号尚未加载完成（含私有存储读取失败）、账号恢复尚无车辆列表证据、车辆列表查询未完成或失败时，均不能仅因车辆为空而使用样例。
 
 | 活动展示组 | 中文 / English | 展示行（静态） | 其中协议构造 | 附加行 |
 | --- | --- | --- | --- | --- |
 | `Key` | [解锁与钥匙](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L15>) / [Unlock and keys](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L9>) | 11 | 8 | 3 |
 | `Ride` | [骑行偏好](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L15>) / [Riding preferences](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L9>) | 8 | 6 | 2 |
 | `Assist` | [辅助驾驶](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L15>) / [Driver assistance](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L9>) | 7 | 7 | 0 |
-| `Meter` | [仪表设置](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L16>) / [Instrument](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L9>) | 8 | 3 | 5 |
+| `Meter` | [仪表设置](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L16>) / [Instrument](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L9>) | 9 | 3 | 6 |
 | `Battery` | [电池与充电](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L17>) / [Battery and charging](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L9>) | 8 | 7 | 1 |
 | `Shortcut` | [快捷按钮](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L17>) / [Shortcut buttons](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L9>) | 5 | 5 | 0 |
 | `Sound` | [音效设置](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L16>) / [Sound settings](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L9>) | 4 | 3 | 1 |
@@ -67,13 +67,17 @@ actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../../a
 
 `VehicleSelected` — 真实车辆按眼睛按钮筛选：默认隐藏不可用的灰显行；展示全部时保留禁用原因，仍受布局与车型规则约束。已有有效回读的只读信息保留，临时加载/保存不触发行消失。账号加载完成后的 FirstRun/OfficialVehicle 或成功空车辆列表确认，改由纯样例模型展示全部布局行且禁用，不受眼睛影响；None 且未确认空列表或账号加载未完成不进入样例。 来源：[Catalog](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingCatalog.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)、[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)。
 
+### visibility-wsfirmware
+
+`WsFirmware` — 自有和共享车辆（含租车）选择 WS 且宿主支持时均可打开应用中心。原厂固件和样例车辆不展示，眼睛开关不影响此条件。 来源：[Catalog](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingCatalog.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)、[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)。
+
 ### visibility-meterbattery
 
 `MeterBattery` — AE5i 属主车辆收到当前仪表 Wi-Fi 的有效 BATTERY 回执后显示。无回执时，眼睛按钮与无车样例均不展示。 来源：[Catalog](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingCatalog.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)、[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)。
 
 ### visibility-customkey
 
-`CustomKey` — 先应用 visibleInLayout；其余布局可见条目沿用 customKeyRowVisible：demo 保留全部；非 demo 时 ckMode 仅 Joystick，customButtonSingle 仅非 Joystick，customButtonLeft/customButtonRight 仅 Joystick 独立模式，customButtonCombination 仅 Joystick 组合模式。Joystick 由现有 isJoystick 判断（AE7 / AE4 MY25）；不是新的车型授权。 来源：[Catalog](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingCatalog.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)、[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)。
+`CustomKey` — 其余布局可见条目沿用 customKeyRowVisible：demo 保留全部；非 demo 时 ckMode 仅 Joystick，customButtonSingle 仅非 Joystick，customButtonLeft/customButtonRight 仅 Joystick 独立模式，customButtonCombination 仅 Joystick 组合模式。Joystick 由现有 isJoystick 判断（AE7 / AE4 MY25）；不是新的车型授权。 来源：[Catalog](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingCatalog.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)、[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)。
 
 ### visibility-externaldevicefallback
 
@@ -119,10 +123,6 @@ actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../../a
 
 `TirePressure` — 逐轮取得本车云端胎压配置才支持；demo 不借用默认值，shared 仅查看。canOpen 使用 available，canEdit 还拒绝 shared/demo；传感器身份、范围及保存回读由独立胎压 Policy/Service 核验。 来源：[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)。
 
-### eligibility-speed
-
-`Speed` — 速度分支先于 demo：拒绝 demo/shared；须通过现有 modeTopSpeedSupported（型号非空且不含 i/I、明确支持、每档有效回读），并有 speedReadValid 的成功读取证据。不能用其它档位成功放行本档。 来源：[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)。
-
 ### options-declared
 
 `Declared` — 候选值直接来自生产 spec.options 及资源；Slider 使用 spec.range/steps，Switch 使用既有开关状态；无候选列表的本机/试验/只读项由原页面与策略处理，不在此猜测当前值。 来源：[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)。
@@ -135,13 +135,9 @@ actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../../a
 
 `CustomButtons` — Resolver 读取 CUSTOM_BUTTON_LOW.customButtonCodeList：组合命令按 combination/single/longPress 原序合并，其它按 single/longPress；再由 validButtonCode 与 buttonActions 按代际过滤/补全。标签来源保留云端名称或原双语资源。 来源：[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)。
 
-### options-speedpresets
-
-`SpeedPresets` — Resolver 从 CUSTOMIZE_MAX_SPEED.functionConfig 中按 driveMode 匹配 minSpeed/maxSpeed，交给 Policy.speedPresets；允许的自定义值仍由 Policy 校验。本索引不生成车型当前档位。 来源：[Resolver](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)、[Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)。
-
 ## 完整条目（生产顺序）
 
-完整库存共 69 行：先按活动展示组列出 68 行，再列 1 个独立入口。每项稳定 ID、名称、展示组/原业务组、布局资格、规则、选项和 action 均由生产导出投影。规则链接指向上方图例；中文/英文链接定位真实资源；action 链接定位实际实现，不代表已经实车验证。
+完整库存共 70 行：先按活动展示组列出 69 行，再列 1 个独立入口。每项稳定 ID、名称、展示组/原业务组、布局资格、规则、选项和 action 均由生产导出投影。规则链接指向上方图例；中文/英文链接定位真实资源；action 链接定位实际实现，不代表已经实车验证。
 
 ### `Key` — 解锁与钥匙 / Unlock and keys
 
@@ -195,6 +191,7 @@ actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../../a
 | `mileageUnit` | [里程单位](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L26>) | [Distance unit](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L15>) | 展示组 `Meter`; `CloudSetting`; `Setting`; visibleInLayout=`true` | [`VehicleSelected`](#visibility-vehicleselected) | [`Capability`](#eligibility-capability); [控件门禁](#control-rules) `Choice`; 能力 `INSTRUMENT_SETTING`, `MILEAGE_UNIT` | [`Declared`](#options-declared); `Option/DeclaredResource`; `1`=公制 / Metric, `2`=英制 / Imperial | `PropertyWrite`; settingKey=`mileageUnit`; bodyKind=`property`; endpoint=`set_property`; command=`2`; version=`"v2"`; [Actions](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingActions.kt>); [Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>); [Guard/Service](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingsService.kt>) |
 | `temperatureUnit` | [温度单位](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L26>) | [Temperature unit](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L15>) | 展示组 `Meter`; `CloudSetting`; `Setting`; visibleInLayout=`true` | [`VehicleSelected`](#visibility-vehicleselected) | [`Capability`](#eligibility-capability); [控件门禁](#control-rules) `Choice`; 能力 `INSTRUMENT_SETTING`, `TEMPERATURE_UNIT` | [`Declared`](#options-declared); `Option/DeclaredResource`; `1`=摄氏度 / Celsius, `2`=华氏度 / Fahrenheit | `PropertyWrite`; settingKey=`temperatureUnit`; bodyKind=`property`; endpoint=`set_property`; command=`3`; version=`"v2"`; [Actions](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingActions.kt>); [Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>); [Guard/Service](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingsService.kt>) |
 | `timeFormat` | [时间格式](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L26>) | [Time format](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L15>) | 展示组 `Meter`; `CloudSetting`; `Setting`; visibleInLayout=`true` | [`VehicleSelected`](#visibility-vehicleselected) | [`Capability`](#eligibility-capability); [控件门禁](#control-rules) `Choice`; 能力 `INSTRUMENT_SETTING`, `TIME_FORMAT` | [`Declared`](#options-declared); `Option/DeclaredResource`; `1`=12 小时制 / 12-hour, `2`=24 小时制 / 24-hour | `PropertyWrite`; settingKey=`timeFormat`; bodyKind=`property`; endpoint=`set_property`; command=`5`; version=`"v2"`; [Actions](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingActions.kt>); [Policy](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>); [Guard/Service](<../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingsService.kt>) |
+| `action-app-center` | [应用中心](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L106>) | [App Center](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L89>) | 展示组 `Meter`; `Navigation`; `Append`; visibleInLayout=`true` | [`WsFirmware`](#visibility-wsfirmware) | [`Navigation`](#eligibility-navigation); [附加入口门禁](#additional-entry-rules) | [`Declared`](#options-declared); `None/DeclaredResource` | `Navigation`; → `app_center`; [MeterAppCenterPage.kt](<../../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/MeterAppCenterPage.kt>); [HaruKaze.kt](<../../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/platform/HaruKaze.kt>) |
 | `action-firmware` | [固件更新](<../../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L42>) | [Firmware updates](<../../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L25>) | 展示组 `Meter`; `Navigation`; `Append`; visibleInLayout=`true` | [`VehicleSelected`](#visibility-vehicleselected) | [`Navigation`](#eligibility-navigation); [附加入口门禁](#additional-entry-rules) | [`Declared`](#options-declared); `None/DeclaredResource` | `Navigation`; → `ota`; [AndroidDevicePage.kt](<../../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidDevicePage.kt>); [AndroidDeviceOtaPages.kt](<../../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidDeviceOtaPages.kt>) |
 
 ### `Battery` — 电池与充电 / Battery and charging
@@ -266,4 +263,3 @@ actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../../a
 | 稳定 ID | 中文 | English | 展示组 / 原业务组 / 类型 / 位置 | 原可见规则 | 可用 / 禁用条件 | 选项来源 / 命名 | action / 实现 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `widget_entry` | [桌面小组件](<../../app-shell/webnext/src/main/res/values/strings_coui_features.xml#L37>) | [Home-screen widgets](<../../app-shell/webnext/src/main/res/values-en/strings_coui_features.xml#L37>) | 展示组 `Independent`; `Navigation`; `Independent`; visibleInLayout=`true` | [`Independent`](#visibility-independent) | [`Navigation`](#eligibility-navigation); [附加入口门禁](#additional-entry-rules) | [`Declared`](#options-declared); `None/DeclaredResource` | `Navigation`; → `widgets`; [AndroidSystemPage.kt](<../../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidSystemPage.kt>); [AndroidSystemWidgetPage.kt](<../../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidSystemWidgetPage.kt>) |
-

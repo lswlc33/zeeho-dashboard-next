@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
+import platform.Foundation.*
 import platform.posix.*
 
 internal data class IosMeterEndpoint(
@@ -33,6 +34,45 @@ internal object IosMeterNetworkClient {
     const val DEFAULT_OTA_PORT = 10950
     const val DEFAULT_PXC_PORT = 10930
     private val CANDIDATE_HOSTS = listOf("192.168.0.1", "192.168.49.1", "192.168.1.1")
+
+    internal fun openConnectedSocketInternal(host: String, port: Int, timeoutMs: Int): Int? =
+        openConnectedSocket(host, port, timeoutMs)
+
+    internal fun writeAllInternal(fd: Int, bytes: ByteArray, timeoutMs: Int): Boolean =
+        writeAll(fd, bytes, timeoutMs)
+
+    internal fun closeInternal(fd: Int) { close(fd) }
+
+    internal fun readExactInternal(fd: Int, count: Int, timeoutMs: Int): ByteArray? {
+        if (count <= 0) return ByteArray(0)
+        val out = ByteArray(count)
+        var offset = 0
+        val deadline = NSDate().timeIntervalSince1970 * 1000.0 + timeoutMs.coerceAtLeast(100)
+        while (offset < count) {
+            val remainingMs = (deadline - NSDate().timeIntervalSince1970 * 1000.0).toInt()
+            if (remainingMs <= 0) return null
+            val chunk = readAvailable(fd, remainingMs, count - offset)
+            if (chunk.isEmpty()) return null
+            chunk.copyInto(out, offset)
+            offset += chunk.size
+        }
+        return out
+    }
+
+    internal fun readHttpBodyInternal(fd: Int, timeoutMs: Int, max: Int): String? {
+        val buffer = StringBuilder()
+        val deadline = NSDate().timeIntervalSince1970 * 1000.0 + timeoutMs.coerceAtLeast(200)
+        while (NSDate().timeIntervalSince1970 * 1000.0 < deadline && buffer.length <= max + 1024) {
+            val chunk = readAvailable(fd, 80, maxBytes = 512)
+            if (chunk.isEmpty()) break
+            buffer.append(chunk.decodeToString())
+        }
+        val text = buffer.toString()
+        val marker = "\r\n\r\n"
+        val end = text.indexOf(marker)
+        if (end < 0 || !text.startsWith("HTTP/1.1 200 OK")) return null
+        return text.substring(end + marker.length).take(max)
+    }
 
     suspend fun discoverMeters(): List<IosMeterEndpoint> = withContext(Dispatchers.IO) {
         val found = mutableListOf<IosMeterEndpoint>()
@@ -189,7 +229,34 @@ internal object IosMeterNetworkClient {
         return true
     }
 
-    private fun openConnectedSocket(host: String, port: Int, timeoutMs: Int): Int? = memScoped {
+    fun openMeterApps(host: String, phone: String, delegate: IosMeterAppsDelegate, validate: () -> Unit): MeterAppConnection {
+        val fd = checkNotNull(openConnectedSocket(host, HKTP_PORT, 3_000, phone))
+        val started = kotlin.time.TimeSource.Monotonic.markNow()
+        return object : MeterAppConnection {
+            override fun readExactly(count: Int): ByteArray {
+                val result = ByteArray(count)
+                var offset = 0
+                while (offset < count) {
+                    validate()
+                    check(started.elapsedNow().inWholeSeconds < 45)
+                    val chunk = readAvailable(fd, 10_000, count - offset)
+                    check(chunk.isNotEmpty())
+                    chunk.copyInto(result, offset)
+                    offset += chunk.size
+                }
+                return result
+            }
+            override fun write(frame: ByteArray) {
+                validate()
+                check(started.elapsedNow().inWholeSeconds < 45 && writeAll(fd, frame, 10_000))
+            }
+            override fun sign(seed: ByteArray, challenge: ByteArray): ByteArray =
+                checkNotNull(delegate.sign(seed.iosData(), challenge.iosData())).iosBytes(64)
+            override fun close() { platform.posix.close(fd) }
+        }
+    }
+
+    private fun openConnectedSocket(host: String, port: Int, timeoutMs: Int, local: String? = null): Int? = memScoped {
         val fd = socket(AF_INET, SOCK_STREAM, 0)
         if (fd < 0) return null
         val flags = fcntl(fd, F_GETFL, 0)
@@ -198,6 +265,15 @@ internal object IosMeterNetworkClient {
         val addr = alloc<sockaddr_in>()
         memset(addr.ptr, 0, sizeOf<sockaddr_in>().convert())
         addr.sin_family = AF_INET.convert()
+        if (local != null) {
+            addr.sin_addr.s_addr = checkNotNull(parseIpv4NetworkOrder(local))
+            val enabled = alloc<IntVar>().apply { value = 1 }
+            if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, enabled.ptr, sizeOf<IntVar>().convert()) != 0 ||
+                bind(fd, addr.ptr.reinterpret(), sizeOf<sockaddr_in>().convert()) != 0) {
+                close(fd)
+                return null
+            }
+        }
         addr.sin_port = htons(port.toUShort())
         val ipv4 = parseIpv4NetworkOrder(host)
         if (ipv4 == null) {

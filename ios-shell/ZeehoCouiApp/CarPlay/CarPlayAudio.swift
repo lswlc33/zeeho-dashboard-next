@@ -77,6 +77,9 @@ final class CarPlayAudio {
     private static let renderQueue = DispatchQueue(label: "TDSCarKit.audio", qos: .userInteractive)
     // Audio decoding never blocks the video/RTSP queue. All streams share this queue.
     private static var playingStreams = 0
+    /// The receiver declares no microphone usage in Info.plist, so voice uplink must not
+    /// ask iOS for microphone permission (that would terminate a process without the key).
+    private static let supportsMicrophone = false
     #if os(iOS)
     private static var hasSpeakerOverride = false
     #endif
@@ -90,7 +93,7 @@ final class CarPlayAudio {
         data = try AudioDatagramPort(queue: Self.renderQueue, peerAddress: peerAddress)
         control = try AudioDatagramPort(queue: Self.renderQueue, peerAddress: peerAddress)
         dataPort = data.port; controlPort = control.port
-        if let microphonePort, !format.isAAC, format.channels == 1 {
+        if Self.supportsMicrophone, let microphonePort, !format.isAAC, format.channels == 1 {
             microphone = NativeMicrophone(secret: secret, connectionID: connectionID, address: peerAddress, port: microphonePort, format: format)
         }
         data.onPacket = { [weak self] in self?.receive($0) }
@@ -355,6 +358,10 @@ private final class NativeMicrophone {
     func start() {
         guard active else { return }
         #if os(iOS)
+        guard AVAudioSession.sharedInstance().recordPermission == .granted else {
+            onLog?(CWL("麦克风权限不可用，语音输入已禁用"))
+            return
+        }
         AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
             DispatchQueue.main.async {
                 guard let self, self.active else { return }

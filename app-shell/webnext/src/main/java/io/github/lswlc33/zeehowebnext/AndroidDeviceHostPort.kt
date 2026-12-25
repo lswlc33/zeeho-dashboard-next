@@ -195,10 +195,12 @@ private class AndroidDeviceHostSession(
     private var targetPeer = ""
     private var meterRouteKey = ""
     private val otaPage = route == "ota_push"
+    private val appCenter = route == "app_center"
+    private val meterPage = otaPage || appCenter
     override val supportsBluetoothOta: Boolean = otaPage && app.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH)
     private val wsKey by lazy { repository.featureSha256(identity.vin.encodeToByteArray()) }
     private var pairedMeters = emptyMap<String, BluetoothDevice>()
-    private var meterWifi: MeterWifi? = null
+    @Volatile private var meterWifi: MeterWifi? = null
     @Volatile private var meterRevision = 0L
     private var packageFile: File? = null
     private var packageId = ""
@@ -221,10 +223,10 @@ private class AndroidDeviceHostSession(
             while (isActive) {
                 delay(1_000)
                 if (!identityCurrent()) { close(); break }
-                if (host.foreground) { publishGauge(); if (otaPage) publishMeterLink() }
+                if (host.foreground) { publishGauge(); if (meterPage) publishMeterLink() }
             }
         }
-        if (otaPage) publishMeterLink()
+        if (meterPage) publishMeterLink()
         if (route in setOf("external_devices", "gauge") && identityCurrent()) {
             host.external(identity)?.let { observeExternal(it) }
         }
@@ -556,7 +558,7 @@ private class AndroidDeviceHostSession(
             meterWifi = null
             meter("peers" to JsonArray(emptyList()), "connected" to JsonPrimitive(false), "scanning" to JsonPrimitive(false), "connecting" to JsonPrimitive(false), "busy" to JsonPrimitive(false),
                 "wifiAddress" to JsonNull, "wifiName" to JsonNull, "wifiPhone" to JsonNull, "wifiVersion" to JsonNull, "wifiNeedsCheck" to JsonPrimitive(false))
-        } else if (otaPage) publishMeterLink()
+        } else if (meterPage) publishMeterLink()
     }
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
@@ -584,7 +586,7 @@ private class AndroidDeviceHostSession(
                 app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Instrument", lines))
             }
             DeviceHostAction.MeterScan, DeviceHostAction.MeterConnect -> {
-                requireCurrent(true)
+                if (appCenter) requireWsVehicle() else requireCurrent(owned = true)
                 if (!permission(arrayOf(VehicleP2pConnection.permission(app)))) return DeviceHostResult("PERMISSION_REQUIRED")
                 val connection = ensureP2p()
                 if (command.action == DeviceHostAction.MeterScan) { if (connection.isScanning) connection.stopScan() else connection.scan() }
@@ -638,9 +640,9 @@ private class AndroidDeviceHostSession(
     }
     private fun publishMeterLink() {
         if (!current()) return
-        val wifi = if (otaPage && groupOwner.isEmpty() && groupInterface.isEmpty())
+        val wifi = if (meterPage && groupOwner.isEmpty() && groupInterface.isEmpty())
             runCatching { findMeterWifi(app, allowCandidate = true)?.keepIdentity(meterWifi) }.getOrNull() else null
-        val hotspot = if (otaPage) wifi?.route?.network else runCatching { meterHotspot(app, meterHost()) }.getOrNull()
+        val hotspot = if (meterPage) wifi?.route?.network else runCatching { meterHotspot(app, meterHost()) }.getOrNull()
         val target = groupOwner + "|" + groupInterface + "|" + hotspot?.toString().orEmpty() + "|" + generation.get()
         if (meterRouteKey != target || meterWifi != wifi) {
             meterRouteKey = target; meterWifi = wifi; meterRevision++
@@ -817,7 +819,14 @@ private class AndroidDeviceHostSession(
         if (!source.isFile || source.length() != file.bytes || file.bytes !in 1..MeterOtaWire.MAX_FILE) {
             throw AppFailure("DEVICE_PACKAGE_INVALID")
         }
-        return loadMeterPackage(localOnly) { file.name to source }
+        return loadMeterPackage(localOnly) {
+            val copy = runInterruptible(Dispatchers.IO) {
+                val target = File.createTempFile("ota-load-", ".pkg", host.app.cacheDir)
+                try { source.copyTo(target, overwrite = true); target }
+                catch (failure: Throwable) { target.delete(); throw failure }
+            }
+            file.name to copy
+        }
     }
 
     private suspend fun loadMeterPackage(verificationOnly: Boolean = false, source: suspend () -> Pair<String, File>): Boolean {
@@ -858,12 +867,85 @@ private class AndroidDeviceHostSession(
         if (!exchange { MeterDisplayWire.sendAudio(it, vehicleModel, version, p["slot"]?.toIntOrNull() ?: -1, bytes) }) throw AppFailure("DEVICE_REQUEST_FAILED")
         meter("audioQueued" to JsonPrimitive(true)); audio?.fill(0); audio = null; audioId = ""; meter("audioId" to JsonPrimitive(""))
     }
-    private fun requireBluetoothOta() {
-        requireCurrent(true)
-        if (!otaPage || !supportsBluetoothOta) throw AppFailure("DEVICE_SPP_UNAVAILABLE")
+    private fun requireWsVehicle() {
+        requireCurrent(owned = !appCenter)
         val modes = app.getSharedPreferences(CouiThemePreferenceKeys.STORE, Context.MODE_PRIVATE)
             .getString(CouiThemePreferenceKeys.WS_VEHICLES, "").orEmpty()
         if (wsKey !in modes.split(',')) throw AppFailure("STALE_RESULT")
+    }
+
+    private fun requireBluetoothOta() {
+        requireWsVehicle()
+        if (!otaPage || !supportsBluetoothOta) throw AppFailure("DEVICE_SPP_UNAVAILABLE")
+    }
+
+    override suspend fun pickMeterAppFile(key: Boolean): ByteArray? {
+        check(appCenter)
+        requireWsVehicle()
+        val uri = host.document("*/*") ?: return null
+        return withContext(Dispatchers.IO) {
+            if (!identityCurrent()) throw AppFailure("STALE_RESULT")
+            val limit = if (key) HK_KEY_LIMIT else HKP_LIMIT
+            val buffer = ByteArray(limit + 1)
+            try {
+                checkNotNull(app.contentResolver.openInputStream(uri)).use { input ->
+                    var count = 0
+                    while (true) {
+                        ensureActive()
+                        val size = input.read(buffer, count, buffer.size - count)
+                        if (size < 0) break
+                        count += size
+                        if (count > limit) throw AppFailure("DEVICE_FILE_TOO_LARGE")
+                    }
+                    require(count > 0 && identityCurrent())
+                    buffer.copyOf(count)
+                }
+            } finally { if (key) buffer.fill(0) }
+        }
+    }
+
+    override fun openMeterApps(revision: String): MeterAppConnection {
+        check(appCenter)
+        requireWsVehicle()
+        val owner = groupOwner
+        val networkInterface = groupInterface
+        val target = meterRoute(app, owner, networkInterface)
+        fun validate() {
+            requireWsVehicle()
+            if (revision != meterRevision.toString() || owner != groupOwner || networkInterface != groupInterface ||
+                (owner.isEmpty() && target != meterWifi?.route) || target != meterRoute(app, owner, networkInterface))
+                throw AppFailure("STALE_RESULT")
+        }
+        validate()
+        val socket = target.connect(HKTP_PORT)
+        sockets.add(socket)
+        // Socket read timeouts alone cannot interrupt a blocked upload.
+        val timeout = scope.launch { delay(45_000); socket.close() }
+        try {
+            validate()
+            socket.soTimeout = 10_000
+            val input = java.io.DataInputStream(socket.getInputStream())
+            return object : MeterAppConnection {
+                override fun readExactly(count: Int) = ByteArray(count).also { input.readFully(it) }
+                override fun write(frame: ByteArray) {
+                    validate()
+                    socket.getOutputStream().write(frame)
+                }
+                override fun sign(seed: ByteArray, challenge: ByteArray) = ByteArray(64).also {
+                    org.bouncycastle.math.ec.rfc8032.Ed25519.sign(seed, 0, challenge, 0, challenge.size, it, 0)
+                }
+                override fun close() {
+                    timeout.cancel()
+                    sockets.remove(socket)
+                    socket.close()
+                }
+            }
+        } catch (failure: Throwable) {
+            timeout.cancel()
+            sockets.remove(socket)
+            socket.close()
+            throw failure
+        }
     }
 
     private fun listPairedMeters(): DeviceHostResult {
@@ -967,6 +1049,8 @@ private class AndroidDeviceHostSession(
         val source = packageFile ?: throw AppFailure("DEVICE_INVALID_DATA")
         if (command.params["packageId"] != packageId || state.value.meter["packageReady"] != JsonPrimitive(true)) throw AppFailure("STALE_RESULT")
         if (command.action == DeviceHostAction.MeterBluetoothPush) return pushBluetooth(source, command.params)
+        val port = (command.params["port"] ?: MeterPackPusher.PORT.toString()).toIntOrNull()?.takeIf { it in 1..65535 }
+            ?: throw AppFailure("DEVICE_INVALID_DATA")
         val flash = command.params["flash"] == "true"
         // 固定传完刷写：刷写标志必须为真，仅推包的旧命令视为过期。
         if (command.action == DeviceHostAction.MeterFlash && !flash) throw AppFailure("STALE_RESULT")
@@ -1051,7 +1135,7 @@ private class AndroidDeviceHostSession(
                             withOtaVersion(target, ::valid) { _, installed -> checkVersion(installed) }
                         }
                         offlinePhase = "pack_check"
-                        val outcome = MeterPackPusher.push(target.address, { valid(); target.socket().also { sockets.add(it) } }, pack, flash, object : MeterPackPusher.Callback {
+                        val outcome = MeterPackPusher.push(target.address, port, { valid(); target.socket().also { sockets.add(it) } }, pack, flash, object : MeterPackPusher.Callback {
                             override fun checkCurrent() = valid()
                             override fun onSocketClosed(socket: Socket) { sockets.remove(socket) }
                             override fun onLog(line: String) = trace(offlinePhase, line)

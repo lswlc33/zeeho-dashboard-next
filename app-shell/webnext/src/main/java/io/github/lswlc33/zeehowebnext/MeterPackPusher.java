@@ -96,6 +96,11 @@ public final class MeterPackPusher {
     }
 
     public static Result push(InetAddress host, BoundSocket bound, File pack, boolean triggerFlash, Callback cb) {
+        return push(host, PORT, bound, pack, triggerFlash, cb);
+    }
+
+    public static Result push(InetAddress host, int port, BoundSocket bound, File pack, boolean triggerFlash, Callback cb) {
+        if (port < 1 || port > 65535) return Result.FAILED;
         Socket s = null;
         Receiver receiver = null;
         Thread reader = null;
@@ -120,7 +125,7 @@ public final class MeterPackPusher {
                 Exception failure = null;
                 try {
                     attempt = bound.create();
-                    attempt.connect(new InetSocketAddress(host, PORT), PORT_CONNECT_TIMEOUT_MS);
+                    attempt.connect(new InetSocketAddress(host, port), PORT_CONNECT_TIMEOUT_MS);
                     s = attempt;
                 } catch (IOException | RuntimeException error) {
                     failure = error;
@@ -131,7 +136,7 @@ public final class MeterPackPusher {
                     if (!(error instanceof IOException)) throw error;
                     if (System.nanoTime() >= deadline) {
                         SocketTimeoutException timeout = new SocketTimeoutException(
-                            host.getHostAddress() + ":" + PORT + " · " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                            host.getHostAddress() + ":" + port + " · " + error.getClass().getSimpleName() + ": " + error.getMessage());
                         timeout.initCause(error);
                         throw timeout;
                     }
@@ -427,7 +432,7 @@ public final class MeterPackPusher {
                 wrapped.initCause(failure);
                 throw wrapped;
             }
-            if (disconnected) throw new IOException("meter closed 10086 connection");
+            if (disconnected) throw new IOException("meter closed OTA connection");
         }
 
         boolean disconnected() {

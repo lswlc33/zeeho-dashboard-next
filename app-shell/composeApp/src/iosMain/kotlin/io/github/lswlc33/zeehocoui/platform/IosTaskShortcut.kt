@@ -30,8 +30,9 @@ public object IosTaskShortcut {
                 snapshotDispatcher = Dispatchers.Default,
             )
             repository.loadAndRefresh()
-            val identity: AppFeatureIdentity = repository.captureFeatureIdentity() ?: return "NO_ACCOUNT"
-            if (!repository.featureIdentityCurrent(identity)) return "NO_ACCOUNT"
+            if (repository.state.value.account == null) return "NO_ACCOUNT"
+            val identity: AppFeatureIdentity = repository.captureFeatureIdentity()
+            if (identity.accountId.isBlank() || !repository.featureIdentityCurrent(identity)) return "NO_ACCOUNT"
 
             val count = repository.callFeature(identity, "signin_count")
             if (!repository.featureIdentityCurrent(identity)) return "NO_ACCOUNT"

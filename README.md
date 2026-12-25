@@ -19,7 +19,9 @@
 
 - **获取安装包**：Android 可通过正式分发渠道或本仓库 GitHub Releases 获取；iOS 可从本仓库 GitHub Releases 下载 unsigned IPA 后自签安装。应用内「我的」页面支持检查更新：iOS 测试通道读本仓库 GitHub Releases，正式版读产物仓库 `app/version2.json`。
 - **首次使用**：安装后为空状态，按引导添加或导入账号即可。
+- **自定义爱车页**　选车后长按卡片或页面空白处，拖动手柄排序，点减号移除，也可添加车机互联与投屏卡片、电池、骑行和胎压快捷按钮。布局保存在本机，所有车辆共用。
 - **选择固件版本**　点爱车页左上角车名，按当前车辆选择官方（默认）或第三方 WS。Android 上的 WS 模式提供全屏投屏选项和把件按键设置入口。此选择不会安装固件。
+- **应用中心**　自有和共享车辆（含租车）选择 WS 后，可从「车辆设置 → 仪表设置 → 应用中心」进入。停车挂 P 挡，连接支持 HaruKaze 的仪表热点，用匹配的认证密钥读取、安装或卸载应用。固件刷写仍限自有车辆。
 
 ## 投屏设置
 
@@ -79,6 +81,8 @@ bash tools/ci-build-ios.sh
 | [Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization) | JSON 编解码 | 1.12.0 | 运行时 |
 | [Ktor](https://github.com/ktorio/ktor) | HTTP 客户端（OkHttp / Darwin） | 3.6.1 | 运行时 / 测试时 |
 | [MapLibre Native](https://github.com/maplibre/maplibre-native) | 投屏导航 3D 矢量地图（Android） | 13.8.0 | 运行时（BSD-2-Clause） |
+| [Okio](https://github.com/square/okio) | HKP 解压和二进制读写，Apache-2.0 | 3.18.2 | 运行时 |
+| [Bouncy Castle](https://github.com/bcgit/bc-java) | Android 仪表应用认证，Bouncy Castle Licence（MIT） | bcprov-jdk18on 1.87 | 运行时 |
 | [model-viewer](https://github.com/google/model-viewer/tree/v4.0.0) | 首页 3D 车模渲染 | 4.0.0 | 运行时（Web 资源） |
 | [Draco](https://github.com/google/draco/tree/1.5.6) | 3D 几何解码器 | 1.5.6 | 运行时（Web 资源） |
 | [Basis Universal](https://github.com/BinomialLLC/basis_universal/tree/ba1c3e4) | KTX2 纹理转码器 | 2021-04-15-ba1c3e4 | 运行时（Web 资源） |

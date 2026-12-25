@@ -71,7 +71,7 @@ assert.match(preview, /track = points, interactive = false/, 'Collapsed ride pre
 
 // iOS: only non-interactive cards snapshot; replay reaches MKMapView with gestures and one moving pin.
 const mapSurface = host.slice(host.indexOf('override fun MapSurface'), host.indexOf('private fun IosStaticSnapshotMap'));
-const updateMapView = host.slice(host.indexOf('fun updateMapView'), host.indexOf('fun requestLocation'));
+const updateMapView = host.slice(host.indexOf('fun updateMapView'), host.indexOf('fun startLocationUpdates'));
 assert.match(mapSurface, /if \(!request\.interactive\) \{\s*IosStaticSnapshotMap\(request, modifier\)/, 'Interactive playback never falls back to a snapshot');
 assert.match(mapSurface, /UIKitView\(/, 'Interactive playback is a real MapKit view');
 assert.doesNotMatch(updateMapView, /renderTrack\(/, 'No per-frame snapshot renderer for playback');

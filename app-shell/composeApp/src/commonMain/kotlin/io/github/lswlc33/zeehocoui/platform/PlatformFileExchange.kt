@@ -5,6 +5,7 @@ interface PlatformFileExchange {
     var firmwareSources: String
         get() = ""
         set(value) { error("Unavailable") }
+    suspend fun cachedFirmware(name: String, sha256: String): FirmwareFile? = null
     suspend fun saveFirmware(
         name: String, sha256: String, download: suspend ((ByteArray, Int) -> Unit) -> Unit, ready: (FirmwareFile) -> Unit,
     ): Unit = error("Unavailable")

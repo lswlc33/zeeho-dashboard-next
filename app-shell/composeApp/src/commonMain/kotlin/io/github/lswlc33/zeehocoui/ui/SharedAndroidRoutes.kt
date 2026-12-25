@@ -66,6 +66,7 @@ internal val sharedAndroidDestinations: List<AppRoute> = listOf(
     AppRoute.Cache,
     AppRoute.Automation,
     AppRoute.Tasks,
+    AppRoute.AppCenter,
     AppRoute.Ota,
     AppRoute.OtaPush,
     AppRoute.OtaSettings,
@@ -117,7 +118,7 @@ internal fun SharedAndroidRoutePage(
         route is AppRoute.VehicleDetail -> VehicleDetailPage(repository, state, route.ownerAccountId, route.vin, onBack)
         root == "vehicle_bind" -> BindVehiclePage(repository, state, onBack)
         root == "vehicles" -> VehiclesPage(repository, state, onBack, onOpen)
-        root == "settings" -> VehicleSettingsPage(settingsPort, onBack = onBack, onOpen = onOpen, initialSearchFocus = (route as? AppRoute.VehicleSettingsFocus)?.focus)
+        root == "settings" -> VehicleSettingsPage(settingsPort, onBack = onBack, onOpen = onOpen, wsFirmware = usesWsFirmware(state, repository), initialSearchFocus = (route as? AppRoute.VehicleSettingsFocus)?.focus)
         route is AppRoute.CustomDriveModeDetail -> CustomDriveModeDetailRoutePage(route.mode, repository, state, onBack)
         root == "custom_drive_mode" -> CustomDriveModePage(repository, state, onBack, onOpenMode = { onOpen("custom_drive_mode/" + it.wire) }, searchFocus = path.substringAfter("?focus=", "").takeIf(String::isNotBlank))
         root == "app_settings" ->
@@ -146,7 +147,7 @@ internal fun SharedAndroidRoutePage(
         root == "projection_navigation" -> ProjectionNavigationPage(repository, state, onBack, onOpen)
         root in AndroidMediaRoutes -> AndroidMediaPage(path, state, repository, onBack, onOpen)
         root in setOf("controller", "external_devices", "inductive", "inductive3", "gauge", "gauge_settings",
-            "vehicle_share", "vehicle_nfc", "ota", "ota_push", "ota_settings", "tire") ->
+            "vehicle_share", "vehicle_nfc", "app_center", "ota", "ota_push", "ota_settings", "tire") ->
             AndroidDevicePage(root, onBack, onOpen, state = state, repository = repository, searchFocus = path.substringAfter("?focus=", "").takeIf(String::isNotBlank))
         root in setOf("ride", "ride_day", "ride_trip", "charge", "big_map", "location", "battery_telemetry_history") ->
             AndroidRidePage(path, state, onBack, onOpen, repository = repository)

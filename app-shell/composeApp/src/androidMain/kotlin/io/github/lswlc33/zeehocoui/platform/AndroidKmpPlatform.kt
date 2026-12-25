@@ -615,6 +615,24 @@ public class AndroidPlatformFileExchange(private val activity: ComponentActivity
         get() = otaPreferences.getString("sources", "").orEmpty()
         set(value) { otaPreferences.edit().putString("sources", value).apply() }
 
+    override suspend fun cachedFirmware(name: String, sha256: String): FirmwareFile? = withContext(Dispatchers.IO) {
+        if (!Regex("[a-f0-9]{64}").matches(sha256)) return@withContext null
+        val file = File(activity.cacheDir, "firmware-$sha256.bin")
+        if (!file.isFile) return@withContext null
+        val hash = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(65536)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                hash.update(buffer, 0, count)
+            }
+        }
+        if (hash.digest().toHexString() != sha256) { file.delete(); return@withContext null }
+        FirmwareFile(file.path, name, file.length()) { }
+    }
+
     override suspend fun saveFirmware(
         name: String, sha256: String, download: suspend ((ByteArray, Int) -> Unit) -> Unit, ready: (FirmwareFile) -> Unit,
     ) {
@@ -627,6 +645,9 @@ public class AndroidPlatformFileExchange(private val activity: ComponentActivity
                     download { bytes, count -> output.write(bytes, 0, count); hash.update(bytes, 0, count) }
                 }
                 if (sha256.isNotEmpty() && hash.digest().toHexString() != sha256) throw AppFailure("DEVICE_PACKAGE_INVALID")
+                if (Regex("[a-f0-9]{64}").matches(sha256)) {
+                    file.copyTo(File(activity.cacheDir, "firmware-$sha256.bin"), overwrite = true)
+                }
                 FirmwareFile(file.path, name, file.length()) { file.delete() }
             }
             currentCoroutineContext().ensureActive()

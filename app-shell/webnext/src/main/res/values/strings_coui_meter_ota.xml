@@ -53,6 +53,8 @@
     <string name="cmota_stay">继续等待</string>
     <string name="cmota_leave_ok">离开</string>
     <string name="cmota_phone_ota">手机 OTA（原厂包）</string>
+    <string name="cmota_firmware_version">固件版本</string>
+    <string name="cmota_vehicle_version">车辆版本</string>
     <string name="cmota_phone_confirm">确认已连接自己的仪表并使用匹配的原厂固件包。仪表校验通过后将发出安装确认。</string>
     <string name="cmota_phone_versions">读到仪表版本 %1$s，目标版本 %2$s</string>
     <string name="cmota_phone_vehicle_changed">仪表归属或车型已变化，请重新确认</string>

@@ -320,4 +320,5 @@ object VehicleSettingsText {
     const val cvs_speed_ae7_only = 316
     const val cvs_speed_not_applicable = 317
     const val meter_key_oem_failed = 318
+    const val cv_app_center = 319
 }

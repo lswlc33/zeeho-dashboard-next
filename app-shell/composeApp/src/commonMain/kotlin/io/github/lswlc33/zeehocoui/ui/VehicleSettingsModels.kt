@@ -68,7 +68,7 @@ data class VehicleEntryNaming(
 )
 
 /** 可见性只登记已有口径；hasVehicle 和无车外设专用布局由 Resolver/PageModel 决定。 */
-enum class VehicleVisibilityRule { VehicleSelected, CustomKey, Independent, ExternalDeviceFallback, MeterBattery }
+enum class VehicleVisibilityRule { VehicleSelected, CustomKey, Independent, ExternalDeviceFallback, MeterBattery, WsFirmware }
 
 /** 车型/演示/加载等公共门禁仍从同一 setting 读取；这里只命名分支，不重述判断结果。 */
 enum class VehicleEligibilityRule { Speed, TirePressure, Management, RearCollision, Local, ReadOnly, ChargePower, Nitro, Capability, Navigation }
@@ -108,6 +108,7 @@ data class VehicleEntryDefinition(
         get() = when {
             slot == VehicleEntrySlot.Independent -> VehicleVisibilityRule.Independent
             id == CouiVehicleSettingCatalog.meterBatteryId -> VehicleVisibilityRule.MeterBattery
+            destination == "app_center" -> VehicleVisibilityRule.WsFirmware
             destination == "external_devices" -> VehicleVisibilityRule.ExternalDeviceFallback
             setting?.group == VehicleGroup.Shortcut -> VehicleVisibilityRule.CustomKey
             else -> VehicleVisibilityRule.VehicleSelected

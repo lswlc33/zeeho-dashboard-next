@@ -118,7 +118,7 @@
     <string name="device_parity_cmota_carinfo">Meter info</string>
     <string name="device_parity_cmota_copy">Copy</string>
     <string name="device_parity_cmota_device">Device</string>
-    <string name="device_parity_cmota_flash">Flash full offline package (use this by default)</string>
+    <string name="device_parity_cmota_flash">Push</string>
     <string name="device_parity_cmota_link">Connect</string>
     <string name="device_parity_cmota_link_none">Not connected</string>
     <string name="device_parity_cmota_log">Run log</string>

@@ -224,7 +224,7 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                                     }, viewportAction = viewportAction, viewportActionId = viewportActionId), Modifier.fillMaxSize(),
                             )
                             Row(
-                                Modifier.align(Alignment.TopStart).padding(10.dp)
+                                Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 10.dp)
                                     .background(COUITheme.colorScheme.card, RoundedCornerShape(50))
                                     .padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,

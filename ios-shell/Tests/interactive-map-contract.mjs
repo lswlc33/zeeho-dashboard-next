@@ -6,7 +6,7 @@ const src = (target, path) => readFileSync(new URL('../../app-shell/composeApp/s
 const host = src('ios', 'platform/IosHistoryHostPort.kt');
 const common = src('common', 'ui/AndroidRideTrack.kt');
 const map = host.slice(host.indexOf('override fun MapSurface'), host.indexOf('private fun IosStaticSnapshotMap'));
-const update = host.slice(host.indexOf('fun updateMapView'), host.indexOf('fun requestLocation'));
+const update = host.slice(host.indexOf('fun updateMapView'), host.indexOf('fun startLocationUpdates'));
 
 // Replay reaches MKMapView; only the non-interactive cards still take the snapshot path.
 assert.ok(map.includes('if (request.track.isNotEmpty() && !request.rideVisible) return'));
@@ -36,16 +36,17 @@ assert.match(common, /internal fun rideTrackEndpoints\(points: List<HistoryMapPo
 assert.match(trackUpdate, /activeDirections\?\.cancel\(\)[\s\S]*activeDirections = null[\s\S]*startAnnotation\?\.let[\s\S]*endAnnotation\?\.let/, 'Track changes cancel obsolete route requests and clear old endpoint markers');
 assert.match(endpointUpsert, /val annotation = existing \?\: MKPointAnnotation\(\)[\s\S]*annotation\.setCoordinate[\s\S]*if \(existing == null\) mapView\.addAnnotation/, 'Endpoint annotations update in place');
 assert.match(delegate, /viewForAnnotation: MKAnnotationProtocol\): MKAnnotationView\?/);
-assert.match(delegate, /viewForAnnotation is MKUserLocation[\s\S]*AnnotationStyle\("user", "location\.fill"/, 'Keep and distinguish the user location');
-assert.match(delegate, /UIImage\.systemImageNamed\(style\.symbol\)/, 'Use a custom small icon rather than the default pin');
-assert.match(delegate, /"轨迹起点"[\s\S]*"轨迹终点"[\s\S]*"回放位置"[\s\S]*"车辆位置"/);
-for (const symbol of ['"start", "flag.fill"', '"end", "flag.checkered"', '"playhead", "play.fill"', '"vehicle", "car.fill"', '"user", "location.fill"']) {
-  assert.ok(delegate.includes(symbol), 'Missing distinct annotation symbol: ' + symbol);
-}
+assert.match(delegate, /if \(viewForAnnotation is MKUserLocation\) return null/, 'Disable MapKit built-in user location to avoid a second WGS-84 source');
+assert.match(delegate, /"我的位置" -> AnnotationStyle\("user", UIColor\.systemPurpleColor/, 'Keep and distinguish the GCJ-02 user location');
+assert.match(delegate, /if \(title == "我的位置"\) markerUserImage\(style\.color, userHeading\) else markerDotImage\(style\.color\)/, 'Use explicit marker images instead of the default pin');
+assert.match(delegate, /"轨迹起点"[\s\S]*"轨迹终点"[\s\S]*"回放位置"[\s\S]*"车辆位置"[\s\S]*"我的位置"/);
 assert.match(host, /mapView\.showsPointsOfInterest = true/, 'Nearby map points remain visible');
-assert.match(update, /mapView\.showsUserLocation = request\.mode == HistoryMapMode\.Me \|\| request\.mode == HistoryMapMode\.Both/);
+assert.match(update, /mapView\.showsUserLocation = false/, 'MapKit built-in location is disabled; the user marker uses the converted CoreLocation stream');
+assert.match(update, /userLocationEnabled = locationActive &&/, 'User marker is gated by the shared location session and mode');
 assert.match(holder, /point\.latitude in -90\.0\.\.90\.0[\s\S]*point\.longitude in -180\.0\.\.180\.0/, 'Reject out-of-range track annotations');
-assert.match(delegate, /view\.setFrame\(CGRectMake\(0\.0, 0\.0, 24\.0, 24\.0\)\)/, 'Custom marker view keeps the original frame size (MKAnnotationView has setFrame, not a Kotlin frame property)');
+assert.match(delegate, /if \(existing == null\) view\.setFrame\(CGRectMake\(0\.0, 0\.0, markerSize, markerSize\)\)/, 'Only a newly created annotation view gets a frame; reused MapKit-managed views keep their origin');
+const headingFn = delegate.slice(delegate.indexOf('fun setUserHeading'), delegate.indexOf('override fun mapView(mapView: MKMapView, viewForAnnotation'));
+assert.doesNotMatch(headingFn, /setFrame\(/, 'Heading updates must never reset the user annotation frame');
 assert.match(update, /val carCoord = if \(lat != null && lon != null\) lat to lon else null/, 'Service GCJ-02 vehicle coordinates reach MapKit without an inverse transform');
 assert.match(update, /CLLocationCoordinate2DMake\(carCoord\.first, carCoord\.second\)/);
 assert.match(update, /val mapTrack = validTrack\.map \{ it\.latitude to it\.longitude \}/);
@@ -61,7 +62,7 @@ assert.match(snapshot, /val mapPoints = validTrack\.map \{ it\.latitude to it\.l
 assert.match(snapshot, /pointForCoordinate\(CLLocationCoordinate2DMake\(pt\.latitude, pt\.longitude\)\)/);
 assert.match(holder, /lastUserWgs = wgsLat to wgsLon/, 'Retain raw CoreLocation WGS-84 for directions');
 assert.match(holder, /lastUserCoord = gcjLat to gcjLon/, 'Camera fitting uses the same GCJ-02 basis as vehicle overlays');
-assert.match(holder, /onResult = \{ wgsLat, wgsLon ->[\s\S]*?val \(gcjLat, gcjLon\) = wgs84ToGcj02\(wgsLat, wgsLon\)/, 'Shared location and camera coordinates use GCJ-02');
+assert.match(holder, /onResult = result@\{ wgsLat, wgsLon, bearing ->[\s\S]*?val \(gcjLat, gcjLon\) = wgs84ToGcj02\(wgsLat, wgsLon\)/, 'Shared location and camera coordinates use GCJ-02');
 assert.match(directions, /source = MKMapItem\([\s\S]*userWgs\.first[\s\S]*destination = MKMapItem\([\s\S]*carWgs\.first/, 'Walking route runs user to car in WGS-84');
 assert.match(directions, /clearWalkingDirections\(mapView\)/, 'Changed endpoints clear/cancel the prior walking route');
 assert.match(clearDirections, /activeDirections\?\.cancel\(\)[\s\S]*activeDirections = null[\s\S]*walkingRouteOverlay\?\.let \{ mapView\.removeOverlay\(it\) \}[\s\S]*walkingRouteOverlay = null/);

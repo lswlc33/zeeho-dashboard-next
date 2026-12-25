@@ -53,6 +53,8 @@
     <string name="cmota_stay">Keep waiting</string>
     <string name="cmota_leave_ok">Leave</string>
     <string name="cmota_phone_ota">Phone OTA (factory package)</string>
+    <string name="cmota_firmware_version">Firmware version</string>
+    <string name="cmota_vehicle_version">Vehicle version</string>
     <string name="cmota_phone_confirm">Confirm that you are connected to your own instrument and have selected a matching factory firmware pack. The app will confirm installation after the instrument verifies the package.</string>
     <string name="cmota_phone_versions">Instrument version %1$s, target version %2$s</string>
     <string name="cmota_phone_vehicle_changed">Vehicle or model changed. Confirm the connection again.</string>

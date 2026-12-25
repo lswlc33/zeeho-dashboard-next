@@ -39,6 +39,8 @@
     <string name="device_wiring_check_unknown">The server did not return a known update result.</string>
     <string name="device_wiring_partial">Some information could not be read.</string>
     <string name="device_wiring_target">Target version</string>
+    <string name="device_wiring_firmware_version">Firmware version</string>
+    <string name="device_wiring_vehicle_version">Vehicle version</string>
     <string name="device_wiring_upgrade_status">Upgrade status</string>
     <string name="device_wiring_packages">Official packages</string>
     <string name="device_wiring_no_packages">No package metadata was returned.</string>

@@ -2,5 +2,5 @@
     <string name="home_firmware">Firmware · %1$s</string>
     <string name="home_stock">Official</string>
     <string name="home_ws">Custom · WS</string>
-    <string name="home_ws_hint">Changes dashboard options only. WS supports full-screen casting and key mapping. No firmware is installed.</string>
+    <string name="home_ws_hint">Changes dashboard options only. WS enables full-screen casting, key mapping and App Center. No firmware is installed.</string>
 </resources>

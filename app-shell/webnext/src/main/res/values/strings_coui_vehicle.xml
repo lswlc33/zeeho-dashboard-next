@@ -103,4 +103,5 @@
     <string name="cdm_shared_banner">共享车辆不支持修改驾驶模式与极速设置。</string>
     <string name="cdm_unsupported_title">当前车辆暂不支持自定义驾驶模式</string>
     <string name="cdm_unsupported_desc">未检测到驾驶模式或自定义极速能力，如需使用请确认车型及固件版本。</string>
+    <string name="cv_app_center">应用中心</string>
 </resources>

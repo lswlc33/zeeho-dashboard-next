@@ -87,6 +87,7 @@ fun VehicleSettingsPage(
     overlays: @Composable () -> Unit = {},
     pageActive: Boolean = true,
     initialSearchFocus: String? = null,
+    wsFirmware: Boolean = false,
 ) {
     val state by port.state.collectAsState()
     val identity = state.identity
@@ -176,6 +177,7 @@ fun VehicleSettingsPage(
         combo = native.local["ck_mode"] == CouiVehicleSettingPolicy.CkMode.Combo.key,
         seatLoaded = seat != null, seatEditable = native.seatEditable && !native.localReadFailed, seatSaving = "local-seat-visibility" in localSavingKeys,
         showUnavailable = showUnavailable,
+        wsFirmware = wsFirmware && LocalAppHostCapabilities.current.allowsRoute("app_center"),
         vehicleLinkAvailable = LocalAppHostCapabilities.current.allowsRoute("vehicle_link"))
     // Gate the refresh inside the gesture instead of removing the handler: a null handler swaps
     // the page list to another parent on every focus change, and detaching it mid-measure is what

@@ -43,6 +43,7 @@ public final class MeterPackPusherRouteContract {
                 }) != MeterPackPusher.Result.FAILED) throw new AssertionError("Invalid package was accepted");
         Attempt refused = new Attempt(address, true);
         Attempt accepted = new Attempt(address, false);
+        refused.expectedPort = accepted.expectedPort = 12345;
         List<String> diagnostics = new ArrayList<>();
         MeterPackPusher.Callback callback = new MeterPackPusher.Callback() {
             public void onLog(String line) { }
@@ -54,7 +55,7 @@ public final class MeterPackPusherRouteContract {
                 if (accepted.connected) throw new IOException("Synthetic route changed");
             }
         };
-        MeterPackPusher.Result pushed = MeterPackPusher.push(address, () -> refused.closed ? accepted : refused, file, false, callback);
+        MeterPackPusher.Result pushed = MeterPackPusher.push(address, 12345, () -> refused.closed ? accepted : refused, file, false, callback);
         if (pushed != MeterPackPusher.Result.FAILED || !refused.closed || !accepted.connected || !accepted.closed || accepted.body.size() != 0) {
             throw new AssertionError("Retry must use the bound factory and recheck the selected route before sending");
         }
@@ -216,6 +217,7 @@ public final class MeterPackPusherRouteContract {
         long triggerAt;
         InputStream input = InputStream.nullInputStream();
         @Override public InputStream getInputStream() { return input; }
+        int expectedPort = 10086;
         volatile boolean connected;
         volatile boolean closed;
 
@@ -225,7 +227,7 @@ public final class MeterPackPusherRouteContract {
         }
 
         @Override public void connect(SocketAddress target, int timeout) throws IOException {
-            if (!new InetSocketAddress(address, 10086).equals(target)) throw new AssertionError("Wrong OTA endpoint");
+            if (!new InetSocketAddress(address, expectedPort).equals(target)) throw new AssertionError("Wrong OTA endpoint");
             if (refuse) throw new ConnectException("Synthetic refusal");
             connected = true;
         }

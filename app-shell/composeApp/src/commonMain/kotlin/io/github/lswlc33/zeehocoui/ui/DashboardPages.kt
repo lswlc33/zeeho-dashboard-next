@@ -223,6 +223,7 @@ internal fun DashboardPage(
                                 pageActive = tab == 0 && pagerState.currentPage == 0 && pagerState.settledPage == 0 && !pagerState.isScrollInProgress,
                                 onFirmwareChanged = { firmwareChange++ }, actions = header, overlays = overlays)
                             page == 1 -> VehicleSettingsPage(settingsPort, modifier = Modifier.fillMaxSize(), actions = header,
+                                wsFirmware = usesWsFirmware(state, repository),
                                 pageActive = tab == 1 && pagerState.currentPage == 1 && pagerState.settledPage == 1 && !pagerState.isScrollInProgress,
                                 onOpen = ::open, overlays = overlays)
                             else -> SharedProfileHost(state = state, onOpen = ::open, modifier = Modifier.fillMaxSize(),

@@ -25,6 +25,7 @@ const navigationFiles = {
   carlife: ['CouiCarLifeActivity.kt'],
   vehicle_link: ['shared:ui/VehicleLinkPage.kt', 'shared:ui/VehicleLinkShell.kt'],
   wallpapers: ['CouiWallpaperPage.kt'],
+  app_center: ['shared:ui/MeterAppCenterPage.kt', 'shared:platform/HaruKaze.kt'],
   ota: ['shared:ui/AndroidDevicePage.kt', 'shared:ui/AndroidDeviceOtaPages.kt'],
   audio: ['CouiMediaPages.kt'],
   external_devices: ['CouiExternalDevicesPage.kt'],
@@ -39,6 +40,7 @@ const legends = {
     VehicleSelected: '真实车辆按眼睛按钮筛选：默认隐藏不可用的灰显行；展示全部时保留禁用原因，仍受布局与车型规则约束。已有有效回读的只读信息保留，临时加载/保存不触发行消失。账号加载完成后的 FirstRun/OfficialVehicle 或成功空车辆列表确认，改由纯样例模型展示全部布局行且禁用，不受眼睛影响；None 且未确认空列表或账号加载未完成不进入样例。',
   CustomKey: '其余布局可见条目沿用 customKeyRowVisible：demo 保留全部；非 demo 时 ckMode 仅 Joystick，customButtonSingle 仅非 Joystick，customButtonLeft/customButtonRight 仅 Joystick 独立模式，customButtonCombination 仅 Joystick 组合模式。Joystick 由现有 isJoystick 判断（AE7 / AE4 MY25）；不是新的车型授权。',
     Independent: '真实车辆按原规则显示独立卡片；账号加载完成后的已确认无真实车辆只读样例也显示该入口，但不可打开。不属于分组行数，两条路径均计入 PageModel.visibleCount。',
+    WsFirmware: '自有和共享车辆（含租车）选择 WS 且宿主支持时均可打开应用中心。原厂固件和样例车辆不展示，眼睛开关不影响此条件。',
     MeterBattery: 'AE5i 属主车辆收到当前仪表 Wi-Fi 的有效 BATTERY 回执后显示。无回执时，眼睛按钮与无车样例均不展示。',
     ExternalDeviceFallback: '规则名保留既有元数据；真实车辆在目录指定分组内。账号加载完成后的 FirstRun/OfficialVehicle 或成功空车辆列表确认，使用统一离线样例，外设与其它布局行一样计数并禁用；None 且未确认空列表时仍保留原加载、无车或错误处理，不以样例替代。',
   },
@@ -268,7 +270,7 @@ export function renderIndex(entries, { sourceDir = defaultSourceDir, resources =
       ' 个活动展示分组**。展示项中有 ' + summary.visibleSettings + ' 个协议构造和 ' + summary.additionalGrouped + ' 个附加分组行。上述数字及以下分组数全部从本次生产 JSON 导出计算，不是生成器常量。',
     '当前所有目录条目均进入展示布局，visibleInLayout 全为 true；展示组调整不改变车型、能力、权限、确认、身份校验、请求字段/类型/顺序或回读语义。businessGroup 不同于 group 时逐项标出；原业务组枚举不计作活动展示组。',
     '这不是某辆车当前可用数量：真实车辆由 ' + resolver + ' 基于同一次 context/snapshot 解析 PageModel.visibleCount、openableCount、editableCount；分组徽标使用已解析分组列表大小，而不是可编辑数，loading 或 values 缺失时暂不显示计数。仅账号加载完成且已确认 FirstRun（无账号）、OfficialVehicle（既有指定官方模拟 VIN）或当前全部普通账号成功返回原始空 JSONArray 且当前无车时，由 ' + page +
-      ' 提前进入 CouiReadOnlyVehicleSettings，消费纯 CouiVehicleSettingPreview 模型：共 ' + visibleEntries.filter(entry => entry.visibilityRule !== 'MeterBattery').length + ' 个布局行（含独立小组件）/' + summary.activeGroups + ' 组，全部禁用、不可打开、不可编辑，不受眼睛影响。样例数量由目录计算，合成值不表示真实车辆读数，不写入 state.responses，不伪造账号/VIN。Repository 仅增加成功空车辆列表的非持久化 noVehicleConfirmed 证据，不改变真实车辆门禁；缓存空列表、账号未加载、车辆列表查询未完成或失败不能作为该证据；新车辆列表查询撤销旧确认，普通资料/积分补全的 busy 保留添加账号验证已取得的证据，凭据失效或身份切换仍撤销确认。仅保留既有 FirstRun/OfficialVehicle 提示，普通账号空列表不新增横幅，Home 行为不变。required(preview, accountsLoaded, noVehicleConfirmed) 为 accountsLoaded && (preview || noVehicleConfirmed)；None 且未确认空列表时即使没有匹配车辆也保留原加载、无车或错误处理。账号尚未加载完成（含私有存储读取失败）、账号恢复尚无车辆列表证据、车辆列表查询未完成或失败时，均不能仅因车辆为空而使用样例。',
+      ' 提前进入 CouiReadOnlyVehicleSettings，消费纯 CouiVehicleSettingPreview 模型：共 ' + visibleEntries.filter(entry => !['MeterBattery', 'WsFirmware'].includes(entry.visibilityRule)).length + ' 个布局行（含独立小组件）/' + summary.activeGroups + ' 组，全部禁用、不可打开、不可编辑，不受眼睛影响。样例数量由目录计算，合成值不表示真实车辆读数，不写入 state.responses，不伪造账号/VIN。Repository 仅增加成功空车辆列表的非持久化 noVehicleConfirmed 证据，不改变真实车辆门禁；缓存空列表、账号未加载、车辆列表查询未完成或失败不能作为该证据；新车辆列表查询撤销旧确认，普通资料/积分补全的 busy 保留添加账号验证已取得的证据，凭据失效或身份切换仍撤销确认。仅保留既有 FirstRun/OfficialVehicle 提示，普通账号空列表不新增横幅，Home 行为不变。required(preview, accountsLoaded, noVehicleConfirmed) 为 accountsLoaded && (preview || noVehicleConfirmed)；None 且未确认空列表时即使没有匹配车辆也保留原加载、无车或错误处理。账号尚未加载完成（含私有存储读取失败）、账号恢复尚无车辆列表证据、车辆列表查询未完成或失败时，均不能仅因车辆为空而使用样例。',
     table(['活动展示组', '中文 / English', '展示行（静态）', '其中协议构造', '附加行'], summary.byGroup.map(group => {
       const entry = visibleEntries.find(entry => entry.group === group.group);
       return [inline(group.group), localized(resources, entry.groupTitleResource, 'values') + ' / ' + localized(resources, entry.groupTitleResource, 'values-en'),

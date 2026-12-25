@@ -14,6 +14,7 @@ public data class AppHostCapabilities(
     val carWithin: Boolean = false,
     /** Native CarPlay receiver, exposed only by the iOS host. */
     val carPlay: Boolean = false,
+    val meterApps: Boolean = false,
     val androidProjection: Boolean = false,
     val diagnostics: Boolean = false,
     /** Shared cloud task page/shortcuts can run without Android system services. */
@@ -36,6 +37,7 @@ public data class AppHostCapabilities(
         // A diagnostic destination alone never grants access to an Android-native projection route.
         "cast" -> androidProjection
         "carlife" -> carWithin
+        "app_center" -> meterApps
         "carplay" -> carPlay
         "vehicle_link" -> carWithin || carPlay
         "ios_diagnostics" -> diagnostics

@@ -138,7 +138,7 @@ class CouiMainActivity : ComponentActivity() {
                     files = runtime.files,
                     initialRefresh = initialRefresh,
                     iosDiagnosticsEnabled = false,
-                    capabilities = AppHostCapabilities(androidSystem = true, widgets = true, androidProjection = true, carWithin = true, tasks = true, platform = AppHostPlatform.Android),
+                    capabilities = AppHostCapabilities(androidSystem = true, widgets = true, androidProjection = true, carWithin = true, meterApps = true, tasks = true, platform = AppHostPlatform.Android),
                     onDarkChanged = ::systemBars,
                     onActiveRouteChanged = { foregroundRoute = it.substringBefore('/').substringBefore('?') },
                     hostRequest = pendingHost,

@@ -15,6 +15,7 @@ import platform.CoreCrypto.*
 import platform.posix.fopen
 import platform.posix.fclose
 import platform.posix.fwrite
+import platform.posix.fread
 import platform.UIKit.*
 import platform.UniformTypeIdentifiers.UTTypeJSON
 import platform.darwin.NSObject
@@ -82,6 +83,34 @@ class IosPlatformFileExchange(private val presenter: () -> UIViewController?) : 
         get() = NSUserDefaults.standardUserDefaults.stringForKey("ota_sources").orEmpty()
         set(value) { NSUserDefaults.standardUserDefaults.setObject(value, forKey = "ota_sources") }
 
+    override suspend fun cachedFirmware(name: String, sha256: String): FirmwareFile? = withContext(Dispatchers.Default) {
+        if (!Regex("[a-f0-9]{64}").matches(sha256)) return@withContext null
+        val file = NSURL.fileURLWithPath(NSTemporaryDirectory() + "firmware-$sha256.bin")
+        val stream = fopen(checkNotNull(file.path), "rb") ?: return@withContext null
+        var length = 0L
+        val actual = try {
+            memScoped {
+                val hash = alloc<CC_SHA256_CTX>()
+                CC_SHA256_Init(hash.ptr)
+                val buffer = ByteArray(65536)
+                buffer.usePinned { pinned ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val count = fread(pinned.addressOf(0), 1uL, buffer.size.convert(), stream)
+                        if (count == 0uL) break
+                        length += count.toLong()
+                        CC_SHA256_Update(hash.ptr, pinned.addressOf(0), count.convert())
+                    }
+                }
+                val digest = ByteArray(32)
+                digest.usePinned { CC_SHA256_Final(it.addressOf(0).reinterpret(), hash.ptr) }
+                digest.toHexString()
+            }
+        } finally { fclose(stream) }
+        if (actual != sha256) { iosRemoveBestEffort(file); return@withContext null }
+        FirmwareFile(checkNotNull(file.path), name, length) { }
+    }
+
     override suspend fun saveFirmware(
         name: String, sha256: String, download: suspend ((ByteArray, Int) -> Unit) -> Unit, ready: (FirmwareFile) -> Unit,
     ) {
@@ -110,6 +139,11 @@ class IosPlatformFileExchange(private val presenter: () -> UIViewController?) : 
                     if (sha256.isNotEmpty() && digest.toHexString() != sha256) throw AppFailure("DEVICE_PACKAGE_INVALID")
                     length
                 }
+            }
+            if (Regex("[a-f0-9]{64}").matches(sha256)) {
+                val cached = NSURL.fileURLWithPath(NSTemporaryDirectory() + "firmware-$sha256.bin")
+                iosRemoveBestEffort(cached)
+                check(NSFileManager.defaultManager.copyItemAtURL(file, cached, null))
             }
             currentCoroutineContext().ensureActive()
             ready(FirmwareFile(checkNotNull(file.path), name, length) { iosRemoveBestEffort(directory) })

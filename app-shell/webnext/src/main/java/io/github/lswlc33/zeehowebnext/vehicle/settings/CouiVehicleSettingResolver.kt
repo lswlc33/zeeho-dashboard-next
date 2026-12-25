@@ -29,6 +29,7 @@ internal data class VehicleSettingsContext(
     val seatEditable: Boolean = false,
     val seatSaving: Boolean = false,
     val showUnavailable: Boolean = false,
+    val wsFirmware: Boolean = false,
 )
 
 internal data class ResolvedVehicleSetting(

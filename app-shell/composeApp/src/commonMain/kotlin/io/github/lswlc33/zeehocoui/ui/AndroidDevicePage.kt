@@ -28,6 +28,11 @@ public fun AndroidDevicePage(
     val observed = repository?.state?.collectAsState()?.value ?: state
     val identity = runCatching { repository?.captureFeatureIdentity() }.getOrNull()
         ?.takeIf { androidDeviceIdentityAvailable(observed, it) }
+    if (route == "app_center" && (observed == null || identity == null ||
+            !LocalAppHostCapabilities.current.allowsRoute(route) || !usesWsFirmware(observed, repository))) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
     val port = LocalDeviceHostPort.current
     key(route, identity, observed?.accountEpoch, observed?.vehicleEpoch, observed?.currentAccountId,
         observed?.selectedVehicleAccountId, observed?.selectedVin) {
@@ -44,6 +49,7 @@ public fun AndroidDevicePage(
                 "gauge_settings" -> AndroidDeviceGaugeSettingsPage(onBack, onOpen, modifier)
                 "vehicle_share" -> AndroidDeviceSharePage(observed, onBack, modifier)
                 "vehicle_nfc" -> AndroidDeviceNfcPage(observed, onBack, modifier)
+                "app_center" -> MeterAppCenterPage(checkNotNull(repository), onBack, modifier)
                 "ota" -> AndroidDeviceFirmwarePage(onBack, onOpen, modifier, observed, searchFocus)
                 "ota_push" -> AndroidDeviceOtaPushPage(onBack, modifier, observed, identity,
                     wsFirmware = observed != null && usesWsFirmware(observed, repository))

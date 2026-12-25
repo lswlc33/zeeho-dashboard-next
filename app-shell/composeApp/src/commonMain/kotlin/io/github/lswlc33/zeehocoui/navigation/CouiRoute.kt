@@ -60,6 +60,7 @@ public sealed interface CouiRoute : NavKey {
     @Serializable public data object Cache : CouiRoute { override val path: String = "cache" }
     @Serializable public data object Automation : CouiRoute { override val path: String = "automation" }
     @Serializable public data object Tasks : CouiRoute { override val path: String = "tasks" }
+    @Serializable public data object AppCenter : CouiRoute { override val path: String = "app_center" }
     @Serializable public data object Ota : CouiRoute { override val path: String = "ota" }
     @Serializable public data object OtaPush : CouiRoute { override val path: String = "ota_push" }
     @Serializable public data object OtaSettings : CouiRoute { override val path: String = "ota_settings" }
@@ -145,7 +146,7 @@ private val couiRoutesByPath: Map<String, CouiRoute> by lazy {
         CouiRoute.VehicleShare, CouiRoute.VehicleNfc, CouiRoute.Wallpapers, CouiRoute.WallpaperExperimental,
         CouiRoute.Themes, CouiRoute.ThemeDetail("1", 1),
         CouiRoute.HomeWallpaper, CouiRoute.VehicleModel, CouiRoute.VehicleModelPaint, CouiRoute.Logs, CouiRoute.Cache, CouiRoute.Automation,
-        CouiRoute.Tasks, CouiRoute.Ota, CouiRoute.OtaPush, CouiRoute.OtaSettings, CouiRoute.CustomDriveMode, CouiRoute.Controller,
+        CouiRoute.Tasks, CouiRoute.AppCenter, CouiRoute.Ota, CouiRoute.OtaPush, CouiRoute.OtaSettings, CouiRoute.CustomDriveMode, CouiRoute.Controller,
         CouiRoute.ExternalDevices, CouiRoute.Inductive, CouiRoute.Gauge, CouiRoute.Catalog,
     ).associateBy { it.path }
 }

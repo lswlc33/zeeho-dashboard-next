@@ -254,6 +254,7 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 
 dependencies {
     implementation(project(":composeApp"))
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("io.github.lswlc33:zeeho-native-shared:1.0.0")
     implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.3.0")
     implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.3.0")

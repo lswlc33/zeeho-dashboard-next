@@ -128,7 +128,7 @@ object CouiVehicleSettingCatalog {
         )),
         "Meter" to Order(listOf(
             "action-cast", "action-carlife", "action-wallpaper", "action-theme", "mileageUnit", "temperatureUnit", "timeFormat",
-            "action-firmware",
+            "action-app-center", "action-firmware",
         )),
         "Battery" to Order(listOf(
             "precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder", meterBatteryId,
@@ -180,6 +180,8 @@ object CouiVehicleSettingCatalog {
         // 仪表主题：只在感应解锁 3.0（gen3）新仪表上可用；旧仪表由 Resolver 置灰/隐藏，不删行。
         VehicleEntryDefinition("action-theme", VehicleGroup.Meter, VehicleSettingsText.cv_tool_theme,
             kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "themes"),
+        VehicleEntryDefinition("action-app-center", VehicleGroup.Meter, VehicleSettingsText.cv_app_center,
+            kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "app_center"),
         VehicleEntryDefinition("action-firmware", VehicleGroup.Meter, VehicleSettingsText.cv_tool_firmware,
             kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "ota"),
         VehicleEntryDefinition("action-audio", VehicleGroup.Sound, VehicleSettingsText.cv_tool_audio,

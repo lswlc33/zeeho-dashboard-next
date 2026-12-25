@@ -329,4 +329,5 @@
     <string name="vs_search_history">搜索历史</string>
     <string name="vs_search_hint">搜索车辆设置</string>
     <string name="vs_search_empty">没有匹配的设置项</string>
+    <string name="vs_cv_app_center">应用中心</string>
 </resources>

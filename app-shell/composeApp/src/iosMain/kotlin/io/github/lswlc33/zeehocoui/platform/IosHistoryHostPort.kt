@@ -589,7 +589,10 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         address: String,
         provider: HistoryMapNavigationProvider,
     ): Boolean {
-        if (!latitude.isFinite() || !longitude.isFinite()) return false
+        if (!repository.featureIdentityCurrent(identity) || !repository.state.value.mapVisible) return false
+        if (!latitude.isFinite() || !longitude.isFinite() ||
+            latitude !in -85.05112878..85.05112878 || longitude !in -180.0..180.0 ||
+            (latitude == 0.0 && longitude == 0.0)) return false
         val label = address.ifBlank { "Vehicle" }
         val encoded = (label as NSString).stringByAddingPercentEncodingWithAllowedCharacters(
             NSCharacterSet.URLQueryAllowedCharacterSet
@@ -641,8 +644,10 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
     }
 
     override suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double): String? {
-        if (!repository.featureIdentityCurrent(identity)) return null
-        if (!latitude.isFinite() || !longitude.isFinite()) return null
+        if (!repository.featureIdentityCurrent(identity) || !repository.state.value.mapVisible) return null
+        if (!latitude.isFinite() || !longitude.isFinite() ||
+            latitude !in -85.05112878..85.05112878 || longitude !in -180.0..180.0 ||
+            (latitude == 0.0 && longitude == 0.0)) return null
         val (wgsLat, wgsLon) = gcj02ToWgs84(latitude, longitude)
         return suspendCancellableCoroutine { cont ->
             val geocoder = CLGeocoder()
@@ -650,6 +655,10 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
             val loc = CLLocation(latitude = wgsLat, longitude = wgsLon)
             geocoder.reverseGeocodeLocation(loc) { placemarks, _ ->
                 if (!cont.isActive) return@reverseGeocodeLocation
+                if (!repository.featureIdentityCurrent(identity) || !repository.state.value.mapVisible) {
+                    cont.resume(null)
+                    return@reverseGeocodeLocation
+                }
                 val mark = placemarks?.firstOrNull() as? CLPlacemark
                 val formatted = mark?.let { pm ->
                     listOfNotNull(
@@ -668,8 +677,13 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
 
     @Composable
     override fun MapSurface(request: HistoryMapRequest, modifier: Modifier) {
+        val app by repository.state.collectAsState()
+        // Hidden location is a privacy session: do not render cached tiles or keep the marker alive.
+        LaunchedEffect(app.mapVisible) { if (!app.mapVisible) IosMapSnapshotRenderer.clear() }
         if (!request.visible) return
         if (request.track.isNotEmpty() && !request.rideVisible) return
+        if (!(app.mapVisible || (request.rideVisible && request.track.isNotEmpty()))) return
+        if (!repository.featureIdentityCurrent(request.identity)) return
         // Only non-interactive cards use snapshots. Both detail maps need MapKit gestures.
         if (!request.interactive) {
             IosStaticSnapshotMap(request, modifier)
@@ -677,28 +691,32 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         }
         val isDark = request.darkMode ?: COUITheme.colorScheme.isDark
         val window = LocalWindowInfo.current
-        val locationActive = request.locationActive && window.isWindowFocused
-        val holder = remember(request.identity) { IosMapHolder() }
-        val latestOnLocation by rememberUpdatedState(request.onLocation)
+        val locationActive = request.locationActive && app.mapVisible && window.isWindowFocused
+        // Recreate the UIKit interop tree with the holder so identity changes cannot leave
+        // an old map view bound to a new holder/delegate.
+        key(request.identity) {
+            val holder = remember { IosMapHolder() }
+            val latestOnLocation by rememberUpdatedState(request.onLocation)
 
-        DisposableEffect(holder) {
-            onDispose { holder.dispose() }
+            DisposableEffect(holder) {
+                onDispose { holder.dispose() }
+            }
+
+            LaunchedEffect(holder, locationActive, request.locate) {
+                if (locationActive) holder.startLocationUpdates { state -> latestOnLocation?.invoke(state) }
+                else holder.stopLocationUpdates()
+            }
+
+            UIKitView(
+                modifier = modifier,
+                factory = {
+                    holder.createMapView(request, isDark)
+                },
+                update = { mapView ->
+                    holder.updateMapView(mapView, request, isDark)
+                },
+            )
         }
-
-        LaunchedEffect(locationActive, request.locate) {
-            if (locationActive) holder.startLocationUpdates { state -> latestOnLocation?.invoke(state) }
-            else holder.stopLocationUpdates()
-        }
-
-        UIKitView(
-            modifier = modifier,
-            factory = {
-                holder.createMapView(request, isDark)
-            },
-            update = { mapView ->
-                holder.updateMapView(mapView, request, isDark)
-            },
-        )
     }
     @Composable
     private fun IosStaticSnapshotMap(request: HistoryMapRequest, modifier: Modifier) {
@@ -759,6 +777,34 @@ private class IosMapHolder {
     private var locationActive: Boolean = false
     private var locationCallback: ((HistoryMapLocationState) -> Unit)? = null
     private var currentHeading: Double? = null
+    private var hasUserFix: Boolean = false
+    private var userAnnotation: MKPointAnnotation? = null
+    private var userLocationEnabled: Boolean = false
+    private var lastWalkingUserWgs: Pair<Double, Double>? = null
+    private var lastWalkingCarWgs: Pair<Double, Double>? = null
+
+    private fun updateUserAnnotation(mapView: MKMapView) {
+        val coord = lastUserCoord
+        val visible = userLocationEnabled && hasUserFix && coord != null
+        val existing = userAnnotation
+        if (!visible) {
+            if (existing != null) {
+                mapView.removeAnnotation(existing)
+                userAnnotation = null
+            }
+            return
+        }
+        val target = CLLocationCoordinate2DMake(coord!!.first, coord.second)
+        if (existing == null) {
+            userAnnotation = MKPointAnnotation().apply {
+                setCoordinate(target)
+                setTitle("我的位置")
+                mapView.addAnnotation(this)
+            }
+        } else {
+            existing.setCoordinate(target)
+        }
+    }
 
     fun createMapView(request: HistoryMapRequest, isDark: Boolean): MKMapView {
         val mapView = LayoutAwareMapView(
@@ -779,6 +825,7 @@ private class IosMapHolder {
         mapView.delegate = delegate
         mapView.showsCompass = request.interactive
         mapView.showsScale = request.interactive
+        mapView.showsUserLocation = false
         mapView.showsBuildings = true
         mapView.showsPointsOfInterest = true
         mapView.pointOfInterestFilter = null
@@ -824,9 +871,17 @@ private class IosMapHolder {
             UIUserInterfaceStyle.UIUserInterfaceStyleLight
         }
         applyInteraction(mapView, request.interactive)
+        mapView.showsCompass = request.interactive
+        mapView.showsScale = request.interactive
         val targetMapType = if (request.satellite) MKMapTypeHybrid else MKMapTypeStandard
         if (mapView.mapType != targetMapType) mapView.mapType = targetMapType
-        mapView.showsUserLocation = request.locationActive && (request.mode == HistoryMapMode.Me || request.mode == HistoryMapMode.Both)
+        // Draw the user marker from the same GCJ-02 CoreLocation stream as the camera and address.
+        // Leaving MapKit's own showsUserLocation enabled creates a second, WGS-84 source that
+        // jumps between MapKit's internal fixes and the converted coordinate.
+        mapView.showsUserLocation = false
+        userLocationEnabled = locationActive &&
+            (request.mode == HistoryMapMode.Me || request.mode == HistoryMapMode.Both)
+        updateUserAnnotation(mapView)
 
         // 1. Vehicle marker
         val lat = request.latitude?.takeIf { it.isFinite() && it in -90.0..90.0 && (it != 0.0 || request.longitude != 0.0) }
@@ -1115,7 +1170,17 @@ private class IosMapHolder {
 
     fun startLocationUpdates(callback: (HistoryMapLocationState) -> Unit) {
         locationCallback = callback
-        if (locationActive) return
+        if (locationActive) {
+            // A retry after a location error or permission change must restart the same manager.
+            val mgr = locationManager ?: return
+            if (mgr.authorizationStatus == kCLAuthorizationStatusAuthorizedAlways ||
+                mgr.authorizationStatus == kCLAuthorizationStatusAuthorizedWhenInUse) {
+                callback(HistoryMapLocationState(point = lastUserCoord?.let { HistoryMapPoint(it.first, it.second) }, locating = true, headingDegrees = currentHeading))
+                mgr.startUpdatingLocation()
+                if (CLLocationManager.headingAvailable()) mgr.startUpdatingHeading()
+            }
+            return
+        }
         if (!CLLocationManager.locationServicesEnabled()) {
             callback(HistoryMapLocationState(error = HistoryMapLocationError.NoService))
             return
@@ -1123,32 +1188,63 @@ private class IosMapHolder {
         locationActive = true
         val mgr = locationManager ?: CLLocationManager().also {
             it.desiredAccuracy = kCLLocationAccuracyBest
-            it.distanceFilter = kCLDistanceFilterNone
-            it.headingFilter = kCLHeadingFilterNone
+            // Throttle fixes to match the Android 1 s / 1 m listener and avoid GPS jitter.
+            it.distanceFilter = 1.0
+            it.headingFilter = 5.0
+            it.pausesLocationUpdatesAutomatically = false
             locationManager = it
         }
         val delegate = IosLocationDelegate(
-            onResult = { wgsLat, wgsLon, bearing ->
+            onResult = result@{ wgsLat, wgsLon, bearing ->
+                if (!locationActive) return@result
                 lastUserWgs = wgsLat to wgsLon
                 val (gcjLat, gcjLon) = wgs84ToGcj02(wgsLat, wgsLon)
                 lastUserCoord = gcjLat to gcjLon
+                hasUserFix = true
                 val heading = currentHeading ?: bearing
-                attachedMapView?.let { mapDelegate?.setUserHeading(it, heading) }
+                attachedMapView?.let { map ->
+                    updateUserAnnotation(map)
+                    mapDelegate?.setUserHeading(map, userAnnotation, heading)
+                }
                 locationCallback?.invoke(HistoryMapLocationState(
                     point = HistoryMapPoint(gcjLat, gcjLon), locating = false, error = null, headingDegrees = heading,
                 ))
             },
-            onHeading = { heading ->
+            onHeading = heading@{ heading ->
+                if (!locationActive) return@heading
                 currentHeading = heading
-                attachedMapView?.let { mapDelegate?.setUserHeading(it, heading) }
+                attachedMapView?.let { map -> mapDelegate?.setUserHeading(map, userAnnotation, heading) }
+                // A compass update is not a position; report only a fix that was actually received.
                 locationCallback?.invoke(HistoryMapLocationState(
-                    point = lastUserCoord?.let { HistoryMapPoint(it.first, it.second) }, locating = false, error = null, headingDegrees = heading,
+                    point = if (hasUserFix) lastUserCoord?.let { HistoryMapPoint(it.first, it.second) } else null,
+                    locating = !hasUserFix, error = null, headingDegrees = heading,
                 ))
             },
-            onError = { err ->
+            onError = error@{ err ->
+                if (!locationActive) return@error
+                // Transient CoreLocation unknown errors must not end locating; keep waiting for a fix.
+                if (err == HistoryMapLocationError.Timeout) return@error
+                if (err == HistoryMapLocationError.Permission) locationActive = false
                 locationCallback?.invoke(HistoryMapLocationState(
                     point = lastUserCoord?.let { HistoryMapPoint(it.first, it.second) }, locating = false, error = err, headingDegrees = currentHeading,
                 ))
+            },
+            onAuthorizationChanged = auth@{ status, manager ->
+                if (!locationActive) return@auth
+                when (status) {
+                    kCLAuthorizationStatusAuthorizedAlways, kCLAuthorizationStatusAuthorizedWhenInUse -> {
+                        locationCallback?.invoke(HistoryMapLocationState(point = lastUserCoord?.let { HistoryMapPoint(it.first, it.second) }, locating = lastUserCoord == null, headingDegrees = currentHeading))
+                        manager.startUpdatingLocation()
+                        if (CLLocationManager.headingAvailable()) manager.startUpdatingHeading()
+                    }
+                    kCLAuthorizationStatusDenied, kCLAuthorizationStatusRestricted -> {
+                        locationActive = false
+                        manager.stopUpdatingLocation()
+                        manager.stopUpdatingHeading()
+                        locationCallback?.invoke(HistoryMapLocationState(point = lastUserCoord?.let { HistoryMapPoint(it.first, it.second) }, locating = false, error = HistoryMapLocationError.Permission, headingDegrees = currentHeading))
+                    }
+                    else -> Unit
+                }
             },
         )
         locationDelegate = delegate
@@ -1179,7 +1275,13 @@ private class IosMapHolder {
         locationDelegate = null
         locationCallback = null
         currentHeading = null
-        attachedMapView?.let { mapDelegate?.setUserHeading(it, null) }
+        // Drop old fixes on session end so a later foreground entry starts from locating.
+        hasUserFix = false
+        attachedMapView?.let { map ->
+            userAnnotation?.let { map.removeAnnotation(it) }
+            userAnnotation = null
+            mapDelegate?.setUserHeading(map, null, null)
+        }
     }
     private fun clearWalkingDirections(mapView: MKMapView) {
         activeDirections?.cancel()
@@ -1197,12 +1299,21 @@ private class IosMapHolder {
     ) {
         if (mode != HistoryMapMode.Both || carWgs == null || userWgs == null) {
             clearWalkingDirections(mapView)
+            lastWalkingUserWgs = null
+            lastWalkingCarWgs = null
             return
         }
         val key = userWgs.first.toString() + "," + userWgs.second + "->" + carWgs.first + "," + carWgs.second
         if (key == lastWalkingRouteKey) return
+        // GPS fixes arrive every second. Do not re-request the walking route for every
+        // negligible drift (~1 m); refresh only after meaningful movement or a car change.
+        val previousCar = lastWalkingCarWgs
+        val previousUser = lastWalkingUserWgs
+        if (previousCar == carWgs && previousUser != null && distanceMeters(previousUser, userWgs) < 80.0) return
         clearWalkingDirections(mapView)
         lastWalkingRouteKey = key
+        lastWalkingUserWgs = userWgs
+        lastWalkingCarWgs = carWgs
         val req = MKDirectionsRequest().apply {
             // MKDirections uses WGS-84 inputs, separately from the GCJ-02 custom map overlays.
             source = MKMapItem(placemark = MKPlacemark(coordinate = CLLocationCoordinate2DMake(userWgs.first, userWgs.second), addressDictionary = null))
@@ -1218,6 +1329,8 @@ private class IosMapHolder {
             if (route == null) {
                 // A failed request must be retryable for the same coordinates.
                 clearWalkingDirections(mapView)
+                lastWalkingUserWgs = null
+                lastWalkingCarWgs = null
                 return@calculateDirectionsWithCompletionHandler
             }
             val poly = route.polyline
@@ -1225,6 +1338,14 @@ private class IosMapHolder {
             walkingRouteOverlay = poly
             mapView.addOverlay(poly)
         }
+    }
+
+    private fun distanceMeters(a: Pair<Double, Double>, b: Pair<Double, Double>): Double {
+        val dLat = (b.first - a.first) * PI / 180.0
+        val dLon = (b.second - a.second) * PI / 180.0
+        val x = sin(dLat / 2.0) * sin(dLat / 2.0) +
+            cos(a.first * PI / 180.0) * cos(b.first * PI / 180.0) * sin(dLon / 2.0) * sin(dLon / 2.0)
+        return 6_371_000.0 * 2.0 * atan2(sqrt(x.coerceIn(0.0, 1.0)), sqrt((1.0 - x).coerceIn(0.0, 1.0)))
     }
 
     private fun bearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -1240,6 +1361,12 @@ private class IosMapHolder {
         activeDirections?.cancel()
         activeDirections = null
         stopLocationUpdates()
+        userAnnotation = null
+        attachedMapView?.let { map ->
+            map.delegate = null
+            map.removeAnnotations(map.annotations)
+            map.removeOverlays(map.overlays)
+        }
         attachedMapView = null
         mapDelegate = null
     }
@@ -1265,6 +1392,10 @@ private object IosMapSnapshotRenderer {
     private const val MAX_CACHE_ENTRIES = 24
     private val cache = LinkedHashMap<String, ImageBitmap>()
 
+    fun clear() {
+        cache.clear()
+    }
+
     suspend fun render(
         request: HistoryMapRequest,
         widthPt: Double,
@@ -1277,6 +1408,7 @@ private object IosMapSnapshotRenderer {
         }
         val region: CValue<MKCoordinateRegion>
         val cacheKey: String
+        val identityKey = request.identity.hashCode().toString()
         if (validTrack.isNotEmpty()) {
             val mapPoints = validTrack.map { it.latitude to it.longitude }
             val minLat = mapPoints.minOf { it.first }
@@ -1288,13 +1420,13 @@ private object IosMapSnapshotRenderer {
             val spanLat = ((maxLat - minLat) * 1.45).coerceAtLeast(0.004)
             val spanLon = ((maxLon - minLon) * 1.45).coerceAtLeast(0.004)
             region = MKCoordinateRegionMake(CLLocationCoordinate2DMake(centerLat, centerLon), MKCoordinateSpanMake(spanLat, spanLon))
-            cacheKey = "track:" + validTrack.hashCode() + ":" + request.satellite + ":" + isDark + ":" + widthPt.toInt() + "x" + heightPt.toInt()
+            cacheKey = identityKey + ":track:" + validTrack.hashCode() + ":" + request.satellite + ":" + isDark + ":" + widthPt.toInt() + "x" + heightPt.toInt()
         } else {
             val lat = request.latitude?.takeIf { it.isFinite() && it in -90.0..90.0 && (it != 0.0 || request.longitude != 0.0) } ?: return null
             val lon = request.longitude?.takeIf { it.isFinite() && it in -180.0..180.0 } ?: return null
             val spanMeters = (1200.0 * 2.0.pow(16.0 - request.zoom)).coerceIn(200.0, 50_000.0)
             region = MKCoordinateRegionMakeWithDistance(CLLocationCoordinate2DMake(lat, lon), spanMeters, spanMeters)
-            cacheKey = "pt:" + (lat * 1e5).toInt() + ":" + (lon * 1e5).toInt() + ":" + request.zoom + ":" + request.satellite + ":" + isDark + ":" + widthPt.toInt() + "x" + heightPt.toInt()
+            cacheKey = identityKey + ":pt:" + (lat * 1e5).toInt() + ":" + (lon * 1e5).toInt() + ":" + request.zoom + ":" + request.satellite + ":" + isDark + ":" + widthPt.toInt() + "x" + heightPt.toInt()
         }
         cache[cacheKey]?.let { return it }
 
@@ -1377,37 +1509,37 @@ private class IosMapViewDelegate : NSObject(), MKMapViewDelegateProtocol {
     fun registerSpeedProfile(polyline: MKPolyline, speeds: List<Double?>) {
         speedProfiles[polyline] = speeds
     }
-    fun setUserHeading(mapView: MKMapView, heading: Double?) {
+    fun setUserHeading(mapView: MKMapView, annotation: MKPointAnnotation?, heading: Double?) {
         userHeading = heading
-        val view = mapView.viewForAnnotation(mapView.userLocation) ?: return
-        view.setFrame(CGRectMake(0.0, 0.0, 64.0, 64.0))
+        val target = annotation ?: return
+        val view = mapView.viewForAnnotation(target) ?: return
+        // Never reset an annotation view's frame here: MapKit owns its position.
         view.image = markerUserImage(UIColor.systemPurpleColor, userHeading)
     }
 
     override fun mapView(mapView: MKMapView, viewForAnnotation: MKAnnotationProtocol): MKAnnotationView? {
-        // Keep the user location annotation enabled while replacing every map pin
-        // with a small explicit image instead of MapKit's oversized default pin.
-        val style = if (viewForAnnotation is MKUserLocation) {
-            // The coordinate is the visual center; no unverified screen offset is applied.
-            AnnotationStyle("user", UIColor.systemPurpleColor, 0.0, 0.0)
-        } else {
-            val title = viewForAnnotation.title ?: return null
-            when (title) {
-                // Colored dots stay legible in both map themes without relying on tinted SF Symbols.
-                "轨迹起点" -> AnnotationStyle("start", UIColor.systemGreenColor, 0.0, 0.0)
-                "轨迹终点" -> AnnotationStyle("end", UIColor.systemRedColor, 0.0, 0.0)
-                "回放位置" -> AnnotationStyle("playhead", UIColor.systemBlueColor, 0.0, 0.0)
-                "车辆位置" -> AnnotationStyle("vehicle", UIColor.systemOrangeColor, 0.0, 0.0)
-                else -> return null
-            }
+        // MapKit's built-in user location is disabled; every marker, including our own
+        // GCJ-02 user dot, is an explicit annotation so its projection stays consistent.
+        if (viewForAnnotation is MKUserLocation) return null
+        val title = viewForAnnotation.title ?: return null
+        val style = when (title) {
+            // Colored dots stay legible in both map themes without relying on tinted SF Symbols.
+            "轨迹起点" -> AnnotationStyle("start", UIColor.systemGreenColor, 0.0, 0.0)
+            "轨迹终点" -> AnnotationStyle("end", UIColor.systemRedColor, 0.0, 0.0)
+            "回放位置" -> AnnotationStyle("playhead", UIColor.systemBlueColor, 0.0, 0.0)
+            "车辆位置" -> AnnotationStyle("vehicle", UIColor.systemOrangeColor, 0.0, 0.0)
+            "我的位置" -> AnnotationStyle("user", UIColor.systemPurpleColor, 0.0, 0.0)
+            else -> return null
         }
         val reuseIdentifier = "zeeho-map-" + style.key
-        val view = mapView.dequeueReusableAnnotationViewWithIdentifier(reuseIdentifier)
-            ?: MKAnnotationView(annotation = viewForAnnotation, reuseIdentifier = reuseIdentifier)
+        val existing = mapView.dequeueReusableAnnotationViewWithIdentifier(reuseIdentifier)
+        val view = existing ?: MKAnnotationView(annotation = viewForAnnotation, reuseIdentifier = reuseIdentifier)
         view.annotation = viewForAnnotation
-        val markerSize = if (viewForAnnotation is MKUserLocation) 64.0 else 24.0
-        view.setFrame(CGRectMake(0.0, 0.0, markerSize, markerSize))
-        view.image = if (viewForAnnotation is MKUserLocation) markerUserImage(style.color, userHeading) else markerDotImage(style.color)
+        val markerSize = if (title == "我的位置") 64.0 else 24.0
+        // Only initialize a new annotation view's size; changing the frame on a reused view
+        // moves its origin to (0, 0) and makes the marker jump away from its coordinate.
+        if (existing == null) view.setFrame(CGRectMake(0.0, 0.0, markerSize, markerSize))
+        view.image = if (title == "我的位置") markerUserImage(style.color, userHeading) else markerDotImage(style.color)
         view.canShowCallout = false
         view.centerOffset = CGPointMake(style.centerOffsetX, style.centerOffsetY)
         return view
@@ -1513,18 +1645,20 @@ private class IosMapViewDelegate : NSObject(), MKMapViewDelegateProtocol {
         return MKOverlayRenderer(overlay = rendererForOverlay)
     }
 
-    private fun speedColor(kmh: Double): UIColor = when {
-        kmh < 15.0 -> UIColor.systemGreenColor
-        kmh < 35.0 -> UIColor.systemTealColor
-        kmh < 55.0 -> UIColor.systemOrangeColor
-        else -> UIColor.systemRedColor
-    }
+    private fun speedColor(kmh: Double): UIColor =
+        UIColor.colorWithHue(
+            hue = RideTrackPolicy.speedColorHue(kmh).toDouble() / 360.0,
+            saturation = 0.8,
+            brightness = 0.85,
+            alpha = 1.0,
+        )
 }
 
 private class IosLocationDelegate(
     private val onResult: (Double, Double, Double?) -> Unit,
     private val onHeading: (Double) -> Unit,
     private val onError: (HistoryMapLocationError) -> Unit,
+    private val onAuthorizationChanged: (CLAuthorizationStatus, CLLocationManager) -> Unit = { _, _ -> },
 ) : NSObject(), CLLocationManagerDelegateProtocol {
     override fun locationManager(manager: CLLocationManager, didUpdateLocations: List<*>) {
         val loc = didUpdateLocations.lastOrNull() as? CLLocation
@@ -1532,6 +1666,11 @@ private class IosLocationDelegate(
             onError(HistoryMapLocationError.Other)
             return
         }
+        // Reject invalid horizontal accuracy and stale cached fixes that would make the
+        // badge jump to an old location before the new GPS fix arrives.
+        if (loc.horizontalAccuracy < 0.0 || !loc.horizontalAccuracy.isFinite()) return
+        val ageMs = (NSDate().timeIntervalSince1970 - loc.timestamp.timeIntervalSince1970) * 1000.0
+        if (ageMs.isFinite() && ageMs > 60_000.0) return
         loc.coordinate.useContents {
             if (latitude.isFinite() && longitude.isFinite() && latitude in -90.0..90.0 && longitude in -180.0..180.0) {
                 val course = loc.course.takeIf { it.isFinite() && it >= 0.0 }?.let { ((it % 360.0) + 360.0) % 360.0 }
@@ -1557,14 +1696,7 @@ private class IosLocationDelegate(
     }
 
     override fun locationManagerDidChangeAuthorization(manager: CLLocationManager) {
-        when (manager.authorizationStatus) {
-            kCLAuthorizationStatusAuthorizedAlways, kCLAuthorizationStatusAuthorizedWhenInUse -> {
-                manager.startUpdatingLocation()
-                if (CLLocationManager.headingAvailable()) manager.startUpdatingHeading()
-            }
-            kCLAuthorizationStatusDenied, kCLAuthorizationStatusRestricted -> onError(HistoryMapLocationError.Permission)
-            else -> Unit
-        }
+        onAuthorizationChanged(manager.authorizationStatus, manager)
     }
 }
 
