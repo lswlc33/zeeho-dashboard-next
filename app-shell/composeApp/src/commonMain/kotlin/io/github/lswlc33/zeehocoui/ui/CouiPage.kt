@@ -23,18 +23,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.movableContentOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
@@ -60,9 +56,10 @@ import io.github.suqi8.coui.kmp.basic.topAppBarSearchResults
 import io.github.suqi8.coui.kmp.basic.VerticalScrollBar
 import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
 import io.github.suqi8.coui.kmp.basic.rememberScrollBarAdapter
-import io.github.suqi8.coui.kmp.blur.LayerBackdrop
-import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
+import io.github.suqi8.coui.kmp.blur.Backdrop
+import io.github.suqi8.coui.kmp.blur.TopAppBarGlowDefaults
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.blur.progressiveTextureBlur
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -90,7 +87,7 @@ enum class CouiTopBarStyle {
 class CouiPageContentScope(
     val contentPadding: PaddingValues,
     val scrollBehavior: ScrollBehavior,
-    val backdrop: LayerBackdrop?,
+    val backdrop: Backdrop?,
 )
 
 /** The scroll modifiers every page list uses: scroll-end haptic, COUI over-scroll, top bar nested scroll. */
@@ -136,9 +133,9 @@ fun CouiPageScaffold(
     transparentBackground: Boolean = LocalMediaRootWallpaper.current,
     content: @Composable (CouiPageContentScope) -> Unit,
 ) {
-    var pageCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val underlay = if (transparentBackground) LocalMediaWallpaperBackdrop.current else null
-    val backdrop = rememberPageBackdrop(underlay) { pageCoordinates }
+    val backdrops = rememberPageBackdropPair(underlay)
+    val backdrop = backdrops?.sample
     val scrollBehavior = COUIScrollBehavior()
     val materialBackdrop = rememberMaterialBackdropProvider(backdrop)
     val popupBlur = rememberPopupMaterialBlur(backdrop)
@@ -204,8 +201,8 @@ fun CouiPageScaffold(
         val scope = remember(padding, scrollBehavior, backdrop) {
             CouiPageContentScope(padding, scrollBehavior, backdrop)
         }
-        Box(Modifier.fillMaxSize().onGloballyPositioned { pageCoordinates = it }
-            .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+        Box(Modifier.fillMaxSize()
+            .then(if (backdrops != null) Modifier.layerBackdrop(backdrops.capture) else Modifier)) {
             CompositionLocalProvider(
                 LocalPageBackdrop provides backdrop,
                 LocalMaterialBackdrop provides null,
@@ -342,7 +339,7 @@ fun CouiPage(
 fun CouiPageTopBar(
     title: String,
     scrollBehavior: ScrollBehavior,
-    backdrop: LayerBackdrop?,
+    backdrop: Backdrop?,
     modifier: Modifier = Modifier,
     subtitle: String = "",
     onBack: (() -> Unit)? = null,
@@ -356,17 +353,20 @@ fun CouiPageTopBar(
     val artworkBackgroundActive = LocalMediaRootWallpaper.current
     // Artwork pages keep the top bar transparent even before a blur backdrop is ready.
     val barColor = if (backdrop != null || artworkBackgroundActive) Color.Transparent else colors.backgroundWithCard
-    // Keep artwork visible through the bar while using the COUI glow shader. The
-    // full-size progressive blur previously used for light artwork sampled an
-    // incomplete underlay during scroll and produced a hard horizontal split.
+    // Pure colorless progressive blur so light/dark modes and wallpapers never get a tinted band.
     val glow: (@Composable BoxScope.() -> Unit)? = backdrop?.let { topBarBackdrop ->
         {
-            TopAppBarGlow(
-                backdrop = topBarBackdrop,
-                scrollOffsetPx = scrollBehavior.glowScrollOffsetPx(),
-                isDark = colors.isDark,
-                baseColor = if (artworkBackgroundActive) Color.Transparent else colors.backgroundWithCard,
-                enabled = true,
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .progressiveTextureBlur(
+                        backdrop = topBarBackdrop,
+                        shape = RectangleShape,
+                        blurRadius = TopAppBarGlowDefaults.BlurRadiusPx / LocalDensity.current.density,
+                        gradient = TopAppBarGlowDefaults.Gradient,
+                        noiseCoefficient = 0f,
+                        colors = PureProgressiveBlurColors,
+                    ),
             )
         }
     }

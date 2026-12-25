@@ -28,6 +28,7 @@ import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.theme.CouiThemePreferences
 import io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsPage
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Contacts
 import io.github.suqi8.coui.kmp.icon.extended.Recording
@@ -236,7 +237,7 @@ internal fun DashboardPage(
                                 onOpenDiagnostics = { onOpen(AppRoute.IosDiagnostics) })
                         }
                     }
-                    if (!LocalMediaRootWallpaper.current) {
+                    if (!LocalMediaRootWallpaper.current && (!LocalCouiBlurEnabled.current || !isRuntimeShaderSupported())) {
                         FloatingNavigationBarScrim(Modifier.align(Alignment.BottomCenter))
                     }
                 }

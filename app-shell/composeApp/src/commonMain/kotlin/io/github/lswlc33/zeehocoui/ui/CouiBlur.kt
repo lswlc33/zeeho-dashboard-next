@@ -2,38 +2,43 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.blur.Backdrop
+import io.github.suqi8.coui.kmp.blur.BlurColors
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.MaterialBlendMode
 import io.github.suqi8.coui.kmp.blur.MaterialBlurStyle
 import io.github.suqi8.coui.kmp.blur.ProgressiveBlur
+import io.github.suqi8.coui.kmp.blur.TopAppBarGlowDefaults
 import io.github.suqi8.coui.kmp.blur.ViewBlurStyle
 import io.github.suqi8.coui.kmp.blur.couiMaterialBlur
 import io.github.suqi8.coui.kmp.blur.couiViewBlur
+import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.blur.progressiveTextureBlur
+import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
-import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
-import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
-import io.github.suqi8.coui.kmp.blur.progressiveTextureBlur
 import io.github.suqi8.coui.kmp.effect.MaterialBackdropProvider
 import io.github.suqi8.coui.kmp.effect.MaterialBackdropSpec
 import io.github.suqi8.coui.kmp.effect.MaterialBlurBlendMode
@@ -44,27 +49,67 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 /** Whether the COUI 17 material blur is used at all (wire it to a user setting). */
 val LocalCouiBlurEnabled = staticCompositionLocalOf { true }
 
-/**
- * The backdrop recording the current page, provided by [CouiPageScaffold] so dialogs, sheets and
- * menus opened from the page can blur it.
- */
-val LocalPageBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
+/** The backdrop sampling the current page, provided by [CouiPageScaffold] for overlays. */
+val LocalPageBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
-/** Returns a backdrop recording a page over the window background, or null when the blur is off. */
+internal val PureProgressiveBlurColors = BlurColors()
+internal val BottomProgressiveBlur = ProgressiveBlur(angle = 270f, startFraction = 0f, endFraction = 1f, curve = 3f)
+
+/** Draws an underlay backdrop (wallpaper/artwork) beneath a transparent foreground layer backdrop. */
+private class CompositeBackdrop(
+    private val underlay: Backdrop,
+    private val foreground: Backdrop,
+) : Backdrop {
+    override val isCoordinatesDependent: Boolean
+        get() = underlay.isCoordinatesDependent || foreground.isCoordinatesDependent
+
+    override val offsetResidualX: Float
+        get() = foreground.offsetResidualX
+
+    override val offsetResidualY: Float
+        get() = foreground.offsetResidualY
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+        downscaleFactor: Int,
+    ) {
+        with(underlay) { drawBackdrop(density, coordinates, layerBlock, downscaleFactor) }
+        with(foreground) { drawBackdrop(density, coordinates, layerBlock, downscaleFactor) }
+    }
+}
+
+/** Returns a single-pass backdrop recording content over [backgroundColor], or null when blur is off. */
 @Composable
 fun rememberPageBackdrop(
-    underlay: Backdrop? = null,
-    coordinates: () -> LayoutCoordinates? = { null },
+    backgroundColor: Color = COUITheme.colorScheme.backgroundWithCard,
 ): LayerBackdrop? {
     if (!LocalCouiBlurEnabled.current || !isRuntimeShaderSupported()) return null
-    val background = COUITheme.colorScheme.backgroundWithCard
-    return rememberLayerBackdrop {
-        drawRect(background)
-        if (underlay != null) {
-            with(underlay) { drawBackdrop(this@rememberLayerBackdrop, coordinates()) }
-        }
-        drawContent()
+    return rememberLayerBackdrop(backgroundColor = backgroundColor)
+}
+
+/** Pair of the layer recorded on page content and the backdrop sampled by chrome/overlays. */
+@Immutable
+internal class PageBackdropPair(
+    val capture: LayerBackdrop,
+    val sample: Backdrop,
+)
+
+/**
+ * Records page content once without re-recording the wallpaper underlay into the page layer.
+ * When [underlay] is present, [PageBackdropPair.capture] stays transparent and [PageBackdropPair.sample]
+ * composites [underlay] directly beneath [PageBackdropPair.capture] in the consumer's coordinates.
+ */
+@Composable
+internal fun rememberPageBackdropPair(underlay: Backdrop?): PageBackdropPair? {
+    val capture = rememberPageBackdrop(
+        backgroundColor = if (underlay != null) Color.Transparent else COUITheme.colorScheme.backgroundWithCard,
+    ) ?: return null
+    val sample = remember(underlay, capture) {
+        if (underlay != null) CompositeBackdrop(underlay, capture) else capture
     }
+    return remember(capture, sample) { PageBackdropPair(capture, sample) }
 }
 
 /**
@@ -76,27 +121,36 @@ internal fun CouiNavigationMaterialHost(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    var pageCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val underlay = LocalMediaWallpaperBackdrop.current
-    val backdrop = rememberPageBackdrop(underlay) { pageCoordinates }
-    val material = rememberMaterialBackdropProvider(backdrop)
-    val popup = rememberPopupMaterialBlur(backdrop)
+    val backdrops = rememberPageBackdropPair(LocalMediaWallpaperBackdrop.current)
+    val sampleBackdrop = backdrops?.sample
+    val material = rememberMaterialBackdropProvider(sampleBackdrop)
+    val popup = rememberPopupMaterialBlur(sampleBackdrop)
     Box(modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().onGloballyPositioned { pageCoordinates = it }
-            .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+        Box(Modifier.fillMaxSize()
+            .then(if (backdrops != null) Modifier.layerBackdrop(backdrops.capture) else Modifier)) {
             CompositionLocalProvider(LocalMaterialBackdrop provides null) { content() }
         }
         CompositionLocalProvider(
-            LocalPageBackdrop provides backdrop,
+            LocalPageBackdrop provides sampleBackdrop,
             LocalMaterialBackdrop provides material,
             LocalPopupMaterialBlur provides popup,
         ) {
-            // The wallpaper underlay is already sampled by the page material. A
-            // second progressive texture layer at the bottom has no complete
-            // coordinate coverage while the list scrolls and can expose a bright
-            // band. Keep the gradient for the regular opaque page surface.
-            if (backdrop != null && !LocalMediaRootWallpaper.current && LocalCouiBlurEnabled.current && isRuntimeShaderSupported()) {
-                Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).fillMaxWidth().height(144.dp).progressiveTextureBlur(backdrop = backdrop, shape = RectangleShape, blurRadius = 30f / LocalDensity.current.density, gradient = ProgressiveBlur.Bottom))
+            if (sampleBackdrop != null && LocalCouiBlurEnabled.current && isRuntimeShaderSupported()) {
+                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(112.dp + navBottom)
+                        .progressiveTextureBlur(
+                            backdrop = sampleBackdrop,
+                            shape = RectangleShape,
+                            blurRadius = TopAppBarGlowDefaults.BlurRadiusPx / LocalDensity.current.density,
+                            gradient = BottomProgressiveBlur,
+                            noiseCoefficient = 0f,
+                            colors = PureProgressiveBlurColors,
+                        ),
+                )
             }
             Box(Modifier.fillMaxSize(), content = navigationBar)
         }
