@@ -85,14 +85,8 @@
     <string name="vs_cf_inductive_3">Inductive unlock (3.0)</string>
     <string name="vs_cf_widgets">Home-screen widgets</string>
     <string name="vs_cf_widgets_hint">Existing widgets and the system pin flow</string>
-    <string name="vs_cl_title">Vehicle Link</string>
-    <string name="vs_vehicle_link_cast">Cast</string>
-    <string name="vs_vehicle_link_cast_hint">Phone screen</string>
-    <string name="vs_vehicle_link_carlife">Car link</string>
-    <string name="vs_vehicle_link_carlife_hint">CarLife</string>
-    <string name="vs_vehicle_link_navigation">Navigation</string>
-    <string name="vs_vehicle_link_navigation_hint">Landscape map</string>
-    <string name="vs_cm_cast_title">Vehicle casting</string>
+    <string name="vs_cl_title">Phone link</string>
+    <string name="vs_cm_cast_title">Phone mirroring</string>
     <string name="vs_coui_cancel">Cancel</string>
     <string name="vs_coui_confirm">Confirm</string>
     <string name="vs_coui_preview_setting_channel">Channel %1$s</string>
@@ -134,6 +128,7 @@
     <string name="vs_cv_12hour">12-hour</string>
     <string name="vs_cv_24hour">24-hour</string>
     <string name="vs_cv_accepted">Request accepted. Checking the setting…</string>
+    <string name="vs_cv_app_center">App Center</string>
     <string name="vs_cv_apply">Apply selected value</string>
     <string name="vs_cv_assist">Driver assistance</string>
     <string name="vs_cv_audio_channel">Bluetooth music channel</string>
@@ -325,8 +320,8 @@
     <string name="vs_cvs_speed_ae7_only">Currently available only on AE7</string>
     <string name="vs_cvs_speed_not_applicable">Not available for this model</string>
     <string name="vs_meter_key_oem_failed">The instrument did not confirm factory-button control. The vehicle setting was not sent.</string>
-    <string name="vs_search_history">Search history</string>
+    <string name="vs_projection_navigation_title">Projected navigation</string>
+    <string name="vs_search_empty">No matching vehicle settings</string>
     <string name="vs_search_hint">Search vehicle settings</string>
-    <string name="vs_search_empty">No matching settings</string>
-    <string name="vs_cv_app_center">App Center</string>
+    <string name="vs_search_history">Recent searches</string>
 </resources>

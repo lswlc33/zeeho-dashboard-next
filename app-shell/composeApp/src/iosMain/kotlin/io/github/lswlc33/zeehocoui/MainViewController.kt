@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import io.github.lswlc33.zeehocoui.platform.IosAppPlatform
 import io.github.lswlc33.zeehocoui.platform.IosHistoryHostPort
 import io.github.lswlc33.zeehocoui.platform.IosMediaHostPort
+import io.github.lswlc33.zeehocoui.platform.MediaProjectionHostAdapter
 import io.github.lswlc33.zeehocoui.platform.IosCarPlayDelegate
 import io.github.lswlc33.zeehocoui.platform.IosScreenCastDelegate
 import io.github.lswlc33.zeehocoui.platform.IosNativeCarPlayBridge
@@ -87,6 +88,10 @@ private fun createMainViewController(
         val mediaPort = remember(repository, client, screenCast, carPlayBridge) {
             IosMediaHostPort(repository, client, { controller }, screenCast, carPlayBridge)
         }
+        val mapHost = remember { IosProjectionMapHost() }
+        val projectionHost = remember(mediaPort, carPlayBridge, mapHost) {
+            MediaProjectionHostAdapter(mediaPort, carPlayBridge ?: io.github.lswlc33.zeehocoui.platform.NoIosCarPlayBridge, mapHost)
+        }
         val mallPort = remember(repository, client) { IosMallHostPort(repository, client) }
         val vehicleSettingsPort = remember { IosVehicleSettingsPlatformPort() }
         val historyPort = remember(repository, delegate) { IosHistoryHostPort(repository, delegate?.appGroupIdentifier()) }
@@ -151,6 +156,7 @@ private fun createMainViewController(
             LocalDeviceHostPort provides deviceHostPort,
             LocalProfileHostPort provides profilePort,
             LocalMediaHostPort provides mediaPort,
+            io.github.lswlc33.zeehocoui.platform.LocalProjectionHostPort provides projectionHost,
             LocalCurrentMediaHostPort provides NoCurrentMediaHostPort,
             LocalMallHostPort provides mallPort,
             LocalVehicleSettingsPlatformPort provides vehicleSettingsPort,
@@ -159,6 +165,7 @@ private fun createMainViewController(
             LocalIosCarPlayBridge provides (carPlayBridge ?: io.github.lswlc33.zeehocoui.platform.NoIosCarPlayBridge),
         ) {
             ZeehoCouiApp(repository, files, surfaces = surfaces,
+                projectionHost = projectionHost,
                 iosDiagnosticsEnabled = true,
                 capabilities = io.github.lswlc33.zeehocoui.platform.AppHostCapabilities(
                     meterApps = meterApps != null, diagnostics = true, widgets = surfaces != null, carWithin = false, carPlay = carPlayBridge != null, tasks = true, captureManual = true, androidProjection = screenCast != null, platform = io.github.lswlc33.zeehocoui.platform.AppHostPlatform.Ios))

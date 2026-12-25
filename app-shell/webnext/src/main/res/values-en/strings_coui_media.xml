@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cm_cast_title">Vehicle casting</string>
+    <string name="cm_cast_title">Phone mirroring</string>
+    <string name="cm_projection_navigation_title">Projected navigation</string>
     <string name="cm_audio_title">Vehicle sounds</string>
     <string name="cm_cancel">Cancel</string>
     <string name="cm_confirm">Confirm</string>

@@ -12,6 +12,9 @@ import io.github.lswlc33.zeehocoui.navigation.parseCouiRoute
 import io.github.lswlc33.zeehocoui.platform.PlatformFileExchange
 import io.github.lswlc33.zeehocoui.platform.AppHostCapabilities
 import io.github.lswlc33.zeehocoui.platform.LocalAppHostCapabilities
+import io.github.lswlc33.zeehocoui.platform.LocalProjectionHostPort
+import io.github.lswlc33.zeehocoui.platform.NoProjectionHostPort
+import io.github.lswlc33.zeehocoui.platform.ProjectionHostPort
 import io.github.lswlc33.zeehocoui.platform.PendingHostRequest
 import io.github.lswlc33.zeehocoui.platform.AppHostRequestKind
 import io.github.lswlc33.zeehocoui.resources.*
@@ -39,6 +42,7 @@ public fun ZeehoCouiApp(
     /** Diagnostics are an explicit destination; the Android dashboard remains the launch page. */
     iosDiagnosticsEnabled: Boolean = false,
     capabilities: AppHostCapabilities = AppHostCapabilities(diagnostics = iosDiagnosticsEnabled),
+    projectionHost: ProjectionHostPort = NoProjectionHostPort,
     hostRequest: PendingHostRequest? = null,
     hostRequestCurrent: (PendingHostRequest) -> Boolean = { true },
     consumeHostControl: (PendingHostRequest, String) -> String? = { _, action -> action },
@@ -56,6 +60,7 @@ public fun ZeehoCouiApp(
     val stack = rememberAppBackStack()
     val firmwareCenter = remember(files, stack) { FirmwareCenter(files) { (stack.lastOrNull() as? AppRoute)?.path.orEmpty() } }
     val activeRoute = stack.lastOrNull()
+    DisposableEffect(projectionHost) { onDispose { projectionHost.close() } }
     DisposableEffect(firmwareCenter, state.accountEpoch, state.vehicleEpoch) { onDispose { firmwareCenter.clear() } }
     LaunchedEffect(activeRoute) { if (activeRoute != AppRoute.OtaPush) firmwareCenter.clear() }
     var firmwareBackHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -173,6 +178,7 @@ public fun ZeehoCouiApp(
         CompositionLocalProvider(
             io.github.lswlc33.zeehocoui.platform.LocalFirmwareFiles provides files,
             LocalAppHostCapabilities provides capabilities,
+            LocalProjectionHostPort provides projectionHost,
             LocalRideBackHandler provides registerRideBackHandler,
             LocalFirmwareCenter provides firmwareCenter,
             LocalFirmwareBackHandler provides registerFirmwareBackHandler,

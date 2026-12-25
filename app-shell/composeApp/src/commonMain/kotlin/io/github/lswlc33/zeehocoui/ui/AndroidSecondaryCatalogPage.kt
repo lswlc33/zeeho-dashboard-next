@@ -32,9 +32,9 @@ internal val androidSecondaryFeatureEntries = listOf(
     AndroidSecondaryFeatureEntry("messages", Res.string.secondary_cf_messages, Res.string.secondary_cf_messages_hint, Res.string.secondary_cf_group_account),
     AndroidSecondaryFeatureEntry("tasks", Res.string.secondary_cf_tasks, Res.string.secondary_cf_tasks_hint, Res.string.secondary_cf_group_account),
     AndroidSecondaryFeatureEntry("inductive", Res.string.secondary_cf_inductive, Res.string.secondary_csd_feature_inductive, Res.string.secondary_cf_group_device),
-    AndroidSecondaryFeatureEntry("vehicle_link", Res.string.vs_cl_title, Res.string.media_cl_title, Res.string.secondary_cf_group_device),
-    AndroidSecondaryFeatureEntry("carplay", Res.string.carplay_title, Res.string.carplay_ready, Res.string.secondary_cf_group_device),
-    AndroidSecondaryFeatureEntry("cast", Res.string.secondary_cf_cast, Res.string.secondary_csd_feature_cast, Res.string.secondary_cf_group_device),
+    AndroidSecondaryFeatureEntry("projection_car_link", Res.string.projection_car_link_title, Res.string.media_cl_title, Res.string.secondary_cf_group_device),
+    AndroidSecondaryFeatureEntry("projection_mirror", Res.string.projection_mirror_title, Res.string.secondary_csd_feature_cast, Res.string.secondary_cf_group_device),
+    AndroidSecondaryFeatureEntry("projection_navigation", Res.string.projection_navigation_title, Res.string.projection_preview_title, Res.string.secondary_cf_group_device),
     AndroidSecondaryFeatureEntry("wallpapers", Res.string.secondary_cf_wallpapers, Res.string.secondary_csd_feature_wallpapers, Res.string.secondary_cf_group_device),
     // 仪表主题只在新仪表（感应解锁 3.0）上显示；旧仪表连入口都不出现（见 androidThemeCatalogEntryVisible）。
     AndroidSecondaryFeatureEntry("themes", Res.string.tshop_title, Res.string.tshop_entry_summary, Res.string.secondary_cf_group_device),

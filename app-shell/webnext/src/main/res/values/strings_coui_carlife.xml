@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cl_title">车机互联</string>
+    <string name="cl_title">手机互联</string>
     <string name="cl_instrument">仪表</string>
     <string name="cl_connect">连接仪表</string>
     <string name="cl_disconnect">断开仪表</string>

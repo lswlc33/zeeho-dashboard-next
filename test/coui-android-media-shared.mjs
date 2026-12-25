@@ -7,7 +7,7 @@ import { cachedJar, compileKotlinOffline } from './coui-offline-kotlin-runner.mj
 const shared = new URL('../app-shell/composeApp/src/commonMain/', import.meta.url);
 const android = new URL('../app-shell/webnext/src/main/', import.meta.url);
 const ui = new URL('kotlin/io/github/lswlc33/zeehocoui/ui/', shared);
-const names = ['AndroidMediaPages.kt', 'AndroidMediaData.kt', 'AndroidMediaWallpaperCanvas.kt', 'AndroidMediaAudio.kt', 'AndroidMediaProjection.kt', 'AndroidMediaVisual.kt', 'AndroidMediaMall.kt'];
+const names = ['AndroidMediaPages.kt', 'AndroidMediaData.kt', 'AndroidMediaWallpaperCanvas.kt', 'AndroidMediaAudio.kt', 'AndroidMediaVisual.kt', 'AndroidMediaMall.kt'];
 const pages = Object.fromEntries(await Promise.all(names.map(async name => [name, await readFile(new URL(name, ui), 'utf8')])));
 const strings = xml => new Map([...xml.matchAll(/<string\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/string>/g)].map(([, key, value]) => [key, value]));
 const resources = async folder => {
@@ -21,7 +21,8 @@ const resources = async folder => {
 const [en, zh] = await Promise.all(['values', 'values-zh'].map(resources));
 const custom = new Set(['action_unavailable', 'file_unavailable', 'audio_unavailable', 'transport_unavailable',
   'cast_unavailable', 'cloud_unavailable', 'store_unavailable', 'market_unavailable', 'mall_unavailable',
-  'draft_note', 'no_verified_records', 'connection_unknown', 'model_preview', 'model_platform', 'clip_no_source', 'cwp_crop_zoom', 'cwp_crop_horizontal', 'cwp_crop_vertical']);
+  'draft_note', 'no_verified_records', 'connection_unknown', 'model_preview', 'model_platform', 'clip_no_source', 'cwp_crop_zoom', 'cwp_crop_horizontal', 'cwp_crop_vertical',
+  'cm_cast_title', 'cl_title', 'cl_protocol_summary', 'cl_protocol_auto', 'cl_protocol_xiaomi', 'cl_protocol_oppo', 'cl_protocol_vivo', 'cl_protocol_baidu', 'cl_protocol_honor']);
 
 test('media pages resolve all controls through equal bilingual resource keys', () => {
   assert.deepEqual([...en.keys()].sort(), [...zh.keys()].sort());
@@ -54,7 +55,7 @@ test('transplanted media labels match Android with Compose literal percents', as
 
 test('every media family route renders its original content rather than a capability page', () => {
   const source = pages['AndroidMediaPages.kt'];
-  for (const route of ['audio', 'audio_market', 'sound_apply', 'cast', 'carlife', 'wallpapers', 'wallpaper_experimental', 'home_wallpaper', 'vehicle_model', 'mall']) {
+  for (const route of ['audio', 'audio_market', 'sound_apply', 'wallpapers', 'wallpaper_experimental', 'home_wallpaper', 'vehicle_model', 'mall']) {
     assert.ok(source.includes('"' + route + '" -> AndroidMedia'), 'Missing route ' + route);
   }
   assert.match(source, /key\(route, state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin, state.accountEpoch, state.vehicleEpoch\)/);
@@ -67,43 +68,39 @@ test('every media family route renders its original content rather than a capabi
   assert.match(source, /show = reason != null/);
 });
 
-test('shared vehicle link has a repository and screen consent is handled only by Android', async () => {
+test('unified projection routes use the shared workspace and host boundary', async () => {
   const routing = await readFile(new URL('SharedAndroidRoutes.kt', ui), 'utf8');
-  assert.ok(routing.includes('root in AndroidMediaRoutes -> AndroidMediaPage(path, state, repository,'));
-  assert.ok(!routing.includes('-> AndroidMediaCarLifePage('));
-  assert.ok(pages['AndroidMediaPages.kt'].includes('LocalMediaRepository provides repository'));
-  const source = pages['AndroidMediaProjection.kt'];
-  const cast = source.slice(source.indexOf('internal fun AndroidMediaCastPage'), source.indexOf('internal fun AndroidMediaCarLifePage'));
-  assert.ok(cast.includes('UnifiedProjectionTarget.Screen, "start"'));
-  assert.doesNotMatch(cast, /session[.]offer[(]|CouiOverlayDialog[(]/);
-  assert.equal(zh.get('media_cl_title'), '车机互联');
+  const workspace = await readFile(new URL('ProjectionWorkspacePage.kt', ui), 'utf8');
+  const host = await readFile(new URL('kotlin/io/github/lswlc33/zeehocoui/platform/ProjectionHostPort.kt', shared), 'utf8');
+  assert.match(routing, /root == "projection_mirror" -> ProjectionWorkspacePage\(ProjectionMode\.Mirror/);
+  assert.match(routing, /root == "projection_car_link" -> ProjectionWorkspacePage\(ProjectionMode\.CarLink/);
+  assert.match(routing, /root == "projection_navigation" -> ProjectionWorkspacePage\(ProjectionMode\.Navigation/);
+  assert.match(routing, /root == "projection_settings" -> ProjectionSettingsPage/);
+  assert.match(workspace, /LocalProjectionHostPort\.current/);
+  assert.match(workspace, /ProjectionHeroCard/);
+  assert.match(workspace, /ProjectionLogCard/);
+  assert.match(workspace, /FloatingEditToolbar/);
+  assert.match(host, /suspend fun requestScreenCapturePermission/);
+  assert.match(host, /suspend fun start/);
+  assert.match(host, /suspend fun stop/);
+  assert.match(host, /fun copyLogs/);
 });
 
-test('vehicle link groups startup, projection and logs and opens settings as a route', async () => {
+test('legacy vehicle-link paths redirect to the unified workspace', async () => {
   const routing = await readFile(new URL('SharedAndroidRoutes.kt', ui), 'utf8');
-  assert.ok(routing.includes('root == "vehicle_link" -> CompositionLocalProvider(LocalMediaRepository provides repository) {'));
-  assert.ok(routing.includes('AppRoute.VehicleLinkSettings'));
-  assert.ok(routing.includes('settings = path == "vehicle_link/settings"'));
-  assert.ok(routing.includes('onOpenSettings = { onOpen("vehicle_link/settings") }'));
-  const source = pages['AndroidMediaProjection.kt'];
-  const page = source.slice(source.indexOf('internal fun AndroidMediaCarLifePage'), source.indexOf('@Composable\nprivate fun AndroidMediaLogCard'));
-  assert.doesNotMatch(page, /AnimatedContent|settingsOpen/);
-  assert.match(page, /FloatingEditToolbarItem\([\s\S]*onClick = onOpenSettings/);
-  const startup = page.indexOf('item("vehicle_link_hero")');
-  const projection = page.indexOf('item("preview")');
-  const logs = page.indexOf('item("logs")');
-  assert.ok(startup >= 0 && projection > startup && logs > projection, 'Startup, projection and logs must keep their order');
+  assert.match(routing, /root == "cast" -> ProjectionWorkspacePage\(ProjectionMode\.Mirror/);
+  assert.match(routing, /root == "carlife" \|\| root == "carplay" \|\| root == "vehicle_link"/);
+  assert.match(routing, /ProjectionWorkspacePage\(ProjectionMode\.CarLink/);
+  assert.match(routing, /ProjectionSettingsPage\(state, onBack\)/);
 });
 
-test('audio, cast, artwork and mall keep their original form and entry structures', () => {
+test('audio, cast, artwork and mall keep their original form and entry structures', async () => {
   const audio = pages['AndroidMediaAudio.kt'];
   for (const label of ['media_am_entry_hint', 'media_cm_choose_audio', 'media_cm_audio_name_hint', 'media_cm_upload_once_hint',
     'media_cm_vehicle_actions', 'media_sa_local_prepare', 'media_sa_download_prepare', 'media_cs_connection', 'media_cs_slots', 'media_cs_write_note']) assert.ok(audio.includes(label), label);
   assert.match(audio, /"sound_apply\/" \+ audio.text\("id", "audioId"\) \+ "\/" \+ code/);
-  const projection = pages['AndroidMediaProjection.kt'];
-  for (const label of ['media_cmc_step_cast', 'media_cmc_log_title', 'media_cl_send_output']) assert.ok(projection.includes(label), label);
-  assert.doesNotMatch(projection, /media_cmc_step_wifi|media_cl_left|media_cl_right|media_cl_top|media_cl_bottom/,
-    'vehicle link child pages keep connection and display configuration on the shared settings page');
+  const workspace = await readFile(new URL('ProjectionWorkspacePage.kt', ui), 'utf8');
+  for (const label of ['projection_preview_title', 'projection_logs_title', 'projection_one_tap', 'ProjectionMode.Navigation']) assert.ok(workspace.includes(label), label);
   const visual = pages['AndroidMediaVisual.kt'];
   for (const label of ['media_cw_tab_mine', 'media_cw_tab_market', 'media_host_wallpaper_slot_main', 'media_host_wallpaper_slot_speed', 'media_home_wallpaper_enabled',
     'media_home_wallpaper_alpha', 'media_home_wallpaper_blur', 'media_vm_style_title', 'media_vm_source_title', 'media_vm_custom_pick']) assert.ok(visual.includes(label), label);

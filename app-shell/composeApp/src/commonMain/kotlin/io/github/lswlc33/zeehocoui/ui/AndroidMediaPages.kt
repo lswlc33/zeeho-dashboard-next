@@ -32,8 +32,6 @@ fun AndroidMediaPage(
             "audio" -> AndroidMediaAudioPage(state, repository, onBack, onOpen, modifier)
             "audio_market" -> AndroidMediaAudioMarketPage(onBack, modifier)
             "sound_apply" -> AndroidMediaSoundApplyPage(route, state, onBack, modifier)
-            "cast" -> AndroidMediaCastPage(state, onBack, modifier, onOpenSettings = { onOpen("vehicle_link/settings") })
-            "carlife" -> AndroidMediaCarLifePage(state, onBack, modifier, onOpenSettings = { onOpen("vehicle_link/settings") })
             "wallpapers" -> AndroidMediaWallpaperPage(state, onBack, onOpen, modifier)
             "wallpaper_new" -> AndroidMediaWallpaperNewPage(state, onBack, onOpen, modifier)
             "wallpaper_detail" -> AndroidMediaWallpaperDetailPage(route.substringAfter('/'), state, onBack, onOpen, modifier)
@@ -53,7 +51,7 @@ fun AndroidMediaPage(
 }
 
 internal val AndroidMediaRoutes = setOf(
-    "audio", "audio_market", "sound_apply", "cast", "carlife", "wallpapers",
+    "audio", "audio_market", "sound_apply", "wallpapers",
     "wallpaper_new", "wallpaper_detail", "wallpaper_apply", "wallpaper_market_detail",
     "wallpaper_experimental", "home_wallpaper", "vehicle_model", "vehicle_model_paint", "mall",
     "themes", "theme_detail",

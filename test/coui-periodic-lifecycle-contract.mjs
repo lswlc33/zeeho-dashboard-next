@@ -107,7 +107,7 @@ try {
  assert.ok(readFileSync(path.join(source,'CouiForegroundRefresh.kt'),'utf8').includes('CouiPagePolling(30_000') && readFileSync(path.join(source,'CouiForegroundRefresh.kt'),'utf8').includes('repository.refreshVisible()'), 'Retained foreground refresh component stays callable');
  const settings=readFileSync(path.join(source,'vehicle/settings/ui/CouiVehicleSettingsPage.kt'),'utf8');
  assert.ok(settings.includes('CouiVehicleSettingsSync(state, blocked = loading || writing || editorOpen || editorChoice != null || pending != null'), '设置页必须接入实际快照同步及草稿门禁');
- assert.ok(readFileSync(path.join(source,'CouiCastActivity.kt'),'utf8').includes('CouiPagePolling(1_000)'),'Cast page polling must use lifecycle visibility scheduling');
+ assert.ok(readFileSync(path.join(source,'cast/CastService.java'),'utf8').includes('mainHandler.postDelayed(this, 1000L)'),'Cast service polling must remain lifecycle-owned');
  assert.ok(readFileSync(path.join(source,'CouiVehicleSettingsSync.kt'),'utf8').includes('CouiVehicleSettingsSync('), 'Retained vehicle settings snapshot sync remains implemented');
  const service=readFileSync(path.join(source,'cast/CastService.java'),'utf8');assert.ok(service.includes('mainHandler.postDelayed(this, 1000L)')&&service.includes('ownerIsCurrent(ownerCurrent)'),'后台投屏身份监督仍由服务独立持有');
  compile(polling,external);execute(run());

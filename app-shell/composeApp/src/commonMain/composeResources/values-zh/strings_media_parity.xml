@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Extracted original Android media and visual page labels. -->
-    <string name="media_cm_cast_title">车机投屏</string>
+    <string name="media_cm_cast_title">手机镜像</string>
     <string name="media_cm_audio_title">车机音效</string>
     <string name="media_cm_cancel">取消</string>
     <string name="media_cm_confirm">确认</string>
@@ -366,14 +366,14 @@
     <string name="media_cmc_start_hint">点击开始后按系统提示授权，即会自动投屏。</string>
     <string name="media_cmc_log_title">详细日志</string>
     <string name="media_cmc_log_empty">暂无投屏日志。</string>
-    <string name="media_cl_title">车机互联</string>
+    <string name="media_cl_title">手机互联</string>
     <string name="media_cl_setup_category">投屏配置</string>
     <string name="media_cl_target_model">投屏对象</string>
     <string name="media_cl_target_model_summary">选择仪表屏幕尺寸与车型协议</string>
     <string name="media_cl_protocol">连接协议</string>
     <string name="media_cl_protocol_summary">自动本机车联组件或手动指定协议</string>
     <string name="media_cl_protocol_auto">自动</string>
-    <string name="media_cl_protocol_xiaomi">小米</string>
+    <string name="media_cl_protocol_xiaomi">小米 CarWith（CarLife 4.1）</string>
     <string name="media_cl_protocol_oppo">OPPO Car+</string>
     <string name="media_cl_protocol_vivo">vivo</string>
     <string name="media_cl_protocol_baidu">百度</string>

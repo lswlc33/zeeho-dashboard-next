@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cl_title">Vehicle Link</string>
+    <string name="cl_title">Phone link</string>
     <string name="cl_instrument">Instrument</string>
     <string name="cl_connect">Connect instrument</string>
     <string name="cl_disconnect">Disconnect instrument</string>

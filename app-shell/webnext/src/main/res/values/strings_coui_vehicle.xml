@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="projection_navigation_title">投屏导航</string>
+    <string name="vs_search_hint">搜索车辆设置</string>
+    <string name="vs_search_history">最近搜索</string>
+    <string name="vs_search_empty">没有匹配的车辆设置</string>
+    <string name="search_empty">没有匹配的车辆设置</string>
+    <string name="search_hint">搜索车辆设置</string>
+    <string name="search_history">最近搜索</string>
     <string name="cv_button_hello">Hello 音效</string>
     <string name="cv_button_cushion_unlock">解锁座垫</string>
     <string name="cv_button_steep_slope_descent">陡坡缓降设置</string>

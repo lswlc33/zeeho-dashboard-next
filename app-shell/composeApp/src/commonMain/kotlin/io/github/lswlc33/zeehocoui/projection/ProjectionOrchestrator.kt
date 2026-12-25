@@ -1,0 +1,402 @@
+package io.github.lswlc33.zeehocoui.projection
+
+import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.time.Clock
+
+/** Serializes one projection session and rejects results from an obsolete identity/session. */
+public class ProjectionOrchestrator(
+    private val driver: ProjectionDriver = NoProjectionDriver,
+    private val identityCurrent: (AppFeatureIdentity) -> Boolean = { true },
+    private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+) {
+    private val mutableSnapshot = MutableStateFlow(ProjectionSnapshot())
+    public val snapshot: StateFlow<ProjectionSnapshot> = mutableSnapshot.asStateFlow()
+
+    private var operationSerial: Long = 0L
+    private var activeSerial: Long = 0L
+    private var activeRequest: ProjectionRequest? = null
+    private var busy: Boolean = false
+
+    public suspend fun start(request: ProjectionRequest): Boolean {
+        if (busy) return false
+        busy = true
+        val serial = ++operationSerial
+        activeSerial = serial
+        activeRequest = request
+        publish(request, ProjectionPhase.Preparing, stepFor(request.mode), event = "开始${request.mode.displayName}")
+        return try {
+            val prepared = driver.prepare(request)
+            if (!isCurrent(request, serial)) return false
+            if (!prepared.accepted) {
+                fail(request, serial, prepared.message.ifBlank { "准备失败" })
+                return false
+            }
+            val preparedSnapshot = mutableSnapshot.value.copy(
+                previewAvailable = prepared.previewAvailable,
+                message = prepared.message,
+            )
+            mutableSnapshot.value = preparedSnapshot
+            when (request.mode) {
+                ProjectionMode.Mirror -> startMirror(request, serial, prepared)
+                ProjectionMode.CarLink -> startCarLink(request, serial, prepared)
+                ProjectionMode.Navigation -> startNavigation(request, serial, prepared)
+            }
+        } finally {
+            busy = false
+        }
+    }
+
+    /** Requests system screen capture without starting the vehicle output. */
+    public suspend fun requestScreenCapturePermission(request: ProjectionRequest): Boolean {
+        if (request.mode != ProjectionMode.Mirror || busy) return false
+        val serial = ++operationSerial
+        activeSerial = serial
+        activeRequest = request
+        publish(request, ProjectionPhase.AwaitingPermission, ProjectionStep.Permission, event = "请求录屏权限")
+        busy = true
+        return try {
+            val result = driver.requestScreenCapturePermission(request)
+            if (!isCurrent(request, serial)) return false
+            when {
+                !result.accepted -> {
+                    fail(request, serial, result.message.ifBlank { "录屏权限请求失败" })
+                    false
+                }
+                !result.permissionGranted -> {
+                    mutableSnapshot.value = mutableSnapshot.value.copy(
+                        phase = ProjectionPhase.AwaitingPermission,
+                        step = ProjectionStep.Permission,
+                        message = result.message,
+                    )
+                    appendLog("等待录屏权限")
+                    false
+                }
+                else -> {
+                    mutableSnapshot.value = mutableSnapshot.value.copy(
+                        phase = ProjectionPhase.Idle,
+                        step = ProjectionStep.LocalSource,
+                        completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.Permission,
+                        message = result.message,
+                    )
+                    appendLog("录屏权限已获得")
+                    true
+                }
+            }
+        } finally {
+            busy = false
+        }
+    }
+
+    public suspend fun runDynamicTest(request: ProjectionRequest): Boolean {
+        if (busy) return false
+        busy = true
+        val serial = ++operationSerial
+        activeSerial = serial
+        activeRequest = request
+        publish(request, ProjectionPhase.Connecting, ProjectionStep.VehicleOutput, event = "开始动态图投送测试")
+        return try {
+            val result = driver.runDynamicTest(request)
+            if (!isCurrent(request, serial)) return false
+            if (!result.accepted) {
+                fail(request, serial, result.message.ifBlank { "动态图测试失败" })
+                false
+            } else if (result.connected && (result.firstFrame || result.previewAvailable)) {
+                mutableSnapshot.value = mutableSnapshot.value.copy(
+                    phase = ProjectionPhase.Streaming,
+                    connected = true,
+                    firstFrame = result.firstFrame,
+                    previewAvailable = result.previewAvailable,
+                    completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.VehicleOutput,
+                    message = result.message,
+                )
+                appendLog("动态图已出画")
+                true
+            } else {
+                mutableSnapshot.value = mutableSnapshot.value.copy(
+                    phase = ProjectionPhase.WaitingFirstFrame,
+                    connected = result.connected,
+                    message = result.message.ifBlank { "等待动态图首帧" },
+                )
+                appendLog("等待动态图首帧")
+                false
+            }
+        } finally {
+            busy = false
+        }
+    }
+
+    public suspend fun stop(): Boolean {
+        if (!busy && mutableSnapshot.value.phase == ProjectionPhase.Idle && activeRequest == null) return true
+        busy = true
+        val request = activeRequest
+        val serial = ++operationSerial
+        activeSerial = serial
+        if (request != null) {
+            mutableSnapshot.value = mutableSnapshot.value.copy(phase = ProjectionPhase.Stopping, message = "正在停止")
+            appendLog("开始停止投送")
+        }
+        return try {
+            driver.stop()
+            mutableSnapshot.value = mutableSnapshot.value.copy(
+                request = null,
+                phase = ProjectionPhase.Idle,
+                step = null,
+                completedSteps = emptySet(),
+                sourceReady = false,
+                connected = false,
+                firstFrame = false,
+                previewAvailable = false,
+                message = "",
+            )
+            activeRequest = null
+            true
+        } finally {
+            busy = false
+        }
+    }
+
+    /** Called by a host when a source becomes ready after the initial command returned. */
+    public fun notifySourceReady(requestId: String, message: String = "本机源已就绪") {
+        val current = mutableSnapshot.value
+        if (!isActiveRequest(requestId)) return
+        mutableSnapshot.value = current.copy(
+            phase = ProjectionPhase.SourceReady,
+            step = ProjectionStep.VehicleOutput,
+            sourceReady = true,
+            completedSteps = current.completedSteps + ProjectionStep.LocalSource,
+            message = message,
+            logs = current.logs + ProjectionLogEntry(nowMillis(), message),
+        )
+    }
+
+    /** Called by a host after the vehicle control handshake succeeds. */
+    public fun notifyConnected(requestId: String, message: String = "车机连接已建立") {
+        val current = mutableSnapshot.value
+        if (!isActiveRequest(requestId)) return
+        mutableSnapshot.value = current.copy(
+            phase = ProjectionPhase.Handshaking,
+            step = ProjectionStep.VehicleOutput,
+            connected = true,
+            message = message,
+            logs = current.logs + ProjectionLogEntry(nowMillis(), message),
+        )
+    }
+
+    /** Called by a host after the first real video frame or map surface is available. */
+    public fun notifyFirstFrame(requestId: String, message: String = "已收到首帧") {
+        val current = mutableSnapshot.value
+        if (!isActiveRequest(requestId)) return
+        mutableSnapshot.value = current.copy(
+            phase = ProjectionPhase.Streaming,
+            step = ProjectionStep.VehicleOutput,
+            connected = true,
+            firstFrame = true,
+            previewAvailable = true,
+            completedSteps = current.completedSteps + ProjectionStep.VehicleOutput,
+            message = message,
+            logs = current.logs + ProjectionLogEntry(nowMillis(), message),
+        )
+    }
+
+    public fun copyableLogs(): String = mutableSnapshot.value.logs.joinToString("\n") { it.format() }
+
+    private suspend fun startMirror(
+        request: ProjectionRequest,
+        serial: Long,
+        prepared: ProjectionDriverResult,
+    ): Boolean {
+        var permission = prepared
+        if (!permission.permissionGranted) {
+            mutableSnapshot.value = mutableSnapshot.value.copy(
+                phase = ProjectionPhase.AwaitingPermission,
+                step = ProjectionStep.Permission,
+                message = "需要录屏权限",
+            )
+            appendLog("请求录屏权限")
+            permission = driver.requestScreenCapturePermission(request)
+            if (!isCurrent(request, serial)) return false
+        }
+        if (!permission.accepted) {
+            fail(request, serial, permission.message.ifBlank { "录屏权限请求失败" })
+            return false
+        }
+        if (!permission.permissionGranted) {
+            mutableSnapshot.value = mutableSnapshot.value.copy(
+                phase = ProjectionPhase.AwaitingPermission,
+                step = ProjectionStep.Permission,
+                message = permission.message.ifBlank { "等待系统授权" },
+            )
+            appendLog("等待录屏授权")
+            return false
+        }
+        mutableSnapshot.value = mutableSnapshot.value.copy(
+            phase = ProjectionPhase.Connecting,
+            step = ProjectionStep.VehicleOutput,
+            completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.Permission,
+            message = "录屏权限已获得，开始连接车机",
+        )
+        appendLog("录屏权限已获得，开始连接车机")
+        return startOutput(request, serial)
+    }
+
+    private suspend fun startCarLink(
+        request: ProjectionRequest,
+        serial: Long,
+        prepared: ProjectionDriverResult,
+    ): Boolean {
+        if (!prepared.sourceReady) {
+            mutableSnapshot.value = mutableSnapshot.value.copy(
+                phase = ProjectionPhase.SourceStarting,
+                step = ProjectionStep.LocalSource,
+                message = prepared.message.ifBlank { "正在启动本机车联" },
+            )
+            appendLog("启动本机车联")
+            val source = driver.startLocalSource(request)
+            if (!isCurrent(request, serial)) return false
+            if (!source.accepted) {
+                fail(request, serial, source.message.ifBlank { "本机车联启动失败" })
+                return false
+            }
+            if (!source.sourceReady) {
+                mutableSnapshot.value = mutableSnapshot.value.copy(
+                    phase = ProjectionPhase.SourceStarting,
+                    step = ProjectionStep.LocalSource,
+                    message = source.message.ifBlank { "等待本机车联画面" },
+                )
+                appendLog("等待本机车联画面")
+                return false
+            }
+            mutableSnapshot.value = mutableSnapshot.value.copy(
+                phase = ProjectionPhase.SourceReady,
+                step = ProjectionStep.VehicleOutput,
+                sourceReady = true,
+                completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.LocalSource,
+            )
+            appendLog("本机车联画面已就绪")
+        } else {
+            mutableSnapshot.value = mutableSnapshot.value.copy(
+                phase = ProjectionPhase.SourceReady,
+                step = ProjectionStep.VehicleOutput,
+                sourceReady = true,
+                completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.LocalSource,
+                message = prepared.message.ifBlank { "本机车联画面已就绪" },
+            )
+        }
+        return startOutput(request, serial)
+    }
+
+    private suspend fun startNavigation(
+        request: ProjectionRequest,
+        serial: Long,
+        prepared: ProjectionDriverResult,
+    ): Boolean {
+        if (!prepared.mapReady && !prepared.previewAvailable) {
+            fail(request, serial, prepared.message.ifBlank { "导航地图尚未就绪" })
+            return false
+        }
+        mutableSnapshot.value = mutableSnapshot.value.copy(
+            phase = ProjectionPhase.Connecting,
+            step = ProjectionStep.VehicleOutput,
+            previewAvailable = true,
+            message = prepared.message.ifBlank { "地图已就绪，开始连接车机" },
+        )
+        appendLog("导航地图已就绪，开始连接车机")
+        return startOutput(request, serial)
+    }
+
+    private suspend fun startOutput(request: ProjectionRequest, serial: Long): Boolean {
+        val output = driver.startVehicleOutput(request)
+        if (!isCurrent(request, serial)) return false
+        if (!output.accepted) {
+            fail(request, serial, output.message.ifBlank { "车机输出启动失败" })
+            return false
+        }
+        return when {
+            !output.connected -> {
+                mutableSnapshot.value = mutableSnapshot.value.copy(
+                    phase = ProjectionPhase.Connecting,
+                    step = ProjectionStep.VehicleOutput,
+                    message = output.message.ifBlank { "正在连接车机" },
+                )
+                appendLog("等待车机连接")
+                false
+            }
+            !output.firstFrame && !output.previewAvailable -> {
+                mutableSnapshot.value = mutableSnapshot.value.copy(
+                    phase = ProjectionPhase.WaitingFirstFrame,
+                    step = ProjectionStep.VehicleOutput,
+                    connected = true,
+                    message = output.message.ifBlank { "等待车机首帧" },
+                )
+                appendLog("车机已连接，等待首帧")
+                false
+            }
+            else -> {
+                mutableSnapshot.value = mutableSnapshot.value.copy(
+                    phase = ProjectionPhase.Streaming,
+                    step = ProjectionStep.VehicleOutput,
+                    connected = true,
+                    firstFrame = output.firstFrame,
+                    previewAvailable = output.previewAvailable || output.firstFrame,
+                    completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.VehicleOutput,
+                    message = output.message.ifBlank { "正在投送" },
+                )
+                appendLog("已收到首帧，开始投送")
+                true
+            }
+        }
+    }
+
+    private fun publish(
+        request: ProjectionRequest,
+        phase: ProjectionPhase,
+        step: ProjectionStep?,
+        event: String,
+    ) {
+        mutableSnapshot.value = ProjectionSnapshot(
+            request = request,
+            phase = phase,
+            step = step,
+            logs = listOf(ProjectionLogEntry(nowMillis(), event)),
+        )
+    }
+
+    private fun appendLog(event: String) {
+        mutableSnapshot.value = mutableSnapshot.value.copy(
+            logs = (mutableSnapshot.value.logs + ProjectionLogEntry(nowMillis(), event)).takeLast(100),
+        )
+    }
+
+    private fun fail(request: ProjectionRequest, serial: Long, reason: String) {
+        if (!isCurrent(request, serial)) return
+        mutableSnapshot.value = mutableSnapshot.value.copy(
+            phase = ProjectionPhase.Failed,
+            step = mutableSnapshot.value.step,
+            message = reason,
+            logs = (mutableSnapshot.value.logs + ProjectionLogEntry(nowMillis(), reason)).takeLast(100),
+        )
+    }
+
+    private fun isActiveRequest(requestId: String): Boolean =
+        activeRequest?.requestId == requestId && mutableSnapshot.value.request?.requestId == requestId
+
+    private fun isCurrent(request: ProjectionRequest, serial: Long): Boolean =
+        operationSerial == serial && activeSerial == serial &&
+            (request.identity == null || identityCurrent(request.identity))
+
+    private fun stepFor(mode: ProjectionMode): ProjectionStep = when (mode) {
+        ProjectionMode.Mirror -> ProjectionStep.Permission
+        ProjectionMode.CarLink -> ProjectionStep.LocalSource
+        ProjectionMode.Navigation -> ProjectionStep.VehicleOutput
+    }
+
+    private val ProjectionMode.displayName: String
+        get() = when (this) {
+            ProjectionMode.Mirror -> "手机镜像"
+            ProjectionMode.CarLink -> "手机互联"
+            ProjectionMode.Navigation -> "投屏导航"
+        }
+}

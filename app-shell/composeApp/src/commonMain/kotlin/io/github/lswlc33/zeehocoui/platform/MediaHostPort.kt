@@ -77,9 +77,10 @@ interface MediaHostPort {
     /** true only after the vehicle acknowledges this payload. Does not update the cloud. */
     suspend fun sendSound(identity: AppFeatureIdentity, address: String, deviceName: String, audioNo: Int, payload: ByteArray): Boolean = false
     /**
-     * Native cast action. Hosts without ScreenCast support must return false; "start" is successful
-     * only when the native capture and transport actually accept the request.
+     * Legacy page/native seam. New projection pages must use [ProjectionHostPort] instead.
+     * Retained so existing non-projection media consumers remain source-compatible during migration.
      */
+    @Deprecated("Use ProjectionHostPort for projection pages; retained for legacy media consumers.")
     suspend fun cast(identity: AppFeatureIdentity, action: String, home: JsonObject, tier: String = "auto", displayMode: String = "original", fps: Int = 60, bitrate: Int = 6_291_456): Boolean = false
     /** Unified entry point for screen cast, CarLife and navigation projection. */
     suspend fun unifiedProjection(
@@ -107,6 +108,11 @@ interface MediaHostPort {
     }
     @Composable
     fun ScreenCastPicker(modifier: Modifier) {}
+    /**
+     * Legacy page/native seam. New projection pages must use [ProjectionHostPort] instead.
+     * Retained so existing non-projection media consumers remain source-compatible during migration.
+     */
+    @Deprecated("Use ProjectionHostPort for projection pages; retained for legacy media consumers.")
     suspend fun carLife(identity: AppFeatureIdentity, action: String, args: JsonObject = JsonObject(emptyMap())): Boolean = false
     /** Native package/connection work. Cloud detail and receipt calls remain in common. */
     suspend fun wallpaper(identity: AppFeatureIdentity, action: String, spec: JsonObject,

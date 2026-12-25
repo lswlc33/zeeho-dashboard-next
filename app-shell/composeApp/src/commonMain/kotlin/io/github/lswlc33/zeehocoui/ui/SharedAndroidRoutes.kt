@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy
 import io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsPage
 import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.projection.ProjectionMode
 import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
 import io.github.lswlc33.zeehocoui.platform.PlatformFileExchange
 import io.github.lswlc33.zeehocoui.platform.AppHostCapabilities
@@ -44,7 +45,10 @@ internal val sharedAndroidDestinations: List<AppRoute> = listOf(
     AppRoute.Location,
     AppRoute.Mall,
     AppRoute.Cast,
+    AppRoute.ProjectionMirror,
+    AppRoute.ProjectionCarLink,
     AppRoute.ProjectionNavigation,
+    AppRoute.ProjectionSettings,
     AppRoute.CarLife,
     AppRoute.CarPlay,
     AppRoute.VehicleLink,
@@ -135,13 +139,15 @@ internal fun SharedAndroidRoutePage(
         root == "capabilities" -> CapabilitiesPage(onBack)
         root in androidSystemFeatureRoutes -> AndroidSystemFeaturePage(root, state, onBack)
         root in androidSystemRoutes -> AndroidSystemPage(root, state, onBack, onOpen)
-        root == "carplay" -> CarPlayEntryPage(state, onBack, settings = path == "carplay/settings", onOpenSettings = { onOpen("carplay/settings") })
-        root == "vehicle_link" -> CompositionLocalProvider(LocalMediaRepository provides repository) {
-            val settings = path == "vehicle_link/settings"
-            if (settings) VehicleProjectionSettingsPage(repository, state, onBack)
-            else VehicleLinkPage(state, onBack, onOpenSettings = { onOpen("vehicle_link/settings") })
+        root == "projection_mirror" -> ProjectionWorkspacePage(ProjectionMode.Mirror, state, onBack, { onOpen("projection_settings") })
+        root == "projection_car_link" -> ProjectionWorkspacePage(ProjectionMode.CarLink, state, onBack, { onOpen("projection_settings") })
+        root == "projection_navigation" -> ProjectionWorkspacePage(ProjectionMode.Navigation, state, onBack, { onOpen("projection_settings") })
+        root == "projection_settings" -> ProjectionSettingsPage(state, onBack)
+        root == "cast" -> ProjectionWorkspacePage(ProjectionMode.Mirror, state, onBack, { onOpen("projection_settings") })
+        root == "carlife" || root == "carplay" || root == "vehicle_link" -> {
+            if (path.endsWith("/settings")) ProjectionSettingsPage(state, onBack)
+            else ProjectionWorkspacePage(ProjectionMode.CarLink, state, onBack, { onOpen("projection_settings") })
         }
-        root == "projection_navigation" -> ProjectionNavigationPage(repository, state, onBack, onOpen)
         root in AndroidMediaRoutes -> AndroidMediaPage(path, state, repository, onBack, onOpen)
         root in setOf("controller", "external_devices", "inductive", "inductive3", "gauge", "gauge_settings",
             "vehicle_share", "vehicle_nfc", "app_center", "ota", "ota_push", "ota_settings", "tire") ->

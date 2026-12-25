@@ -512,7 +512,7 @@ public final class ZeehoCastBridge {
      * 静态入口：只清掉落盘的最近一次配对材料，不碰会话、不做文档信任校验。
      *
      * <p>和实例方法 {@link #forgetProfile()} 的区别：那个是给可信网页调的，会顺带要求停止
-     * 会话；这个给壳里的原生投屏页用（{@code CouiCastActivity}），只做一件事——把私有
+     * 会话；这个给统一投送宿主调用，写入私有
      * prefs {@code zeeho_cast} 里的 {@code last_profile} 删掉。
      *
      * <p>返回值是**删后回读**的结论（当前确实没有配对材料），不是“删除前曾经存过材料”。

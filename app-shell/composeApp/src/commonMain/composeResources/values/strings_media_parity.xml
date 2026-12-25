@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Extracted original Android media and visual page labels. -->
-    <string name="media_cm_cast_title">Vehicle casting</string>
+    <string name="media_cm_cast_title">Phone mirroring</string>
     <string name="media_cm_audio_title">Vehicle sounds</string>
     <string name="media_cm_cancel">Cancel</string>
     <string name="media_cm_confirm">Confirm</string>
@@ -366,7 +366,7 @@
     <string name="media_cmc_start_hint">After you start, approve screen capture when prompted. Casting will begin automatically.</string>
     <string name="media_cmc_log_title">Detailed log</string>
     <string name="media_cmc_log_empty">No casting logs yet.</string>
-    <string name="media_cl_title">Vehicle Link</string>
+    <string name="media_cl_title">Phone link</string>
     <string name="media_cl_setup_category">Projection setup</string>
     <string name="media_cl_target_model">Target instrument</string>
     <string name="media_cl_target_model_summary">Choose screen size and instrument protocol</string>

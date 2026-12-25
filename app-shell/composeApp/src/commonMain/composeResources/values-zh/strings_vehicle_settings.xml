@@ -85,14 +85,8 @@
     <string name="vs_cf_inductive_3">感应解锁 3.0</string>
     <string name="vs_cf_widgets">桌面小组件</string>
     <string name="vs_cf_widgets_hint">已有小组件与系统添加入口</string>
-    <string name="vs_cl_title">车机互联</string>
-    <string name="vs_vehicle_link_cast">投屏</string>
-    <string name="vs_vehicle_link_cast_hint">手机屏幕</string>
-    <string name="vs_vehicle_link_carlife">车联</string>
-    <string name="vs_vehicle_link_carlife_hint">CarLife</string>
-    <string name="vs_vehicle_link_navigation">导航</string>
-    <string name="vs_vehicle_link_navigation_hint">横屏地图</string>
-    <string name="vs_cm_cast_title">车机投屏</string>
+    <string name="vs_cl_title">手机互联</string>
+    <string name="vs_cm_cast_title">手机镜像</string>
     <string name="vs_coui_cancel">取消</string>
     <string name="vs_coui_confirm">确认</string>
     <string name="vs_coui_preview_setting_channel">通道 %1$s</string>
@@ -134,6 +128,7 @@
     <string name="vs_cv_12hour">12 小时制</string>
     <string name="vs_cv_24hour">24 小时制</string>
     <string name="vs_cv_accepted">请求已受理，正在核对设置…</string>
+    <string name="vs_cv_app_center">应用中心</string>
     <string name="vs_cv_apply">应用所选值</string>
     <string name="vs_cv_assist">辅助驾驶</string>
     <string name="vs_cv_audio_channel">蓝牙音乐声音通道</string>
@@ -325,8 +320,8 @@
     <string name="vs_cvs_speed_ae7_only">暂只支持AE7</string>
     <string name="vs_cvs_speed_not_applicable">不适用于该车型</string>
     <string name="vs_meter_key_oem_failed">仪表未确认切回原车按键，车辆设置未发送。</string>
-    <string name="vs_search_history">搜索历史</string>
+    <string name="vs_projection_navigation_title">投屏导航</string>
+    <string name="vs_search_empty">没有匹配的车辆设置</string>
     <string name="vs_search_hint">搜索车辆设置</string>
-    <string name="vs_search_empty">没有匹配的设置项</string>
-    <string name="vs_cv_app_center">应用中心</string>
+    <string name="vs_search_history">最近搜索</string>
 </resources>

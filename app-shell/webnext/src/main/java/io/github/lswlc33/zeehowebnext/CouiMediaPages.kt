@@ -91,20 +91,12 @@ fun CouiMediaFeaturePage(
     onOpenSoundApply: (id: String, slotCode: Int) -> Unit = { _, _ -> },
     onOpenSoundApplyLocal: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     if (id == "cast" || id == "carlife") {
-        val context = LocalContext.current
-        LaunchedEffect(Unit) {
-            val activity = if (id == "carlife") CouiCarLifeActivity::class.java else CouiCastActivity::class.java
-            try { context.startActivity(Intent(context, activity)) }
-            catch (_: RuntimeException) {
-                android.widget.Toast.makeText(context, R.string.cm_cast_open_failed, android.widget.Toast.LENGTH_SHORT).show()
-            }
-            // 入口只负责交接，不保留一层需要再次返回的中转页面。
-            onBack()
-        }
+        android.widget.Toast.makeText(context, R.string.cm_cast_open_failed, android.widget.Toast.LENGTH_SHORT).show()
+        onBack()
         return
     }
-    val context = LocalContext.current
     val state by repository.state.collectAsState()
     val identity = mediaIdentity(repository)
     val uploadRequests = rememberCouiFeatureRequestScope(repository, state.accountEpoch, state.vehicleEpoch)

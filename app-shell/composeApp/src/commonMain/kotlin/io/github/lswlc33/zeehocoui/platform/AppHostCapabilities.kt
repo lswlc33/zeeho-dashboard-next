@@ -35,7 +35,8 @@ public data class AppHostCapabilities(
         "widgets" -> widgets
         "system_surfaces" -> widgets && !androidSystem
         // A diagnostic destination alone never grants access to an Android-native projection route.
-        "cast" -> androidProjection
+        "cast", "projection_mirror", "projection_car_link", "projection_navigation", "projection_settings" ->
+            androidProjection || carWithin || carPlay
         "carlife" -> carWithin
         "app_center" -> meterApps
         "carplay" -> carPlay

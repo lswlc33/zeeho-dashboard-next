@@ -104,6 +104,7 @@ class CouiMainActivity : ComponentActivity() {
         setContent {
             val device = rememberAndroidDeviceHostPort(runtime.repository)
             val media = rememberAndroidMediaHostPort(runtime.repository)
+            val projection = remember(media) { MediaProjectionHostAdapter(media, NoIosCarPlayBridge) }
             val currentMedia = rememberAndroidCurrentMediaHostPort()
             val mall = rememberAndroidMallHostPort()
             val profile = rememberAndroidProfileHostPort(runtime.repository)
@@ -125,6 +126,7 @@ class CouiMainActivity : ComponentActivity() {
                 LocalStartupTiming provides startup,
                 LocalDeviceHostPort provides device,
                 LocalMediaHostPort provides media,
+                LocalProjectionHostPort provides projection,
                 LocalCurrentMediaHostPort provides currentMedia,
                 LocalMallHostPort provides mall,
                 LocalProfileHostPort provides profile,
@@ -139,6 +141,7 @@ class CouiMainActivity : ComponentActivity() {
                     initialRefresh = initialRefresh,
                     iosDiagnosticsEnabled = false,
                     capabilities = AppHostCapabilities(androidSystem = true, widgets = true, androidProjection = true, carWithin = true, meterApps = true, tasks = true, platform = AppHostPlatform.Android),
+                    projectionHost = projection,
                     onDarkChanged = ::systemBars,
                     onActiveRouteChanged = { foregroundRoute = it.substringBefore('/').substringBefore('?') },
                     hostRequest = pendingHost,

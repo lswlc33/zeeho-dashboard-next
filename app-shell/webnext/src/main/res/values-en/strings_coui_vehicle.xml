@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="projection_navigation_title">Projected navigation</string>
+    <string name="vs_search_hint">Search vehicle settings</string>
+    <string name="vs_search_history">Recent searches</string>
+    <string name="vs_search_empty">No matching vehicle settings</string>
+    <string name="search_empty">No matching vehicle settings</string>
+    <string name="search_hint">Search vehicle settings</string>
+    <string name="search_history">Recent searches</string>
     <string name="cv_button_hello">Hello sound</string>
     <string name="cv_button_cushion_unlock">Open seat</string>
     <string name="cv_button_steep_slope_descent">Hill descent settings</string>

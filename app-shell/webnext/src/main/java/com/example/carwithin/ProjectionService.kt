@@ -26,7 +26,7 @@ import android.view.Surface
 import com.example.carwithin.vendor.carlife.CarLifeLink
 import com.example.carwithin.vendor.media.H264Decoder
 import io.github.lswlc33.zeehowebnext.cast.CastP2pLink
-import io.github.lswlc33.zeehowebnext.CouiCarLifeActivity
+import io.github.lswlc33.zeehowebnext.CouiMainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -648,7 +648,7 @@ class ProjectionService : Service() {
     private fun keepRunning(mediaProjection: Boolean = false) {
         if (foreground && (!mediaProjection || mediaProjectionForeground)) return
         if (!foreground) startService(Intent(this, ProjectionService::class.java))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, CouiCarLifeActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, CouiMainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 0, Intent(this, ProjectionService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_slideshow)

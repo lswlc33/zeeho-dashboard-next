@@ -128,14 +128,17 @@ internal fun HomeShortcut(id: String, open: (CouiRoute) -> Unit) {
             val host = LocalAppHostCapabilities.current
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = host.allowsRoute("vehicle_link"), onClick = { open(CouiRoute.VehicleLink) }, modifier = Modifier.weight(1f)) {
+                    Button(enabled = host.allowsRoute("projection_car_link"), onClick = { open(CouiRoute.ProjectionCarLink) }, modifier = Modifier.weight(1f)) {
                         Icon(CouiMaterialSymbols.VehicleScooter, null, Modifier.size(18.dp))
                         Text(stringResource(Res.string.media_cl_title))
                     }
-                    Button(enabled = host.allowsRoute("cast"), onClick = { open(CouiRoute.Cast) }, modifier = Modifier.weight(1f)) {
+                    Button(enabled = host.allowsRoute("projection_mirror"), onClick = { open(CouiRoute.ProjectionMirror) }, modifier = Modifier.weight(1f)) {
                         Icon(COUIIcons.ScreenMirroring, null, Modifier.size(18.dp))
                         Text(stringResource(Res.string.media_cm_cast_title))
                     }
+                }
+                Button(enabled = host.allowsRoute("projection_navigation"), onClick = { open(CouiRoute.ProjectionNavigation) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(Res.string.projection_navigation_title))
                 }
             }
         } else BasicComponent(title = stringResource(homeTiles.getValue(id)), onClick = {

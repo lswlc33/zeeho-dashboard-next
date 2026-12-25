@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cm_cast_title">车机投屏</string>
+    <string name="cm_cast_title">手机镜像</string>
+    <string name="cm_projection_navigation_title">投屏导航</string>
     <string name="cm_audio_title">车机音效</string>
     <string name="cm_cancel">取消</string>
     <string name="cm_confirm">确认</string>

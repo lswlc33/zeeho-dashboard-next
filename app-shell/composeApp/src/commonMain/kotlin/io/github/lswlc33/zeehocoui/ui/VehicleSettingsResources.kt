@@ -132,6 +132,7 @@ fun vehicleSettingsResource(key: Int): StringResource = when (key) {
     VehicleSettingsText.cv_12hour -> Res.string.vs_cv_12hour
     VehicleSettingsText.cv_24hour -> Res.string.vs_cv_24hour
     VehicleSettingsText.cv_accepted -> Res.string.vs_cv_accepted
+    VehicleSettingsText.cv_app_center -> Res.string.vs_cv_app_center
     VehicleSettingsText.cv_apply -> Res.string.vs_cv_apply
     VehicleSettingsText.cv_assist -> Res.string.vs_cv_assist
     VehicleSettingsText.cv_audio_channel -> Res.string.vs_cv_audio_channel
@@ -268,7 +269,6 @@ fun vehicleSettingsResource(key: Int): StringResource = when (key) {
     VehicleSettingsText.cv_toast_not_applied -> Res.string.vs_cv_toast_not_applied
     VehicleSettingsText.cv_tool_audio -> Res.string.vs_cv_tool_audio
     VehicleSettingsText.cv_tool_audio_hint -> Res.string.vs_cv_tool_audio_hint
-    VehicleSettingsText.cv_app_center -> Res.string.vs_cv_app_center
     VehicleSettingsText.cv_tool_firmware -> Res.string.vs_cv_tool_firmware
     VehicleSettingsText.cv_tool_theme -> Res.string.vs_cv_tool_theme
     VehicleSettingsText.cv_tool_wallpaper -> Res.string.vs_cv_tool_wallpaper
@@ -324,6 +324,10 @@ fun vehicleSettingsResource(key: Int): StringResource = when (key) {
     VehicleSettingsText.cvs_speed_ae7_only -> Res.string.vs_cvs_speed_ae7_only
     VehicleSettingsText.cvs_speed_not_applicable -> Res.string.vs_cvs_speed_not_applicable
     VehicleSettingsText.meter_key_oem_failed -> Res.string.vs_meter_key_oem_failed
+    VehicleSettingsText.projection_navigation_title -> Res.string.vs_projection_navigation_title
+    VehicleSettingsText.search_empty -> Res.string.vs_search_empty
+    VehicleSettingsText.search_hint -> Res.string.vs_search_hint
+    VehicleSettingsText.search_history -> Res.string.vs_search_history
     else -> Res.string.vs_cv_not_available
 }
 
@@ -455,6 +459,7 @@ val vehicleSettingsResourceKeys: List<Int> = listOf(
     VehicleSettingsText.cv_12hour,
     VehicleSettingsText.cv_24hour,
     VehicleSettingsText.cv_accepted,
+    VehicleSettingsText.cv_app_center,
     VehicleSettingsText.cv_apply,
     VehicleSettingsText.cv_assist,
     VehicleSettingsText.cv_audio_channel,
@@ -591,7 +596,6 @@ val vehicleSettingsResourceKeys: List<Int> = listOf(
     VehicleSettingsText.cv_toast_not_applied,
     VehicleSettingsText.cv_tool_audio,
     VehicleSettingsText.cv_tool_audio_hint,
-    VehicleSettingsText.cv_app_center,
     VehicleSettingsText.cv_tool_firmware,
     VehicleSettingsText.cv_tool_theme,
     VehicleSettingsText.cv_tool_wallpaper,
@@ -646,5 +650,9 @@ val vehicleSettingsResourceKeys: List<Int> = listOf(
     VehicleSettingsText.cvs_seat_title,
     VehicleSettingsText.cvs_speed_ae7_only,
     VehicleSettingsText.cvs_speed_not_applicable,
-    VehicleSettingsText.meter_key_oem_failed
+    VehicleSettingsText.meter_key_oem_failed,
+    VehicleSettingsText.projection_navigation_title,
+    VehicleSettingsText.search_empty,
+    VehicleSettingsText.search_hint,
+    VehicleSettingsText.search_history
 )

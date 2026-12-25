@@ -131,6 +131,7 @@ internal fun vehicleSettingsAndroidResource(key: Int): Int = when (key) {
     VehicleSettingsText.cv_12hour -> R.string.cv_12hour
     VehicleSettingsText.cv_24hour -> R.string.cv_24hour
     VehicleSettingsText.cv_accepted -> R.string.cv_accepted
+    VehicleSettingsText.cv_app_center -> R.string.cv_app_center
     VehicleSettingsText.cv_apply -> R.string.cv_apply
     VehicleSettingsText.cv_assist -> R.string.cv_assist
     VehicleSettingsText.cv_audio_channel -> R.string.cv_audio_channel
@@ -267,7 +268,6 @@ internal fun vehicleSettingsAndroidResource(key: Int): Int = when (key) {
     VehicleSettingsText.cv_toast_not_applied -> R.string.cv_toast_not_applied
     VehicleSettingsText.cv_tool_audio -> R.string.cv_tool_audio
     VehicleSettingsText.cv_tool_audio_hint -> R.string.cv_tool_audio_hint
-    VehicleSettingsText.cv_app_center -> R.string.cv_app_center
     VehicleSettingsText.cv_tool_firmware -> R.string.cv_tool_firmware
     VehicleSettingsText.cv_tool_theme -> R.string.cv_tool_theme
     VehicleSettingsText.cv_tool_wallpaper -> R.string.cv_tool_wallpaper
@@ -323,6 +323,10 @@ internal fun vehicleSettingsAndroidResource(key: Int): Int = when (key) {
     VehicleSettingsText.cvs_speed_ae7_only -> R.string.cvs_speed_ae7_only
     VehicleSettingsText.cvs_speed_not_applicable -> R.string.cvs_speed_not_applicable
     VehicleSettingsText.meter_key_oem_failed -> R.string.meter_key_oem_failed
+    VehicleSettingsText.projection_navigation_title -> R.string.projection_navigation_title
+    VehicleSettingsText.search_empty -> R.string.search_empty
+    VehicleSettingsText.search_hint -> R.string.search_hint
+    VehicleSettingsText.search_history -> R.string.search_history
     else -> key
 }
 
@@ -454,6 +458,7 @@ internal fun vehicleSettingsCommonKey(resource: Int): Int = when (resource) {
     R.string.cv_12hour -> VehicleSettingsText.cv_12hour
     R.string.cv_24hour -> VehicleSettingsText.cv_24hour
     R.string.cv_accepted -> VehicleSettingsText.cv_accepted
+    R.string.cv_app_center -> VehicleSettingsText.cv_app_center
     R.string.cv_apply -> VehicleSettingsText.cv_apply
     R.string.cv_assist -> VehicleSettingsText.cv_assist
     R.string.cv_audio_channel -> VehicleSettingsText.cv_audio_channel
@@ -590,7 +595,6 @@ internal fun vehicleSettingsCommonKey(resource: Int): Int = when (resource) {
     R.string.cv_toast_not_applied -> VehicleSettingsText.cv_toast_not_applied
     R.string.cv_tool_audio -> VehicleSettingsText.cv_tool_audio
     R.string.cv_tool_audio_hint -> VehicleSettingsText.cv_tool_audio_hint
-    R.string.cv_app_center -> VehicleSettingsText.cv_app_center
     R.string.cv_tool_firmware -> VehicleSettingsText.cv_tool_firmware
     R.string.cv_tool_theme -> VehicleSettingsText.cv_tool_theme
     R.string.cv_tool_wallpaper -> VehicleSettingsText.cv_tool_wallpaper
@@ -646,5 +650,9 @@ internal fun vehicleSettingsCommonKey(resource: Int): Int = when (resource) {
     R.string.cvs_speed_ae7_only -> VehicleSettingsText.cvs_speed_ae7_only
     R.string.cvs_speed_not_applicable -> VehicleSettingsText.cvs_speed_not_applicable
     R.string.meter_key_oem_failed -> VehicleSettingsText.meter_key_oem_failed
+    R.string.projection_navigation_title -> VehicleSettingsText.projection_navigation_title
+    R.string.search_empty -> VehicleSettingsText.search_empty
+    R.string.search_hint -> VehicleSettingsText.search_hint
+    R.string.search_history -> VehicleSettingsText.search_history
     else -> resource
 }

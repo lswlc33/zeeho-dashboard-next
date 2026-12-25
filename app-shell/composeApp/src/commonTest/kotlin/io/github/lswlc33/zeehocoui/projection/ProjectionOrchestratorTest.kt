@@ -1,0 +1,68 @@
+package io.github.lswlc33.zeehocoui.projection
+
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class ProjectionOrchestratorTest {
+    private class Driver : ProjectionDriver {
+        var permission = true
+        var source = true
+        var output = ProjectionDriverResult(connected = true, firstFrame = true, previewAvailable = true)
+        var stopped = 0
+
+        override suspend fun prepare(request: ProjectionRequest): ProjectionDriverResult =
+            ProjectionDriverResult(permissionGranted = permission, sourceReady = source, mapReady = true, previewAvailable = true)
+
+        override suspend fun requestScreenCapturePermission(request: ProjectionRequest): ProjectionDriverResult =
+            ProjectionDriverResult(permissionGranted = permission)
+
+        override suspend fun startLocalSource(request: ProjectionRequest): ProjectionDriverResult =
+            ProjectionDriverResult(sourceReady = source)
+
+        override suspend fun startVehicleOutput(request: ProjectionRequest): ProjectionDriverResult = output
+
+        override suspend fun stop() { stopped++ }
+    }
+
+    @Test
+    fun oneClickUsesModeSpecificSteps() = runTest {
+        val driver = Driver()
+        val orchestrator = ProjectionOrchestrator(driver)
+        assertTrue(orchestrator.start(ProjectionRequest(ProjectionMode.Mirror, ProjectionContent.FullScreenMirror, ProjectionSettings())))
+        assertEquals(ProjectionPhase.Streaming, orchestrator.snapshot.value.phase)
+        assertTrue(ProjectionStep.Permission in orchestrator.snapshot.value.completedSteps)
+        assertTrue(ProjectionStep.VehicleOutput in orchestrator.snapshot.value.completedSteps)
+
+        orchestrator.stop()
+        assertTrue(orchestrator.start(ProjectionRequest(ProjectionMode.CarLink, ProjectionContent.LocalCarLink("CARWITH"), ProjectionSettings(protocol = "CARWITH"))))
+        assertEquals(ProjectionPhase.Streaming, orchestrator.snapshot.value.phase)
+        assertTrue(ProjectionStep.LocalSource in orchestrator.snapshot.value.completedSteps)
+    }
+
+    @Test
+    fun missingPermissionDoesNotPretendToStream() = runTest {
+        val driver = Driver().apply { permission = false }
+        val orchestrator = ProjectionOrchestrator(driver)
+        assertFalse(orchestrator.start(ProjectionRequest(ProjectionMode.Mirror, ProjectionContent.FullScreenMirror, ProjectionSettings())))
+        assertEquals(ProjectionPhase.AwaitingPermission, orchestrator.snapshot.value.phase)
+        assertFalse(orchestrator.snapshot.value.firstFrame)
+    }
+
+    @Test
+    fun stopIsIdempotentAndLogsAreTimestampedAndRedacted() = runTest {
+        val driver = Driver()
+        val orchestrator = ProjectionOrchestrator(driver)
+        orchestrator.start(ProjectionRequest(ProjectionMode.Navigation, ProjectionContent.NavigationMap(ProjectionMapKind.Driving, routeReady = true), ProjectionSettings()))
+        assertTrue(orchestrator.copyableLogs().contains(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}")))
+        val entry = ProjectionLogEntry(0L, "ssid=secret vin=VIN123 lat=31.123456,121.123456")
+        assertFalse(entry.format().contains("secret"))
+        assertFalse(entry.format().contains("VIN123"))
+        assertFalse(entry.format().contains("31.123456"))
+        assertTrue(orchestrator.stop())
+        assertTrue(orchestrator.stop())
+        assertEquals(1, driver.stopped)
+    }
+}

@@ -38,7 +38,7 @@
 | [CouiBatteryStore.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiBatteryStore.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
 | `CouiBigMapPage.kt`（旧页面，已删除） | 旧页面审计结论不再代表当前实现；请以迁移后的 `AndroidMediaVisual.kt` 为准，并按页面语义区分主题色与内容色。 |
 | [CouiBlur.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiBlur.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
-| [CouiCastActivity.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiCastActivity.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
+| [ProjectionWorkspacePage.kt](../../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProjectionWorkspacePage.kt) | 新统一投送工作区使用 COUI semantic color token 和主题跟随地图预览。 |
 | [CouiChargeCards.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiChargeCards.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
 | [CouiCharts.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiCharts.kt) | 已有primary + 0.62/0.42/0.85 alpha多序列，divider/labelSecondary坐标；无固定彩虹色。数列重叠/透明度不是官方独立色阶，仍需真机暗色及低对比主题人工验证。 |
 | [CouiCommonTopBar.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiCommonTopBar.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
