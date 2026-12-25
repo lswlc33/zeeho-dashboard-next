@@ -32,7 +32,7 @@ fun AndroidMediaPage(
             "audio" -> AndroidMediaAudioPage(state, repository, onBack, onOpen, modifier)
             "audio_market" -> AndroidMediaAudioMarketPage(onBack, modifier)
             "sound_apply" -> AndroidMediaSoundApplyPage(route, state, onBack, modifier)
-            "cast" -> AndroidMediaCastPage(state, onBack, modifier)
+            "cast" -> AndroidMediaCastPage(state, onBack, modifier, onOpenSettings = { onOpen("vehicle_link/settings") })
             "carlife" -> AndroidMediaCarLifePage(state, onBack, modifier, onOpenSettings = { onOpen("vehicle_link/settings") })
             "wallpapers" -> AndroidMediaWallpaperPage(state, onBack, onOpen, modifier)
             "wallpaper_new" -> AndroidMediaWallpaperNewPage(state, onBack, onOpen, modifier)

@@ -83,8 +83,10 @@ private fun createMainViewController(
         val systemHostPort = remember(repository, files, delegate) { IosSystemHostPort(repository, files, delegate?.appGroupIdentifier()) }
         val deviceHostPort = remember(repository, meterApps) { IosDeviceHostPort(repository, meterApps) { controller } }
         val profilePort = remember(repository, client) { IosProfileHostPort(repository, client) }
-        val mediaPort = remember(repository, client, screenCast) { IosMediaHostPort(repository, client, { controller }, screenCast) }
         val carPlayBridge = remember(carPlay) { carPlay?.let { IosNativeCarPlayBridge(it) } }
+        val mediaPort = remember(repository, client, screenCast, carPlayBridge) {
+            IosMediaHostPort(repository, client, { controller }, screenCast, carPlayBridge)
+        }
         val mallPort = remember(repository, client) { IosMallHostPort(repository, client) }
         val vehicleSettingsPort = remember { IosVehicleSettingsPlatformPort() }
         val historyPort = remember(repository, delegate) { IosHistoryHostPort(repository, delegate?.appGroupIdentifier()) }

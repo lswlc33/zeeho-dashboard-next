@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,6 +23,9 @@ import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.stringResource
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 private data class CarPlayTarget(val id: String, val label: String, val width: Int, val height: Int)
 
@@ -82,6 +86,9 @@ internal fun CarPlayEntryPage(
     settings: Boolean = false,
 ) {
     val bridge = LocalIosCarPlayBridge.current
+    val mediaHost = LocalMediaHostPort.current
+    val mediaIdentity = state.historyIdentity()
+    val projectionScope = rememberCoroutineScope()
     val carPlayState by bridge.state.collectAsState()
     val colors = COUITheme.colorScheme
     val vehicle = state.vehicle
@@ -223,6 +230,19 @@ internal fun CarPlayEntryPage(
         "vehicleVin" to (vehicle?.vin ?: ""), "vehicleModel" to (vehicle?.name ?: ""),
         "ssid" to wifiSsid, "password" to wifiPassword, "channel" to wifiChannel,
     )
+    fun startProjection() {
+        val identity = mediaIdentity ?: return
+        val projectionOptions = JsonObject(options().mapValues { (_, value) -> JsonPrimitive(value) })
+        projectionScope.launch {
+            mediaHost.unifiedProjection(identity, UnifiedProjectionTarget.CarLife, "start", projectionOptions)
+        }
+    }
+    fun stopProjection() {
+        val identity = mediaIdentity ?: return
+        projectionScope.launch {
+            mediaHost.unifiedProjection(identity, UnifiedProjectionTarget.CarLife, "stop")
+        }
+    }
     val phaseText = when (carPlayState.phase) {
         IosCarPlayPhase.Idle -> stringResource(Res.string.carplay_state_idle)
         IosCarPlayPhase.Starting -> stringResource(Res.string.carplay_state_starting)
@@ -251,7 +271,7 @@ internal fun CarPlayEntryPage(
                         ArrowPreference(
                             title = stringResource(if (canStop) Res.string.carplay_stop else Res.string.carplay_try_start),
                             enabled = if (canStop) canStop else canStart,
-                            onClick = { if (canStop) bridge.stop() else bridge.start(options()) },
+                            onClick = { if (canStop) stopProjection() else startProjection() },
                         )
                     }
                     item { BasicComponent(title = stringResource(Res.string.vehicle_link_preview_window), summary = phaseText) }
@@ -314,7 +334,7 @@ internal fun CarPlayEntryPage(
                         ArrowPreference(
                             title = stringResource(if (connected) Res.string.media_cl_disconnect else Res.string.media_cl_connect),
                             enabled = if (connected) canStop else canStart,
-                            onClick = { if (connected) bridge.stop() else bridge.start(options()) },
+                            onClick = { if (connected) stopProjection() else startProjection() },
                         )
                     }
                     item {

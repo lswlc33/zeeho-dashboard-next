@@ -20,7 +20,7 @@ for(const method of ['override suspend fun pick','override suspend fun prepareAu
 for(const token of ['AVAudioPlayer','AVAssetExportSession','AVAssetExportPresetAppleM4A','CMTimeRangeMake','UIImagePNGRepresentation','UIImageJPEGRepresentation','UIGraphicsBeginImageContextWithOptions','iosReadBounded','NSDataWritingFileProtectionComplete','MediaHomeWallpaperHost']) has(host,token);
 for(const token of ['UIDocumentPickerViewController','didPickDocumentsAtURLs','documentPickerWasCancelled','presentationControllerDidDismiss','presenter: () -> UIViewController?']) has(picker,token);
 has(host,'private val presenter: () -> UIViewController? = { null }');
-has(main,'IosMediaHostPort(repository, client, { controller }, screenCast)');
+has(main,'IosMediaHostPort(repository, client, { controller }, screenCast, carPlayBridge)');
 for(const limit of ['AUDIO_PICK_LIMIT = 10 * 1024 * 1024','IMAGE_PICK_LIMIT = 24 * 1024 * 1024','MODEL_PICK_LIMIT = 20 * 1024 * 1024','AUDIO_OUTPUT_LIMIT = 200_000']) has(host,limit);
 for(const token of ['source.fill(0)','bytes?.fill(0)','bytes.fill(0)','encoded.fill(0)']) has(host,token);
 console.log(JSON.stringify({ok:true,assertions,scope:'iOS media host source contract only; Kotlin/Native and AVFoundation runtime require macOS/Xcode'}));

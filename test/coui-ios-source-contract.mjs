@@ -191,7 +191,7 @@ const iosMediaHost = read(source+'iosMain/kotlin/io/github/lswlc33/zeehocoui/pla
 assert.match(iosMediaHost,/MediaCapability\.ScreenCast/);
 assert.match(iosMediaHost,/override fun ScreenCastPicker/);
 const composeView = read(ios+'ZeehoCouiApp/ComposeView.swift');
-assert.match(composeView,/MainViewControllerKt\.MainViewController\(delegate: IosSystemSurfaces\.shared(?:, carPlay: NativeCarPlayDelegate\.shared)?(?:, screenCast: NativeScreenCastDelegate\.shared)?\)/);
+assert.match(composeView,/MainViewControllerKt\.MainViewController\(delegate: IosSystemSurfaces\.shared(?:, carPlay: NativeCarPlayDelegate\.shared)?(?:, screenCast: NativeScreenCastDelegate\.shared)?(?:, meterApps: NativeMeterApps\.shared)?\)/);
 assert.doesNotMatch(composeView,/CarPlayHostController|IosCarPlayDelegate|CarPlayPresenter/);
 const mainController = read(source+'iosMain/kotlin/io/github/lswlc33/zeehocoui/MainViewController.kt');
 assert.match(mainController,/captureManual\s*=\s*true/);

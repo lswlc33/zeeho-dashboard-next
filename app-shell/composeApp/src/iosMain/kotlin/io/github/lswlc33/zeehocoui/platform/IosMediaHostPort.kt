@@ -70,6 +70,7 @@ public class IosMediaHostPort(
     private val client: HttpClient,
     private val presenter: () -> UIViewController? = { null },
     private val screenCast: IosScreenCastDelegate? = null,
+    private val carPlay: IosCarPlayBridge? = null,
 ) : MediaHostPort {
     override val capabilities: Set<MediaCapability> = setOf(
         MediaCapability.Files,
@@ -896,6 +897,62 @@ public class IosMediaHostPort(
             else -> return false
         }
     }
+
+    /**
+     * Route the shared projection API to the verified native producer on iOS.
+     * Screen remains ReplayKit; the CarLife slot is served by this app's existing
+     * CarPlay accessory session. Navigation is intentionally Android-only because
+     * this host has no native map-frame producer.
+     */
+    override suspend fun unifiedProjection(
+        identity: AppFeatureIdentity,
+        target: UnifiedProjectionTarget,
+        action: String,
+        args: JsonObject,
+    ): Boolean {
+        if (!repository.featureIdentityCurrent(identity)) return false
+        return when (target) {
+            UnifiedProjectionTarget.Screen -> cast(
+                identity = identity,
+                action = action,
+                home = args,
+                tier = args.text("tier").ifBlank { "auto" },
+                displayMode = args.text("displayMode").ifBlank { "original" },
+                fps = args.text("fps").toIntOrNull() ?: 60,
+                bitrate = args.text("bitrate").toIntOrNull() ?: 6_291_456,
+            )
+            UnifiedProjectionTarget.CarLife -> {
+                val bridge = carPlay ?: return false
+                when (action) {
+                    "status" -> bridge.available
+                    "connect", "start" -> {
+                        if (!validUnifiedCarPlayOptions(args)) return false
+                        bridge.start(args.stringValues())
+                    }
+                    "disconnect", "stop" -> bridge.stop()
+                    else -> false
+                }
+            }
+            UnifiedProjectionTarget.Navigation -> false
+        }
+    }
+
+    private fun validUnifiedCarPlayOptions(args: JsonObject): Boolean {
+        val values = args.stringValues()
+        val width = values["width"]?.toIntOrNull() ?: return false
+        val height = values["height"]?.toIntOrNull() ?: return false
+        val channel = values["channel"]?.toIntOrNull() ?: return false
+        val ssid = values["ssid"].orEmpty()
+        val password = values["password"].orEmpty()
+        return width in 320..3840 && height in 240..2160 && channel in 1..196 &&
+            ssid.encodeToByteArray().size in 1..32 && '\u0000' !in ssid &&
+            (password.isEmpty() || password.encodeToByteArray().size in 8..63 && '\u0000' !in password)
+    }
+
+    private fun JsonObject.stringValues(): Map<String, String> = entries.mapNotNull { (key, value) ->
+        val primitive = value as? JsonPrimitive ?: return@mapNotNull null
+        primitive.contentOrNull?.let { key to it }
+    }.toMap()
 
     @Composable
     override fun CarLifePreview(identity: AppFeatureIdentity?, modifier: Modifier) {

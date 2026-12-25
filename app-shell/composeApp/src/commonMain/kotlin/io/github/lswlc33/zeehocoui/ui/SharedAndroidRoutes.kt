@@ -138,11 +138,8 @@ internal fun SharedAndroidRoutePage(
         root == "carplay" -> CarPlayEntryPage(state, onBack, settings = path == "carplay/settings", onOpenSettings = { onOpen("carplay/settings") })
         root == "vehicle_link" -> CompositionLocalProvider(LocalMediaRepository provides repository) {
             val settings = path == "vehicle_link/settings"
-            VehicleLinkPage(
-                state, onBack,
-                settings = settings,
-                onOpenSettings = { onOpen("vehicle_link/settings") },
-            )
+            if (settings) VehicleProjectionSettingsPage(repository, state, onBack)
+            else VehicleLinkPage(state, onBack, onOpenSettings = { onOpen("vehicle_link/settings") })
         }
         root == "projection_navigation" -> ProjectionNavigationPage(repository, state, onBack, onOpen)
         root in AndroidMediaRoutes -> AndroidMediaPage(path, state, repository, onBack, onOpen)

@@ -29,6 +29,9 @@ import io.github.lswlc33.zeehocoui.platform.MediaCapability
 import io.github.lswlc33.zeehocoui.platform.UnifiedProjectionTarget
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.icon.extended.ScreenMirroring
 import io.github.suqi8.coui.kmp.preference.InputPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
@@ -673,6 +676,22 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                 }
             },
             snackbarHostState = mediaSession.snackbar,
+            floatingToolbar = {
+                FloatingEditToolbar(visible = true, materialEffect = true) {
+                    FloatingEditToolbarItem(
+                        onClick = { showSettings = true },
+                        icon = COUIIcons.Settings,
+                        label = stringResource(Res.string.proj_nav_settings_short),
+                        enabled = !mediaSession.busy,
+                    )
+                    FloatingEditToolbarItem(
+                        onClick = ::beginProjection,
+                        icon = COUIIcons.ScreenMirroring,
+                        label = stringResource(if (navigationRunning) Res.string.proj_nav_cast_stop else Res.string.proj_nav_cast_fullscreen),
+                        enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading,
+                    )
+                }
+            },
             overlays = {
                 AndroidMediaSessionOverlays(mediaSession)
                 CouiBottomSheet(show = showResolution, onDismiss = { showResolution = false },

@@ -19,7 +19,9 @@ import io.github.lswlc33.zeehocoui.platform.*
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.preference.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.icon.extended.ScreenMirroring
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,7 +65,12 @@ internal fun mediaCastStage(status: JsonObject): MediaCastStage {
 }
 
 @Composable
-internal fun AndroidMediaCastPage(state: AppState, onBack: () -> Unit, modifier: Modifier) {
+internal fun AndroidMediaCastPage(
+    state: AppState,
+    onBack: () -> Unit,
+    modifier: Modifier,
+    onOpenSettings: () -> Unit = onBack,
+) {
     val session = rememberAndroidMediaSession()
     val snapshot by session.host.snapshot.collectAsState()
     var manualMode by remember(session) { mutableStateOf(false) }
@@ -94,16 +101,97 @@ internal fun AndroidMediaCastPage(state: AppState, onBack: () -> Unit, modifier:
             delay(1_000)
         }
     }
+    fun projectionArgs() = buildJsonObject {
+        home.forEach { (key, value) -> put(key, value) }
+        put("tier", tierId)
+        put("displayMode", displayModeId)
+    }
     fun native(action: String) = session.launch {
         if (!available) return@launch
-        if (!host.cast(checkNotNull(identity), action, home, tierId, displayModeId)) feedback(when (action) {
+        if (!host.unifiedProjection(checkNotNull(identity), UnifiedProjectionTarget.Screen, action, projectionArgs())) feedback(when (action) {
             "connect" -> Res.string.media_cmc_wifi_auto_failed
             "check" -> Res.string.media_cmc_wifi_unverified
             else -> Res.string.media_host_failed
         })
     }
+    fun projectNow() = session.launch("projection-now") {
+        if (!available) return@launch
+        val currentIdentity = identity ?: return@launch
+        if (active) {
+            if (!host.unifiedProjection(currentIdentity, UnifiedProjectionTarget.Screen, "stop", projectionArgs())) {
+                feedback(Res.string.media_host_failed)
+            }
+            return@launch
+        }
+        if (stage != MediaCastStage.WifiReady) {
+            val action = if (manualMode) "check" else "connect"
+            if (!host.unifiedProjection(currentIdentity, UnifiedProjectionTarget.Screen, action, projectionArgs())) {
+                feedback(if (manualMode) Res.string.media_cmc_wifi_unverified else Res.string.media_cmc_wifi_auto_failed)
+                return@launch
+            }
+        }
+        // `start` keeps Android's system MediaProjection confirmation as the explicit consent step.
+        if (!host.unifiedProjection(currentIdentity, UnifiedProjectionTarget.Screen, "start", projectionArgs())) {
+            feedback(Res.string.media_cm_cast_failed)
+        }
+    }
     CouiPage(title = stringResource(Res.string.media_cm_cast_title), modifier = modifier, onBack = onBack,
-        snackbarHostState = session.snackbar) {
+        wide = isWideWindow(),
+        snackbarHostState = session.snackbar,
+        overlays = { AndroidMediaSessionOverlays(session) },
+        floatingToolbar = {
+            FloatingEditToolbar(visible = true, materialEffect = true) {
+                FloatingEditToolbarItem(
+                    onClick = onOpenSettings,
+                    icon = COUIIcons.Settings,
+                    label = stringResource(Res.string.vp_cast_settings),
+                )
+                FloatingEditToolbarItem(
+                    onClick = ::projectNow,
+                    icon = COUIIcons.ScreenMirroring,
+                    label = stringResource(if (active) Res.string.media_cm_stop else Res.string.vp_project_now),
+                    enabled = available && !session.busy && (active || stage.canConnect || stage.canStart),
+                )
+            }
+        }) {
+        item("cast_hero") {
+            MediaHomeSurfaceCard(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 14.dp),
+                cornerRadius = 24.dp,
+                insideMargin = PaddingValues(0.dp),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            io.github.suqi8.coui.kmp.icon.COUIIcons.ScreenMirroring,
+                            contentDescription = null,
+                            modifier = Modifier.size(34.dp),
+                            tint = COUITheme.colorScheme.primary,
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(stringResource(Res.string.media_cm_cast_title), style = COUITheme.textStyles.headlineS)
+                            Text(
+                                stringResource(when {
+                                    state.vehicle == null -> Res.string.media_cmc_vehicle_required
+                                    !available -> Res.string.media_host_native_unsupported
+                                    else -> stage.label
+                                }),
+                                style = COUITheme.textStyles.bodyS,
+                                color = if (stage == MediaCastStage.Failed) COUITheme.colorScheme.error else COUITheme.colorScheme.labelSecondary,
+                            )
+                        }
+                    }
+                    Text(
+                        stringResource(if (active) Res.string.media_cm_status_notice else Res.string.media_cmc_start_hint),
+                        style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary,
+                    )
+                    if (stage == MediaCastStage.Connecting || stage == MediaCastStage.Starting || stage == MediaCastStage.Handshaking) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
         item("local-test") {
             PreferenceCategory(title = stringResource(Res.string.media_cm_local_test_section))
             AndroidMediaCard {
@@ -121,17 +209,15 @@ internal fun AndroidMediaCastPage(state: AppState, onBack: () -> Unit, modifier:
             PreferenceCategory(title = stringResource(Res.string.media_cmc_step_wifi))
             AndroidMediaCard {
                 item {
-                    BasicComponent(title = stringResource(when {
-                        state.vehicle == null -> Res.string.media_cmc_vehicle_required
-                        !available -> Res.string.media_host_native_unsupported
-                        stage == MediaCastStage.Unavailable && session.busy -> Res.string.media_cmc_loading_profile
-                        else -> stage.label
-                    }), summary = when {
-                        stage.canStart -> stringResource(Res.string.media_meter_wifi_next)
-                        stage == MediaCastStage.Failed -> stringResource(Res.string.media_cmc_wifi_auto_failed)
-                        active -> stringResource(Res.string.media_cm_status_notice)
-                        else -> null
-                    })
+                    BasicComponent(
+                        title = stringResource(if (manualMode) Res.string.media_cmc_wifi_manual else Res.string.media_cmc_wifi_auto),
+                        summary = stringResource(when {
+                            stage.canStart -> Res.string.media_cmc_wifi_verified
+                            stage == MediaCastStage.Failed -> Res.string.media_cmc_wifi_auto_failed
+                            stage == MediaCastStage.Connecting -> Res.string.media_cm_phase_provisioning
+                            else -> Res.string.media_cmc_wifi_unverified
+                        }),
+                    )
                 }
             }
             if (!active && !stage.canStart) {
@@ -155,26 +241,43 @@ internal fun AndroidMediaCastPage(state: AppState, onBack: () -> Unit, modifier:
         }
         item("start") {
             PreferenceCategory(title = stringResource(Res.string.media_cmc_step_cast))
-            if (active) {
-                AndroidMediaAction(stringResource(Res.string.media_cm_stop), { native("stop") }, enabled = !session.busy && stage != MediaCastStage.Stopping)
-            } else if (session.host.usesSystemScreenCastPicker) {
+            if (!active && session.host.usesSystemScreenCastPicker) {
                 AndroidMediaNote(stringResource(Res.string.media_cm_start))
                 session.host.ScreenCastPicker(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp))
             } else {
-                SegmentButton(items = listOf(stringResource(Res.string.media_cm_quality_auto), stringResource(Res.string.media_cm_quality_compatibility),
-                    stringResource(Res.string.media_cm_quality_performance), stringResource(Res.string.media_cm_quality_safe)),
-                    selectedIndex = tier, onSelectedIndexChange = { if (!session.busy) { tier = it } },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
-                if (ws) SegmentButton(items = listOf(stringResource(Res.string.media_cm_display_original), stringResource(Res.string.media_cm_display_fullscreen)),
-                    selectedIndex = displayMode, onSelectedIndexChange = { if (!session.busy) displayMode = it },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
-                AndroidMediaNote(stringResource(if (stage.canStart) Res.string.media_cmc_start_hint else Res.string.media_meter_wifi_required))
-                AndroidMediaAction(stringResource(Res.string.media_cm_start), {
-                    // The Android screen-capture consent dialog is the only confirmation.
-                    session.launch {
-                        if (!host.cast(checkNotNull(identity), "start", home, tierId, displayModeId)) feedback(Res.string.media_cm_cast_failed)
+                AndroidMediaCard {
+                    item {
+                        CouiOverlayLifetime {
+                            OverlayDropdownPreference(
+                                title = stringResource(Res.string.media_cm_quality_auto),
+                                items = listOf(stringResource(Res.string.media_cm_quality_auto), stringResource(Res.string.media_cm_quality_compatibility),
+                                    stringResource(Res.string.media_cm_quality_performance), stringResource(Res.string.media_cm_quality_safe)),
+                                selectedIndex = tier,
+                                enabled = !session.busy && !active,
+                                onSelectedIndexChange = { if (!session.busy) tier = it },
+                            )
+                        }
                     }
-                }, enabled = startEnabled)
+                    if (ws) item {
+                        CouiOverlayLifetime {
+                            OverlayDropdownPreference(
+                                title = stringResource(Res.string.media_cm_display_original),
+                                items = listOf(stringResource(Res.string.media_cm_display_original), stringResource(Res.string.media_cm_display_fullscreen)),
+                                selectedIndex = displayMode,
+                                enabled = !session.busy && !active,
+                                onSelectedIndexChange = { if (!session.busy) displayMode = it },
+                            )
+                        }
+                    }
+                    if (active) item {
+                        BasicComponent(title = stringResource(stage.label), summary = stringResource(Res.string.media_cm_status_notice))
+                    } else item {
+                        BasicComponent(
+                            title = stringResource(if (startEnabled) Res.string.media_cmc_wifi_verified else Res.string.media_meter_wifi_required),
+                            summary = stringResource(Res.string.media_cmc_start_hint),
+                        )
+                    }
+                }
             }
         }
         item("diagnostics") {
@@ -339,11 +442,9 @@ internal fun AndroidMediaCarLifePage(
     val savedArea = MediaCarLifeArea.from(status)
     var area by remember(session, savedArea, outputRunning) { mutableStateOf(savedArea) }
     val previewColor = COUITheme.colorScheme.primary
-    val review = stringResource(Res.string.media_host_review)
-    val writeHint = stringResource(Res.string.media_host_write_note)
     fun native(action: String, args: JsonObject = mediaJson()) { session.launch {
         if (!available) { feedback(Res.string.media_host_native_unsupported);return@launch }
-        check(host.carLife(checkNotNull(identity), action, args))
+        check(host.unifiedProjection(checkNotNull(identity), UnifiedProjectionTarget.CarLife, action, args))
     } }
     LaunchedEffect(session) { if (available) native("status") }
     val editableArea = available && !session.busy && !outputRunning && area.validFor(width, height)
@@ -353,13 +454,62 @@ internal fun AndroidMediaCarLifePage(
         area = MediaCarLifeArea()
         native("area", area.json())
     }
+    fun projectNow() {
+        val captured = session.identity ?: return
+        session.launch {
+            if (!available) {
+                feedback(Res.string.media_host_native_unsupported)
+                return@launch
+            }
+            // Starting the native source also asks the existing CarLife transport
+            // to reconnect the selected instrument. Once a session is ready, the
+            // same action starts its output; when discovery is already underway,
+            // the action refreshes P2P discovery and leaves target choice visible.
+            val latest = host.snapshot.value.carLife
+            val action = when {
+                latest.text("outputRunning") == "true" -> "stop-output"
+                latest.text("localScreenRunning") == "true" -> "stop-local-screen"
+                latest.text("carLifeRunning") != "true" -> "source"
+                latest.text("connected") == "true" -> "output"
+                else -> "scan"
+            }
+            check(host.unifiedProjection(captured, UnifiedProjectionTarget.CarLife, action))
+        }
+    }
+    val stageLabel = stringResource(when {
+        !available -> Res.string.media_host_native_unsupported
+        outputRunning || localScreenRunning -> Res.string.media_cm_phase_casting
+        connecting -> Res.string.media_cm_phase_provisioning
+        connected && sourceRunning -> Res.string.media_cl_send_output
+        sourceRunning -> Res.string.media_cm_phase_handshaking
+        else -> Res.string.media_cl_connect
+    })
+    val stageDetail = when {
+        outputRunning -> status.text("output").ifBlank { stringResource(Res.string.media_cm_status_notice) }
+        localScreenRunning -> stringResource(Res.string.media_cm_local_test_active)
+        connecting -> status.text("connection").ifBlank { stringResource(Res.string.media_cm_phase_provisioning) }
+        connected -> status.text("connection").ifBlank { status.text("modelTitle") }
+        sourceRunning -> status.text("output").ifBlank { stringResource(Res.string.media_cm_phase_handshaking) }
+        else -> status.text("modelTitle").ifBlank { stringResource(Res.string.media_cl_target_model_summary) }
+    }
     CouiPage(
         title = stringResource(if (settings) Res.string.media_cl_settings else Res.string.media_cl_title),
         modifier = modifier,
         onBack = onBack,
-        actions = {
-            if (!settings) IconButton(onClick = onOpenSettings) {
-                Icon(io.github.suqi8.coui.kmp.icon.COUIIcons.Settings, stringResource(Res.string.media_cl_settings))
+        floatingToolbar = {
+            if (!settings) FloatingEditToolbar(visible = true, materialEffect = true) {
+                FloatingEditToolbarItem(
+                    onClick = onOpenSettings,
+                    icon = COUIIcons.Settings,
+                    label = stringResource(Res.string.media_cl_settings),
+                    enabled = !session.busy,
+                )
+                FloatingEditToolbarItem(
+                    onClick = ::projectNow,
+                    icon = COUIIcons.ScreenMirroring,
+                    label = stringResource(if (outputRunning || localScreenRunning) Res.string.media_cm_stop else Res.string.media_cl_send_output),
+                    enabled = available && !session.busy,
+                )
             }
         },
         overlays = { AndroidMediaSessionOverlays(session) },
@@ -383,130 +533,25 @@ internal fun AndroidMediaCarLifePage(
             }
             return@CouiPage
         }
-        item("startup") {
-            PreferenceCategory(title = stringResource(Res.string.vehicle_link_start_category))
-            val protocolOptions = listOf(
-                "AUTO" to stringResource(Res.string.media_cl_protocol_auto),
-                "XIAOMI" to stringResource(Res.string.media_cl_protocol_xiaomi),
-                "OPPO" to stringResource(Res.string.media_cl_protocol_oppo),
-                "VIVO_JOVI" to stringResource(Res.string.media_cl_protocol_vivo),
-                "BAIDU_CARLIFE" to stringResource(Res.string.media_cl_protocol_baidu),
-                "HONOR" to stringResource(Res.string.media_cl_protocol_honor),
-            )
-            val currentHostMode = status.text("hostMode").ifBlank { "AUTO" }
-            val hostIdx = protocolOptions.indexOfFirst { it.first == currentHostMode }.coerceAtLeast(0)
-            val resolvedHostTitle = status.text("resolvedHostTitle")
-            val hostSummary = if (currentHostMode == "AUTO" && resolvedHostTitle.isNotBlank()) {
-                stringResource(Res.string.media_cl_protocol_summary) + "（当前：" + resolvedHostTitle + "）"
-            } else {
-                stringResource(Res.string.media_cl_protocol_summary)
-            }
-            AndroidMediaCard {
-                item {
-                    CouiOverlayLifetime {
-                        OverlayDropdownPreference(
-                            title = stringResource(Res.string.vehicle_link_launch_method),
-                            summary = hostSummary,
-                            items = protocolOptions.map { it.second },
-                            selectedIndex = hostIdx,
-                            enabled = available && !session.busy && !sourceRunning,
-                            onSelectedIndexChange = { idx ->
-                                native("host", mediaJson("host" to protocolOptions[idx].first))
-                            },
-                        )
-                    }
-                }
-                item {
-                    BasicComponent(
-                        title = stringResource(if (sourceRunning) Res.string.media_cl_stop_source else Res.string.vehicle_link_try_start),
-                        summary = status.text("source"),
-                        enabled = fullCarLife && !session.busy && !localScreenRunning,
-                        onClick = { native(if (sourceRunning) "stop-source" else "source") },
-                    )
-                }
-                item {
-                    BasicComponent(
-                        title = stringResource(Res.string.vehicle_link_preview_window),
-                        summary = if (width > 0 && height > 0) {
-                            stringResource(Res.string.media_cl_area_size, width, height)
-                        } else {
-                            stringResource(Res.string.vehicle_link_preview_empty)
-                        },
-                    )
-                }
-            }
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                BoxWithConstraints(
-                    modifier = Modifier.padding(12.dp).fillMaxWidth()
-                        .aspectRatio(if (width > 0 && height > 0) width.toFloat() / height else 16f / 9f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(COUITheme.colorScheme.backgroundWithCard),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (width > 0 && height > 0) {
-                        if (sourceRunning) {
-                            val bounds = mediaCarLifePreviewRect(width, height,
-                                status.text("width").toIntOrNull()?.takeIf { it > 0 } ?: width,
-                                status.text("height").toIntOrNull()?.takeIf { it > 0 } ?: height, area,
-                                status.text("rotation").toIntOrNull() ?: 0, status.text("scale"))
-                            val unit = maxWidth / width
-                            session.host.CarLifePreview(session.identity, Modifier.absoluteOffset(unit * bounds.left, unit * bounds.top)
-                                .size(unit * bounds.width, unit * bounds.height))
-                        } else Canvas(Modifier.fillMaxSize()) {
-                            val scale = size.width / width
-                            drawRect(previewColor, Offset(area.left * scale, area.top * scale),
-                                Size((width - area.left - area.right) * scale, (height - area.top - area.bottom) * scale))
-                        }
-                    } else {
-                        Text(
-                            text = stringResource(Res.string.vehicle_link_preview_empty),
-                            style = COUITheme.textStyles.bodyS,
-                            color = COUITheme.colorScheme.labelTertiary,
-                        )
-                    }
-                }
-            }
-        }
-        item("projection") {
+        item("connection_summary") {
             PreferenceCategory(title = stringResource(Res.string.vehicle_link_projection_category))
-            val remoteModels = (status["models"] as? JsonArray)?.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val id = obj.text("id")
-                val title = obj.text("title")
-                if (id.isNotBlank() && title.isNotBlank()) id to title else null
-            }.orEmpty().ifEmpty {
-                listOf(
-                    "ZEEHO" to "极核 6.2 寸（1024×480）",
-                    "ZEEHO_AE5I" to "极核 AE5i Pro 6.2 寸（1024×600）",
-                    "ZEEHO_AE4I" to "极核 AE4i Pro+ 6.2 寸（2048×968）",
-                    "ZEEHO_AE6" to "极核 AE6 系列 6.2 寸（2048×968）",
-                    "ZEEHO_AE3" to "极核 AE3 / AE3i 5 寸（1600×770）",
-                    "ZEEHO_SEPLUS" to "极核 SE+ 5/5.5 寸（800×480）",
-                    "ZEEHO_AE2" to "极核 AE2 Pro 5 寸（1024×480）",
-                )
-            }
-            val currentModelId = status.text("model").ifBlank { "ZEEHO" }
-            val modelIdx = remoteModels.indexOfFirst { it.first == currentModelId }.coerceAtLeast(0)
-            val modelTitle = status.text("modelTitle").ifBlank { state.vehicle?.name ?: stringResource(Res.string.media_cs_vehicle) }
             AndroidMediaCard {
                 item {
-                    CouiOverlayLifetime {
-                        OverlayDropdownPreference(
-                            title = stringResource(Res.string.media_cl_target_model),
-                            summary = stringResource(Res.string.media_cl_target_model_summary),
-                            items = remoteModels.map { it.second },
-                            selectedIndex = modelIdx,
-                            enabled = available && !session.busy && !outputRunning,
-                            onSelectedIndexChange = { idx ->
-                                native("model", mediaJson("model" to remoteModels[idx].first))
-                            },
-                        )
-                    }
+                    BasicComponent(
+                        title = stageLabel,
+                        summary = stageDetail,
+                    )
+                }
+                item {
+                    BasicComponent(
+                        title = stringResource(Res.string.media_cl_target_model),
+                        summary = status.text("modelTitle").ifBlank { state.vehicle?.name ?: stringResource(Res.string.media_cs_vehicle) },
+                    )
                 }
                 item {
                     BasicComponent(
                         title = stringResource(if (connected || connecting) Res.string.media_cl_disconnect else Res.string.media_cl_connect),
-                        summary = status.text("connection").ifBlank { modelTitle },
+                        summary = status.text("connection").ifBlank { stringResource(Res.string.media_cl_target_model_summary) },
                         enabled = available && !session.busy,
                         onClick = { native(if (connected || connecting) "disconnect" else "scan") },
                     )
@@ -517,24 +562,31 @@ internal fun AndroidMediaCarLifePage(
                             onClick = { native("connect", mediaJson("address" to peer.text("address"))) })
                     }
                 }
-                item {
-                    BasicComponent(
-                        title = stringResource(if (outputRunning) Res.string.media_cl_stop_output else Res.string.media_cl_send_output),
-                        summary = status.text("output"),
-                        enabled = (fullCarLife || localScreenRunning) && !session.busy && (outputRunning || connected && sourceRunning),
-                        onClick = {
-                            if (outputRunning) native("stop-output") else session.offer(review, writeHint) {
-                                session.host.carLife(checkNotNull(session.identity), "output")
-                            }
-                        },
-                    )
-                }
-                item {
-                    BasicComponent(
-                        title = stringResource(Res.string.vehicle_link_dynamic_test),
-                        enabled = fullCarLife && !session.busy && connected && !outputRunning,
-                        onClick = { session.offer(review, writeHint) { session.host.carLife(checkNotNull(session.identity), "test") } },
-                    )
+            }
+        }
+        if (width > 0 && height > 0) item("preview") {
+            PreferenceCategory(title = stringResource(Res.string.vehicle_link_preview_window))
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                BoxWithConstraints(
+                    modifier = Modifier.padding(12.dp).fillMaxWidth()
+                        .aspectRatio(width.toFloat() / height)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(COUITheme.colorScheme.backgroundWithCard),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (sourceRunning) {
+                        val bounds = mediaCarLifePreviewRect(width, height,
+                            status.text("width").toIntOrNull()?.takeIf { it > 0 } ?: width,
+                            status.text("height").toIntOrNull()?.takeIf { it > 0 } ?: height, area,
+                            status.text("rotation").toIntOrNull() ?: 0, status.text("scale"))
+                        val unit = maxWidth / width
+                        session.host.CarLifePreview(session.identity, Modifier.absoluteOffset(unit * bounds.left, unit * bounds.top)
+                            .size(unit * bounds.width, unit * bounds.height))
+                    } else Canvas(Modifier.fillMaxSize()) {
+                        val scale = size.width / width
+                        drawRect(previewColor, Offset(area.left * scale, area.top * scale),
+                            Size((width - area.left - area.right) * scale, (height - area.top - area.bottom) * scale))
+                    }
                 }
             }
         }

@@ -33,7 +33,7 @@ console.log('PASS iOS CarPlay-only, dynamic App Group, and truthful action contr
 // Retries retain the same configuration and identity, and are bounded by the reduced frame rate.
 has(controller, 'config.maxFPS > 30, let identity = self.identity');
 has(page, 'setOf(IosCarPlayPhase.Starting, IosCarPlayPhase.Connected, IosCarPlayPhase.Streaming)');
-has(page, 'onClick = { if (canStop) bridge.stop() else bridge.start(options()) }');
+has(page, 'onClick = { if (canStop) stopProjection() else startProjection() }');
 has(page, 'bridge.available && carPlayState.phase in activePhases');
 has(controller, 'config.maxFPS = 30');
 has(controller, 'self.begin(configuration: config, identity: identity)');
@@ -55,7 +55,7 @@ has(page, 'bridge.wifiPassword(');
 has(page, 'bridge.saveWifiPassword(');
 has(page, '\"ssid\" to wifiSsid, \"password\" to wifiPassword, \"channel\" to wifiChannel');
 has(page, 'carplay_wifi_name_invalid');
-has(page, 'bridge.start(options())');
+has(page, 'mediaHost.unifiedProjection(identity, UnifiedProjectionTarget.CarLife, "start", projectionOptions)');
 has(page, 'bridge.projectionSettingsState.collectAsState()');
 has(page, 'carplay_wifi_vehicle');
 has(page, 'carplay_wifi_custom');

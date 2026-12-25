@@ -1,0 +1,27 @@
+<resources>
+    <string name="vp_cast_settings">Projection settings</string>
+    <string name="vp_connection">Vehicle connection</string>
+    <string name="vp_connection_failed">Could not connect to the vehicle. Check the vehicle Wi-Fi and try again.</string>
+    <string name="vp_display_mode">Screen area</string>
+    <string name="vp_display_mode_original">Original</string>
+    <string name="vp_display_mode_full">Full screen</string>
+    <string name="vp_fps">Frame rate</string>
+    <string name="vp_fps_30">30 FPS</string>
+    <string name="vp_fps_60">60 FPS</string>
+    <string name="vp_nav_resolution">Navigation output size</string>
+    <string name="vp_nav_resolution_hint">Width 320–3840 px; height 240–2160 px.</string>
+    <string name="vp_password">Vehicle Wi-Fi password</string>
+    <string name="vp_project_now">Connect now</string>
+    <string name="vp_quality">Image quality</string>
+    <string name="vp_quality_auto">Automatic</string>
+    <string name="vp_quality_compatibility">Compatibility</string>
+    <string name="vp_quality_performance">Performance</string>
+    <string name="vp_quality_safe">Safe</string>
+    <string name="vp_resolution_apply">Save navigation size</string>
+    <string name="vp_resolution_invalid">Enter a supported output size.</string>
+    <string name="vp_screen_cast">Phone screen projection</string>
+    <string name="vp_settings_description">Choose the output format once. Screen projection, CarLife and navigation use the same vehicle connection entry.</string>
+    <string name="vp_ssid">Vehicle Wi-Fi name</string>
+    <string name="vp_status_loading">Checking connection…</string>
+    <string name="vp_vehicle_link">CarLife connection</string>
+</resources>
