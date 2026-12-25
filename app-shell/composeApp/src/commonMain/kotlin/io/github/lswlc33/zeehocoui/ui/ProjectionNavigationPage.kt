@@ -32,7 +32,6 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.icon.extended.ScreenMirroring
-import io.github.suqi8.coui.kmp.preference.InputPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
@@ -81,7 +80,12 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     var trafficLoading by remember(identity) { mutableStateOf(false) }
     var query by rememberSaveable(identity) { mutableStateOf("") }
     var searching by rememberSaveable(identity) { mutableStateOf(false) }
-    val searchState = rememberTopAppBarSearchState(active = searching)
+    // Navigation has two deliberately separate entry points. Destination mode
+    // owns search and route planning; cruise mode shows the live map preview
+    // without carrying destination controls into that flow.
+    var navigationTab by rememberSaveable(identity) { mutableIntStateOf(0) }
+    val destinationMode = navigationTab == 0
+    val searchState = rememberTopAppBarSearchState(active = destinationMode && searching)
     var submittedQuery by rememberSaveable(identity) { mutableStateOf("") }
     var searchNonce by rememberSaveable(identity) { mutableIntStateOf(0) }
     var searchHistoryRaw by rememberSaveable(identity) { mutableStateOf("[]") }
@@ -100,15 +104,10 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     var themeIndex by rememberSaveable(identity) { mutableIntStateOf(savedPreferences.theme) }
     var orientationIndex by rememberSaveable(identity) { mutableIntStateOf(savedPreferences.orientation.ordinal) }
     var fullscreen by rememberSaveable(identity) { mutableStateOf(false) }
-    var showResolution by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
 
 
     var width by rememberSaveable(identity) { mutableIntStateOf(savedPreferences.width) }
     var height by rememberSaveable(identity) { mutableIntStateOf(savedPreferences.height) }
-    var widthDraft by remember(identity) { mutableStateOf(savedPreferences.width.toString()) }
-    var heightDraft by remember(identity) { mutableStateOf(savedPreferences.height.toString()) }
-    var resolutionError by remember { mutableStateOf(false) }
     var mapZoom by remember(identity) { mutableDoubleStateOf(16.3) }
     var cameraBearing by remember(identity) { mutableStateOf<Double?>(null) }
     var cameraAction by remember(identity) { mutableStateOf(ProjectionMapCameraAction.None) }
@@ -125,6 +124,10 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         stringResource(Res.string.proj_nav_orientation_route),
     )
     val themeLabels = listOf(stringResource(Res.string.proj_nav_night), stringResource(Res.string.proj_nav_day), stringResource(Res.string.proj_nav_auto))
+    val navigationTabLabels = listOf(
+        stringResource(Res.string.proj_nav_destination_tab),
+        stringResource(Res.string.proj_nav_cruise_tab),
+    )
     val orientationLabels = listOf(stringResource(Res.string.proj_nav_direction_landscape), stringResource(Res.string.proj_nav_direction_portrait), stringResource(Res.string.proj_nav_direction_auto))
     val orientationValue = when (orientationIndex) { 1 -> "portrait"; 2 -> "auto"; else -> "landscape" }
     val quickFilters = listOf(
@@ -136,7 +139,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         stringResource(Res.string.proj_nav_quick_pharmacy) to "药店",
     )
     val quickScroll = rememberScrollState()
-    val bearing = projectionBearing(origin, route?.points?.getOrNull(1) ?: selectedPlace?.point)
+    val bearing = if (destinationMode) projectionBearing(origin, route?.points?.getOrNull(1) ?: selectedPlace?.point) else null
     val visibleBearing = if (fullscreen) cameraBearing ?: bearing else bearing
     val mapHeading = if (!fullscreen) bearing else when (mapOrientationIndex) {
         0 -> cameraBearing ?: bearing
@@ -162,19 +165,22 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         put("height", height)
         put("dark", dark)
         put("mode", mode.name)
-        put("heading", projectionBearing(origin, route?.points?.getOrNull(1) ?: selectedPlace?.point) ?: 0.0)
-        put("distanceMeters", route?.distanceMeters ?: 0L)
-        put("durationSeconds", route?.durationSeconds ?: 0L)
+        val outputRoute = route.takeIf { destinationMode }
+        val outputPlace = selectedPlace.takeIf { destinationMode }
+        put("heading", projectionBearing(origin, outputRoute?.points?.getOrNull(1) ?: outputPlace?.point) ?: 0.0)
+        put("distanceMeters", outputRoute?.distanceMeters ?: 0L)
+        put("durationSeconds", outputRoute?.durationSeconds ?: 0L)
         origin?.let { point -> put("origin", buildJsonObject { put("lat", point.latitude); put("lon", point.longitude) }) }
-        selectedPlace?.let { place -> put("destination", buildJsonObject { put("lat", place.point.latitude); put("lon", place.point.longitude); put("name", place.name) }) }
-        put("route", buildJsonArray { route?.points.orEmpty().forEach { point -> add(buildJsonObject { put("lat", point.latitude); put("lon", point.longitude) }) } })
-        put("places", buildJsonArray { nearby.orEmpty().take(5).forEach { place -> add(buildJsonObject { put("lat", place.point.latitude); put("lon", place.point.longitude); put("name", place.name) }) } })
+        outputPlace?.let { place -> put("destination", buildJsonObject { put("lat", place.point.latitude); put("lon", place.point.longitude); put("name", place.name) }) }
+        put("route", buildJsonArray { outputRoute?.points.orEmpty().forEach { point -> add(buildJsonObject { put("lat", point.latitude); put("lon", point.longitude) }) } })
+        put("places", buildJsonArray { if (destinationMode) nearby.orEmpty().take(5).forEach { place -> add(buildJsonObject { put("lat", place.point.latitude); put("lon", place.point.longitude); put("name", place.name) }) } })
+        put("cruise", !destinationMode)
         route?.steps?.firstOrNull()?.let { step -> put("instruction", step.instruction); put("instructionDistance", step.distanceMeters) }
     }
     fun startNavigation() {
         if (!carLifeAvailable || mediaSession.busy) return
         val currentIdentity = identity ?: return
-        if (route == null || origin == null || selectedPlace == null) { logProjection("cast-start", "route-missing"); return }
+        if (origin == null || (destinationMode && (route == null || selectedPlace == null))) { logProjection("cast-start", "route-missing"); return }
         mediaSession.launch {
             if (carLifeBlocked) {
                 logProjection("cast-start", "blocked")
@@ -220,25 +226,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     }
     fun requestFullscreenExit() {
         cameraAction = ProjectionMapCameraAction.None
-        showSettings = false
         fullscreen = false
-    }
-    fun openResolution() {
-        widthDraft = width.toString()
-        heightDraft = height.toString()
-        resolutionError = false
-        showResolution = true
-    }
-    fun applyResolution() {
-        val newWidth = widthDraft.toIntOrNull() ?: 1280
-        val newHeight = heightDraft.toIntOrNull() ?: 720
-        if (newWidth in 320..3840 && newHeight in 240..2160) {
-            width = newWidth
-            height = newHeight
-            saveNavigationSettings(widthValue = newWidth, heightValue = newHeight)
-            showResolution = false
-            logProjection("resolution", newWidth.toString() + "x" + newHeight)
-        } else resolutionError = true
     }
     fun choosePlace(place: ProjectionNavPlace) {
         selectedPlaceRaw = encodeProjectionPlace(place)
@@ -274,7 +262,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     fun openFullscreen() {
         // A full-screen navigation surface is useful only after a destination has a
         // route. Opening it earlier produced an empty map and hid the search controls.
-        if (state.mapVisible && selectedPlace != null && route != null && !routeLoading) {
+        if (destinationMode && state.mapVisible && selectedPlace != null && route != null && !routeLoading) {
             cameraAction = ProjectionMapCameraAction.Overview
             cameraActionId++
             fullscreen = true
@@ -390,7 +378,12 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             logProjection("search-result", if (result == null) "failed" else "ready")
         }
     }
-    LaunchedEffect(identity, origin, selectedPlace, mode, historyHost, state.mapVisible, routeRetry) {
+    LaunchedEffect(identity, origin, selectedPlace, mode, historyHost, state.mapVisible, routeRetry, destinationMode) {
+        if (!destinationMode) {
+            routeLoading = false
+            routeFailed = false
+            return@LaunchedEffect
+        }
         val destination = selectedPlace
         routeLoading = false
         routeFailed = false
@@ -425,8 +418,6 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             logProjection("traffic-result", if (result == null) "failed" else "ready")
         }
     }
-    LaunchedEffect(showResolution) { if (showResolution) showSettings = false }
-
     val currentRoute = route
     val currentCityName = city?.name
     val nextStep = currentRoute?.steps?.firstOrNull()
@@ -470,39 +461,24 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         carLifeBlocked -> stringResource(Res.string.proj_nav_cast_blocked)
         else -> stringResource(Res.string.proj_nav_cast_ready)
     }
-    val overviewCastLabel = when {
-        !carLifeAvailable -> stringResource(Res.string.proj_nav_cast_unavailable)
-        navigationRunning -> stringResource(Res.string.proj_nav_cast_stop)
-        !carConnected -> stringResource(Res.string.proj_nav_cast_connect)
-        carLifeBlocked -> stringResource(Res.string.proj_nav_cast_manage)
-        else -> stringResource(Res.string.proj_nav_cast_enter)
-    }
     val fullscreenCastLabel = when {
         navigationRunning -> stringResource(Res.string.proj_nav_cast_stop)
         !carConnected -> stringResource(Res.string.proj_nav_cast_connect)
         carLifeBlocked -> stringResource(Res.string.proj_nav_cast_manage)
         else -> stringResource(Res.string.proj_nav_cast_short)
     }
-    val headingLabel = visibleBearing?.let { stringResource(Res.string.proj_nav_heading, (((it % 360.0) + 360.0) % 360.0).toInt()) }
-    val widthUpdate: (String) -> Unit = { widthDraft = it.filter(Char::isDigit).take(4); resolutionError = false }
-    val heightUpdate: (String) -> Unit = { heightDraft = it.filter(Char::isDigit).take(4); resolutionError = false }
     val searchReady = state.mapVisible && identity != null && city != null && origin != null && historyHost != null
+    val canStartNavigation = carLifeAvailable && !mediaSession.busy && state.mapVisible && origin != null &&
+        if (destinationMode) selectedPlace != null && currentRoute != null && !routeLoading else true
 
-    if (showSettings && !fullscreen) {
-        CouiPage(title = stringResource(Res.string.proj_nav_settings), onBack = { showSettings = false }, wide = isWideWindow(), snackbarHostState = mediaSession.snackbar, overlays = {
-            AndroidMediaSessionOverlays(mediaSession)
-            CouiBottomSheet(show = showResolution, onDismiss = { showResolution = false }, title = stringResource(Res.string.proj_nav_resolution), subtitle = stringResource(Res.string.proj_nav_resolution_range)) {
-                ProjectionResolutionFields(widthDraft, heightDraft, widthUpdate, heightUpdate, resolutionError, ::applyResolution)
-            }
-        }) {
-            item("projection_settings_direction") { ProjectionNavSection(stringResource(Res.string.proj_nav_direction)) { SegmentButton(items = orientationLabels, selectedIndex = orientationIndex, onSelectedIndexChange = { orientationIndex = it; saveNavigationSettings(orientationValue = it) }, modifier = Modifier.fillMaxWidth()) } }
-            item("projection_settings_theme") { ProjectionNavSection(stringResource(Res.string.proj_nav_theme)) { SegmentButton(items = themeLabels, selectedIndex = themeIndex, onSelectedIndexChange = { themeIndex = it; saveNavigationSettings(themeValue = it) }, modifier = Modifier.fillMaxWidth()) } }
-            item("projection_settings_mode") { ProjectionNavSection(stringResource(Res.string.proj_nav_mode)) { SegmentButton(items = modeLabels, selectedIndex = modeIndex, onSelectedIndexChange = { modeIndex = it; saveNavigationSettings(modeValue = it) }, modifier = Modifier.fillMaxWidth()) } }
-            item("projection_settings_resolution") { ProjectionNavSection(stringResource(Res.string.proj_nav_resolution)) { BasicComponent(title = stringResource(Res.string.proj_nav_resolution), summary = width.toString() + " × " + height, onClick = ::openResolution) } }
-            item("projection_settings_cast") { ProjectionNavSection(stringResource(Res.string.proj_nav_cast)) { Text(castStatus, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary); BasicComponent(title = overviewCastLabel, summary = stringResource(Res.string.proj_nav_cast_hint), enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading, onClick = ::beginProjection) } }
-            item("projection_settings_logs") { ProjectionNavSection(stringResource(Res.string.proj_nav_logs)) { ProjectionLogsCard(visibleLogs.takeLast(12), Modifier.fillMaxWidth()) } }
+    LaunchedEffect(navigationTab) {
+        if (!destinationMode) {
+            searching = false
+            keyboardController?.hide()
         }
-    } else if (fullscreen) {
+    }
+
+    if (fullscreen) {
         // The map is the primary surface. A fixed opaque rail on the left keeps
         // navigation information readable while leaving the right side open for
         // the route and small map controls. Do not use disabled COUI Chips here:
@@ -590,7 +566,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                     ProjectionHudAction(
                         icon = "⚙",
                         label = stringResource(Res.string.proj_nav_settings_short),
-                        onClick = { showSettings = true },
+                        onClick = { onOpen("vehicle_link/settings") },
                         enabled = true,
                         selected = false,
                         dark = dark,
@@ -599,7 +575,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                     ProjectionHudCastAction(
                         label = fullscreenCastLabel,
                         active = navigationRunning,
-                        enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading,
+                        enabled = canStartNavigation || navigationRunning,
                         onClick = ::fullscreenProjectionAction,
                         dark = dark,
                         modifier = Modifier.fillMaxWidth(),
@@ -608,23 +584,6 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             }
             AndroidMediaSessionOverlays(mediaSession)
             SnackbarHost(state = mediaSession.snackbar, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 112.dp))
-            CouiBottomSheet(show = showSettings, onDismiss = { showSettings = false }, title = stringResource(Res.string.proj_nav_settings)) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(Res.string.proj_nav_direction), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    SegmentButton(items = orientationLabels, selectedIndex = orientationIndex, onSelectedIndexChange = { orientationIndex = it; saveNavigationSettings(orientationValue = it) }, modifier = Modifier.fillMaxWidth())
-                    Text(stringResource(Res.string.proj_nav_mode), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    SegmentButton(items = modeLabels, selectedIndex = modeIndex, onSelectedIndexChange = { modeIndex = it; saveNavigationSettings(modeValue = it); cameraAction = ProjectionMapCameraAction.None }, modifier = Modifier.fillMaxWidth())
-                    Text(stringResource(Res.string.proj_nav_theme), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    SegmentButton(items = themeLabels, selectedIndex = themeIndex, onSelectedIndexChange = { themeIndex = it; saveNavigationSettings(themeValue = it) }, modifier = Modifier.fillMaxWidth())
-                    BasicComponent(title = stringResource(Res.string.proj_nav_resolution), summary = width.toString() + " × " + height, onClick = { showSettings = false; openResolution() })
-                    Text(castStatus, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    BasicComponent(title = fullscreenCastLabel, summary = stringResource(Res.string.proj_nav_cast_hint), enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading, onClick = ::fullscreenProjectionAction)
-                    ProjectionLogsCard(visibleLogs.takeLast(12), Modifier.fillMaxWidth())
-                }
-            }
-            CouiBottomSheet(show = showResolution, onDismiss = { showResolution = false }, title = stringResource(Res.string.proj_nav_resolution), subtitle = stringResource(Res.string.proj_nav_resolution_range)) {
-                ProjectionResolutionFields(widthDraft, heightDraft, widthUpdate, heightUpdate, resolutionError, ::applyResolution)
-            }
         }
     } else {
         CouiPage(
@@ -632,10 +591,10 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             onBack = onBack,
             wide = isWideWindow(),
             actions = {
-                IconButton(onClick = { showSettings = true }) { Text("⚙", style = COUITheme.textStyles.bodyM) }
+                IconButton(onClick = { onOpen("vehicle_link/settings") }) { Text("⚙", style = COUITheme.textStyles.bodyM) }
             },
             topBarBottomContent = {
-                TopAppBarSearchBar(
+                if (destinationMode) TopAppBarSearchBar(
                     query = query,
                     onQueryChange = { query = it.take(100) },
                     expanded = searching,
@@ -657,7 +616,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             },
             topBarSearchState = searchState,
             searchResults = {
-                item(key = "projection_topbar_results") {
+                if (destinationMode) item(key = "projection_topbar_results") {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(Res.string.proj_nav_search_results), style = COUITheme.textStyles.headlineXS)
                         if (searchLoading) Text(stringResource(Res.string.proj_nav_loading), style = COUITheme.textStyles.bodyXS)
@@ -679,25 +638,24 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             floatingToolbar = {
                 FloatingEditToolbar(visible = true, materialEffect = true) {
                     FloatingEditToolbarItem(
-                        onClick = { showSettings = true },
+                        onClick = { onOpen("vehicle_link/settings") },
                         icon = COUIIcons.Settings,
-                        label = stringResource(Res.string.proj_nav_settings_short),
+                        label = stringResource(Res.string.vp_cast_settings),
                         enabled = !mediaSession.busy,
                     )
                     FloatingEditToolbarItem(
                         onClick = ::beginProjection,
                         icon = COUIIcons.ScreenMirroring,
-                        label = stringResource(if (navigationRunning) Res.string.proj_nav_cast_stop else Res.string.proj_nav_cast_fullscreen),
-                        enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading,
+                        // The three projection pages intentionally share the same
+                        // toolbar text; the action toggles the active navigation
+                        // session without changing its label.
+                        label = stringResource(Res.string.vp_project_now),
+                        enabled = canStartNavigation || navigationRunning,
                     )
                 }
             },
             overlays = {
                 AndroidMediaSessionOverlays(mediaSession)
-                CouiBottomSheet(show = showResolution, onDismiss = { showResolution = false },
-                    title = stringResource(Res.string.proj_nav_resolution), subtitle = stringResource(Res.string.proj_nav_resolution_range)) {
-                    ProjectionResolutionFields(widthDraft, heightDraft, widthUpdate, heightUpdate, resolutionError, ::applyResolution)
-                }
             },
             listState = listState,
         ) {
@@ -716,7 +674,8 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                             }
                         }
                         Text(
-                            selectedPlace?.name?.let { name -> stringResource(Res.string.proj_nav_destination_selected) + " · " + name }
+                            if (!destinationMode) stringResource(Res.string.proj_nav_cruise_preview)
+                            else selectedPlace?.name?.let { name -> stringResource(Res.string.proj_nav_destination_selected) + " · " + name }
                                 ?: stringResource(Res.string.proj_nav_preview_hint),
                             style = COUITheme.textStyles.bodyXS,
                             color = COUITheme.colorScheme.labelSecondary,
@@ -725,13 +684,91 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                     }
                 }
             }
+            item(key = "projection_navigation_mode") {
+                SegmentButton(
+                    items = navigationTabLabels,
+                    selectedIndex = navigationTab,
+                    onSelectedIndexChange = { navigationTab = it.coerceIn(0, 1) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                )
+            }
+            item(key = "projection_preview") {
+                ProjectionNavSection(stringResource(Res.string.proj_nav_preview)) {
+                    Text(cityStatus, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    if (!state.mapVisible) BasicComponent(
+                        title = stringResource(Res.string.proj_nav_open_map_settings),
+                        summary = stringResource(Res.string.proj_nav_open_map_settings_hint),
+                        onClick = { scope.launch { repository.setMapVisible(true) } },
+                    )
+                    if (origin == null && !positionLoading && state.mapVisible && identity != null) BasicComponent(title = stringResource(Res.string.proj_nav_location_retry), summary = if (positionFailed) stringResource(Res.string.proj_nav_location_missing) else "", onClick = { positionRefresh++ })
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp))) {
+                        ProjectionMapCanvas(
+                            historyHost,
+                            identity,
+                            origin,
+                            selectedPlace.takeIf { destinationMode },
+                            currentRoute.takeIf { destinationMode },
+                            if (destinationMode) nearby.orEmpty() else emptyList(),
+                            if (destinationMode) traffic?.roads.orEmpty() else emptyList(),
+                            state.mapVisible,
+                            dark,
+                            16.3,
+                            bearing,
+                            ProjectionMapHeadingMode.Route,
+                            false,
+                            ProjectionMapCameraAction.None,
+                            0,
+                            false,
+                            Modifier.fillMaxSize(),
+                        )
+                        if (state.mapVisible) ProjectionWeatherCard(weather, weatherLoading, Modifier.align(Alignment.TopStart).padding(10.dp))
+                        if (state.mapVisible) Text(width.toString() + " × " + height, Modifier.align(Alignment.TopEnd).padding(10.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 3.dp), style = COUITheme.textStyles.bodyXS, color = Color.White)
+                    }
+                    if (destinationMode) {
+                        if (state.mapVisible && selectedPlace != null) {
+                            Text(stringResource(Res.string.proj_nav_destination_selected), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                            Text(selectedPlace.name, style = COUITheme.textStyles.bodyM, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val destinationSummary = listOf(selectedPlace.district, selectedPlace.address)
+                                .filter { it.isNotBlank() }.joinToString(" · ")
+                            if (destinationSummary.isNotBlank()) Text(destinationSummary, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            BasicComponent(title = stringResource(Res.string.proj_nav_clear_destination), onClick = ::clearDestination)
+                        } else if (state.mapVisible) {
+                            Text(stringResource(Res.string.proj_nav_no_destination), style = COUITheme.textStyles.bodyM)
+                        }
+                        Text(stringResource(Res.string.proj_nav_preview_hint), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                        when {
+                            routeLoading -> Text(stringResource(Res.string.proj_nav_loading), style = COUITheme.textStyles.bodyXS)
+                            routeFailed -> Text(stringResource(Res.string.proj_nav_route_failed), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.error)
+                            currentRoute != null -> {
+                                Text(stringResource(Res.string.proj_nav_route_distance, currentRoute.distanceMeters.toInt(), (currentRoute.durationSeconds / 60).toInt()), style = COUITheme.textStyles.bodyS)
+                                Text(stringResource(Res.string.proj_nav_route_ready_hint), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                            }
+                        }
+                        if (state.mapVisible && currentRoute != null) Text(traffic?.summary?.takeIf { it.isNotBlank() }?.let { stringResource(Res.string.proj_nav_traffic) + ": " + it } ?: stringResource(if (trafficLoading) Res.string.proj_nav_loading else Res.string.proj_nav_traffic_unavailable), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (routeFailed) BasicComponent(title = stringResource(Res.string.proj_nav_retry), onClick = { routeRetry++ })
+                        BasicComponent(
+                            title = stringResource(Res.string.proj_nav_fullscreen_action),
+                            enabled = state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading,
+                            onClick = ::openFullscreen,
+                        )
+                    } else {
+                        Text(stringResource(if (origin != null) Res.string.proj_nav_cruise_ready else Res.string.proj_nav_cruise_unavailable), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    }
+                    BasicComponent(
+                        title = if (navigationRunning) stringResource(Res.string.proj_nav_cast_stop) else stringResource(Res.string.proj_nav_cast_fullscreen),
+                        summary = castStatus,
+                        enabled = canStartNavigation || navigationRunning,
+                        onClick = ::beginProjection,
+                    )
+                }
+            }
             item(key = "projection_history") {
-                if (state.mapVisible && searchHistory.isNotEmpty()) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                if (destinationMode && state.mapVisible && searchHistory.isNotEmpty()) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                     SearchHistory(title = stringResource(Res.string.proj_nav_search_history), items = searchHistory, onItemClick = { old -> query = old; submitSearch(old); keyboardController?.hide() }, onClear = { searchHistoryRaw = "[]" }, modifier = Modifier.fillMaxWidth(), clearContentDescription = stringResource(Res.string.proj_nav_clear_history), insideMargin = PaddingValues(16.dp))
                 }
             }
             item(key = "projection_search_results") {
-                if (state.mapVisible && !searchState.isResultsVisible) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (destinationMode && state.mapVisible && !searchState.isResultsVisible) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(Res.string.proj_nav_search_results), Modifier.padding(horizontal = 2.dp), style = COUITheme.textStyles.headlineXS)
                     Row(Modifier.fillMaxWidth().horizontalScroll(quickScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         quickFilters.forEach { (label, keyword) -> Chip(selected = query == keyword, onClick = { query = keyword; submitSearch(keyword); keyboardController?.hide() }, label = label, enabled = searchReady) }
@@ -745,72 +782,14 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                     }
                 }
             }
-            item(key = "projection_preview") {
-                ProjectionNavSection(stringResource(Res.string.proj_nav_preview)) {
-                    Text(cityStatus, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    if (!state.mapVisible) BasicComponent(
-                        title = stringResource(Res.string.proj_nav_open_map_settings),
-                        summary = stringResource(Res.string.proj_nav_open_map_settings_hint),
-                        onClick = { scope.launch { repository.setMapVisible(true) } },
-                    )
-                    if (origin == null && !positionLoading && state.mapVisible && identity != null) BasicComponent(title = stringResource(Res.string.proj_nav_location_retry), summary = if (positionFailed) stringResource(Res.string.proj_nav_location_missing) else "", onClick = { positionRefresh++ })
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp))) {
-                        ProjectionMapCanvas(historyHost, identity, origin, selectedPlace, currentRoute, nearby.orEmpty(), traffic?.roads.orEmpty(), state.mapVisible, dark, 16.3, bearing, ProjectionMapHeadingMode.Route, false, ProjectionMapCameraAction.None, 0, false, Modifier.fillMaxSize())
-                        if (state.mapVisible) ProjectionWeatherCard(weather, weatherLoading, Modifier.align(Alignment.TopStart).padding(10.dp))
-                        if (state.mapVisible) Text(width.toString() + " × " + height, Modifier.align(Alignment.TopEnd).padding(10.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 3.dp), style = COUITheme.textStyles.bodyXS, color = Color.White)
-                    }
-                    if (state.mapVisible && selectedPlace != null) {
-                        Text(stringResource(Res.string.proj_nav_destination_selected), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-                        Text(selectedPlace.name, style = COUITheme.textStyles.bodyM, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val destinationSummary = listOf(selectedPlace.district, selectedPlace.address)
-                            .filter { it.isNotBlank() }.joinToString(" · ")
-                        if (destinationSummary.isNotBlank()) Text(destinationSummary, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        BasicComponent(title = stringResource(Res.string.proj_nav_clear_destination), onClick = ::clearDestination)
-                    } else if (state.mapVisible) {
-                        Text(stringResource(Res.string.proj_nav_no_destination), style = COUITheme.textStyles.bodyM)
-                    }
-                    Text(stringResource(Res.string.proj_nav_preview_hint), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-                    when {
-                        routeLoading -> Text(stringResource(Res.string.proj_nav_loading), style = COUITheme.textStyles.bodyXS)
-                        routeFailed -> Text(stringResource(Res.string.proj_nav_route_failed), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.error)
-                        currentRoute != null -> {
-                            Text(stringResource(Res.string.proj_nav_route_distance, currentRoute.distanceMeters.toInt(), (currentRoute.durationSeconds / 60).toInt()), style = COUITheme.textStyles.bodyS)
-                            Text(stringResource(Res.string.proj_nav_route_ready_hint), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-                        }
-                    }
-                    if (state.mapVisible && currentRoute != null) Text(traffic?.summary?.takeIf { it.isNotBlank() }?.let { stringResource(Res.string.proj_nav_traffic) + ": " + it } ?: stringResource(if (trafficLoading) Res.string.proj_nav_loading else Res.string.proj_nav_traffic_unavailable), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (routeFailed) BasicComponent(title = stringResource(Res.string.proj_nav_retry), onClick = { routeRetry++ })
-                    BasicComponent(
-                        title = stringResource(Res.string.proj_nav_fullscreen_action),
-                        enabled = state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading,
-                        onClick = ::openFullscreen,
-                    )
-                    BasicComponent(
-                        title = if (navigationRunning) stringResource(Res.string.proj_nav_cast_stop) else stringResource(Res.string.proj_nav_cast_fullscreen),
-                        summary = castStatus,
-                        enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading,
-                        onClick = ::beginProjection,
-                    )
-                }
-            }
             item(key = "projection_nearby") {
-                if (state.mapVisible) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (destinationMode && state.mapVisible) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(Res.string.proj_nav_nearby), Modifier.padding(horizontal = 2.dp), style = COUITheme.textStyles.headlineXS)
                     when { nearbyLoading -> Text(stringResource(Res.string.proj_nav_loading), style = COUITheme.textStyles.bodyXS); nearby == null -> Text(stringResource(Res.string.proj_nav_data_unavailable), style = COUITheme.textStyles.bodyXS); nearby.isNullOrEmpty() -> Text(stringResource(Res.string.proj_nav_nearby_empty), style = COUITheme.textStyles.bodyXS); else -> nearby.orEmpty().take(8).forEach { place -> Card(Modifier.fillMaxWidth()) { BasicComponent(title = place.name, summary = listOf(place.district, place.address, projectionAwayText(origin, place.point)).filter { it.isNotBlank() }.joinToString(" · "), onClick = { choosePlace(place) }) } } }
                 }
             }
-            item(key = "projection_logs") { ProjectionNavSection(stringResource(Res.string.proj_nav_logs)) { ProjectionLogsCard(visibleLogs, Modifier.fillMaxWidth()) } }
+            item(key = "projection_logs") { if (destinationMode) ProjectionNavSection(stringResource(Res.string.proj_nav_logs)) { ProjectionLogsCard(visibleLogs, Modifier.fillMaxWidth()) } }
         }
-    }
-}
-
-@Composable
-private fun ProjectionResolutionFields(widthDraft: String, heightDraft: String, onWidthChange: (String) -> Unit, onHeightChange: (String) -> Unit, error: Boolean, onApply: () -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        InputPreference(value = widthDraft, onValueChange = onWidthChange, title = stringResource(Res.string.proj_nav_width), hint = "1280")
-        InputPreference(value = heightDraft, onValueChange = onHeightChange, title = stringResource(Res.string.proj_nav_height), hint = "720")
-        if (error) Text(stringResource(Res.string.proj_nav_resolution_error), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.error)
-        BasicComponent(title = stringResource(Res.string.proj_nav_resolution_save), onClick = onApply)
     }
 }
 

@@ -31,6 +31,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -497,7 +499,10 @@ class ProjectionService : Service() {
     }
 
     internal fun startNavigation(args: JsonObject): Boolean {
-        if (route == null || !state.value.connected || localScreenCapture != null || navigationRenderer != null) return false
+        // Cruise mode renders the current vehicle position without a planned
+        // destination. Destination mode still requires a validated route.
+        val cruise = (args["cruise"] as? JsonPrimitive)?.contentOrNull == "true"
+        if ((route == null && !cruise) || !state.value.connected || localScreenCapture != null || navigationRenderer != null) return false
         if (output != null) stopOutput("切换到导航帧")
         keepRunning()
         val renderer = ProjectionNavigationRenderer(this, main, navigationPreview, args) { message ->

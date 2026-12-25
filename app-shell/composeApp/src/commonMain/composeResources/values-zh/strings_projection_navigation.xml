@@ -29,6 +29,11 @@
     <string name="proj_nav_day">白天</string>
     <string name="proj_nav_auto">自适应</string>
     <string name="proj_nav_preview">导航卡片</string>
+    <string name="proj_nav_destination_tab">目的地导航</string>
+    <string name="proj_nav_cruise_tab">驾车巡航</string>
+    <string name="proj_nav_cruise_preview">实时驾车预览</string>
+    <string name="proj_nav_cruise_ready">地图会跟随当前车辆位置。获取到位置后即可开始投放。</string>
+    <string name="proj_nav_cruise_unavailable">暂时没有车辆位置，请刷新后再开始巡航投放。</string>
     <string name="proj_nav_preview_hint">选择目的地并完成路线规划后，可进入可交互的全屏导航。</string>
     <string name="proj_nav_resolution">投放分辨率</string>
     <string name="proj_nav_resolution_hint">该尺寸控制生成的导航画面；CarLife 会按车机型号适配显示。</string>

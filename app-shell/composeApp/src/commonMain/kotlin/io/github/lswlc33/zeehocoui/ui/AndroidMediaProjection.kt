@@ -25,6 +25,7 @@ import io.github.suqi8.coui.kmp.icon.extended.ScreenMirroring
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.stringResource
 internal enum class MediaCastStage(val label: org.jetbrains.compose.resources.StringResource) {
@@ -73,25 +74,16 @@ internal fun AndroidMediaCastPage(
 ) {
     val session = rememberAndroidMediaSession()
     val snapshot by session.host.snapshot.collectAsState()
-    var manualMode by remember(session) { mutableStateOf(false) }
-    var tier by remember { mutableIntStateOf(0) }
-    val ws = usesWsFirmware(state)
-    var displayMode by remember(state.selectedVin, ws) { mutableIntStateOf(0) }
-    val displayModeId = if (ws && displayMode == 1) "fullscreen" else "original"
-    val tierId = listOf("auto", "compatibility", "performance", "safe")[tier]
+    // Connection, display mode and quality are configured on the shared projection
+    // settings page.  This page only starts or stops the screen source.
+    val projectionSettings = session.host.castSettings()
+    val tierId = projectionSettings["quality"] ?: "auto"
+    val displayModeId = projectionSettings["displayMode"] ?: "original"
+    val fps = projectionSettings["fps"]?.toIntOrNull() ?: 60
     val home = session.obj("vehicle_home").ifEmpty { androidMediaVehicleHome(state) }
     val available = state.vehicle != null && session.identity != null && MediaCapability.ScreenCast in session.host.capabilities
-    val localTestAvailable = session.identity != null &&
-        (MediaCapability.CarLife in session.host.capabilities || LocalAppHostCapabilities.current.carWithin)
-    var localTestPage by remember(session) { mutableStateOf(false) }
-    if (localTestPage) {
-        AndroidMediaLocalScreenTestPage(state, session, modifier) { localTestPage = false }
-        return
-    }
     val stage = mediaCastStage(snapshot.cast)
     val active = snapshot.cast.text("sessionActive") == "true"
-    val connectEnabled = available && stage.canConnect && !session.busy
-    val startEnabled = available && stage.canStart && !session.busy
     LaunchedEffect(session) { if (state.vehicle != null) session.launch { read("vehicle_home") } }
     LaunchedEffect(session, home, available) {
         if (!available) return@LaunchedEffect
@@ -105,14 +97,7 @@ internal fun AndroidMediaCastPage(
         home.forEach { (key, value) -> put(key, value) }
         put("tier", tierId)
         put("displayMode", displayModeId)
-    }
-    fun native(action: String) = session.launch {
-        if (!available) return@launch
-        if (!host.unifiedProjection(checkNotNull(identity), UnifiedProjectionTarget.Screen, action, projectionArgs())) feedback(when (action) {
-            "connect" -> Res.string.media_cmc_wifi_auto_failed
-            "check" -> Res.string.media_cmc_wifi_unverified
-            else -> Res.string.media_host_failed
-        })
+        put("fps", fps)
     }
     fun projectNow() = session.launch("projection-now") {
         if (!available) return@launch
@@ -124,9 +109,8 @@ internal fun AndroidMediaCastPage(
             return@launch
         }
         if (stage != MediaCastStage.WifiReady) {
-            val action = if (manualMode) "check" else "connect"
-            if (!host.unifiedProjection(currentIdentity, UnifiedProjectionTarget.Screen, action, projectionArgs())) {
-                feedback(if (manualMode) Res.string.media_cmc_wifi_unverified else Res.string.media_cmc_wifi_auto_failed)
+            if (!host.unifiedProjection(currentIdentity, UnifiedProjectionTarget.Screen, "connect", projectionArgs())) {
+                feedback(Res.string.media_cmc_wifi_auto_failed)
                 return@launch
             }
         }
@@ -149,8 +133,10 @@ internal fun AndroidMediaCastPage(
                 FloatingEditToolbarItem(
                     onClick = ::projectNow,
                     icon = COUIIcons.ScreenMirroring,
-                    label = stringResource(if (active) Res.string.media_cm_stop else Res.string.vp_project_now),
-                    enabled = available && !session.busy && (active || stage.canStart),
+                    // Keep the shared toolbar copy identical across cast, CarLife
+                    // and navigation. The same action toggles an active session.
+                    label = stringResource(Res.string.vp_project_now),
+                    enabled = available && !session.busy,
                 )
             }
         }) {
@@ -192,91 +178,17 @@ internal fun AndroidMediaCastPage(
                 }
             }
         }
-        item("local-test") {
-            PreferenceCategory(title = stringResource(Res.string.media_cm_local_test_section))
-            AndroidMediaCard {
-                item {
-                    BasicComponent(
-                        title = stringResource(Res.string.media_cm_local_test_entry),
-                        summary = stringResource(Res.string.media_cm_local_test_entry_summary),
-                        enabled = localTestAvailable,
-                        onClick = { localTestPage = true },
-                    )
-                }
-            }
-        }
-        item("wifi") {
-            PreferenceCategory(title = stringResource(Res.string.media_cmc_step_wifi))
-            AndroidMediaCard {
-                item {
-                    BasicComponent(
-                        title = stringResource(if (manualMode) Res.string.media_cmc_wifi_manual else Res.string.media_cmc_wifi_auto),
-                        summary = stringResource(when {
-                            stage.canStart -> Res.string.media_cmc_wifi_verified
-                            stage == MediaCastStage.Failed -> Res.string.media_cmc_wifi_auto_failed
-                            stage == MediaCastStage.Connecting -> Res.string.media_cm_phase_provisioning
-                            else -> Res.string.media_cmc_wifi_unverified
-                        }),
-                    )
-                }
-            }
-            if (!active && !stage.canStart) {
-                SegmentButton(items = listOf(stringResource(Res.string.media_cmc_wifi_auto), stringResource(Res.string.media_cmc_wifi_manual)),
-                    selectedIndex = if (manualMode) 1 else 0, onSelectedIndexChange = { if (!session.busy) manualMode = it == 1 },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp))
-                if (!manualMode) {
-                    AndroidMediaAction(stringResource(Res.string.media_cmc_wifi_connect_now), { native("connect") },
-                        enabled = connectEnabled, loading = stage == MediaCastStage.Connecting)
-                } else {
-                    AndroidMediaCard {
-                        item { BasicComponent(title = stringResource(Res.string.media_cwt_ssid), summary = snapshot.cast.text("ssid").ifBlank { stringResource(Res.string.media_cmc_profile_unavailable) },
-                            enabled = snapshot.cast.text("ssid").isNotBlank(), onClick = { session.launch { host.copyText(snapshot.cast.text("ssid")) } }) }
-                        item { BasicComponent(title = stringResource(Res.string.media_cwt_password), summary = snapshot.cast.text("password").ifBlank { stringResource(Res.string.media_cmc_profile_unavailable) },
-                            enabled = snapshot.cast.text("password").isNotBlank(), onClick = { session.launch { host.copyText(snapshot.cast.text("password")) } }) }
-                    }
-                    AndroidMediaAction(stringResource(Res.string.media_cmc_wifi_settings), { native("wifi-settings") }, enabled = connectEnabled)
-                    AndroidMediaAction(stringResource(Res.string.media_cwt_check), { native("check") }, enabled = connectEnabled)
-                }
-            }
-        }
-        item("start") {
+        item("permission") {
             PreferenceCategory(title = stringResource(Res.string.media_cmc_step_cast))
-            if (!active && session.host.usesSystemScreenCastPicker) {
-                AndroidMediaNote(stringResource(Res.string.media_cm_start))
-                session.host.ScreenCastPicker(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp))
-            } else {
-                AndroidMediaCard {
-                    item {
-                        CouiOverlayLifetime {
-                            OverlayDropdownPreference(
-                                title = stringResource(Res.string.media_cm_quality_auto),
-                                items = listOf(stringResource(Res.string.media_cm_quality_auto), stringResource(Res.string.media_cm_quality_compatibility),
-                                    stringResource(Res.string.media_cm_quality_performance), stringResource(Res.string.media_cm_quality_safe)),
-                                selectedIndex = tier,
-                                enabled = !session.busy && !active,
-                                onSelectedIndexChange = { if (!session.busy) tier = it },
-                            )
-                        }
-                    }
-                    if (ws) item {
-                        CouiOverlayLifetime {
-                            OverlayDropdownPreference(
-                                title = stringResource(Res.string.media_cm_display_original),
-                                items = listOf(stringResource(Res.string.media_cm_display_original), stringResource(Res.string.media_cm_display_fullscreen)),
-                                selectedIndex = displayMode,
-                                enabled = !session.busy && !active,
-                                onSelectedIndexChange = { if (!session.busy) displayMode = it },
-                            )
-                        }
-                    }
-                    if (active) item {
-                        BasicComponent(title = stringResource(stage.label), summary = stringResource(Res.string.media_cm_status_notice))
-                    } else item {
-                        BasicComponent(
-                            title = stringResource(if (startEnabled) Res.string.media_cmc_wifi_verified else Res.string.media_meter_wifi_required),
-                            summary = stringResource(Res.string.media_cmc_start_hint),
-                        )
-                    }
+            AndroidMediaCard {
+                item {
+                    BasicComponent(
+                        title = stringResource(if (active) stage.label else Res.string.media_cm_start),
+                        summary = stringResource(if (active) Res.string.media_cm_status_notice else Res.string.media_cmc_start_hint),
+                    )
+                }
+                if (!active && session.host.usesSystemScreenCastPicker) item {
+                    session.host.ScreenCastPicker(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp))
                 }
             }
         }
@@ -289,143 +201,11 @@ internal fun AndroidMediaCastPage(
 }
 
 @Composable
-private fun AndroidMediaLocalScreenTestPage(
-    state: AppState,
-    session: AndroidMediaSession,
-    modifier: Modifier,
-    onBack: () -> Unit,
-) {
-    val snapshot by session.host.snapshot.collectAsState()
-    val status = snapshot.carLife
-    val connected = status.text("connected") == "true"
-    val connecting = status.text("connecting") == "true"
-    val localScreenRunning = status.text("localScreenRunning") == "true"
-    val sourceRunning = status.text("carLifeRunning") == "true"
-    val outputRunning = status.text("outputRunning") == "true"
-    val castRunning = snapshot.cast.text("sessionActive") == "true"
-    val fullCarLife = session.identity != null && MediaCapability.CarLife in session.host.capabilities
-    val available = fullCarLife || (session.identity != null && LocalAppHostCapabilities.current.carWithin)
-    val models = (status["models"] as? JsonArray)?.mapNotNull { element ->
-        val row = element as? JsonObject ?: return@mapNotNull null
-        val id = row.text("id")
-        val title = row.text("title")
-        if (id.isNotBlank() && title.isNotBlank()) id to title else null
-    }.orEmpty().ifEmpty {
-        listOf(
-            "ZEEHO" to "极核 6.2 寸（1024×480）",
-            "ZEEHO_AE5I" to "极核 AE5i Pro 6.2 寸（1024×600）",
-            "ZEEHO_AE4I" to "极核 AE4i Pro+ 6.2 寸（2048×968）",
-            "ZEEHO_AE6" to "极核 AE6 系列 6.2 寸（2048×968）",
-            "ZEEHO_AE3" to "极核 AE3 / AE3i 5 寸（1600×770）",
-            "ZEEHO_SEPLUS" to "极核 SE+ 5/5.5 寸（800×480）",
-            "ZEEHO_AE2" to "极核 AE2 Pro 5 寸（1024×480）",
-        )
-    }
-    val currentModel = status.text("model").ifBlank { "ZEEHO" }
-    val modelIndex = models.indexOfFirst { it.first == currentModel }.coerceAtLeast(0)
-    val modelTitle = status.text("modelTitle").ifBlank { state.vehicle?.name ?: stringResource(Res.string.media_cs_vehicle) }
-    fun native(action: String, args: JsonObject = mediaJson()) {
-        session.launch {
-            if (!available) {
-                feedback(Res.string.media_host_native_unsupported)
-                return@launch
-            }
-            check(host.carLife(checkNotNull(identity), action, args))
-        }
-    }
-    LaunchedEffect(session, available) { if (available) native("status") }
-    val captureSummary = when {
-        localScreenRunning -> stringResource(Res.string.media_cm_local_test_active)
-        castRunning || sourceRunning || outputRunning -> stringResource(Res.string.media_cm_local_test_blocked)
-        connected -> stringResource(Res.string.media_cm_local_test_ready)
-        else -> stringResource(Res.string.media_cm_local_test_waiting)
-    }
-    val canToggleCapture = available && !session.busy &&
-        (localScreenRunning || connected && !castRunning && !sourceRunning && !outputRunning)
-    CouiPage(
-        title = stringResource(Res.string.media_cm_local_test_title),
-        modifier = modifier,
-        onBack = onBack,
-        overlays = { AndroidMediaSessionOverlays(session) },
-        snackbarHostState = session.snackbar,
-    ) {
-        item("instructions") {
-            AndroidMediaNote(stringResource(Res.string.media_cm_local_test_target_hint))
-        }
-        item("target") {
-            PreferenceCategory(title = stringResource(Res.string.media_cm_local_test_section))
-            AndroidMediaCard {
-                item {
-                    CouiOverlayLifetime {
-                        OverlayDropdownPreference(
-                            title = stringResource(Res.string.media_cl_target_model),
-                            summary = modelTitle,
-                            items = models.map { it.second },
-                            selectedIndex = modelIndex,
-                            enabled = available && !session.busy && !localScreenRunning && !outputRunning && !sourceRunning,
-                            onSelectedIndexChange = { native("model", mediaJson("model" to models[it].first)) },
-                        )
-                    }
-                }
-                item {
-                    BasicComponent(
-                        title = stringResource(when {
-                            connecting -> Res.string.media_cm_local_test_connecting
-                            connected -> Res.string.media_cl_disconnect
-                            else -> Res.string.media_cm_local_test_scan
-                        }),
-                        summary = status.text("connection").ifBlank { modelTitle },
-                        enabled = available && !session.busy && !localScreenRunning && !outputRunning && !sourceRunning && !connecting,
-                        onClick = { native(if (connected) "disconnect" else "scan") },
-                    )
-                }
-                if (!connected && !connecting) androidMediaRows(status["peers"]).forEach { peer ->
-                    item(key = "local-test-peer-" + peer.text("address")) {
-                        BasicComponent(
-                            title = peer.text("name"),
-                            enabled = available && !session.busy && !localScreenRunning && !sourceRunning,
-                            onClick = { native("connect", mediaJson("address" to peer.text("address"))) },
-                        )
-                    }
-                }
-            }
-        }
-        item("capture") {
-            PreferenceCategory(title = stringResource(Res.string.media_cm_local_test_capture))
-            AndroidMediaCard {
-                item { BasicComponent(title = captureSummary, summary = status.text("output")) }
-            }
-            AndroidMediaAction(
-                stringResource(if (localScreenRunning) Res.string.media_cm_local_test_stop else Res.string.media_cm_local_test_start),
-                {
-                    session.launch {
-                        val action = if (localScreenRunning) "stop-local-screen" else "local-screen"
-                        if (!host.carLife(checkNotNull(identity), action)) feedback(Res.string.media_cm_cast_failed)
-                    }
-                },
-                enabled = canToggleCapture,
-                loading = session.busy,
-            )
-        }
-        item("logs") {
-            val lines = (status["logs"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty()
-            AndroidMediaLogCard(
-                title = stringResource(Res.string.media_cl_logs_title),
-                lines = lines,
-                emptyText = stringResource(Res.string.media_cl_logs_empty),
-                categoryTitle = stringResource(Res.string.vehicle_link_logs_category),
-            )
-        }
-    }
-}
-
-@Composable
 internal fun AndroidMediaCarLifePage(
     state: AppState,
     onBack: () -> Unit,
     modifier: Modifier,
     onOpenSettings: () -> Unit,
-    settings: Boolean = false,
 ) {
     val session = rememberAndroidMediaSession()
     val snapshot by session.host.snapshot.collectAsState()
@@ -439,21 +219,15 @@ internal fun AndroidMediaCarLifePage(
     val available = fullCarLife || (session.identity != null && LocalAppHostCapabilities.current.carWithin)
     val width = status.text("outputWidth").toIntOrNull() ?: 0
     val height = status.text("outputHeight").toIntOrNull() ?: 0
-    val savedArea = MediaCarLifeArea.from(status)
-    var area by remember(session, savedArea, outputRunning) { mutableStateOf(savedArea) }
+    // Display bounds and frame rate are shared projection settings.  The page only
+    // reads the current bounds to render a passive preview.
+    val area = MediaCarLifeArea.from(status)
     val previewColor = COUITheme.colorScheme.primary
     fun native(action: String, args: JsonObject = mediaJson()) { session.launch {
         if (!available) { feedback(Res.string.media_host_native_unsupported);return@launch }
         check(host.unifiedProjection(checkNotNull(identity), UnifiedProjectionTarget.CarLife, action, args))
     } }
     LaunchedEffect(session) { if (available) native("status") }
-    val editableArea = available && !session.busy && !outputRunning && area.validFor(width, height)
-    fun saveArea() { if (editableArea) native("area", area.json()) }
-    fun resetArea() {
-        if (!available || session.busy || outputRunning || width <= 0 || height <= 0) return
-        area = MediaCarLifeArea()
-        native("area", area.json())
-    }
     fun projectNow() {
         val captured = session.identity ?: return
         session.launch {
@@ -461,19 +235,33 @@ internal fun AndroidMediaCarLifePage(
                 feedback(Res.string.media_host_native_unsupported)
                 return@launch
             }
-            // Starting the native source also asks the existing CarLife transport
-            // to reconnect the selected instrument. Once a session is ready, the
-            // same action starts its output; when discovery is already underway,
-            // the action refreshes P2P discovery and leaves target choice visible.
+            // One tap owns the complete CarLife preparation. Starting the source
+            // also asks the existing transport to reconnect the selected instrument;
+            // after it reports ready, output starts automatically.
             val latest = host.snapshot.value.carLife
             val action = when {
                 latest.text("outputRunning") == "true" -> "stop-output"
                 latest.text("localScreenRunning") == "true" -> "stop-local-screen"
-                latest.text("carLifeRunning") != "true" -> "source"
-                latest.text("connected") == "true" -> "output"
-                else -> "scan"
+                else -> null
             }
-            check(host.unifiedProjection(captured, UnifiedProjectionTarget.CarLife, action))
+            if (action != null) {
+                check(host.unifiedProjection(captured, UnifiedProjectionTarget.CarLife, action))
+                return@launch
+            }
+            if (latest.text("carLifeRunning") != "true") {
+                if (!host.unifiedProjection(captured, UnifiedProjectionTarget.CarLife, "source")) return@launch
+            }
+            val ready = withTimeoutOrNull(20_000) {
+                while (session.current()) {
+                    val next = host.snapshot.value.carLife
+                    if (next.text("connected") == "true" && next.text("carLifeRunning") == "true") return@withTimeoutOrNull true
+                    delay(250)
+                }
+                false
+            } ?: false
+            if (ready && session.current()) {
+                check(host.unifiedProjection(captured, UnifiedProjectionTarget.CarLife, "output"))
+            }
         }
     }
     val stageLabel = stringResource(when {
@@ -493,22 +281,24 @@ internal fun AndroidMediaCarLifePage(
         else -> status.text("modelTitle").ifBlank { stringResource(Res.string.media_cl_target_model_summary) }
     }
     CouiPage(
-        title = stringResource(if (settings) Res.string.media_cl_settings else Res.string.media_cl_title),
+        title = stringResource(Res.string.media_cl_title),
         modifier = modifier,
         onBack = onBack,
         floatingToolbar = {
-            if (!settings) FloatingEditToolbar(visible = true, materialEffect = true) {
+            FloatingEditToolbar(visible = true, materialEffect = true) {
                 FloatingEditToolbarItem(
                     onClick = onOpenSettings,
                     icon = COUIIcons.Settings,
-                    label = stringResource(Res.string.media_cl_settings),
+                    label = stringResource(Res.string.vp_cast_settings),
                     enabled = !session.busy,
                 )
                 FloatingEditToolbarItem(
                     onClick = ::projectNow,
                     icon = COUIIcons.ScreenMirroring,
-                    label = stringResource(if (outputRunning || localScreenRunning) Res.string.media_cm_stop else Res.string.media_cl_send_output),
-                    enabled = available && !session.busy && (outputRunning || (connected && sourceRunning)),
+                    label = stringResource(Res.string.vp_project_now),
+                    // The action can initiate discovery and source startup; it is
+                    // intentionally available before an instrument is connected.
+                    enabled = available && !session.busy,
                 )
             }
         },
@@ -530,59 +320,10 @@ internal fun AndroidMediaCarLifePage(
                         }
                     }
                     Text(stageDetail, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
-                    Text(stringResource(Res.string.media_cl_mode_help), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary, maxLines = 2)
                 }
             }
         }
         if (session.unconfirmed) item("unconfirmed") { AndroidMediaNote(stringResource(Res.string.media_host_unconfirmed)) }
-        if (settings) {
-            item("settings") {
-                if (usesWsFirmware(state)) {
-                    SegmentButton(items = listOf(stringResource(Res.string.media_cm_display_original), stringResource(Res.string.media_cm_display_fullscreen)),
-                        selectedIndex = if (status.text("displayMode") == "fullscreen") 1 else 0,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        onSelectedIndexChange = { index ->
-                            if (available && !session.busy && status.text("carLifeRunning") != "true" && status.text("outputRunning") != "true")
-                                native("display-mode", mediaJson("displayMode" to if (index == 1) "fullscreen" else "original"))
-                        })
-                    AndroidMediaNote(stringResource(Res.string.media_cl_mode_help))
-                }
-                AndroidMediaCarLifeSettings(status, available && !session.busy, ::native, width, height, area,
-                    { area = it }, { saveArea() }, { resetArea() })
-            }
-            return@CouiPage
-        }
-        item("connection_summary") {
-            PreferenceCategory(title = stringResource(Res.string.vehicle_link_projection_category))
-            AndroidMediaCard {
-                item {
-                    BasicComponent(
-                        title = stageLabel,
-                        summary = stageDetail,
-                    )
-                }
-                item {
-                    BasicComponent(
-                        title = stringResource(Res.string.media_cl_target_model),
-                        summary = status.text("modelTitle").ifBlank { state.vehicle?.name ?: stringResource(Res.string.media_cs_vehicle) },
-                    )
-                }
-                item {
-                    BasicComponent(
-                        title = stringResource(if (connected || connecting) Res.string.media_cl_disconnect else Res.string.media_cl_connect),
-                        summary = status.text("connection").ifBlank { stringResource(Res.string.media_cl_target_model_summary) },
-                        enabled = available && !session.busy,
-                        onClick = { native(if (connected || connecting) "disconnect" else "scan") },
-                    )
-                }
-                if (!connected && !connecting) androidMediaRows(status["peers"]).forEach { peer ->
-                    item(key = "peer-" + peer.text("address")) {
-                        BasicComponent(title = peer.text("name"), enabled = available && !session.busy,
-                            onClick = { native("connect", mediaJson("address" to peer.text("address"))) })
-                    }
-                }
-            }
-        }
         if (width > 0 && height > 0) item("preview") {
             PreferenceCategory(title = stringResource(Res.string.vehicle_link_preview_window))
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -686,63 +427,6 @@ private fun AndroidMediaLogCard(
     }
 }
 
-@Composable
-private fun AndroidMediaCarLifeSettings(
-    status: JsonObject,
-    enabled: Boolean,
-    native: (String, JsonObject) -> Unit,
-    width: Int,
-    height: Int,
-    area: MediaCarLifeArea,
-    onAreaChange: (MediaCarLifeArea) -> Unit,
-    onSaveArea: () -> Unit,
-    onResetArea: () -> Unit,
-) {
-    val rates = listOf(20, 25, 30) + if (status.text("highRateSupported") == "true") listOf(60) else emptyList()
-    AndroidMediaCard { item { CouiOverlayLifetime {
-        OverlayDropdownPreference(title = stringResource(Res.string.media_cl_fps),
-            summary = stringResource(Res.string.media_cl_rate_help),
-            items = rates.map { stringResource(Res.string.media_cl_fps_value, it) },
-            selectedIndex = rates.indexOf(status.text("fps").toIntOrNull()).coerceAtLeast(0),
-            enabled = enabled && status.text("carLifeRunning") != "true" && status.text("outputRunning") != "true",
-            onSelectedIndexChange = { native("fps", mediaJson("fps" to rates[it])) })
-    } } }
-    PreferenceCategory(title = stringResource(Res.string.media_cl_keys_group))
-    AndroidMediaCard {
-        item { BasicComponent(title = stringResource(Res.string.media_cl_keys_exit), summary = stringResource(Res.string.media_cl_keys_exit_fixed)) }
-        val selected = status["keyActions"] as? JsonObject
-        mediaCarLifeBindings.forEach { (binding, label, default) -> item {
-            CouiOverlayLifetime {
-                OverlayDropdownPreference(title = stringResource(label), items = mediaCarLifeActions.map { stringResource(it.second) },
-                    selectedIndex = mediaCarLifeActions.indexOfFirst { it.first == (selected?.text(binding)?.takeIf { it.isNotBlank() } ?: default) }.coerceAtLeast(0),
-                    enabled = enabled, onSelectedIndexChange = { native("key-action", mediaJson("binding" to binding, "action" to mediaCarLifeActions[it].first)) })
-            }
-        } }
-    }
-    if (enabled && width > 0 && height > 0 && status.text("outputRunning") != "true") {
-        PreferenceCategory(title = stringResource(Res.string.media_cl_display))
-        AndroidMediaCard {
-            item { BasicComponent(title = stringResource(Res.string.media_cl_area_size,
-                width - area.left - area.right, height - area.top - area.bottom)) }
-            item { MediaCarLifeMargin(Res.string.media_cl_left, area.left, width - area.right, enabled, onSaveArea) { onAreaChange(area.copy(left = it)) } }
-            item { MediaCarLifeMargin(Res.string.media_cl_right, area.right, width - area.left, enabled, onSaveArea) { onAreaChange(area.copy(right = it)) } }
-            item { MediaCarLifeMargin(Res.string.media_cl_top, area.top, height - area.bottom, enabled, onSaveArea) { onAreaChange(area.copy(top = it)) } }
-            item { MediaCarLifeMargin(Res.string.media_cl_bottom, area.bottom, height - area.top, enabled, onSaveArea) { onAreaChange(area.copy(bottom = it)) } }
-            item { BasicComponent(title = stringResource(Res.string.media_cl_reset), enabled = enabled, onClick = onResetArea) }
-        }
-    }
-}
-
-@Composable
-private fun MediaCarLifeMargin(title: org.jetbrains.compose.resources.StringResource, value: Int, remaining: Int,
-    enabled: Boolean, onFinish: () -> Unit, onChange: (Int) -> Unit) {
-    val limit = (remaining - MediaCarLifeArea.MIN_SIZE).coerceAtLeast(0)
-    SliderPreference(title = stringResource(title), value = value.toFloat(),
-        valueRange = 0f..limit.coerceAtLeast(1).toFloat(), enabled = enabled && limit > 0,
-        valueText = stringResource(Res.string.media_cl_margin_size, value),
-        onValueChange = { onChange(kotlin.math.round(it).toInt().coerceIn(0, limit)) }, onValueChangeFinished = onFinish)
-}
-
 internal data class MediaCarLifeArea(val left: Int = 0, val right: Int = 0, val top: Int = 0, val bottom: Int = 0) {
     fun validFor(width: Int, height: Int): Boolean = width > 0 && height > 0 &&
         left >= 0 && right >= 0 && top >= 0 && bottom >= 0 && left.toLong() + right <= (width - MIN_SIZE).coerceAtLeast(0) &&
@@ -769,20 +453,6 @@ internal fun mediaCarLifePreviewRect(width: Int, height: Int, sourceWidth: Int, 
     val rw = sw * ratio;val rh = sh * ratio
     return MediaCarLifeRect(area.left + (innerWidth - rw) / 2, area.top + (innerHeight - rh) / 2, rw, rh)
 }
-private val mediaCarLifeBindings = listOf(
-    Triple("UP", Res.string.media_cl_key_up, "UP"), Triple("DOWN", Res.string.media_cl_key_down, "DOWN"),
-    Triple("SET", Res.string.media_cl_key_set, "SELECT"), Triple("BACK", Res.string.media_cl_key_back, "BACK"),
-    Triple("STAR_TAP", Res.string.media_cl_key_star_tap, "HOME"), Triple("STAR_DOUBLE", Res.string.media_cl_key_star_double, "PLAY_PAUSE"),
-    Triple("STAR_HOLD", Res.string.media_cl_key_star_hold, "VOICE"),
-)
-private val mediaCarLifeActions = listOf(
-    "NONE" to Res.string.media_cl_action_none, "UP" to Res.string.media_cl_action_up, "DOWN" to Res.string.media_cl_action_down,
-    "SELECT" to Res.string.media_cl_action_select, "BACK" to Res.string.media_cl_action_back, "HOME" to Res.string.media_cl_action_home,
-    "PLAY_PAUSE" to Res.string.media_cl_action_play_pause, "VOICE" to Res.string.media_cl_action_voice,
-    "PREVIOUS" to Res.string.media_cl_action_previous, "NEXT" to Res.string.media_cl_action_next,
-)
-
-
 @Composable
 internal fun usesWsFirmware(state: AppState, repository: AppRepository? = LocalMediaRepository.current): Boolean {
     val key = vehicleModeKey(repository, state.selectedVin) ?: return false

@@ -11,7 +11,7 @@
     <string name="vp_nav_resolution">Navigation output size</string>
     <string name="vp_nav_resolution_hint">Width 320–3840 px; height 240–2160 px.</string>
     <string name="vp_password">Vehicle Wi-Fi password</string>
-    <string name="vp_project_now">Connect now</string>
+    <string name="vp_project_now">Project now</string>
     <string name="vp_quality">Image quality</string>
     <string name="vp_quality_auto">Automatic</string>
     <string name="vp_quality_compatibility">Compatibility</string>
@@ -20,7 +20,7 @@
     <string name="vp_resolution_apply">Save navigation size</string>
     <string name="vp_resolution_invalid">Enter a supported output size.</string>
     <string name="vp_screen_cast">Phone screen projection</string>
-    <string name="vp_settings_description">Choose the output format once. Screen projection, CarLife and navigation use the same vehicle connection entry.</string>
+    <string name="vp_settings_description">Configure connection and display settings.</string>
     <string name="vp_ssid">Vehicle Wi-Fi name</string>
     <string name="vp_status_loading">Checking connection…</string>
     <string name="vp_vehicle_link">CarLife connection</string>

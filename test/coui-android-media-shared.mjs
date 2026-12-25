@@ -74,8 +74,7 @@ test('shared vehicle link has a repository and screen consent is handled only by
   assert.ok(pages['AndroidMediaPages.kt'].includes('LocalMediaRepository provides repository'));
   const source = pages['AndroidMediaProjection.kt'];
   const cast = source.slice(source.indexOf('internal fun AndroidMediaCastPage'), source.indexOf('internal fun AndroidMediaCarLifePage'));
-  assert.ok(cast.includes('stage.canConnect') && cast.includes('stage.canStart'));
-  assert.ok(cast.includes('host.cast(checkNotNull(identity), "start"'));
+  assert.ok(cast.includes('UnifiedProjectionTarget.Screen, "start"'));
   assert.doesNotMatch(cast, /session[.]offer[(]|CouiOverlayDialog[(]/);
   assert.equal(zh.get('media_cl_title'), '车机互联');
 });
@@ -89,9 +88,9 @@ test('vehicle link groups startup, projection and logs and opens settings as a r
   const source = pages['AndroidMediaProjection.kt'];
   const page = source.slice(source.indexOf('internal fun AndroidMediaCarLifePage'), source.indexOf('@Composable\nprivate fun AndroidMediaLogCard'));
   assert.doesNotMatch(page, /AnimatedContent|settingsOpen/);
-  assert.match(page, /IconButton\(onClick = onOpenSettings\)/);
-  const startup = page.indexOf('item("startup")');
-  const projection = page.indexOf('item("projection")');
+  assert.match(page, /FloatingEditToolbarItem\([\s\S]*onClick = onOpenSettings/);
+  const startup = page.indexOf('item("vehicle_link_hero")');
+  const projection = page.indexOf('item("preview")');
   const logs = page.indexOf('item("logs")');
   assert.ok(startup >= 0 && projection > startup && logs > projection, 'Startup, projection and logs must keep their order');
 });
@@ -102,8 +101,9 @@ test('audio, cast, artwork and mall keep their original form and entry structure
     'media_cm_vehicle_actions', 'media_sa_local_prepare', 'media_sa_download_prepare', 'media_cs_connection', 'media_cs_slots', 'media_cs_write_note']) assert.ok(audio.includes(label), label);
   assert.match(audio, /"sound_apply\/" \+ audio.text\("id", "audioId"\) \+ "\/" \+ code/);
   const projection = pages['AndroidMediaProjection.kt'];
-  for (const label of ['media_cmc_step_wifi', 'media_cmc_step_cast', 'media_cmc_log_title', 'vehicle_link_try_start',
-    'media_cl_send_output', 'vehicle_link_dynamic_test', 'media_cl_left', 'media_cl_right', 'media_cl_top', 'media_cl_bottom']) assert.ok(projection.includes(label), label);
+  for (const label of ['media_cmc_step_cast', 'media_cmc_log_title', 'media_cl_send_output']) assert.ok(projection.includes(label), label);
+  assert.doesNotMatch(projection, /media_cmc_step_wifi|media_cl_left|media_cl_right|media_cl_top|media_cl_bottom/,
+    'vehicle link child pages keep connection and display configuration on the shared settings page');
   const visual = pages['AndroidMediaVisual.kt'];
   for (const label of ['media_cw_tab_mine', 'media_cw_tab_market', 'media_host_wallpaper_slot_main', 'media_host_wallpaper_slot_speed', 'media_home_wallpaper_enabled',
     'media_home_wallpaper_alpha', 'media_home_wallpaper_blur', 'media_vm_style_title', 'media_vm_source_title', 'media_vm_custom_pick']) assert.ok(visual.includes(label), label);

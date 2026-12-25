@@ -23,6 +23,13 @@ import io.github.lswlc33.zeehocoui.platform.MediaCapability
 import io.github.lswlc33.zeehocoui.platform.UnifiedProjectionTarget
 import io.github.lswlc33.zeehocoui.resources.Res
 import io.github.lswlc33.zeehocoui.resources.vp_cast_settings
+import io.github.lswlc33.zeehocoui.resources.media_cl_connect
+import io.github.lswlc33.zeehocoui.resources.media_cl_disconnect
+import io.github.lswlc33.zeehocoui.resources.media_cl_bottom
+import io.github.lswlc33.zeehocoui.resources.media_cl_area_size
+import io.github.lswlc33.zeehocoui.resources.media_cl_left
+import io.github.lswlc33.zeehocoui.resources.media_cl_right
+import io.github.lswlc33.zeehocoui.resources.media_cl_top
 import io.github.lswlc33.zeehocoui.resources.vp_connection
 import io.github.lswlc33.zeehocoui.resources.vp_connection_failed
 import io.github.lswlc33.zeehocoui.resources.vp_display_mode
@@ -51,6 +58,7 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.icon.extended.ScreenMirroring
 import io.github.suqi8.coui.kmp.preference.InputPreference
+import io.github.suqi8.coui.kmp.preference.SliderPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -70,6 +78,13 @@ internal fun VehicleProjectionSettingsPage(
     val identity = state.historyIdentity()
     val screenAvailable = MediaCapability.ScreenCast in session.host.capabilities
     val carLifeAvailable = MediaCapability.CarLife in session.host.capabilities
+    val carLifeStatus = snapshot.carLife
+    val carLifeConnected = carLifeStatus.text("connected") == "true"
+    val carLifeConnecting = carLifeStatus.text("connecting") == "true"
+    val carLifeWidth = carLifeStatus.text("outputWidth").toIntOrNull() ?: 0
+    val carLifeHeight = carLifeStatus.text("outputHeight").toIntOrNull() ?: 0
+    val savedCarLifeArea = MediaCarLifeArea.from(carLifeStatus)
+    var carLifeArea by remember(identity, savedCarLifeArea) { mutableStateOf(savedCarLifeArea) }
     var modeIndex by rememberSaveable(identity) {
         mutableIntStateOf(if (session.host.castSettings()["displayMode"] == "fullscreen") 1 else 0)
     }
@@ -116,6 +131,18 @@ internal fun VehicleProjectionSettingsPage(
                 "quality" to listOf("auto", "compatibility", "performance", "safe").getOrElse(qualityIndex) { "auto" },
             ),
         )
+        if (identity != null && carLifeAvailable) {
+            session.launch("projection-settings-fps") {
+                host.unifiedProjection(identity, UnifiedProjectionTarget.CarLife, "fps", mediaJson("fps" to if (fpsIndex == 0) 30 else 60))
+            }
+        }
+    }
+
+    fun saveCarLifeArea() {
+        if (identity == null || !carLifeAvailable || carLifeWidth <= 0 || carLifeHeight <= 0 || !carLifeArea.validFor(carLifeWidth, carLifeHeight)) return
+        session.launch("projection-settings-area") {
+            host.unifiedProjection(identity, UnifiedProjectionTarget.CarLife, "area", carLifeArea.json())
+        }
     }
 
     fun applyResolution() {
@@ -188,11 +215,51 @@ internal fun VehicleProjectionSettingsPage(
                     session.launch("copy-vehicle-password") { host.copyText(value) }
                 }
                 BasicComponent(
-                    title = stringResource(Res.string.vp_vehicle_link),
-                    summary = snapshot.carLife.text("connection").ifBlank { stringResource(Res.string.vp_status_loading) },
-                    enabled = carLifeAvailable && !session.busy,
-                    onClick = { connect(UnifiedProjectionTarget.CarLife) },
+                    title = stringResource(Res.string.vp_screen_cast),
+                    summary = snapshot.cast.text("phase").ifBlank { stringResource(Res.string.vp_status_loading) },
+                    enabled = screenAvailable && !session.busy,
+                    onClick = { connect(UnifiedProjectionTarget.Screen) },
                 )
+                BasicComponent(
+                    title = stringResource(if (carLifeConnected || carLifeConnecting) Res.string.media_cl_disconnect else Res.string.media_cl_connect),
+                    summary = carLifeStatus.text("connection").ifBlank { stringResource(Res.string.vp_status_loading) },
+                    enabled = carLifeAvailable && !session.busy,
+                    onClick = {
+                        if (identity != null) session.launch("projection-settings-carlife") {
+                            val action = if (carLifeConnected || carLifeConnecting) "disconnect" else "scan"
+                            if (!host.unifiedProjection(identity, UnifiedProjectionTarget.CarLife, action)) feedback(Res.string.vp_connection_failed)
+                        }
+                    },
+                )
+                if (!carLifeConnected && !carLifeConnecting) androidMediaRows(carLifeStatus["peers"]).forEach { peer ->
+                    BasicComponent(
+                        title = peer.text("name"),
+                        summary = peer.text("address"),
+                        enabled = carLifeAvailable && !session.busy,
+                        onClick = {
+                            if (identity != null) session.launch("projection-settings-carlife-peer") {
+                                if (!host.unifiedProjection(identity, UnifiedProjectionTarget.CarLife, "connect", mediaJson("address" to peer.text("address")))) feedback(Res.string.vp_connection_failed)
+                            }
+                        },
+                    )
+                }
+                if (carLifeWidth > 0 && carLifeHeight > 0 && carLifeStatus.text("outputRunning") != "true") {
+                    BasicComponent(title = stringResource(Res.string.vp_display_mode), summary = stringResource(Res.string.media_cl_area_size,
+                        carLifeWidth - carLifeArea.left - carLifeArea.right, carLifeHeight - carLifeArea.top - carLifeArea.bottom))
+                    val marginLimit = { remaining: Int -> (remaining - MediaCarLifeArea.MIN_SIZE).coerceAtLeast(0) }
+                    SliderPreference(title = stringResource(Res.string.media_cl_left), value = carLifeArea.left.toFloat(),
+                        valueRange = 0f..marginLimit(carLifeWidth - carLifeArea.right).coerceAtLeast(1).toFloat(),
+                        valueText = carLifeArea.left.toString(), onValueChange = { carLifeArea = carLifeArea.copy(left = it.toInt()) }, onValueChangeFinished = ::saveCarLifeArea)
+                    SliderPreference(title = stringResource(Res.string.media_cl_right), value = carLifeArea.right.toFloat(),
+                        valueRange = 0f..marginLimit(carLifeWidth - carLifeArea.left).coerceAtLeast(1).toFloat(),
+                        valueText = carLifeArea.right.toString(), onValueChange = { carLifeArea = carLifeArea.copy(right = it.toInt()) }, onValueChangeFinished = ::saveCarLifeArea)
+                    SliderPreference(title = stringResource(Res.string.media_cl_top), value = carLifeArea.top.toFloat(),
+                        valueRange = 0f..marginLimit(carLifeHeight - carLifeArea.bottom).coerceAtLeast(1).toFloat(),
+                        valueText = carLifeArea.top.toString(), onValueChange = { carLifeArea = carLifeArea.copy(top = it.toInt()) }, onValueChangeFinished = ::saveCarLifeArea)
+                    SliderPreference(title = stringResource(Res.string.media_cl_bottom), value = carLifeArea.bottom.toFloat(),
+                        valueRange = 0f..marginLimit(carLifeHeight - carLifeArea.top).coerceAtLeast(1).toFloat(),
+                        valueText = carLifeArea.bottom.toString(), onValueChange = { carLifeArea = carLifeArea.copy(bottom = it.toInt()) }, onValueChangeFinished = ::saveCarLifeArea)
+                }
             }
         }
         item("projection_settings_cast") {

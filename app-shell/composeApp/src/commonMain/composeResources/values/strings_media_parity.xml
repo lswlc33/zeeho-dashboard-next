@@ -143,7 +143,7 @@
     <string name="media_cs_vehicle">Current vehicle</string>
     <string name="media_cs_target_missing">Bluetooth target is missing from the current vehicle home data</string>
     <string name="media_cs_environment">BLE environment not ready</string>
-    <string name="media_cs_permission_note">Bluetooth connection permission is missing</string>
+    <string name="media_cs_permission_note">Bluetooth scan/connect or location permission is missing</string>
     <string name="media_cs_bluetooth_off">Bluetooth is off</string>
     <string name="media_cs_location_off">Location services are off (required for scanning on Android 11 and below)</string>
     <string name="media_cs_scan">Scan for vehicle</string>
@@ -371,13 +371,13 @@
     <string name="media_cl_target_model">Target instrument</string>
     <string name="media_cl_target_model_summary">Choose screen size and instrument protocol</string>
     <string name="media_cl_protocol">Connection protocol</string>
-    <string name="media_cl_protocol_summary">Auto-detect local host or pick CarWith / CarLife manually</string>
+    <string name="media_cl_protocol_summary">Auto local host or pick CarWith / CarLife manually</string>
     <string name="media_cl_protocol_auto">Auto</string>
-    <string name="media_cl_protocol_xiaomi">Xiaomi CarWith (CarLife 4.1)</string>
+    <string name="media_cl_protocol_xiaomi">Xiaomi</string>
     <string name="media_cl_protocol_oppo">OPPO Car+</string>
-    <string name="media_cl_protocol_vivo">vivo Jovi InCar</string>
-    <string name="media_cl_protocol_baidu">Baidu CarLife+</string>
-    <string name="media_cl_protocol_honor">Honor Auto (Exp.)</string>
+    <string name="media_cl_protocol_vivo">vivo</string>
+    <string name="media_cl_protocol_baidu">Baidu</string>
+    <string name="media_cl_protocol_honor">Honor</string>
     <string name="media_cl_logs_title">Runtime log</string>
     <string name="media_cl_logs_empty">No runtime logs yet.</string>
     <string name="vehicle_link_start_category">Start CarPlay / CarLife</string>

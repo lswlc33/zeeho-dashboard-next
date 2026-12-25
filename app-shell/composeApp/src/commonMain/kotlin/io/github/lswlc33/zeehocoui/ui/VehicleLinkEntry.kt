@@ -21,7 +21,6 @@ import io.github.lswlc33.zeehocoui.resources.vs_vehicle_link_carlife
 import io.github.lswlc33.zeehocoui.resources.vs_vehicle_link_carlife_hint
 import io.github.lswlc33.zeehocoui.resources.vs_vehicle_link_navigation
 import io.github.lswlc33.zeehocoui.resources.vs_vehicle_link_navigation_hint
-import io.github.lswlc33.zeehocoui.resources.vs_vehicle_link_subtitle
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.stringResource
@@ -36,7 +35,6 @@ internal fun VehicleLinkEntry(onOpen: (String) -> Unit, modifier: Modifier = Mod
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(Res.string.vs_cl_title), style = COUITheme.textStyles.headlineS)
-            Text(stringResource(Res.string.vs_vehicle_link_subtitle), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 VehicleLinkAction(stringResource(Res.string.vs_vehicle_link_cast), stringResource(Res.string.vs_vehicle_link_cast_hint), { onOpen("cast") }, Modifier.weight(1f))
                 VehicleLinkAction(stringResource(Res.string.vs_vehicle_link_carlife), stringResource(Res.string.vs_vehicle_link_carlife_hint), { onOpen("vehicle_link") }, Modifier.weight(1f))

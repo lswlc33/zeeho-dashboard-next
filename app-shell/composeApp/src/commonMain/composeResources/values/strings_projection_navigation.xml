@@ -29,6 +29,11 @@
     <string name="proj_nav_day">Day</string>
     <string name="proj_nav_auto">Auto</string>
     <string name="proj_nav_preview">Navigation card</string>
+    <string name="proj_nav_destination_tab">Destination</string>
+    <string name="proj_nav_cruise_tab">Driving cruise</string>
+    <string name="proj_nav_cruise_preview">Live driving preview</string>
+    <string name="proj_nav_cruise_ready">The map follows the selected vehicle. Start projection when the vehicle position is available.</string>
+    <string name="proj_nav_cruise_unavailable">Vehicle position is unavailable. Refresh it before starting cruise projection.</string>
     <string name="proj_nav_preview_hint">Choose a destination and finish route planning to open interactive full-screen navigation.</string>
     <string name="proj_nav_resolution">Projection resolution</string>
     <string name="proj_nav_resolution_hint">Sets the rendered navigation frame size. CarLife adapts it to the configured vehicle display profile.</string>

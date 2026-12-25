@@ -11,7 +11,7 @@
     <string name="vp_nav_resolution">导航输出尺寸</string>
     <string name="vp_nav_resolution_hint">宽度 320–3840 像素，高度 240–2160 像素。</string>
     <string name="vp_password">车机 Wi-Fi 密码</string>
-    <string name="vp_project_now">立即连接</string>
+    <string name="vp_project_now">立即投放</string>
     <string name="vp_quality">画质</string>
     <string name="vp_quality_auto">自动</string>
     <string name="vp_quality_compatibility">兼容</string>
@@ -20,7 +20,7 @@
     <string name="vp_resolution_apply">保存导航尺寸</string>
     <string name="vp_resolution_invalid">请输入支持的输出尺寸。</string>
     <string name="vp_screen_cast">手机屏幕投放</string>
-    <string name="vp_settings_description">统一设置投放格式。手机投屏、车联和导航共用车机连接入口。</string>
+    <string name="vp_settings_description">设置连接方式和画面参数。</string>
     <string name="vp_ssid">车机 Wi-Fi 名称</string>
     <string name="vp_status_loading">正在检查连接…</string>
     <string name="vp_vehicle_link">车联连接</string>
