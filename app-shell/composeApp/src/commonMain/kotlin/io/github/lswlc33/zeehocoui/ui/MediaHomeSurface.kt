@@ -161,12 +161,14 @@ internal fun CurrentMediaArtworkBackgroundHost(
 public fun Modifier.mediaHomeSurfaceBackground(
     shape: Shape,
     defaultColor: Color = CardDefaults.defaultColors().color,
+    surfaceAlpha: Float? = null,
 ): Modifier {
     if (!LocalMediaRootWallpaper.current) return clip(shape).background(defaultColor, shape)
     val config = LocalMediaHomeSurface.current
     val backdrop = LocalMediaWallpaperBackdrop.current
     val canBlur = LocalCouiBlurEnabled.current && backdrop != null && isRuntimeShaderSupported()
-    val alpha = if (config.blur && !canBlur) 1f else config.alpha.coerceIn(0f, 1f)
+    val alpha = surfaceAlpha?.coerceIn(0f, 1f)
+        ?: if (config.blur && !canBlur) 1f else config.alpha.coerceIn(0f, 1f)
     val material = if (config.blur && canBlur) Modifier.couiMaterialBlur(
         backdrop = requireNotNull(backdrop),
         style = MaterialBlurDefaults.dialog(COUITheme.colorScheme.isDark).copy(
@@ -175,7 +177,7 @@ public fun Modifier.mediaHomeSurfaceBackground(
     // Resolve translucent dark-theme tints before replacing their opacity.
     val surface = if (LocalMediaArtworkSurface.current) {
         if (COUITheme.colorScheme.isDark) Color.Black else Color.White
-    } else defaultColor.compositeOver(COUITheme.colorScheme.backgroundWithCard)
+    } else if (surfaceAlpha != null) defaultColor else defaultColor.compositeOver(COUITheme.colorScheme.backgroundWithCard)
     return clip(shape).then(material).background(surface.copy(alpha = alpha), shape)
 }
 

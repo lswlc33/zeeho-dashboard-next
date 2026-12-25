@@ -47,7 +47,11 @@ internal fun VehicleLinkEntry(onOpen: (String) -> Unit, modifier: Modifier = Mod
 @Composable
 private fun VehicleLinkAction(title: String, summary: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Column(
-        modifier.clip(RoundedCornerShape(14.dp)).background(COUITheme.colorScheme.backgroundWithCard)
+        modifier.mediaHomeSurfaceBackground(
+            RoundedCornerShape(14.dp),
+            defaultColor = COUITheme.colorScheme.backgroundWithCard,
+            surfaceAlpha = if (LocalMediaRootWallpaper.current) 0.42f else null,
+        )
             .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {

@@ -91,7 +91,11 @@ internal fun CouiNavigationMaterialHost(
             LocalMaterialBackdrop provides material,
             LocalPopupMaterialBlur provides popup,
         ) {
-            if (backdrop != null && LocalCouiBlurEnabled.current && isRuntimeShaderSupported()) {
+            // The wallpaper underlay is already sampled by the page material. A
+            // second progressive texture layer at the bottom has no complete
+            // coordinate coverage while the list scrolls and can expose a bright
+            // band. Keep the gradient for the regular opaque page surface.
+            if (backdrop != null && !LocalMediaRootWallpaper.current && LocalCouiBlurEnabled.current && isRuntimeShaderSupported()) {
                 Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).fillMaxWidth().height(144.dp).progressiveTextureBlur(backdrop = backdrop, shape = RectangleShape, blurRadius = 30f / LocalDensity.current.density, gradient = ProgressiveBlur.Bottom))
             }
             Box(Modifier.fillMaxSize(), content = navigationBar)
