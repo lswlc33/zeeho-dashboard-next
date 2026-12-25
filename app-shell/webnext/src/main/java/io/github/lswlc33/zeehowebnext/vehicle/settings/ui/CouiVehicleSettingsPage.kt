@@ -780,7 +780,6 @@ private fun VehicleBetaEntry(title: String, summary: String?, enabled: Boolean, 
 /** 附加入口只在这里选展示摘要；目的地与排序来自 Catalog。 */
 private fun vehicleEntryHint(id: String): Int? = when (id) {
     "inductive-unlock" -> R.string.cvs_list_inductive_hint
-    "action-cast" -> R.string.cvs_list_cast_hint
     "action-wallpaper" -> R.string.cvs_list_wallpaper_hint
     "action-firmware" -> R.string.cvs_list_firmware_hint
     "action-audio" -> R.string.cv_tool_audio_hint

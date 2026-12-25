@@ -919,5 +919,5 @@ private fun exportCatalog() {
 fun main(args: Array<String>) = runBlocking {
     if (args.toList() == listOf("--catalog-json")) { exportCatalog(); return@runBlocking }
     catalogContract(); previewContract(); resolverContract(); activityProjectionContract(); actionContract(); guardContract(); serviceContract(); loaderContract()
-    println("PASS vehicle settings architecture: " + checks + " assertions; 55 production settings / 70 retained entries / 70 in layout / 10 active groups / 0 hidden; synthetic identities and offline boundary only")
+    println("PASS vehicle settings architecture: " + checks + " assertions; 55 production settings / 68 retained entries / 68 in layout / 10 active groups / 0 hidden; synthetic identities and offline boundary only")
 }
