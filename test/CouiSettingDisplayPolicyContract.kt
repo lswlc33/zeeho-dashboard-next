@@ -42,9 +42,9 @@ fun main(args: Array<String>) {
     equal(pageModel.groups.keys.map { it.name }, groupOrder, "页面解析器保留生产目录分组顺序")
     equal(pageModel.groups.values.flatten().map { it.definition.id }.sorted(), catalog.visibleEntries.filter { it.group != null && it.id !in setOf("local-meter-battery", "action-app-center") }.map { it.id }.sorted(), "页面渲染包含可见生产目录条目与附加入口")
     equal(pageModel.independent.map { it.definition.id }, listOf("widget_entry"), "小组件独立入口保留在分组之后")
-    equal(pageModel.visibleCount, 68, "演示页面只统计68个可见条目")
+    equal(pageModel.visibleCount, 66, "演示页面只统计68个可见条目")
     equal(pageModel.visibleCount, catalog.visibleEntries.size - 2, "显示计数来自与渲染相同的条目")
-    equal(catalog.entries.size, 70, "完整目录保留70个定义")
+    equal(catalog.entries.size, 68, "完整目录保留70个定义")
     equal(vehicleSettings.size, 55, "完整业务设置保留55项")
     val hidden = catalog.entries.filterNot { it.visibleInLayout }
     for (group in groupOrder) {
@@ -65,7 +65,7 @@ fun main(args: Array<String>) {
     equal(ids("Sound").first(), "soundEffectSetting.soundSize", "音量在只读音效前")
     equal(ids("Light").first(), "lightEffectSetting.lowBeamLight", "常用灯光开关优先")
     equal(ids("Battery"), listOf("precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder", "local-meter-battery"), "精准续航在电池与充电首项，保留两条充电功率入口")
-    equal(ids("Meter"), listOf("action-cast", "action-carlife", "action-wallpaper", "action-theme", "mileageUnit", "temperatureUnit", "timeFormat", "action-app-center", "action-firmware"), "仪表组先显示投屏和壁纸入口")
+    equal(ids("Meter"), listOf("action-wallpaper", "action-theme", "mileageUnit", "temperatureUnit", "timeFormat", "action-app-center", "action-firmware"), "仪表组先显示投屏和壁纸入口")
     equal(ids("Shortcut").first(), "ckMode", "独立/组合模式行在自定义按键组首行")
     equal(ids("Shortcut"), listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination"), "正式按键顺序不含测试入口")
     equal(ids("Ride"), listOf("custom-drive-mode", "etcsTractionControl", "barkePower", "kineticEnergyRecovery", "maximumSpeed", "dualPower", "nitro", "local-controller"), "骑行组采用用户确认的完整顺序，三档极速已移入隐藏保留项")
@@ -97,7 +97,6 @@ fun main(args: Array<String>) {
         R.string.cvs_list_nfc_hint to R.string.cvp_nfc_hint,
         R.string.cvs_list_easy_hint to R.string.csd_easy_hint,
         R.string.cvs_list_easy_two_hint to R.string.csd_easy_two_hint,
-        R.string.cvs_list_cast_hint to R.string.cv_tool_cast_hint,
         R.string.cvs_list_wallpaper_hint to R.string.cv_tool_wallpaper_hint,
         R.string.cvs_list_firmware_hint to R.string.cv_tool_firmware_hint,
     )
@@ -107,7 +106,6 @@ fun main(args: Array<String>) {
     }
     val navigationHints = mapOf(
         "inductive-unlock" to R.string.cvs_list_inductive_hint,
-        "action-cast" to R.string.cvs_list_cast_hint,
         "action-wallpaper" to R.string.cvs_list_wallpaper_hint,
         "action-firmware" to R.string.cvs_list_firmware_hint,
         "local-external-device" to R.string.cvs_list_external_hint,
@@ -116,7 +114,6 @@ fun main(args: Array<String>) {
     equal(context.getString(vehicleEntryHint("local-external-device")!!),
         if (chinese) "连接电池外设蓝牙，展示在首页" else context.getString(R.string.cext_entry_hint), "External device reviewed copy")
     equal(vehicleEntryHint("action-audio"), R.string.cv_tool_audio_hint, "Untouched audio hint is unchanged")
-    equal(vehicleEntryHint("action-carlife"), null, "CarLife row no longer borrows the widgets hint")
     equal(vehicleEntryHint("widget_entry"), null, "Widget entry renders its own card copy, not a row summary")
     val explanationHints = mapOf(
         "originNfc" to R.string.cvp_nfc_hint,

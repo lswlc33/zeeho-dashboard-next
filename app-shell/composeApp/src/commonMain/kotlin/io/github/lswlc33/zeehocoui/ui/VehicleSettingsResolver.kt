@@ -283,7 +283,6 @@ object CouiVehicleSettingResolver {
             val rowContext = availabilityContext
             val setting = definition.setting?.let { resolve(it, rowContext, snapshot, text) }
             val enabled = setting?.supported ?: when (definition.id) {
-                "action-carlife" -> rowContext.vehicleLinkAvailable
                 "inductive-unlock" -> !rowContext.demo && snapshot.inductiveGeneration != 3
                 "inductive-unlock-3" -> !rowContext.demo && snapshot.inductiveGeneration == 3
                 // 仪表主题只有新仪表（感应解锁 3.0）可用；旧仪表不可用，按面板约定置灰（眼睛开关关时隐藏）。
@@ -294,7 +293,6 @@ object CouiVehicleSettingResolver {
                 else -> true
             }
             val open = setting?.canOpen ?: when (definition.id) {
-                "action-carlife" -> rowContext.vehicleLinkAvailable
                 // 控制器、自定义模式及感应解锁 2.0/3.0 入口可打开查看说明，目标页面仍执行自己的能力与写入门禁。
                 "local-controller", "inductive-unlock", "inductive-unlock-3" -> !rowContext.demo
                 "custom-drive-mode" -> !rowContext.demo && CouiVehicleSettingPolicy.customDriveModeSupported(rowContext.model)
@@ -324,7 +322,7 @@ object CouiVehicleSettingResolver {
             // 用户规则（2026-12-03）：车型/能力表的「支持不支持」只能让行灰显，永远不许直接删行；
             // 列表里是否出现灰显行只由眼睛开关控制（默认关闭 = 隐藏灰显行）。
             // visible 本身就是支持性结论（车型匹配、AE5 可见项、组合键形态），所以它只参与灰显判定。
-            val applicable = if (definition.id == "action-carlife") context.vehicleLinkAvailable else row.setting?.visible ?: true
+            val applicable = row.setting?.visible ?: true
             // 有有效读数的只读信息并未灰显；本机坐垫声明行在加载/焦点过渡期保持占位不跳动；控制器等灰显但可点击的入口仍受此开关控制。
             val keepLocalSeatStable = definition.id == "local-seat-visibility" && !context.demo
             val usable = keepLocalSeatStable || (applicable && available.enabled &&

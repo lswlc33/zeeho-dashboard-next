@@ -47,14 +47,14 @@ private fun electronicSeatValues(legacy: Int, electronic: Int? = null): JSONObje
 private fun catalogContract() {
     val catalog = CouiVehicleSettingCatalog
     eq(catalog.settings.size, 55, "exact protocol setting count")
-    eq(catalog.entries.size, 70, "exact full entry count")
-    eq(catalog.entries.map { it.id }.toSet().size, 70, "unique static entry IDs")
+    eq(catalog.entries.size, 68, "exact full entry count")
+    eq(catalog.entries.map { it.id }.toSet().size, 68, "unique static entry IDs")
     eq(catalog.settings.map { it.rowKey }.toSet().size, 55, "unique protocol row IDs")
-    eq(catalog.visibleEntries.size, 70, "exact visible layout count")
+    eq(catalog.visibleEntries.size, 68, "exact visible layout count")
     eq(catalog.visibleEntries, catalog.entries.filter { it.visibleInLayout }, "visible inventory projects layout flag")
     eq(catalog.orderedGroups.map { it.name }, listOf("Key", "Ride", "Assist", "Meter", "Battery", "Shortcut", "Sound", "Light", "Safety", "Smart"), "stable ten-group order")
     val groupCounts = linkedMapOf(VehicleGroup.Key to 11, VehicleGroup.Ride to 8, VehicleGroup.Assist to 7,
-        VehicleGroup.Meter to 9, VehicleGroup.Battery to 8, VehicleGroup.Shortcut to 5, VehicleGroup.Sound to 4,
+        VehicleGroup.Meter to 7, VehicleGroup.Battery to 8, VehicleGroup.Shortcut to 5, VehicleGroup.Sound to 4,
         VehicleGroup.Light to 10, VehicleGroup.Safety to 5, VehicleGroup.Smart to 2)
     for ((group, count) in groupCounts) eq(catalog.visibleEntries.count { it.group == group }, count, "visible entry count " + group)
     eq(catalog.entries.count { it.slot == VehicleEntrySlot.Independent }, 1, "one retained independent widget entry")
@@ -64,7 +64,7 @@ private fun catalogContract() {
         VehicleGroup.Key to listOf("inductive-unlock", "inductive-unlock-3", "inductiveDistance", "passwordUnlocking", "originNfc", "vehicleShare", "easyReadyGo", "easyReadyGoV2", "cushionSensor", "edgeSupportSensing", "local-seat-visibility"),
         VehicleGroup.Ride to listOf("custom-drive-mode", "etcsTractionControl", "barkePower", "kineticEnergyRecovery", "maximumSpeed", "dualPower", "nitro", "local-controller"),
         VehicleGroup.Assist to listOf("radarBsd", "radarRcw", "cruiseControlHold", "automaticParking", "steepSlopeDescent", "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage"),
-        VehicleGroup.Meter to listOf("action-cast", "action-carlife", "action-wallpaper", "action-theme", "mileageUnit", "temperatureUnit", "timeFormat", "action-app-center", "action-firmware"),
+        VehicleGroup.Meter to listOf("action-wallpaper", "action-theme", "mileageUnit", "temperatureUnit", "timeFormat", "action-app-center", "action-firmware"),
         VehicleGroup.Battery to listOf("precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder", "local-meter-battery"),
         VehicleGroup.Shortcut to listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination"),
         VehicleGroup.Sound to listOf("soundEffectSetting.soundSize", "action-audio", "mediaBluetoothMusicChannel", "easterEggSwitch"),
@@ -109,10 +109,10 @@ private fun catalogContract() {
     }
     val fullPage = CouiVehicleSettingResolver.resolvePage(VehicleSettingsContext(model = "AE7", demo = true, showUnavailable = true), VehicleSettingsSnapshot(), text)
     eq(catalog.orderedGroups, expectedOrder.keys.toList(), "independent complete group sequence")
-    eq(catalog.visibleEntries.map { it.id }, visibleIds, "independent visible 70-entry sequence")
-    eq(catalog.entries.map { it.id }, retainedIds, "independent full 70-entry sequence")
-    eq(catalog.entries.map { it.id }.toSet(), retainedIds.toSet(), "independent full 70-entry set")
-    eq(fullPage.visibleCount, 68, "demo renders visible layout only")
+    eq(catalog.visibleEntries.map { it.id }, visibleIds, "independent visible 68-entry sequence")
+    eq(catalog.entries.map { it.id }, retainedIds, "independent full 68-entry sequence")
+    eq(catalog.entries.map { it.id }.toSet(), retainedIds.toSet(), "independent full 68-entry set")
+    eq(fullPage.visibleCount, 66, "demo renders visible layout only")
     eq(fullPage.groups.keys.toList(), expectedOrder.keys.toList(), "resolved active groups match independent baseline")
     for (group in listOf(VehicleGroup.Sensor, VehicleGroup.Recorder)) {
         expect(catalog.rows(group, true, false, true).isEmpty(), "retained business group is absent from display layout " + group)
@@ -182,7 +182,7 @@ private fun catalogContract() {
     eq(catalog.rows(VehicleGroup.Key, false, false, false).first().id, "inductive-unlock", "inductive navigation precedes distance")
     val sound = catalog.rows(VehicleGroup.Sound, false, false, false).map { it.id }
     eq(sound.indexOf("action-audio"), sound.indexOf("soundEffectSetting.soundSize") + 1, "audio follows volume")
-    eq(catalog.entries.filter { it.setting == null }.map { it.id }.toSet(), setOf("inductive-unlock", "inductive-unlock-3", "custom-drive-mode", "local-seat-visibility", "local-controller", "action-cast", "action-carlife", "action-wallpaper", "action-theme", "action-app-center", "action-firmware", "local-meter-battery", "action-audio", "local-external-device", "widget_entry"), "all extra rows retained")
+    eq(catalog.entries.filter { it.setting == null }.map { it.id }.toSet(), setOf("inductive-unlock", "inductive-unlock-3", "custom-drive-mode", "local-seat-visibility", "local-controller", "action-wallpaper", "action-theme", "action-app-center", "action-firmware", "local-meter-battery", "action-audio", "local-external-device", "widget_entry"), "all extra rows retained")
     for (joystick in listOf(false, true)) for (combo in listOf(false, true)) for (demo in listOf(false, true)) {
         val rows = catalog.rows(VehicleGroup.Shortcut, joystick, combo, demo).map { it.id }.toSet()
         val expected = if (demo) setOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination")
@@ -253,7 +253,7 @@ private fun previewContract() {
 
     val page = CouiVehicleSettingPreview.resolve()
     val groupCounts = linkedMapOf(VehicleGroup.Key to 11, VehicleGroup.Ride to 8, VehicleGroup.Assist to 7,
-        VehicleGroup.Meter to 8, VehicleGroup.Battery to 7, VehicleGroup.Shortcut to 5, VehicleGroup.Sound to 4,
+        VehicleGroup.Meter to 6, VehicleGroup.Battery to 7, VehicleGroup.Shortcut to 5, VehicleGroup.Sound to 4,
         VehicleGroup.Light to 10, VehicleGroup.Safety to 5, VehicleGroup.Smart to 2)
     eq(page.groups.keys.toList(), groupCounts.keys.toList(), "preview independently retains ten active groups in order")
     for ((group, count) in groupCounts) {
@@ -261,7 +261,7 @@ private fun previewContract() {
         expect(page.groups[group]!!.all { it.definition.group == group }, "preview keeps rows in display group " + group)
     }
     val rows = page.groups.values.flatten() + page.independent
-    eq(page.visibleCount, 68, "preview includes 68 rows without the instrument-only entry")
+    eq(page.visibleCount, 66, "preview includes 68 rows without the instrument-only entry")
     eq(page.openableCount, 0, "preview has no openable rows")
     eq(page.editableCount, 0, "preview has no editable rows")
     eq(rows.map { it.definition }.toSet(), CouiVehicleSettingCatalog.visibleEntries.filterNot { it.id in setOf("local-meter-battery", "action-app-center") }.toSet(), "preview excludes instrument-only entry")
@@ -272,10 +272,10 @@ private fun previewContract() {
         expect(lastDirect < 0 || firstSecondary < 0 || lastDirect < firstSecondary,
             "preview direct controls precede secondary pages " + group)
     }
-    eq(rows.map { it.definition.id }.toSet().size, 68, "preview has no duplicate row identities")
+    eq(rows.map { it.definition.id }.toSet().size, 66, "preview has no duplicate row identities")
     eq(page.independent.map { it.definition.id }, listOf("widget_entry"), "preview retains standalone widget")
     eq(rows.filter { it.setting == null }.map { it.definition.id }.toSet(), setOf("inductive-unlock", "inductive-unlock-3", "custom-drive-mode",
-        "local-seat-visibility", "local-controller", "action-cast", "action-carlife", "action-wallpaper", "action-theme", "action-firmware",
+        "local-seat-visibility", "local-controller", "action-wallpaper", "action-theme", "action-firmware",
         "action-audio", "local-external-device", "widget_entry"), "preview retains every local and navigation row")
 
     val stableSamples = mapOf("chargePower" to "350", "current" to "9.8", "batteryInfo" to "702", "lowPower" to "40",
@@ -403,7 +403,7 @@ private fun resolverContract() {
         eq(page.editableCount, rows.count { it.canEdit }, "editable count derives from actual rows")
         eq(rows.map { it.definition.id }.toSet().size, rows.size, "resolved rows remain unique")
         expect(rows.all { it.definition.visibleInLayout }, "page only renders layout-visible definitions")
-        if (demo) eq(page.visibleCount, 68, "demo shows complete visible layout")
+        if (demo) eq(page.visibleCount, 66, "demo shows complete visible layout")
         else {
             // 眼睛开启时恢复灰显条目。自定义电池续航须收到当前仪表回执。
             val catalogIds = CouiVehicleSettingCatalog.orderedGroups.flatMap { group ->

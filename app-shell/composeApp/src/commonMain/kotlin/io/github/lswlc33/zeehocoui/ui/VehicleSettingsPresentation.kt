@@ -25,7 +25,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 // Extracted from the Android settings renderer; both platforms use these same bodies.
 /** 「测试」标签标记：CarLife / 投屏 / 壁纸 / 固件更新仍在验证阶段。 */
-internal val vehicleEntryBetaIds = setOf("action-carlife", "action-cast", "action-wallpaper", "action-firmware")
+internal val vehicleEntryBetaIds = setOf("action-wallpaper", "action-firmware")
 
 /**
  * 带「测试」标签的入口行。
@@ -92,7 +92,6 @@ private fun VehicleEntryBetaTag(text: (Int, List<Any>) -> String) {
 /** 附加入口只在这里选展示摘要；目的地与排序来自 Catalog。 */
 internal fun vehicleEntryHint(id: String): Int? = when (id) {
     "inductive-unlock" -> VehicleSettingsText.cvs_list_inductive_hint
-    "action-cast" -> VehicleSettingsText.cvs_list_cast_hint
     "action-wallpaper" -> VehicleSettingsText.cvs_list_wallpaper_hint
     "action-firmware" -> VehicleSettingsText.cvs_list_firmware_hint
     "action-audio" -> VehicleSettingsText.cv_tool_audio_hint

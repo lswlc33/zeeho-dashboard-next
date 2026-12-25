@@ -127,7 +127,7 @@ object CouiVehicleSettingCatalog {
             "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage",
         )),
         "Meter" to Order(listOf(
-            "action-cast", "action-carlife", "action-wallpaper", "action-theme", "mileageUnit", "temperatureUnit", "timeFormat",
+            "action-wallpaper", "action-theme", "mileageUnit", "temperatureUnit", "timeFormat",
             "action-app-center", "action-firmware",
         )),
         "Battery" to Order(listOf(
@@ -171,10 +171,6 @@ object CouiVehicleSettingCatalog {
             kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Prepend, destination = "custom_drive_mode"),
         VehicleEntryDefinition("local-controller", VehicleGroup.Ride, VehicleSettingsText.cc_title,
             kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "controller"),
-        VehicleEntryDefinition("action-cast", VehicleGroup.Meter, VehicleSettingsText.cm_cast_title,
-            kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "cast"),
-        VehicleEntryDefinition("action-carlife", VehicleGroup.Meter, VehicleSettingsText.cl_title,
-            kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "vehicle_link"),
         VehicleEntryDefinition("action-wallpaper", VehicleGroup.Meter, VehicleSettingsText.cv_tool_wallpaper,
             kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "wallpapers"),
         // 仪表主题：只在感应解锁 3.0（gen3）新仪表上可用；旧仪表由 Resolver 置灰/隐藏，不删行。

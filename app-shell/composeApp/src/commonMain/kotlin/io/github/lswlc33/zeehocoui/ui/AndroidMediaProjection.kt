@@ -150,7 +150,7 @@ internal fun AndroidMediaCastPage(
                     onClick = ::projectNow,
                     icon = COUIIcons.ScreenMirroring,
                     label = stringResource(if (active) Res.string.media_cm_stop else Res.string.vp_project_now),
-                    enabled = available && !session.busy && (active || stage.canConnect || stage.canStart),
+                    enabled = available && !session.busy && (active || stage.canStart),
                 )
             }
         }) {
@@ -508,13 +508,32 @@ internal fun AndroidMediaCarLifePage(
                     onClick = ::projectNow,
                     icon = COUIIcons.ScreenMirroring,
                     label = stringResource(if (outputRunning || localScreenRunning) Res.string.media_cm_stop else Res.string.media_cl_send_output),
-                    enabled = available && !session.busy,
+                    enabled = available && !session.busy && (outputRunning || (connected && sourceRunning)),
                 )
             }
         },
         overlays = { AndroidMediaSessionOverlays(session) },
         snackbarHostState = session.snackbar,
     ) {
+        item("vehicle_link_hero") {
+            MediaHomeSurfaceCard(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 14.dp),
+                cornerRadius = 24.dp,
+                insideMargin = PaddingValues(0.dp),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(COUIIcons.ScreenMirroring, contentDescription = null, modifier = Modifier.size(32.dp), tint = COUITheme.colorScheme.primary)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(stringResource(Res.string.media_cl_title), style = COUITheme.textStyles.headlineS)
+                            Text(stageLabel, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        }
+                    }
+                    Text(stageDetail, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
+                    Text(stringResource(Res.string.media_cl_mode_help), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary, maxLines = 2)
+                }
+            }
+        }
         if (session.unconfirmed) item("unconfirmed") { AndroidMediaNote(stringResource(Res.string.media_host_unconfirmed)) }
         if (settings) {
             item("settings") {

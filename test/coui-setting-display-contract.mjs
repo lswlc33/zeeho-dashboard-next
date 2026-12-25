@@ -97,7 +97,7 @@ const reviewedCopy = ['values', 'values-en'].map(folder => stringsIn(path.join(s
 assert.deepEqual([...reviewedCopy[0].keys()].sort(), [...reviewedCopy[1].keys()].sort(), 'Scoped summary bilingual key sets match');
 assert.match(page, /summary = vehicleEntryHint\(definition\.id\)\?\.let \{ stringResource\(it\) \}/, 'Removed navigation summaries must not leave empty text slots');
 assert.match(navigationFormatting, /else -> null/, 'CarLife and unlisted entries must not reuse the widgets hint');
-assert.match(page, /private val vehicleEntryBetaIds = setOf\("action-carlife", "action-cast", "action-wallpaper", "action-firmware"\)/, 'Beta tag covers the four verified entries');
+assert.match(page, /private val vehicleEntryBetaIds = setOf\("action-wallpaper", "action-firmware"\)/, 'Beta tag covers the remaining verified entries');
 assert.deepEqual([...localized[0].keys()].sort(), [...localized[1].keys()].sort(), 'Chinese and English keys must match');
 for (const [key, value] of localized[0]) {
   const placeholders = text => (text.match(/%\d+\$[.\d]*[sdf]/g) || []).sort();

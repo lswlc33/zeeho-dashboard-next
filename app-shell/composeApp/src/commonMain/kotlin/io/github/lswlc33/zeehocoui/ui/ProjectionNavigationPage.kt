@@ -701,6 +701,30 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             },
             listState = listState,
         ) {
+            item(key = "projection_hero") {
+                MediaHomeSurfaceCard(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 14.dp),
+                    cornerRadius = 24.dp,
+                    insideMargin = PaddingValues(0.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(COUIIcons.ScreenMirroring, contentDescription = null, modifier = Modifier.size(32.dp), tint = COUITheme.colorScheme.primary)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(stringResource(Res.string.proj_nav_title), style = COUITheme.textStyles.headlineS)
+                                Text(cityStatus, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                            }
+                        }
+                        Text(
+                            selectedPlace?.name?.let { name -> stringResource(Res.string.proj_nav_destination_selected) + " · " + name }
+                                ?: stringResource(Res.string.proj_nav_preview_hint),
+                            style = COUITheme.textStyles.bodyXS,
+                            color = COUITheme.colorScheme.labelSecondary,
+                            maxLines = 2,
+                        )
+                    }
+                }
+            }
             item(key = "projection_history") {
                 if (state.mapVisible && searchHistory.isNotEmpty()) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                     SearchHistory(title = stringResource(Res.string.proj_nav_search_history), items = searchHistory, onItemClick = { old -> query = old; submitSearch(old); keyboardController?.hide() }, onClear = { searchHistoryRaw = "[]" }, modifier = Modifier.fillMaxWidth(), clearContentDescription = stringResource(Res.string.proj_nav_clear_history), insideMargin = PaddingValues(16.dp))

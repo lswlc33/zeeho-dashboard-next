@@ -761,7 +761,7 @@ fun CouiVehicleSettingsPage(
 }
 
 /** 「测试」标签标记：CarLife / 投屏 / 壁纸 / 固件更新仍在验证阶段。 */
-private val vehicleEntryBetaIds = setOf("action-carlife", "action-cast", "action-wallpaper", "action-firmware")
+private val vehicleEntryBetaIds = setOf("action-wallpaper", "action-firmware")
 
 /**
  * 带「测试」标签的入口行。

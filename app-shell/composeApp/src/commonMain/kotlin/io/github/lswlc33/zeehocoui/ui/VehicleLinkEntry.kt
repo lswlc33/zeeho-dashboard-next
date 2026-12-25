@@ -38,9 +38,9 @@ internal fun VehicleLinkEntry(onOpen: (String) -> Unit, modifier: Modifier = Mod
             Text(stringResource(Res.string.vs_cl_title), style = COUITheme.textStyles.headlineS)
             Text(stringResource(Res.string.vs_vehicle_link_subtitle), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                VehicleLinkAction(stringResource(Res.string.vs_vehicle_link_cast), stringResource(Res.string.vs_vehicle_link_cast_hint), { onOpen("cast") }, Modifier.fillMaxWidth(0.32f))
-                VehicleLinkAction(stringResource(Res.string.vs_vehicle_link_carlife), stringResource(Res.string.vs_vehicle_link_carlife_hint), { onOpen("vehicle_link") }, Modifier.fillMaxWidth(0.32f))
-                VehicleLinkAction(stringResource(Res.string.vs_vehicle_link_navigation), stringResource(Res.string.vs_vehicle_link_navigation_hint), { onOpen("projection_navigation") }, Modifier.fillMaxWidth())
+                VehicleLinkAction(stringResource(Res.string.vs_vehicle_link_cast), stringResource(Res.string.vs_vehicle_link_cast_hint), { onOpen("cast") }, Modifier.weight(1f))
+                VehicleLinkAction(stringResource(Res.string.vs_vehicle_link_carlife), stringResource(Res.string.vs_vehicle_link_carlife_hint), { onOpen("vehicle_link") }, Modifier.weight(1f))
+                VehicleLinkAction(stringResource(Res.string.vs_vehicle_link_navigation), stringResource(Res.string.vs_vehicle_link_navigation_hint), { onOpen("projection_navigation") }, Modifier.weight(1f))
             }
         }
     }
