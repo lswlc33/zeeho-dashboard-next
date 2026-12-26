@@ -12,12 +12,17 @@ test('shared scaffold, bars and backdrop use COUI grouped-page surface like nati
   const page = sources['CouiPage.kt'];
   assert.match(page, /containerColor = if \(transparentBackground\) Color\.Transparent else COUITheme\.colorScheme\.backgroundWithCard/);
   assert.match(page, /else colors\.backgroundWithCard/);
-  assert.match(page, /baseColor = if \(artworkBackgroundActive\) Color\.Transparent else colors\.backgroundWithCard/);
-  assert.doesNotMatch(page, /artworkBackgroundActive[\s\S]*progressiveTextureBlur/,
-    'Artwork top bars use the COUI glow and do not sample an incomplete full-size progressive layer');
-  assert.match(sources['CouiBlur.kt'], /!LocalMediaRootWallpaper\.current[\s\S]*progressiveTextureBlur/,
-    'Wallpaper navigation bars skip the incomplete bottom progressive layer');
-  assert.match(sources['CouiBlur.kt'], /val background = COUITheme\.colorScheme\.backgroundWithCard/);
+  assert.match(page, /val barColor = if \(backdrop != null \|\| artworkBackgroundActive\) Color\.Transparent else colors\.backgroundWithCard/);
+  assert.match(page, /progressiveTextureBlur\(/);
+  assert.match(page, /colors = PureProgressiveBlurColors/);
+  assert.doesNotMatch(page, /\bTopAppBarGlow\(/,
+    'Shared top bars use the colorless progressive blur instead of the COUI tinted glow');
+  assert.match(sources['CouiBlur.kt'], /rememberPageBackdropPair\(LocalMediaWallpaperBackdrop\.current\)/);
+  assert.match(sources['CouiBlur.kt'], /progressiveTextureBlur\([\s\S]*colors = PureProgressiveBlurColors/,
+    'Shared bottom bars use the colorless progressive blur over the wallpaper/artwork backdrop');
+  assert.match(sources['CouiBlur.kt'], /backgroundColor = if \(underlay != null\) Color\.Transparent else COUITheme\.colorScheme\.backgroundWithCard/);
+  assert.match(sources['MediaHomeSurface.kt'], /layerBackdrop\(artworkBackdrop\)[\s\S]*Color\.Black\.copy\(alpha = 0\.45f\)/,
+    'Artwork readability scrim stays inside the recorded backdrop sampled by top and bottom bars');
   assert.match(native, /else colors\.backgroundWithCard/);
 });
 

@@ -124,30 +124,28 @@ internal fun CurrentMediaArtworkBackgroundHost(
     ) {
         Box(modifier.fillMaxSize()) {
             if (active) {
-                // Record only the artwork for the top bar backdrop. The readability scrim is a
-                // sibling layer so it darkens the page without turning the top-bar blur black.
-                Box(Modifier.matchParentSize()) {
-                    Box(Modifier.matchParentSize()
-                        .then(if (artworkBackdrop != null) Modifier.layerBackdrop(artworkBackdrop) else Modifier)
-                        .background(COUITheme.colorScheme.backgroundWithCard)) {
-                        displayedArtwork?.let { image ->
-                            val artworkModifier = Modifier.matchParentSize().graphicsLayer {
-                                scaleX = MEDIA_ARTWORK_ROTATION_SCALE
-                                scaleY = MEDIA_ARTWORK_ROTATION_SCALE
-                            }.blur(42.dp)
-                            Image(
-                                bitmap = image,
-                                contentDescription = null,
-                                modifier = artworkModifier,
-                                contentScale = ContentScale.Crop,
-                            )
-                            Image(
-                                bitmap = image,
-                                contentDescription = null,
-                                modifier = artworkModifier.graphicsLayer { rotationZ = rotation },
-                                contentScale = ContentScale.Crop,
-                            )
-                        }
+                // Keep the readability scrim inside the recorded backdrop so the top/bottom
+                // progressive blur samples the same darkened artwork as the rest of the page.
+                Box(Modifier.matchParentSize()
+                    .then(if (artworkBackdrop != null) Modifier.layerBackdrop(artworkBackdrop) else Modifier)
+                    .background(COUITheme.colorScheme.backgroundWithCard)) {
+                    displayedArtwork?.let { image ->
+                        val artworkModifier = Modifier.matchParentSize().graphicsLayer {
+                            scaleX = MEDIA_ARTWORK_ROTATION_SCALE
+                            scaleY = MEDIA_ARTWORK_ROTATION_SCALE
+                        }.blur(42.dp)
+                        Image(
+                            bitmap = image,
+                            contentDescription = null,
+                            modifier = artworkModifier,
+                            contentScale = ContentScale.Crop,
+                        )
+                        Image(
+                            bitmap = image,
+                            contentDescription = null,
+                            modifier = artworkModifier.graphicsLayer { rotationZ = rotation },
+                            contentScale = ContentScale.Crop,
+                        )
                     }
                     Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.45f)))
                 }
