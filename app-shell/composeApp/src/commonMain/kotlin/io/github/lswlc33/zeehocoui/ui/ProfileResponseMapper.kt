@@ -36,6 +36,8 @@ public fun profileModelFromResponses(
     val social = profile.takeIf { it.isNotEmpty() }
         ?: stat("ps0004_01_002_VO").takeIf { it.isNotEmpty() } ?: statProfile
     val integral = source("integral_total")
+    val growth = profileGrowthFromResponses(reply("user_growth_level"), reply("user_growth_equity"), reply("user_growth_statistic"))
+    val badges = profileBadgesFromResponses(state)
     val home = source("vehicle_home")
     // homeRideInfo is a daily/home summary. The native Profile card uses monthly analyse.
     val ride = source("analyse")
@@ -73,7 +75,10 @@ public fun profileModelFromResponses(
             fans = social.text("fansCount", "fansNum", "fans", fallback = "—").let {
                 if (it == "—") statProfile.text("fansNum", "fansCount", fallback = "—") else it
             },
+            badges = if (badges.isEmpty()) "—" else badges.count { it.acquired }.toString() + "/" + badges.size,
         ),
+        growth = growth,
+        badges = badges,
         ride = ProfileRideModel(
             month = ride.text("month").ifBlank { localDate.take(7).takeIf { ride.isNotEmpty() }.orEmpty() },
             mileage = ride.text("rideMileage", fallback = "—"),
@@ -99,6 +104,159 @@ public fun profileModelFromResponses(
                 activationDate = home.text("activationDate"),
             )
         } ?: ProfileVehicleModel(),
+    )
+}
+
+/** Unwraps one nested data object unless the root already carries known profile fields. */
+internal fun profilePayload(reply: AppReply?): JsonObject {
+    if (reply?.ok != true || reply.auth) return JsonObject(emptyMap())
+    val root = reply.obj()
+    val nested = root["data"] as? JsonObject
+    val businessKeys = setOf(
+        "userGrowthValue", "userGrowthLevel", "badgeList", "rows",
+        "currentBadge", "leftBadge", "rightBadge", "userGrowthEquityConfigList",
+    )
+    return if (nested != null && root.keys.none { it in businessKeys }) nested else root
+}
+
+private fun profileGrowthFromResponses(levelReply: AppReply?, equityReply: AppReply?, statisticReply: AppReply?): ProfileGrowthModel {
+    val level = profilePayload(levelReply)
+    val equity = profilePayload(equityReply)
+    val statistic = profilePayload(statisticReply)
+    val total = equity.text("totalEquityNumber").toIntOrNull()
+    val unlocked = equity.text("unLuckedEquityNumber", "unlockedEquityNumber").toIntOrNull()
+    return ProfileGrowthModel(
+        value = level.text("userGrowthValue", fallback = "—"),
+        level = level.text("userGrowthLevel", fallback = "—"),
+        nextLevelValue = level.text("nextLevelGrowthValue", fallback = "—"),
+        totalEquityNumber = total,
+        unlockedEquityNumber = if (total != null && total >= 0 && unlocked != null) unlocked.coerceIn(0, total) else null,
+        monthValue = statistic.text("monthGrowthValue", fallback = "—"),
+        dayValue = statistic.text("dayGrowthValue", fallback = "—"),
+    )
+}
+
+private fun profileBadgeFlag(value: String): Boolean = value in setOf("1", "true", "TRUE")
+
+private fun profileBadgeReplies(state: AppState): List<AppReply> = state.responses
+    .filter { (key, _) ->
+        val id = key.removePrefix("profile:")
+        id == "user_growth_badge_list" || id == "user_growth_badge_detail" || id.startsWith("user_growth_badge_detail:")
+    }.values.filter { it.ok && !it.auth }
+
+private fun profileBadgeRows(reply: AppReply): List<JsonObject> {
+    val root = profilePayload(reply)
+    val list = when (val value = root["rows"] ?: root["badgeList"] ?: root["list"]) {
+        is JsonArray -> value
+        else -> reply.array()
+    }
+    return list.mapNotNull { it as? JsonObject } + listOfNotNull(
+        root["currentBadge"] as? JsonObject,
+        root["leftBadge"] as? JsonObject,
+        root["rightBadge"] as? JsonObject,
+    )
+}
+
+private fun profileBadgeFromObject(row: JsonObject, fallback: ProfileBadgeModel?): ProfileBadgeModel? {
+    val badgeId = row.text("badgeId").ifBlank { fallback?.badgeId.orEmpty() }
+    val name = row.text("badgeName").ifBlank { fallback?.name.orEmpty() }
+    if (badgeId.isBlank() && name.isBlank()) return null
+    val same = fallback?.takeIf { it.badgeId == badgeId }
+    val resolvedName = name.ifBlank { badgeId }
+    return ProfileBadgeModel(
+        userBadgeId = row.text("userBadgeId").ifBlank { same?.userBadgeId.orEmpty() },
+        badgeId = badgeId,
+        name = resolvedName,
+        imageUrl = row.text("badgeImageUrl").ifBlank { same?.imageUrl.orEmpty() },
+        level = row.text("badgeLevel").ifBlank { same?.level.orEmpty() },
+        totalTimes = row.text("totalTimes").ifBlank { same?.totalTimes.orEmpty() },
+        condition = row.text("acquireConditionDesc").ifBlank { same?.condition.orEmpty() },
+        ifWear = profileBadgeFlag(row.text("ifWear").ifBlank { same?.ifWear?.toString().orEmpty() }),
+        currentTimes = row.text("currentTimes").ifBlank { same?.currentTimes.orEmpty() },
+        badgeType = row.text("badgeType").ifBlank { same?.badgeType.orEmpty() }
+            .ifBlank { profileBadgeCatalogType(badgeId, resolvedName) },
+        acquireTime = row.text("acquireTime").ifBlank { same?.acquireTime.orEmpty() },
+        ifAcquires = row.text("ifAcquires").ifBlank { same?.ifAcquires.orEmpty() },
+    )
+}
+
+private fun mergeProfileBadge(old: ProfileBadgeModel, raw: ProfileBadgeModel): ProfileBadgeModel {
+    val name = listOf(old.name, raw.name)
+        .firstOrNull { it.isNotBlank() && it != old.badgeId && it != raw.badgeId }
+        ?: old.name.ifBlank { raw.name }
+    val userBadgeId = raw.userBadgeId.takeIf { it.isNotBlank() && it != "0" }
+        ?: old.userBadgeId.takeIf { it.isNotBlank() && it != "0" }
+        ?: old.userBadgeId.ifBlank { raw.userBadgeId }
+    return old.copy(
+        userBadgeId = userBadgeId,
+        name = name,
+        imageUrl = raw.imageUrl.ifBlank { old.imageUrl },
+        level = raw.level.ifBlank { old.level },
+        totalTimes = raw.totalTimes.ifBlank { old.totalTimes },
+        condition = raw.condition.ifBlank { old.condition },
+        ifWear = old.ifWear || raw.ifWear,
+        currentTimes = raw.currentTimes.ifBlank { old.currentTimes },
+        badgeType = raw.badgeType.ifBlank { old.badgeType }
+            .ifBlank { profileBadgeCatalogType(old.badgeId, name) },
+        acquireTime = listOf(old.acquireTime, raw.acquireTime).filter(String::isNotBlank).maxOrNull().orEmpty(),
+        ifAcquires = when {
+            profileBadgeFlag(old.ifAcquires) || profileBadgeFlag(raw.ifAcquires) -> "1"
+            raw.ifAcquires.isNotBlank() -> raw.ifAcquires
+            else -> old.ifAcquires
+        },
+    )
+}
+
+/** Distinct badge families: earned first, one representative level per family, all tiers merged. */
+private fun profileBadgesFromResponses(state: AppState): List<ProfileBadgeModel> {
+    val replies = profileBadgeReplies(state)
+    if (replies.isEmpty()) return emptyList()
+    val known = linkedMapOf<String, ProfileBadgeModel>()
+    fun add(badge: ProfileBadgeModel) {
+        known[badge.badgeId] = known[badge.badgeId]?.let { mergeProfileBadge(it, badge) } ?: badge
+    }
+    replies.flatMap(::profileBadgeRows).forEach { row ->
+        profileBadgeFromObject(row, null)?.let(::add)
+    }
+    profileBadgeCatalog.forEach { entry ->
+        if (known.values.none { it.name == entry.name }) {
+            add(ProfileBadgeModel(
+                badgeId = entry.badgeId,
+                name = entry.name,
+                level = entry.initialLevel,
+                badgeType = entry.badgeType,
+            ))
+        }
+    }
+    return known.values.groupBy { it.name }.values.map { members ->
+        val acquired = members.filter { it.acquired }
+        val selected = acquired.sortedWith(
+            compareByDescending<ProfileBadgeModel> { it.ifWear }
+                .thenByDescending { it.level.toIntOrNull() ?: -1 },
+        ).firstOrNull() ?: members.minWith(compareBy { it.level.toIntOrNull() ?: Int.MAX_VALUE })
+        selected.copy(ifAcquires = if (selected.acquired) "1" else "0")
+    }.sortedWith(
+        compareByDescending<ProfileBadgeModel> { it.acquired }
+            .thenBy { it.badgeType.toIntOrNull() ?: Int.MAX_VALUE }
+            .thenBy { it.badgeId.toIntOrNull() ?: Int.MAX_VALUE },
+    )
+}
+
+/** All loaded tiers of one badge family, including the clicked fallback. */
+internal fun profileBadgeDetailFamily(state: AppState, badge: ProfileBadgeModel): List<ProfileBadgeModel> {
+    val known = linkedMapOf<String, ProfileBadgeModel>()
+    fun add(item: ProfileBadgeModel) {
+        known[item.badgeId] = known[item.badgeId]?.let { mergeProfileBadge(it, item) } ?: item
+    }
+    profileBadgeReplies(state).flatMap(::profileBadgeRows).forEach { row ->
+        val parsed = profileBadgeFromObject(row, null) ?: return@forEach
+        if (parsed.badgeId != badge.badgeId && (badge.name.isBlank() || parsed.name != badge.name)) return@forEach
+        add(parsed)
+    }
+    if (known.values.none { it.badgeId == badge.badgeId }) add(badge)
+    return known.values.sortedWith(
+        compareBy<ProfileBadgeModel> { it.level.toIntOrNull() ?: Int.MAX_VALUE }
+            .thenBy { it.badgeId.toIntOrNull() ?: Int.MAX_VALUE },
     )
 }
 

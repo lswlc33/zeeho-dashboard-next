@@ -394,10 +394,13 @@ public class AppRepository(
             if (!featureIdentityCurrent(identity)) fail("STALE_RESULT")
             // Keep the server envelope/data untouched. A write ACK never stands in for a subsequent read.
             val s=state.value
-            val sensorResponses=if (endpoint.id=="tire_sensor_setting" && spec.query["id"]!=null)
-                mapOf(("tire_sensor_setting:"+spec.query.getValue("id")) to reply) else emptyMap()
+            val keyedResponses=when(endpoint.id) {
+                "tire_sensor_setting" -> spec.query["id"]?.let { mapOf(("tire_sensor_setting:"+it) to reply) } ?: emptyMap()
+                "user_growth_badge_detail" -> spec.query["badgeId"]?.let { mapOf(("user_growth_badge_detail:"+it) to reply) } ?: emptyMap()
+                else -> emptyMap()
+            }
             val responses = if (isAudioChoiceRequest(endpoint.id, spec.query)) s.responses
-                else s.responses + (endpoint.id to reply) + sensorResponses
+                else s.responses + (endpoint.id to reply) + keyedResponses
             var next=s.copy(responses=responses,
                 error=if (reply.ok) "" else if (reply.auth) "AUTH_EXPIRED" else reply.code.ifEmpty { "FEATURE_REQUEST_FAILED" })
             if (reply.ok && endpoint.id in setOf("battery_info","vehicle_home") && reply.data is JsonObject) {
@@ -1031,7 +1034,7 @@ public class AppRepository(
         }
         fun guard() { requireCurrent(frame); if (sequence != profileSequence) fail("STALE_RESULT") }
         val ids = buildList {
-            addAll(listOf("user_info", "account_uid_like", "integral_total", "signin_count"))
+            addAll(listOf("user_info", "account_uid_like", "integral_total", "signin_count", "user_growth_level", "user_growth_equity", "user_growth_statistic", "user_growth_badge_list"))
             if (frame.vehicle != null && frame.owner != null) addAll(listOf("vehicle_home", "service_recharge", "analyse"))
         }
         coroutineScope {
@@ -1439,6 +1442,7 @@ public class AppRepository(
         val endpoint=AppEndpoints.all[id] ?: fail("ENDPOINT_UNKNOWN")
         mutex.withLock { requireCurrent(f); guard(); currentCoroutineContext().ensureActive() }
         val path=endpoint.path.replace("{vin}",f.vehicle?.vin.orEmpty()).replace("{uid}",encodePath(f.account?.userid.orEmpty()))
+            .replace("{userId}",encodePath(f.account?.userid.orEmpty()))
         val query=when (id) {
             "ride_home", "ota_records", "service_recharge" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
             "tire_monitor" -> mapOf("sensorType" to "EXTERNAL", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
@@ -1449,6 +1453,15 @@ public class AppRepository(
                 "settingFlag" to queryOverride["settingFlag"].orEmpty().ifEmpty { "1" },
                 "vehicleAction" to queryOverride["vehicleAction"].orEmpty())
             "charge_power_options" -> mapOf("flag" to "0", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
+            "user_growth_statistic", "user_growth_badge_list" ->
+                mapOf("userId" to (f.account?.userid ?: fail("NO_ACCOUNT")))
+            "user_growth_tasks" -> mapOf(
+                "page" to queryOverride["page"].orEmpty().ifEmpty { "1" },
+                "pageSize" to queryOverride["pageSize"].orEmpty().ifEmpty { "20" },
+                "userId" to (f.account?.userid ?: fail("NO_ACCOUNT")))
+            "user_growth_badge_detail" -> mapOf(
+                "badgeId" to (queryOverride["badgeId"] ?: fail("FEATURE_PARAM_REQUIRED")),
+                "userId" to (f.account?.userid ?: fail("NO_ACCOUNT")))
             else -> emptyMap()
         }
         fun currentGuard() { requireCurrent(f); guard() }

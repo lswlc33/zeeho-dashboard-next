@@ -8,6 +8,8 @@ public data class ProfileModel(
     val readOnly: Boolean = false,
     val vehicle: ProfileVehicleModel = ProfileVehicleModel(),
     val background: ProfileBackgroundModel = ProfileBackgroundModel(),
+    val growth: ProfileGrowthModel = ProfileGrowthModel(),
+    val badges: List<ProfileBadgeModel> = emptyList(),
 )
 
 public data class ProfileUserModel(
@@ -22,8 +24,36 @@ public data class ProfileUserModel(
     val posts: String = "—",
     val follows: String = "—",
     val fans: String = "—",
+    val badges: String = "—",
 ) {
     override fun toString(): String = "ProfileUserModel(redacted)"
+}
+
+public data class ProfileGrowthModel(
+    val value: String = "—",
+    val level: String = "—",
+    val nextLevelValue: String = "—",
+    val totalEquityNumber: Int? = null,
+    val unlockedEquityNumber: Int? = null,
+    val monthValue: String = "—",
+    val dayValue: String = "—",
+)
+
+public data class ProfileBadgeModel(
+    val userBadgeId: String = "",
+    val badgeId: String,
+    val name: String,
+    val imageUrl: String = "",
+    val level: String = "",
+    val totalTimes: String = "",
+    val condition: String = "",
+    val ifWear: Boolean = false,
+    val currentTimes: String = "",
+    val badgeType: String = "",
+    val acquireTime: String = "",
+    val ifAcquires: String = "",
+) {
+    val acquired: Boolean get() = ifAcquires in setOf("1", "true", "TRUE") || (userBadgeId.isNotBlank() && userBadgeId != "0")
 }
 
 public data class ProfileRideModel(

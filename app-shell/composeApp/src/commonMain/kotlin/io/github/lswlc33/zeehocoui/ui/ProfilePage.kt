@@ -38,6 +38,8 @@ public fun SharedProfilePage(
     model: ProfileModel,
     onOpen: (String) -> Unit,
     onStatClick: (String) -> Unit,
+    onGrowthClick: () -> Unit = {},
+    onBadgeClick: () -> Unit = {},
     onAppSettings: () -> Unit,
     androidFeaturesAvailable: Boolean = true,
     tasksAvailable: Boolean = androidFeaturesAvailable,
@@ -73,7 +75,7 @@ public fun SharedProfilePage(
         item("profile_notices") { notices() }
         item("user_card") {
             ProfileUserCard(model.user ?: ProfileUserModel(nickname = stringResource(Res.string.profile_shared_signed_out)),
-                onOpen, onStatClick, model.readOnly, androidFeaturesAvailable = tasksAvailable, avatar = avatar, onAvatarClick = onAvatarClick, cardSurface = cardSurface)
+                onOpen, onStatClick, model.growth, model.badges, onGrowthClick, onBadgeClick, model.readOnly, androidFeaturesAvailable = tasksAvailable, avatar = avatar, onAvatarClick = onAvatarClick, cardSurface = cardSurface)
         }
         item("ride_analyse") { ProfileRideCard(model.ride, onOpen, model.readOnly, cardSurface = cardSurface) }
         item("battery_card") {
@@ -120,6 +122,10 @@ private fun ProfileUserCard(
     user: ProfileUserModel,
     onOpen: (String) -> Unit,
     onStatClick: (String) -> Unit,
+    growth: ProfileGrowthModel,
+    badges: List<ProfileBadgeModel>,
+    onGrowthClick: () -> Unit,
+    onBadgeClick: () -> Unit,
     readOnly: Boolean,
     androidFeaturesAvailable: Boolean = true,
     modifier: Modifier = Modifier,
@@ -153,6 +159,12 @@ private fun ProfileUserCard(
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (user.signature.isNotBlank()) Text(user.signature, style = COUITheme.textStyles.bodyS,
                         color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
+                    Text(
+                        stringResource(Res.string.profile_shared_growth_summary, growth.level, growth.value),
+                        style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary,
+                        modifier = Modifier.clickable(enabled = !readOnly, onClick = onGrowthClick),
+                    )
                 }
                 if (androidFeaturesAvailable) Button(onClick = { onOpen("tasks") }, enabled = !readOnly, minWidth = 0.dp,
                     minHeight = 32.dp, cornerRadius = 16.dp,
@@ -165,7 +177,7 @@ private fun ProfileUserCard(
             val cells = listOf(
                 ProfileCell(stringResource(Res.string.profile_shared_points), user.points, "", "integral"),
                 ProfileCell(stringResource(Res.string.profile_shared_sign_days), user.signDays, stringResource(Res.string.profile_shared_day), "signin"),
-                ProfileCell(stringResource(Res.string.profile_shared_green), user.green, stringResource(Res.string.profile_shared_kg), "green"),
+                ProfileCell(stringResource(Res.string.profile_shared_badges), user.badges, "", "badges"),
                 ProfileCell(stringResource(Res.string.profile_shared_posts), user.posts, "", "posts"),
                 ProfileCell(stringResource(Res.string.profile_shared_follows), user.follows, "", "follows"),
                 ProfileCell(stringResource(Res.string.profile_shared_fans), user.fans, "", "fans"),
@@ -175,7 +187,11 @@ private fun ProfileUserCard(
                     row.forEach { cell ->
                         ProfileReading(cell, Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
                             .clickable(enabled = !readOnly) {
-                                if (cell.kind == "integral") onOpen("mall") else onStatClick(cell.kind)
+                                when (cell.kind) {
+                                    "integral" -> onOpen("mall")
+                                    "badges" -> onBadgeClick()
+                                    else -> onStatClick(cell.kind)
+                                }
                             }.padding(vertical = 2.dp))
                     }
                 }

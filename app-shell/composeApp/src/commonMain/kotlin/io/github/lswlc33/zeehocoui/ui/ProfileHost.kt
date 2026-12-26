@@ -6,6 +6,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
 import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import io.github.lswlc33.zeehocoui.data.AppState
@@ -79,6 +81,10 @@ public fun SharedProfileHost(
     var socialRequestFailedCursor by remember(repository, identity, socialKind) { mutableStateOf("") }
     var socialRequestAuthRequired by remember(repository, identity, socialKind) { mutableStateOf(false) }
     var socialSheetActive by remember(identity, socialKind) { mutableStateOf(true) }
+    var growthSheetShown by remember(identity) { mutableStateOf(false) }
+    var badgeSheetShown by remember(identity) { mutableStateOf(false) }
+    var badgeDetailId by remember(identity) { mutableStateOf<String?>(null) }
+    var badgeDetailFamily by remember(identity) { mutableStateOf("") }
     val currentFocus = rememberUpdatedState(focused)
     // Focus gates request start, while identity/month/generation own retained profile data.
     LaunchedEffect(repository, identity, month, profileRefreshGeneration) {
@@ -128,6 +134,39 @@ public fun SharedProfileHost(
             }
         }
     }
+    LaunchedEffect(repository, identity, focused, growthSheetShown, badgeDetailId) {
+        val activeRepository = repository ?: return@LaunchedEffect
+        if (!focused || preview != null || account == null || activeRepository.featureIdentityCurrent(identity) != true) return@LaunchedEffect
+        if (growthSheetShown) {
+            try { activeRepository.callFeature(identity, "user_growth_statistic") } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
+            try { activeRepository.callFeature(identity, "user_growth_tasks") } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
+            try { activeRepository.callFeature(identity, "user_growth_detail") } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
+        }
+        val selectedBadge = badgeDetailId ?: return@LaunchedEffect
+        try {
+            activeRepository.callFeature(identity, "user_growth_badge_detail", params = mapOf("badgeId" to selectedBadge))
+        } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
+    }
+    LaunchedEffect(repository, identity, focused, badgeSheetShown) {
+        val activeRepository = repository ?: return@LaunchedEffect
+        if (!badgeSheetShown || !focused || preview != null || account == null || activeRepository.featureIdentityCurrent(identity) != true) return@LaunchedEffect
+        // The vendor badge list only returns earned families; seed the known catalog via detail endpoints.
+        for (entries in profileBadgeCatalog.chunked(6)) {
+            coroutineScope {
+                for (entry in entries) {
+                    if (state.responses["user_growth_badge_detail:" + entry.badgeId]?.live == true) continue
+                    launch {
+                        try {
+                            activeRepository.callFeature(identity, "user_growth_badge_detail", params = mapOf("badgeId" to entry.badgeId))
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }
+        }
+    }
     val requestSocialPage: (Int, String) -> Unit = { page, cursor ->
         if (!socialRequestLoading && account != null && preview == null &&
             profileSocialRequestAllowed(focused, socialSheetActive, repository?.featureIdentityCurrent(identity) == true)) {
@@ -158,6 +197,8 @@ public fun SharedProfileHost(
         onStatClick = onStatClick ?: { kind ->
             if (isProfileSocialKind(kind)) socialKind = kind else onOpen(kind)
         },
+        onGrowthClick = { if (account != null && preview == null) growthSheetShown = true },
+        onBadgeClick = { if (account != null && preview == null) badgeSheetShown = true },
         onAppSettings = onAppSettings,
         androidFeaturesAvailable = androidFeaturesAvailable,
         tasksAvailable = tasksAvailable,
@@ -172,6 +213,27 @@ public fun SharedProfileHost(
         actions = actions,
         overlays = {
             overlays()
+            SharedProfileGrowthSheet(state, model.growth, growthSheetShown, onDismiss = { growthSheetShown = false })
+            SharedProfileBadgeSheet(
+                state = state, badges = model.badges, shown = badgeSheetShown,
+                onDismiss = { badgeSheetShown = false; badgeDetailFamily = "" },
+                onBadgeClick = { id ->
+                    badgeDetailFamily = model.badges.firstOrNull { it.badgeId == id }?.name.orEmpty()
+                    badgeSheetShown = false
+                    badgeDetailId = id
+                },
+            )
+            SharedProfileBadgeDetailSheet(
+                state = state,
+                badge = model.badges.firstOrNull { it.badgeId == badgeDetailId }
+                    ?: model.badges.firstOrNull { badgeDetailFamily.isNotBlank() && it.name == badgeDetailFamily },
+                shown = badgeDetailId != null,
+                onDismiss = {
+                    badgeDetailId = null
+                    badgeDetailFamily = ""
+                    if (account != null && preview == null) badgeSheetShown = true
+                },
+            )
             socialKind?.let { kind ->
                 val canRequestSocial = repository != null && account != null && preview == null &&
                     profileSocialRequestAllowed(focused, socialSheetActive, repository.featureIdentityCurrent(identity))
