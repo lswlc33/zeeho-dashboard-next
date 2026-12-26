@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.ui.CouiPage
 import io.github.lswlc33.zeehocoui.ui.CouiTopBarStyle
 import io.github.lswlc33.zeehocoui.ui.MediaHomeSurfaceCard
+import io.github.lswlc33.zeehocoui.ui.VehicleLinkEntry
 import io.github.lswlc33.zeehocoui.ui.CouiOverlayDialog
 import io.github.lswlc33.zeehocoui.ui.home.HomeDashboardPreviewNotice
 import io.github.lswlc33.zeehocoui.resources.*
@@ -178,6 +179,9 @@ fun VehicleSettingsPage(
         showUnavailable = showUnavailable,
         wsFirmware = wsFirmware && LocalAppHostCapabilities.current.allowsRoute("app_center"),
         vehicleLinkAvailable = LocalAppHostCapabilities.current.allowsRoute("vehicle_link"))
+    val projectionRoutesAvailable = LocalAppHostCapabilities.current.let { host ->
+        host.allowsRoute("projection_mirror") || host.allowsRoute("projection_car_link") || host.allowsRoute("projection_navigation")
+    }
     // Gate the refresh inside the gesture instead of removing the handler: a null handler swaps
     // the page list to another parent on every focus change, and detaching it mid-measure is what
     // the "node does not have an owner" crash comes from.
@@ -532,8 +536,7 @@ fun VehicleSettingsPage(
             }
         },
         before = {
-            // The three projection entries (mirror, phone link, navigation) are catalog rows
-            // in the Meter group; no separate entry card is drawn above the list.
+            if (hasVehicle && !preview && !state.demo && projectionRoutesAvailable) item("vehicle-link-entry") { VehicleLinkEntry(onOpen = onOpen) }
             if (preview || state.demo || !hasVehicle) item("settings-read-only") {
                 BasicComponent(title = string(if (!hasVehicle && !preview) VehicleSettingsText.cv_no_vehicle else VehicleSettingsText.csd_read_only),
                     modifier = Modifier.padding(horizontal = 20.dp))

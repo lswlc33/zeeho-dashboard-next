@@ -47,6 +47,9 @@ public interface ProjectionHostPort {
     public suspend fun requestScreenCapturePermission(request: ProjectionRequest): Boolean =
         requestScreenCapturePermission()
 
+    /** Phone link step 1: starts the local car link source without instrument output. */
+    public suspend fun startLocalSource(request: ProjectionRequest): Boolean = start(request)
+
     public suspend fun start(request: ProjectionRequest): Boolean
     public suspend fun stop(): Boolean
     public suspend fun runDynamicTest(request: ProjectionRequest): Boolean

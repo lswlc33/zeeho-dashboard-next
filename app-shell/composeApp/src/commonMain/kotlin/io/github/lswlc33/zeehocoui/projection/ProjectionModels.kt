@@ -104,7 +104,7 @@ public data class ProjectionSettings(
     val rememberConnection: Boolean = true,
     val protocol: String = "AUTO",
     val fps: Int = 30,
-    val quality: String = "balanced",
+    val quality: String = "auto",
     val mapKind: ProjectionMapKind = ProjectionMapKind.Driving,
     val followTheme: Boolean = true,
     val displayMode: String = "original",

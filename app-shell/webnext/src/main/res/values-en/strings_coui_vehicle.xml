@@ -94,4 +94,11 @@
     <string name="cdm_unsupported_title">Custom driving modes unavailable</string>
     <string name="cdm_unsupported_desc">This vehicle does not report driving mode or custom speed support.</string>
     <string name="cv_app_center">App Center</string>
+    <string name="vehicle_link_title">Vehicle link</string>
+    <string name="vehicle_link_cast">Phone mirroring</string>
+    <string name="vehicle_link_cast_hint">Phone screen</string>
+    <string name="vehicle_link_carlife">Phone link</string>
+    <string name="vehicle_link_carlife_hint">CarLife / CarPlay</string>
+    <string name="vehicle_link_navigation">Projected navigation</string>
+    <string name="vehicle_link_navigation_hint">Landscape map</string>
 </resources>

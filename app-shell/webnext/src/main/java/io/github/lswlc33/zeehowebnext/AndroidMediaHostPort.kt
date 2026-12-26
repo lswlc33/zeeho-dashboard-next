@@ -361,12 +361,56 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     override fun CarLifePreview(identity: AppFeatureIdentity?, modifier: Modifier) {
         val status by snapshot.collectAsState()
         val held = projection
+        val carLink = status.carLife["carLifeRunning"] as? JsonPrimitive
+        val mirroring = status.carLife["localScreenRunning"] as? JsonPrimitive
         val active = identity != null && current(identity) && carLifeOwner == identity &&
-            (status.carLife["carLifeRunning"] as? JsonPrimitive)?.booleanOrNull == true
+            (carLink?.booleanOrNull == true || mirroring?.booleanOrNull == true)
         key(identity, held, active) {
-            if (active && held != null) AndroidView(modifier = modifier,
-                factory = { SharedCarLifePreview(it, held) { foreground && current(requireNotNull(identity)) } })
-            else Box(modifier)
+            when {
+                !active || held == null -> Box(modifier)
+                // The car link decodes its own Surface; the mirror has no Surface, so its
+                // latest frame comes from the engine preview bitmap.
+                mirroring?.booleanOrNull == true && carLink?.booleanOrNull != true ->
+                    ProjectionFramePreview(held, { foreground && current(requireNotNull(identity)) }, modifier)
+                else -> AndroidView(modifier = modifier,
+                    factory = { SharedCarLifePreview(it, held) { foreground && current(requireNotNull(identity)) } })
+            }
+        }
+    }
+
+    /**
+     * Read-only mirror frame preview. Polls the engine's latest frame into one reusable
+     * buffer (no per-poll screen copy) and only takes a new Compose bitmap when the engine
+     * serial changed. It never forwards touches: the preview card is view-only.
+     */
+    @Composable
+    private fun ProjectionFramePreview(service: ProjectionService, current: () -> Boolean, modifier: Modifier) {
+        var frame by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+        LaunchedEffect(service) {
+            var serial = -1L
+            while (currentCoroutineContext().isActive) {
+                if (current()) {
+                    // A fresh bitmap only when the engine published a new frame (serial
+                    // changed): Compose may still be drawing the previous one, so it is
+                    // never reused as the destination buffer.
+                    val (nextSerial, next) = service.copyPreviewForUi(serial, null)
+                    if (next != null) {
+                        serial = nextSerial
+                        frame = next.asImageBitmap()
+                    }
+                }
+                delay(120)
+            }
+        }
+        Box(modifier, contentAlignment = androidx.compose.ui.Alignment.Center) {
+            frame?.let { image ->
+                androidx.compose.foundation.Image(
+                    bitmap = image,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                )
+            }
         }
     }
     override suspend fun saveHomeAppearance(value: MediaHomeAppearance, image: MediaAsset?, remove: Boolean): Boolean {
@@ -499,8 +543,10 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         }))
         put("logs", JsonArray(state.logs.takeLast(30).map { JsonPrimitive(it) }))
         // Frame facts come from the engine state; the page never infers a frame from a command.
+        // A running source is not a delivered frame: firstFrame/previewAvailable only come
+        // from real engine output (the frameSent callback or a live preview bitmap).
         put("firstFrame", state.firstFrameSent)
-        put("previewAvailable", state.carLifeRunning || state.localScreenRunning || state.navigationRunning || state.testPattern)
+        put("previewAvailable", state.firstFrameSent || state.localScreenRunning || state.navigationRunning || state.testPattern)
         // The consent stays valid until it is consumed by a start, the session stops or the
         // identity changes; a granted-but-not-yet-started capture is still "permission granted".
         put("permissionGranted", state.localScreenRunning || grantedCapture != null)
@@ -557,14 +603,14 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
 
     override fun castSettings(): Map<String, String> = buildMap {
         val preferences = projectionSettingsStore
-        listOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection", "mapKind", "followTheme").forEach { key ->
+        listOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection", "mapKind", "followTheme", "targetModel", "protocol").forEach { key ->
             preferences.getString("projection_" + key, null)?.let { put(key, it) }
         }
     }
 
     override fun saveCastSettings(options: Map<String, String>) {
         val editor = projectionSettingsStore.edit()
-        options.filterKeys { it in setOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection", "mapKind", "followTheme") }
+        options.filterKeys { it in setOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection", "mapKind", "followTheme", "targetModel", "protocol") }
             .forEach { (key, value) -> editor.putString("projection_" + key, value) }
         editor.apply()
     }
@@ -601,10 +647,21 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         val service = projectionService(identity)
         val result = when (action) {
             "status" -> true
-            "stop" -> { grantedCapture = null; service.stopProjection(); true }
+            "stop" -> {
+                grantedCapture = null
+                service.stopProjection()
+                // CarLink step 1 starts a source that stopProjection does not own; release it
+                // or later Mirror/Navigation starts would hit "已有投送内容在运行".
+                service.stopCarLife()
+                true
+            }
             "wifi-settings" -> openProjectionWifiSettings()
             "test" -> service.runDynamicTest()
             "request-permission" -> requestCaptureConsent(identity)?.also { grantedCapture = it } != null
+            "start-source" -> when (val target = content) {
+                is ProjectionContent.LocalCarLink -> service.startCarLinkSource(target.protocol)
+                else -> false
+            }
             "start" -> {
                 when (val target = content ?: return false) {
                     is ProjectionContent.FullScreenMirror -> {
@@ -618,7 +675,11 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                     is ProjectionContent.LocalCarLink ->
                         service.project(com.example.carwithin.ProjectionContent.CarLink(target.protocol))
                     is ProjectionContent.NavigationMap ->
-                        service.project(com.example.carwithin.ProjectionContent.Navigation(args))
+                        // The frame arguments travel inside the content (built by the page);
+                        // the separate args parameter is only a fallback.
+                        service.project(com.example.carwithin.ProjectionContent.Navigation(
+                            if (target.frameArgs.isNotEmpty()) target.frameArgs else args,
+                        ))
                 }
             }
             else -> false
@@ -659,8 +720,10 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 ?.let { held.selectFps(it); true } ?: false
             "displayMode" -> text("displayMode").takeIf { it in listOf("fullscreen", "original") && idle }
                 ?.let { held.selectDisplayMode(it); true } ?: false
-            "quality" -> text("quality").takeIf { it in listOf("high", "standard") && idle }
-                ?.let { held.selectQuality(it == "high"); true } ?: false
+            // The settings page offers auto / compatibility / performance / safe; the engine
+            // owns a single high-quality flag (performance and auto request the high bitrate).
+            "quality" -> text("quality").takeIf { it in listOf("auto", "compatibility", "performance", "safe", "high", "standard") && idle }
+                ?.let { held.selectQuality(it == "high" || it == "performance" || it == "auto"); true } ?: false
             else -> false
         }
         if (!current(identity)) return false

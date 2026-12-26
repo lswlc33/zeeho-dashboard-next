@@ -455,20 +455,61 @@ class ProjectionService : Service() {
         if (route == null && connectVehicle().not()) return false
         if (!state.value.connected) { record("仪表路由未连接，无法开始投送"); return false }
         // One content at a time: switching content replaces the previous frame source
-        // instead of stacking a second encoder on the same instrument output.
-        val busy = source != null || localScreenCapture != null || navigationRenderer != null
-        if (busy) { record("已有投送内容在运行，请先停止"); return false }
+        // instead of stacking a second encoder on the same instrument output. CarLink is
+        // the exception: step 1 may already have started its local source, and step 2
+        // only starts the instrument output on top of it.
         return when (content) {
-            is ProjectionContent.Screen -> startLocalScreenCapture(content.resultCode, content.resultData, content.requestedSize)
-            is ProjectionContent.CarLink -> {
-                selectHostMode(content.hostMode)
-                val before = state.value
-                startCarLife(withInstrument = true, canReconnect = true)
-                state.value.carLifeRunning || state.value.source != before.source
+            is ProjectionContent.Screen -> {
+                if (source != null || localScreenCapture != null || navigationRenderer != null) {
+                    record("已有投送内容在运行，请先停止"); false
+                } else {
+                    startLocalScreenCapture(content.resultCode, content.resultData, content.requestedSize)
+                }
             }
-            is ProjectionContent.Navigation -> startNavigation(content.args)
+            is ProjectionContent.CarLink -> {
+                if (localScreenCapture != null || navigationRenderer != null) {
+                    record("已有投送内容在运行，请先停止"); false
+                } else {
+                    selectHostMode(content.hostMode)
+                    if (source != null) {
+                        // The local car link source is already running from step 1.
+                        if (output == null) startOutput(false)
+                        state.value.carLifeRunning
+                    } else {
+                        val before = state.value
+                        startCarLife(withInstrument = true, canReconnect = true)
+                        launchHost(this)
+                        state.value.carLifeRunning || state.value.source != before.source
+                    }
+                }
+            }
+            is ProjectionContent.Navigation -> {
+                if (source != null || localScreenCapture != null || navigationRenderer != null) {
+                    record("已有投送内容在运行，请先停止"); false
+                } else {
+                    startNavigation(content.args)
+                }
+            }
         }
     }
+
+    /**
+     * Phone link step 1: starts the local car link source (the host app and its CarLife
+     * link) without starting the instrument output. Idempotent while the source is alive.
+     */
+    internal fun startCarLinkSource(hostMode: String): Boolean {
+        if (route == null || !state.value.connected) { record("仪表路由未连接，无法启动本机车联"); return false }
+        if (source != null) return true
+        if (localScreenCapture != null || navigationRenderer != null) { record("已有投送内容在运行，请先停止"); return false }
+        selectHostMode(hostMode)
+        startCarLife(withInstrument = false, canReconnect = true)
+        launchHost(this)
+        return source != null
+    }
+
+    /** Copies the latest mirrored or car link frame into [target] for the Compose preview. */
+    internal fun copyPreviewForUi(serial: Long, target: Bitmap?): Pair<Long, Bitmap?> =
+        preview.copyForPreview(serial, target)
 
     /** Sends the animated test pattern on the same instrument output as real content. */
     internal fun runDynamicTest(): Boolean {

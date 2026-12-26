@@ -12,17 +12,27 @@ class ProjectionOrchestratorTest {
         var source = true
         var output = ProjectionDriverResult(connected = true, firstFrame = true, previewAvailable = true)
         var stopped = 0
+        var vehicleConnected = true
+        var sourceStarts = 0
+        var outputStarts = 0
 
         override suspend fun prepare(request: ProjectionRequest): ProjectionDriverResult =
-            ProjectionDriverResult(permissionGranted = permission, sourceReady = source, mapReady = true, previewAvailable = true)
+            ProjectionDriverResult(permissionGranted = permission, sourceReady = source, mapReady = true, previewAvailable = true, connected = vehicleConnected)
 
         override suspend fun requestScreenCapturePermission(request: ProjectionRequest): ProjectionDriverResult =
             ProjectionDriverResult(permissionGranted = permission)
 
-        override suspend fun startLocalSource(request: ProjectionRequest): ProjectionDriverResult =
-            ProjectionDriverResult(sourceReady = source)
+        override suspend fun startLocalSource(request: ProjectionRequest): ProjectionDriverResult {
+            sourceStarts++
+            // A real engine keeps the source alive once started; later status reads report it.
+            source = true
+            return ProjectionDriverResult(sourceReady = true)
+        }
 
-        override suspend fun startVehicleOutput(request: ProjectionRequest): ProjectionDriverResult = output
+        override suspend fun startVehicleOutput(request: ProjectionRequest): ProjectionDriverResult {
+            outputStarts++
+            return output
+        }
 
         override suspend fun stop() { stopped++ }
     }
@@ -49,6 +59,23 @@ class ProjectionOrchestratorTest {
         assertFalse(orchestrator.start(ProjectionRequest(ProjectionMode.Mirror, ProjectionContent.FullScreenMirror, ProjectionSettings())))
         assertEquals(ProjectionPhase.AwaitingPermission, orchestrator.snapshot.value.phase)
         assertFalse(orchestrator.snapshot.value.firstFrame)
+    }
+
+    @Test
+    fun carLinkStepOneOnlyStartsTheLocalSource() = runTest {
+        val driver = Driver().apply { source = false }
+        val orchestrator = ProjectionOrchestrator(driver)
+        val request = ProjectionRequest(ProjectionMode.CarLink, ProjectionContent.LocalCarLink("CARWITH"), ProjectionSettings(protocol = "CARWITH"))
+        assertTrue(orchestrator.startLocalSource(request))
+        assertEquals(ProjectionPhase.SourceReady, orchestrator.snapshot.value.phase)
+        assertTrue(ProjectionStep.LocalSource in orchestrator.snapshot.value.completedSteps)
+        assertEquals(1, driver.sourceStarts)
+        assertEquals(0, driver.outputStarts, "step 1 must not start the instrument output")
+
+        // Step 2 (one-tap / start) reuses the ready source and starts only the output.
+        assertTrue(orchestrator.start(request))
+        assertEquals(1, driver.outputStarts)
+        assertEquals(ProjectionPhase.Streaming, orchestrator.snapshot.value.phase)
     }
 
     @Test

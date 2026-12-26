@@ -24,11 +24,15 @@ private val projectionSensitiveKey = Regex(
     "(?i)(password|passwd|pass|psk|token|secret|vin|ssid|coordinate|latitude|longitude)\\s*[:=]\\s*[^,;\\s]+",
 )
 private val projectionCoordinate = Regex("(?<![A-Za-z])[-+]?\\d{1,3}\\.\\d{3,}(?:[,/ ]+[-+]?\\d{1,3}\\.\\d{3,})?")
+/** Instrument and phone link addresses: the P2P identity line reports both MAC and IPv4. */
+private val projectionMacAddress = Regex("(?i)(?<![0-9a-f])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f])")
+private val projectionIpv4 = Regex("(?<![0-9.])(?:\\d{1,3}\\.){3}\\d{1,3}(?![0-9.])")
 
 internal fun sanitizeProjectionLog(raw: String): String {
     val normalized = raw.replace(Regex("[\\r\\n\\t]+"), " ").trim().take(240)
+    val withoutAddresses = projectionIpv4.replace(projectionMacAddress.replace(normalized, "<redacted>"), "<redacted>")
     return projectionCoordinate.replace(
-        projectionSensitiveKey.replace(normalized) { match ->
+        projectionSensitiveKey.replace(withoutAddresses) { match ->
             match.value.substringBefore(':').substringBefore('=').trim() + "=<redacted>"
         },
         "<redacted>",

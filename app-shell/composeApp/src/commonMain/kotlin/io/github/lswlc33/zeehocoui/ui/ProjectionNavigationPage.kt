@@ -30,6 +30,7 @@ import io.github.lswlc33.zeehocoui.platform.MediaCapability
 import io.github.lswlc33.zeehocoui.projection.ProjectionContent
 import io.github.lswlc33.zeehocoui.projection.ProjectionMapKind
 import io.github.lswlc33.zeehocoui.projection.ProjectionMode
+import io.github.lswlc33.zeehocoui.projection.sanitizeProjectionLog
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -133,6 +134,8 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     )
     val orientationLabels = listOf(stringResource(Res.string.proj_nav_direction_landscape), stringResource(Res.string.proj_nav_direction_portrait), stringResource(Res.string.proj_nav_direction_auto))
     val orientationValue = when (orientationIndex) { 1 -> "portrait"; 2 -> "auto"; else -> "landscape" }
+    // Display labels come from resources; the search keyword stays a stable map query term
+    // (the destination service is queried in the app's map locale).
     val quickFilters = listOf(
         stringResource(Res.string.proj_nav_quick_fuel) to "加油站",
         stringResource(Res.string.proj_nav_quick_charging) to "充电站",
@@ -149,8 +152,11 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         1 -> 0.0
         else -> bearing
     }
-    val visibleLogs = (logs.map { entry ->
-        if (entry.length >= 23) entry else formatHomeLocalDateTime(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss.SSS") + " " + entry
+    // Engine logs are raw native lines stored newest-first (they can name the instrument MAC
+    // or a link address): sanitize before display/copy, stamp them, then show oldest-first
+    // so the newest event is last, matching the page's own timestamped log lines.
+    val visibleLogs = (logs.reversed().map { entry ->
+        formatHomeLocalDateTime(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss.SSS") + " " + sanitizeProjectionLog(entry)
     } + pageLogs).takeLast(30)
 
     fun saveNavigationSettings(orientationValue: Int = orientationIndex, themeValue: Int = themeIndex, modeValue: Int = modeIndex, widthValue: Int = width, heightValue: Int = height) {
@@ -181,8 +187,19 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         put("route", buildJsonArray { outputRoute?.points.orEmpty().forEach { point -> add(buildJsonObject { put("lat", point.latitude); put("lon", point.longitude) }) } })
         put("places", buildJsonArray { if (destinationMode) nearby.orEmpty().take(5).forEach { place -> add(buildJsonObject { put("lat", place.point.latitude); put("lon", place.point.longitude); put("name", place.name) }) } })
         put("cruise", !destinationMode)
-        route?.steps?.firstOrNull()?.let { step -> put("instruction", step.instruction); put("instructionDistance", step.distanceMeters) }
+        // The privacy switch travels with the frame arguments so the engine can refuse to
+        // build map geometry even if another caller forgot to check it.
+        put("mapVisible", state.mapVisible)
+        outputRoute?.steps?.firstOrNull()?.let { step -> put("instruction", step.instruction); put("instructionDistance", step.distanceMeters) }
     }
+    /** The map kind chosen in the projection settings page (defaults to driving). */
+    fun selectedMapKind(): ProjectionMapKind = when (media.castSettings()["mapKind"]?.lowercase()) {
+        "motorcycle" -> ProjectionMapKind.Motorcycle
+        "walking" -> ProjectionMapKind.Walking
+        "electric" -> ProjectionMapKind.Electric
+        else -> ProjectionMapKind.Driving
+    }
+
     fun startNavigation() {
         if (!carLifeAvailable || mediaSession.busy) return
         val currentIdentity = identity ?: return
@@ -203,7 +220,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             logProjection("cast-start", "requested")
             val args = navigationArgs()
             val content = ProjectionContent.NavigationMap(
-                mapKind = ProjectionMapKind.Driving,
+                mapKind = selectedMapKind(),
                 routeReady = destinationMode && route != null,
                 cruise = !destinationMode,
                 frameArgs = args,
@@ -1002,7 +1019,7 @@ private fun ProjectionLogsCard(lines: List<String>, modifier: Modifier = Modifie
                 })
             }
             if (lines.isEmpty()) Text(stringResource(Res.string.proj_nav_logs_empty), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-            lines.takeLast(20).forEach { line -> Text(line, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            lines.forEach { line -> Text(line, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }

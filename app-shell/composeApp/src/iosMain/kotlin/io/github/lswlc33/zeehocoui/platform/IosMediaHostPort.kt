@@ -152,6 +152,7 @@ public class IosMediaHostPort(
         const val CARWITHIN_MIRROR_CONTROL = 0x00020590
         const val CARWITHIN_MIRROR_START = 1
         const val CARWITHIN_MIRROR_STOP = 0
+        const val IOS_PROJECTION_PREFS = "zeehocoui.ios.projection.settings.v1"
     }
 
     private val defaults = NSUserDefaults.standardUserDefaults
@@ -844,6 +845,21 @@ public class IosMediaHostPort(
 
     override suspend fun openProjectionWifiSettings(): Boolean = openCastWifiSettings()
 
+    override fun castSettings(): Map<String, String> {
+        val prefs = defaults.stringForKey(IOS_PROJECTION_PREFS) ?: return emptyMap()
+        return runCatching {
+            val obj = json.parseToJsonElement(prefs) as? JsonObject ?: return@runCatching emptyMap()
+            obj.entries.mapNotNull { (key, value) ->
+                (value as? JsonPrimitive)?.contentOrNull?.let { key to it }
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    override fun saveCastSettings(options: Map<String, String>) {
+        val merged = castSettings().toMutableMap().apply { putAll(options) }
+        defaults.setObject(JsonObject(merged.mapValues { JsonPrimitive(it.value) }).toString(), forKey = IOS_PROJECTION_PREFS)
+    }
+
     private suspend fun screenProject(identity: AppFeatureIdentity, action: String, args: JsonObject): Boolean {
         val delegate = screenCast ?: return false
         if (!repository.featureIdentityCurrent(identity)) return false
@@ -855,7 +871,9 @@ public class IosMediaHostPort(
         }
         val ok = when (action) {
             "status" -> true
-            "start" -> {
+            "request-permission", "start" -> {
+                // iOS has no consent dialog: prepare the system broadcast picker, which the
+                // page embeds so the user can tap it.
                 val started = delegate.start()
                 if (started) addCastLog("ReplayKit broadcast picker requested")
                 started

@@ -166,11 +166,7 @@ internal fun DashboardPage(
                         val emptyAccount = state.accountsLoaded && state.accounts.isEmpty()
                         val onProfileIconClick = rememberProfileTopBarIconClick()
                         val profileTrailing: @Composable RowScope.() -> Unit = {
-                            if (page == 0) {
-                                IconButton(onClick = { open("projection_navigation") }, material = true) {
-                                    Icon(COUIIcons.ScreenMirroring, stringResource(Res.string.proj_nav_title))
-                                }
-                            } else if (page == 2) {
+                            if (page == 2) {
                                 val interactionSource = remember { MutableInteractionSource() }
                                 val material = LocalCOUIMaterialEffectEnabled.current
                                 val indication = if (material) null else LocalIndication.current

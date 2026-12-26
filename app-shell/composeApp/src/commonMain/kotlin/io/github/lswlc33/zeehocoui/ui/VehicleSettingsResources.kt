@@ -27,74 +27,10 @@ fun vehicleSettingsResource(key: Int): StringResource = when (key) {
     VehicleSettingsText.cbt_live_unavailable -> Res.string.vs_cbt_live_unavailable
     VehicleSettingsText.cbt_title -> Res.string.vs_cbt_title
     VehicleSettingsText.cc_title -> Res.string.vs_cc_title
-    VehicleSettingsText.cdm_assist_always_on -> Res.string.vs_cdm_assist_always_on
-    VehicleSettingsText.cdm_confirm_save_body -> Res.string.vs_cdm_confirm_save_body
-    VehicleSettingsText.cdm_confirm_save_title -> Res.string.vs_cdm_confirm_save_title
-    VehicleSettingsText.cdm_confirm_speed_body -> Res.string.vs_cdm_confirm_speed_body
-    VehicleSettingsText.cdm_confirm_speed_title -> Res.string.vs_cdm_confirm_speed_title
-    VehicleSettingsText.cdm_confirm_toggle_disable -> Res.string.vs_cdm_confirm_toggle_disable
-    VehicleSettingsText.cdm_confirm_toggle_enable -> Res.string.vs_cdm_confirm_toggle_enable
-    VehicleSettingsText.cdm_confirm_toggle_title -> Res.string.vs_cdm_confirm_toggle_title
-    VehicleSettingsText.cdm_curve_point_hint -> Res.string.vs_cdm_curve_point_hint
-    VehicleSettingsText.cdm_curve_reset -> Res.string.vs_cdm_curve_reset
-    VehicleSettingsText.cdm_curve_x_max -> Res.string.vs_cdm_curve_x_max
-    VehicleSettingsText.cdm_curve_y_max -> Res.string.vs_cdm_curve_y_max
-    VehicleSettingsText.cdm_drive_params -> Res.string.vs_cdm_drive_params
-    VehicleSettingsText.cdm_energy_enhanced -> Res.string.vs_cdm_energy_enhanced
-    VehicleSettingsText.cdm_energy_off -> Res.string.vs_cdm_energy_off
-    VehicleSettingsText.cdm_energy_standard -> Res.string.vs_cdm_energy_standard
-    VehicleSettingsText.cdm_energy_strong -> Res.string.vs_cdm_energy_strong
-    VehicleSettingsText.cdm_energy_weak -> Res.string.vs_cdm_energy_weak
-    VehicleSettingsText.cdm_go_setting -> Res.string.vs_cdm_go_setting
-    VehicleSettingsText.cdm_max_five_reached -> Res.string.vs_cdm_max_five_reached
-    VehicleSettingsText.cdm_min_one_required -> Res.string.vs_cdm_min_one_required
-    VehicleSettingsText.cdm_mode_assist_desc -> Res.string.vs_cdm_mode_assist_desc
-    VehicleSettingsText.cdm_mode_assist_title -> Res.string.vs_cdm_mode_assist_title
-    VehicleSettingsText.cdm_mode_custom_desc -> Res.string.vs_cdm_mode_custom_desc
-    VehicleSettingsText.cdm_mode_custom_title -> Res.string.vs_cdm_mode_custom_title
-    VehicleSettingsText.cdm_mode_eco_desc -> Res.string.vs_cdm_mode_eco_desc
-    VehicleSettingsText.cdm_mode_eco_title -> Res.string.vs_cdm_mode_eco_title
-    VehicleSettingsText.cdm_mode_sport_desc -> Res.string.vs_cdm_mode_sport_desc
-    VehicleSettingsText.cdm_mode_sport_title -> Res.string.vs_cdm_mode_sport_title
-    VehicleSettingsText.cdm_mode_street_desc -> Res.string.vs_cdm_mode_street_desc
-    VehicleSettingsText.cdm_mode_street_title -> Res.string.vs_cdm_mode_street_title
-    VehicleSettingsText.cdm_param_curve_desc -> Res.string.vs_cdm_param_curve_desc
-    VehicleSettingsText.cdm_param_curve_title -> Res.string.vs_cdm_param_curve_title
-    VehicleSettingsText.cdm_param_ele_brake_desc -> Res.string.vs_cdm_param_ele_brake_desc
-    VehicleSettingsText.cdm_param_ele_brake_title -> Res.string.vs_cdm_param_ele_brake_title
-    VehicleSettingsText.cdm_param_energy_desc -> Res.string.vs_cdm_param_energy_desc
-    VehicleSettingsText.cdm_param_energy_title -> Res.string.vs_cdm_param_energy_title
-    VehicleSettingsText.cdm_param_etcs_desc -> Res.string.vs_cdm_param_etcs_desc
-    VehicleSettingsText.cdm_param_etcs_title -> Res.string.vs_cdm_param_etcs_title
-    VehicleSettingsText.cdm_param_mode_name -> Res.string.vs_cdm_param_mode_name
-    VehicleSettingsText.cdm_param_speed_subtitle -> Res.string.vs_cdm_param_speed_subtitle
-    VehicleSettingsText.cdm_param_speed_title -> Res.string.vs_cdm_param_speed_title
-    VehicleSettingsText.cdm_param_throttle_desc -> Res.string.vs_cdm_param_throttle_desc
-    VehicleSettingsText.cdm_param_throttle_title -> Res.string.vs_cdm_param_throttle_title
-    VehicleSettingsText.cdm_readonly_banner -> Res.string.vs_cdm_readonly_banner
-    VehicleSettingsText.cdm_save_settings -> Res.string.vs_cdm_save_settings
-    VehicleSettingsText.cdm_section_subtitle -> Res.string.vs_cdm_section_subtitle
-    VehicleSettingsText.cdm_section_title -> Res.string.vs_cdm_section_title
-    VehicleSettingsText.cdm_shared_banner -> Res.string.vs_cdm_shared_banner
-    VehicleSettingsText.cdm_speed_unlimited -> Res.string.vs_cdm_speed_unlimited
-    VehicleSettingsText.cdm_speed_value -> Res.string.vs_cdm_speed_value
-    VehicleSettingsText.cdm_throttle_high -> Res.string.vs_cdm_throttle_high
-    VehicleSettingsText.cdm_throttle_low -> Res.string.vs_cdm_throttle_low
-    VehicleSettingsText.cdm_throttle_medium -> Res.string.vs_cdm_throttle_medium
-    VehicleSettingsText.cdm_top_speed -> Res.string.vs_cdm_top_speed
-    VehicleSettingsText.cdm_unsupported_desc -> Res.string.vs_cdm_unsupported_desc
-    VehicleSettingsText.cdm_unsupported_title -> Res.string.vs_cdm_unsupported_title
     VehicleSettingsText.cext_title -> Res.string.vs_cext_title
     VehicleSettingsText.cf_inductive -> Res.string.vs_cf_inductive
     VehicleSettingsText.cf_inductive_3 -> Res.string.vs_cf_inductive_3
     VehicleSettingsText.cf_widgets -> Res.string.vs_cf_widgets
-    VehicleSettingsText.cf_widgets_hint -> Res.string.vs_cf_widgets_hint
-    VehicleSettingsText.cl_title -> Res.string.vs_cl_title
-    VehicleSettingsText.cm_cast_title -> Res.string.vs_cm_cast_title
-    VehicleSettingsText.coui_cancel -> Res.string.vs_coui_cancel
-    VehicleSettingsText.coui_confirm -> Res.string.vs_coui_confirm
-    VehicleSettingsText.coui_preview_setting_channel -> Res.string.vs_coui_preview_setting_channel
-    VehicleSettingsText.cs_cancel -> Res.string.vs_cs_cancel
     VehicleSettingsText.csd_channel_unrecognized -> Res.string.vs_csd_channel_unrecognized
     VehicleSettingsText.csd_charge_power_hint -> Res.string.vs_csd_charge_power_hint
     VehicleSettingsText.csd_hide_unavailable -> Res.string.vs_csd_hide_unavailable
@@ -196,7 +132,6 @@ fun vehicleSettingsResource(key: Int): StringResource = when (key) {
     VehicleSettingsText.cv_easter_egg -> Res.string.vs_cv_easter_egg
     VehicleSettingsText.cv_easy -> Res.string.vs_cv_easy
     VehicleSettingsText.cv_eco_color -> Res.string.vs_cv_eco_color
-    VehicleSettingsText.cv_eco_speed -> Res.string.vs_cv_eco_speed
     VehicleSettingsText.cv_edge -> Res.string.vs_cv_edge
     VehicleSettingsText.cv_emergency -> Res.string.vs_cv_emergency
     VehicleSettingsText.cv_enhanced -> Res.string.vs_cv_enhanced
@@ -247,12 +182,10 @@ fun vehicleSettingsResource(key: Int): StringResource = when (key) {
     VehicleSettingsText.cv_sound -> Res.string.vs_cv_sound
     VehicleSettingsText.cv_speed -> Res.string.vs_cv_speed
     VehicleSettingsText.cv_sport_color -> Res.string.vs_cv_sport_color
-    VehicleSettingsText.cv_sport_speed -> Res.string.vs_cv_sport_speed
     VehicleSettingsText.cv_stale -> Res.string.vs_cv_stale
     VehicleSettingsText.cv_standard -> Res.string.vs_cv_standard
     VehicleSettingsText.cv_steep_descent -> Res.string.vs_cv_steep_descent
     VehicleSettingsText.cv_street_color -> Res.string.vs_cv_street_color
-    VehicleSettingsText.cv_street_speed -> Res.string.vs_cv_street_speed
     VehicleSettingsText.cv_switch_off -> Res.string.vs_cv_switch_off
     VehicleSettingsText.cv_switch_on -> Res.string.vs_cv_switch_on
     VehicleSettingsText.cv_temperature -> Res.string.vs_cv_temperature
@@ -280,7 +213,6 @@ fun vehicleSettingsResource(key: Int): StringResource = when (key) {
     VehicleSettingsText.cv_weak -> Res.string.vs_cv_weak
     VehicleSettingsText.cvp_button_input_hint -> Res.string.vs_cvp_button_input_hint
     VehicleSettingsText.cvp_button_invalid -> Res.string.vs_cvp_button_invalid
-    VehicleSettingsText.cvp_button_test -> Res.string.vs_cvp_button_test
     VehicleSettingsText.cvp_button_test_hint -> Res.string.vs_cvp_button_test_hint
     VehicleSettingsText.cvp_button_test_warning -> Res.string.vs_cvp_button_test_warning
     VehicleSettingsText.cvp_choose_preset -> Res.string.vs_cvp_choose_preset
@@ -304,7 +236,6 @@ fun vehicleSettingsResource(key: Int): StringResource = when (key) {
     VehicleSettingsText.cvp_test_value -> Res.string.vs_cvp_test_value
     VehicleSettingsText.cvp_watts -> Res.string.vs_cvp_watts
     VehicleSettingsText.cvs_entry_beta -> Res.string.vs_cvs_entry_beta
-    VehicleSettingsText.cvs_list_cast_hint -> Res.string.vs_cvs_list_cast_hint
     VehicleSettingsText.cvs_list_easy_hint -> Res.string.vs_cvs_list_easy_hint
     VehicleSettingsText.cvs_list_easy_two_hint -> Res.string.vs_cvs_list_easy_two_hint
     VehicleSettingsText.cvs_list_external_hint -> Res.string.vs_cvs_list_external_hint
@@ -324,10 +255,16 @@ fun vehicleSettingsResource(key: Int): StringResource = when (key) {
     VehicleSettingsText.cvs_speed_ae7_only -> Res.string.vs_cvs_speed_ae7_only
     VehicleSettingsText.cvs_speed_not_applicable -> Res.string.vs_cvs_speed_not_applicable
     VehicleSettingsText.meter_key_oem_failed -> Res.string.vs_meter_key_oem_failed
-    VehicleSettingsText.projection_navigation_title -> Res.string.vs_projection_navigation_title
     VehicleSettingsText.search_empty -> Res.string.vs_search_empty
     VehicleSettingsText.search_hint -> Res.string.vs_search_hint
     VehicleSettingsText.search_history -> Res.string.vs_search_history
+    VehicleSettingsText.vehicle_link_carlife -> Res.string.vs_vehicle_link_carlife
+    VehicleSettingsText.vehicle_link_carlife_hint -> Res.string.vs_vehicle_link_carlife_hint
+    VehicleSettingsText.vehicle_link_cast -> Res.string.vs_vehicle_link_cast
+    VehicleSettingsText.vehicle_link_cast_hint -> Res.string.vs_vehicle_link_cast_hint
+    VehicleSettingsText.vehicle_link_navigation -> Res.string.vs_vehicle_link_navigation
+    VehicleSettingsText.vehicle_link_navigation_hint -> Res.string.vs_vehicle_link_navigation_hint
+    VehicleSettingsText.vehicle_link_title -> Res.string.vs_vehicle_link_title
     else -> Res.string.vs_cv_not_available
 }
 
@@ -354,74 +291,10 @@ val vehicleSettingsResourceKeys: List<Int> = listOf(
     VehicleSettingsText.cbt_live_unavailable,
     VehicleSettingsText.cbt_title,
     VehicleSettingsText.cc_title,
-    VehicleSettingsText.cdm_assist_always_on,
-    VehicleSettingsText.cdm_confirm_save_body,
-    VehicleSettingsText.cdm_confirm_save_title,
-    VehicleSettingsText.cdm_confirm_speed_body,
-    VehicleSettingsText.cdm_confirm_speed_title,
-    VehicleSettingsText.cdm_confirm_toggle_disable,
-    VehicleSettingsText.cdm_confirm_toggle_enable,
-    VehicleSettingsText.cdm_confirm_toggle_title,
-    VehicleSettingsText.cdm_curve_point_hint,
-    VehicleSettingsText.cdm_curve_reset,
-    VehicleSettingsText.cdm_curve_x_max,
-    VehicleSettingsText.cdm_curve_y_max,
-    VehicleSettingsText.cdm_drive_params,
-    VehicleSettingsText.cdm_energy_enhanced,
-    VehicleSettingsText.cdm_energy_off,
-    VehicleSettingsText.cdm_energy_standard,
-    VehicleSettingsText.cdm_energy_strong,
-    VehicleSettingsText.cdm_energy_weak,
-    VehicleSettingsText.cdm_go_setting,
-    VehicleSettingsText.cdm_max_five_reached,
-    VehicleSettingsText.cdm_min_one_required,
-    VehicleSettingsText.cdm_mode_assist_desc,
-    VehicleSettingsText.cdm_mode_assist_title,
-    VehicleSettingsText.cdm_mode_custom_desc,
-    VehicleSettingsText.cdm_mode_custom_title,
-    VehicleSettingsText.cdm_mode_eco_desc,
-    VehicleSettingsText.cdm_mode_eco_title,
-    VehicleSettingsText.cdm_mode_sport_desc,
-    VehicleSettingsText.cdm_mode_sport_title,
-    VehicleSettingsText.cdm_mode_street_desc,
-    VehicleSettingsText.cdm_mode_street_title,
-    VehicleSettingsText.cdm_param_curve_desc,
-    VehicleSettingsText.cdm_param_curve_title,
-    VehicleSettingsText.cdm_param_ele_brake_desc,
-    VehicleSettingsText.cdm_param_ele_brake_title,
-    VehicleSettingsText.cdm_param_energy_desc,
-    VehicleSettingsText.cdm_param_energy_title,
-    VehicleSettingsText.cdm_param_etcs_desc,
-    VehicleSettingsText.cdm_param_etcs_title,
-    VehicleSettingsText.cdm_param_mode_name,
-    VehicleSettingsText.cdm_param_speed_subtitle,
-    VehicleSettingsText.cdm_param_speed_title,
-    VehicleSettingsText.cdm_param_throttle_desc,
-    VehicleSettingsText.cdm_param_throttle_title,
-    VehicleSettingsText.cdm_readonly_banner,
-    VehicleSettingsText.cdm_save_settings,
-    VehicleSettingsText.cdm_section_subtitle,
-    VehicleSettingsText.cdm_section_title,
-    VehicleSettingsText.cdm_shared_banner,
-    VehicleSettingsText.cdm_speed_unlimited,
-    VehicleSettingsText.cdm_speed_value,
-    VehicleSettingsText.cdm_throttle_high,
-    VehicleSettingsText.cdm_throttle_low,
-    VehicleSettingsText.cdm_throttle_medium,
-    VehicleSettingsText.cdm_top_speed,
-    VehicleSettingsText.cdm_unsupported_desc,
-    VehicleSettingsText.cdm_unsupported_title,
     VehicleSettingsText.cext_title,
     VehicleSettingsText.cf_inductive,
     VehicleSettingsText.cf_inductive_3,
     VehicleSettingsText.cf_widgets,
-    VehicleSettingsText.cf_widgets_hint,
-    VehicleSettingsText.cl_title,
-    VehicleSettingsText.cm_cast_title,
-    VehicleSettingsText.coui_cancel,
-    VehicleSettingsText.coui_confirm,
-    VehicleSettingsText.coui_preview_setting_channel,
-    VehicleSettingsText.cs_cancel,
     VehicleSettingsText.csd_channel_unrecognized,
     VehicleSettingsText.csd_charge_power_hint,
     VehicleSettingsText.csd_hide_unavailable,
@@ -523,7 +396,6 @@ val vehicleSettingsResourceKeys: List<Int> = listOf(
     VehicleSettingsText.cv_easter_egg,
     VehicleSettingsText.cv_easy,
     VehicleSettingsText.cv_eco_color,
-    VehicleSettingsText.cv_eco_speed,
     VehicleSettingsText.cv_edge,
     VehicleSettingsText.cv_emergency,
     VehicleSettingsText.cv_enhanced,
@@ -574,12 +446,10 @@ val vehicleSettingsResourceKeys: List<Int> = listOf(
     VehicleSettingsText.cv_sound,
     VehicleSettingsText.cv_speed,
     VehicleSettingsText.cv_sport_color,
-    VehicleSettingsText.cv_sport_speed,
     VehicleSettingsText.cv_stale,
     VehicleSettingsText.cv_standard,
     VehicleSettingsText.cv_steep_descent,
     VehicleSettingsText.cv_street_color,
-    VehicleSettingsText.cv_street_speed,
     VehicleSettingsText.cv_switch_off,
     VehicleSettingsText.cv_switch_on,
     VehicleSettingsText.cv_temperature,
@@ -607,7 +477,6 @@ val vehicleSettingsResourceKeys: List<Int> = listOf(
     VehicleSettingsText.cv_weak,
     VehicleSettingsText.cvp_button_input_hint,
     VehicleSettingsText.cvp_button_invalid,
-    VehicleSettingsText.cvp_button_test,
     VehicleSettingsText.cvp_button_test_hint,
     VehicleSettingsText.cvp_button_test_warning,
     VehicleSettingsText.cvp_choose_preset,
@@ -631,7 +500,6 @@ val vehicleSettingsResourceKeys: List<Int> = listOf(
     VehicleSettingsText.cvp_test_value,
     VehicleSettingsText.cvp_watts,
     VehicleSettingsText.cvs_entry_beta,
-    VehicleSettingsText.cvs_list_cast_hint,
     VehicleSettingsText.cvs_list_easy_hint,
     VehicleSettingsText.cvs_list_easy_two_hint,
     VehicleSettingsText.cvs_list_external_hint,
@@ -651,8 +519,14 @@ val vehicleSettingsResourceKeys: List<Int> = listOf(
     VehicleSettingsText.cvs_speed_ae7_only,
     VehicleSettingsText.cvs_speed_not_applicable,
     VehicleSettingsText.meter_key_oem_failed,
-    VehicleSettingsText.projection_navigation_title,
     VehicleSettingsText.search_empty,
     VehicleSettingsText.search_hint,
-    VehicleSettingsText.search_history
+    VehicleSettingsText.search_history,
+    VehicleSettingsText.vehicle_link_carlife,
+    VehicleSettingsText.vehicle_link_carlife_hint,
+    VehicleSettingsText.vehicle_link_cast,
+    VehicleSettingsText.vehicle_link_cast_hint,
+    VehicleSettingsText.vehicle_link_navigation,
+    VehicleSettingsText.vehicle_link_navigation_hint,
+    VehicleSettingsText.vehicle_link_title
 )

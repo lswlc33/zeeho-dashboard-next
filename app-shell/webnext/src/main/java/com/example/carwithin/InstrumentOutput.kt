@@ -45,6 +45,25 @@ internal class VideoPreview {
         serial++
     }
 
+    /**
+     * Copies the latest frame into a caller-owned preview buffer under the same lock the
+     * engine writes with, releasing it to the caller only when [serial] changed. Returns the
+     * (possibly reused) buffer and its serial; a null bitmap means no new frame.
+     */
+    @Synchronized
+    fun copyForPreview(serial: Long, target: Bitmap?): Pair<Long, Bitmap?> {
+        val frame = bitmap ?: return this.serial to null
+        if (frame.isRecycled || serial == this.serial) return this.serial to null
+        val destination = if (target != null && !target.isRecycled && target.width == frame.width && target.height == frame.height) {
+            target
+        } else {
+            target?.recycle()
+            Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)
+        }
+        Canvas(destination).drawBitmap(frame, 0f, 0f, paint)
+        return this.serial to destination
+    }
+
     fun source(profile: StreamProfile, margins: DisplayArea): MirrorSession.FrameSource = object : MirrorSession.FrameSource {
         private var outputProfile = profile
         override fun configure(profile: StreamProfile) { outputProfile = profile; drawn = -1L }

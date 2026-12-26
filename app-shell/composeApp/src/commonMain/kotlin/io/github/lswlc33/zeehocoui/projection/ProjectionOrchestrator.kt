@@ -165,6 +165,83 @@ public class ProjectionOrchestrator(
         }
     }
 
+    /**
+     * Phone link step 1: brings the vehicle network up and starts the local car link
+     * source (host app + link) without starting the instrument output. A source that is
+     * not ready yet stays in [ProjectionPhase.SourceStarting] and is reported honestly.
+     */
+    public suspend fun startLocalSource(request: ProjectionRequest): Boolean {
+        if (request.mode != ProjectionMode.CarLink || busy) return false
+        busy = true
+        val serial = ++operationSerial
+        activeSerial = serial
+        activeRequest = request
+        publish(request, ProjectionPhase.Preparing, ProjectionStep.LocalSource, event = "开始本机车联")
+        return try {
+            val prepared = driver.prepare(request)
+            if (!isCurrent(request, serial)) return false
+            if (!prepared.accepted) {
+                fail(request, serial, prepared.message.ifBlank { "准备失败" })
+                return false
+            }
+            mutableSnapshot.value = mutableSnapshot.value.copy(wifi = prepared.wifi)
+            if (!prepared.connected) {
+                mutableSnapshot.value = mutableSnapshot.value.copy(phase = ProjectionPhase.Connecting, message = "正在连接车机网络")
+                appendLog("连接车机网络")
+                val link = driver.connectVehicle(request)
+                if (!isCurrent(request, serial)) return false
+                mutableSnapshot.value = mutableSnapshot.value.copy(wifi = link.wifi)
+                if (!link.accepted || !link.connected) {
+                    fail(request, serial, link.message.ifBlank { "车机网络未连接" })
+                    return false
+                }
+                appendLog("车机网络已连接")
+            }
+            if (prepared.sourceReady || ProjectionStep.LocalSource in mutableSnapshot.value.completedSteps) {
+                mutableSnapshot.value = mutableSnapshot.value.copy(
+                    phase = ProjectionPhase.SourceReady,
+                    step = ProjectionStep.VehicleOutput,
+                    sourceReady = true,
+                    completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.LocalSource,
+                    message = prepared.message.ifBlank { "本机车联画面已就绪" },
+                )
+                return true
+            }
+            mutableSnapshot.value = mutableSnapshot.value.copy(
+                phase = ProjectionPhase.SourceStarting,
+                step = ProjectionStep.LocalSource,
+                message = "正在启动本机车联",
+            )
+            appendLog("启动本机车联")
+            val source = driver.startLocalSource(request)
+            if (!isCurrent(request, serial)) return false
+            if (!source.accepted) {
+                fail(request, serial, source.message.ifBlank { "本机车联启动失败" })
+                return false
+            }
+            if (!source.sourceReady) {
+                mutableSnapshot.value = mutableSnapshot.value.copy(
+                    phase = ProjectionPhase.SourceStarting,
+                    step = ProjectionStep.LocalSource,
+                    message = source.message.ifBlank { "等待本机车联画面" },
+                )
+                appendLog("等待本机车联画面")
+                return false
+            }
+            mutableSnapshot.value = mutableSnapshot.value.copy(
+                phase = ProjectionPhase.SourceReady,
+                step = ProjectionStep.VehicleOutput,
+                sourceReady = true,
+                completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.LocalSource,
+                message = source.message.ifBlank { "本机车联画面已就绪" },
+            )
+            appendLog("本机车联画面已就绪")
+            true
+        } finally {
+            busy = false
+        }
+    }
+
     /** Re-reads the environment without starting anything; used by the settings page. */
     public suspend fun connectVehicle(request: ProjectionRequest): Boolean {
         if (busy) return false
@@ -408,11 +485,14 @@ public class ProjectionOrchestrator(
                 appendLog("等待车机连接")
                 false
             }
-            !output.firstFrame && !output.previewAvailable -> {
+            // Only a real delivered frame may enter Streaming: a ready map or a started
+            // source is a preview surface, not a confirmed frame.
+            !output.firstFrame -> {
                 mutableSnapshot.value = mutableSnapshot.value.copy(
                     phase = ProjectionPhase.WaitingFirstFrame,
                     step = ProjectionStep.VehicleOutput,
                     connected = true,
+                    previewAvailable = output.previewAvailable || mutableSnapshot.value.previewAvailable,
                     message = output.message.ifBlank { "等待车机首帧" },
                 )
                 appendLog("车机已连接，等待首帧")

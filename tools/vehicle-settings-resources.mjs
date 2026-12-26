@@ -10,7 +10,11 @@ const walk = p => readdirSync(path.join(root,p),{withFileTypes:true}).flatMap(e 
 // Every common Kotlin file that names a `vs_` resource is an input, whatever its file name:
 // a shared entry card outside the VehicleSettings* family still needs its keys generated.
 const commonKotlin = walk(common).filter(p => p.endsWith('.kt') && !/VehicleSettings(Text|Resources)\.kt$/.test(p));
-const inputs = [...walk(android), ...commonKotlin.filter(p => /VehicleSettings.*\.kt$/.test(p) || /\bvs_\w+/.test(read(p)))];
+// The generated Android bridge names every key; scanning it back would keep a key alive
+// after its last real caller was removed (e.g. the three projection entries now live in the
+// VehicleLinkEntry card). It is excluded as an input.
+const androidInputs = walk(android).filter(p => !/CouiVehicleSettingsResources\.kt$/.test(p));
+const inputs = [...androidInputs, ...commonKotlin.filter(p => /VehicleSettings.*\.kt$/.test(p) || /\bvs_\w+/.test(read(p)))];
 const values = locale => { const out = new Map(); for(const p of walk('app-shell/webnext/src/main/res/'+locale).filter(p=>p.endsWith('.xml'))) for(const m of read(p).matchAll(/<string\s+name="([^"]+)"([^>]*)>([\s\S]*?)<\/string>/g)) out.set(m[1], {attrs:m[2],body:m[3]}); return out; };
 const zh = values('values'); const en = values('values-en');
 const resource = (source, key) => source.get(key) || source.get('vs_'+key);

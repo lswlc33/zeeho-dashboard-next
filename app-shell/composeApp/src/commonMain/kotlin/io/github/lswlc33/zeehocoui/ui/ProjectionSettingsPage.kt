@@ -409,17 +409,19 @@ internal fun ProjectionSettingsPage(
 }
 
 /** One-line Wi-Fi status: the first real cause, never a generic "not connected". */
-private fun wifiSummary(wifi: ProjectionWifiState, capabilities: Set<ProjectionCapability>): String {
-    return when {
-        wifi.environmentError == "wifi_disabled" || !wifi.wifiEnabled && ProjectionCapability.AutomaticP2p in capabilities ->
-            "Wi-Fi 未开启"
-        wifi.environmentError == "hotspot_active" || wifi.hotspotActive -> "热点已开启，请先关闭"
-        wifi.environmentError == "wifi_permission_denied" || !wifi.permissionGranted -> "缺少附近设备/定位权限"
-        wifi.environmentError == "wifi_direct_unsupported" || !wifi.directSupported && ProjectionCapability.AutomaticP2p in capabilities ->
-            "此设备不支持 Wi-Fi Direct"
-        wifi.vehicleConnected -> "已连接车机网络"
-        else -> if (wifi.credentialsAvailable) "未连接车机网络" else "未获取到车辆网络信息"
-    }
+@Composable
+private fun wifiSummary(wifi: ProjectionWifiState, capabilities: Set<ProjectionCapability>): String = when {
+    wifi.environmentError == "wifi_disabled" || !wifi.wifiEnabled && ProjectionCapability.AutomaticP2p in capabilities ->
+        stringResource(Res.string.projection_settings_wifi_off)
+    wifi.environmentError == "hotspot_active" || wifi.hotspotActive ->
+        stringResource(Res.string.projection_settings_hotspot_on)
+    wifi.environmentError == "wifi_permission_denied" || !wifi.permissionGranted ->
+        stringResource(Res.string.projection_settings_wifi_permission)
+    wifi.environmentError == "wifi_direct_unsupported" || !wifi.directSupported && ProjectionCapability.AutomaticP2p in capabilities ->
+        stringResource(Res.string.projection_settings_wifi_direct_unsupported)
+    wifi.vehicleConnected -> stringResource(Res.string.projection_settings_wifi_vehicle)
+    wifi.credentialsAvailable -> stringResource(Res.string.projection_settings_wifi_not_vehicle)
+    else -> stringResource(Res.string.projection_settings_wifi_unknown)
 }
 
 @Composable

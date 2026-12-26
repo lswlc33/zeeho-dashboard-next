@@ -16,5 +16,6 @@ class VehicleLinkVehicleSettingTest {
         val meterIds = page.groups.values.flatten().map { it.definition.id }
         assertFalse("action-cast" in meterIds)
         assertFalse("action-carlife" in meterIds)
+        assertFalse("action-navigation" in meterIds)
     }
 }

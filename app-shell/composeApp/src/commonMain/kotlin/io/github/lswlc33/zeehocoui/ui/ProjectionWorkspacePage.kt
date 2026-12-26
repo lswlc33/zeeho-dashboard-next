@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,6 +56,8 @@ import io.github.lswlc33.zeehocoui.resources.projection_hero_connecting
 import io.github.lswlc33.zeehocoui.resources.projection_hero_failed
 import io.github.lswlc33.zeehocoui.resources.projection_hero_idle
 import io.github.lswlc33.zeehocoui.resources.projection_hero_mirror
+import io.github.lswlc33.zeehocoui.resources.projection_hero_navigation
+import io.github.lswlc33.zeehocoui.resources.projection_navigation_title
 import io.github.lswlc33.zeehocoui.resources.projection_hero_permission
 import io.github.lswlc33.zeehocoui.resources.projection_hero_preparing
 import io.github.lswlc33.zeehocoui.resources.projection_hero_source_ready
@@ -154,7 +157,8 @@ internal fun ProjectionWorkspacePage(
         when (mode) {
             ProjectionMode.Mirror -> Res.string.projection_mirror_title
             ProjectionMode.CarLink -> Res.string.projection_car_link_title
-            ProjectionMode.Navigation -> Res.string.projection_mirror_title
+            // Navigation has its own workspace page; this page is never reached for it.
+            ProjectionMode.Navigation -> Res.string.projection_navigation_title
         },
     )
 
@@ -227,6 +231,7 @@ internal fun ProjectionWorkspacePage(
                 when (mode) {
                     ProjectionMode.Mirror -> MirrorControls(
                         host = host,
+                        media = media,
                         request = request,
                         scope = scope,
                     )
@@ -263,9 +268,17 @@ internal fun ProjectionWorkspacePage(
 @Composable
 private fun MirrorControls(
     host: io.github.lswlc33.zeehocoui.platform.ProjectionHostPort,
+    media: io.github.lswlc33.zeehocoui.platform.MediaHostPort,
     request: ProjectionRequest,
     scope: kotlinx.coroutines.CoroutineScope,
 ) {
+    // iOS grants screen capture through the system ReplayKit broadcast picker, which must be
+    // embedded so the user can tap it; Android asks via the system consent dialog instead.
+    if (media.usesSystemScreenCastPicker) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+            media.ScreenCastPicker(Modifier.fillMaxWidth().height(56.dp))
+        }
+    }
     ProjectionStepCard(
         category = stringResource(Res.string.projection_step_permission),
         title = stringResource(Res.string.projection_request_permission),
@@ -315,7 +328,7 @@ private fun CarLinkControls(
         category = stringResource(Res.string.projection_step_source),
         title = stringResource(Res.string.projection_start_source),
         enabled = ProjectionCapability.CarLink in host.capabilities,
-        onClick = { scope.launch { host.start(request) } },
+        onClick = { scope.launch { host.startLocalSource(request) } },
     )
     ProjectionStepCard(
         category = stringResource(Res.string.projection_step_output),
@@ -344,7 +357,7 @@ private fun ProjectionHeroCard(
         when (mode) {
             ProjectionMode.Mirror -> Res.string.projection_hero_mirror
             ProjectionMode.CarLink -> Res.string.projection_hero_car_link
-            ProjectionMode.Navigation -> Res.string.projection_hero_mirror
+            ProjectionMode.Navigation -> Res.string.projection_hero_navigation
         },
     )
     val status = when (phase) {
