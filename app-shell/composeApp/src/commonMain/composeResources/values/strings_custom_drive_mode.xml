@@ -1,7 +1,7 @@
 <resources>
     <string name="cdm_title">Custom mode settings</string>
     <string name="cdm_section_title">Driving modes</string>
-    <string name="cdm_section_subtitle">Instrument modes follow your settings. Keep at least 1 mode enabled and at most 5. Assist mode cannot be disabled.</string>
+    <string name="cdm_section_subtitle">Instrument modes follow your settings. Keep at least 1 mode enabled and at most 5.</string>
     <string name="cdm_mode_assist_title">Assist Mode</string>
     <string name="cdm_mode_assist_desc">Low speed with strong torque for overpasses and pushing up ramps.</string>
     <string name="cdm_mode_eco_title">ECO Mode</string>

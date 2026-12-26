@@ -102,6 +102,13 @@ internal fun appFeatureValidateWrite(id: String, body: JsonObject?, state: AppSt
         "set_charge_power" -> fail("UNVERIFIED_WRITE")
         "car_cmd", "net_unlock", "car_horn", "car_ctrl_v2" -> fail("CONTROL_CONFIRMATION_REQUIRED")
         "auth_captcha", "auth_sms", "auth_login" -> fail("AUTH_FLOW_REQUIRED")
+        "set_custom_driving_mode_speed" -> {
+            if (state.vehicle?.shared != false) fail("FEATURE_BODY_INVALID")
+            val info = state.responses["vehicle_set_info"]?.takeIf { it.live }?.data as? JsonObject
+                ?: fail("SETTING_READ_REQUIRED")
+            val items = state.responses["vehicle_set_items"]?.takeIf { it.live }?.data as? JsonArray
+            if (!CustomDriveModePolicy.validSpeedPropertyBody(required(), vin, info, items)) fail("FEATURE_BODY_INVALID")
+        }
         "set_property" -> {
             val row = required()
             val command = string(row, "commond")
@@ -194,7 +201,17 @@ internal fun appFeatureValidateWrite(id: String, body: JsonObject?, state: AppSt
         }
         "set_tire_sensor_setting" -> AppFeatureTirePolicy.validate(required(), state)
         "set_custom_driving_mode_enable" -> if (!CustomDriveModePolicy.validEnableBody(required(), vin)) fail("FEATURE_BODY_INVALID")
-        "set_custom_driving_mode_setting" -> if (!CustomDriveModePolicy.validSettingBody(required(), vin)) fail("FEATURE_BODY_INVALID")
+        "set_custom_driving_mode_setting" -> {
+            val row = required()
+            if (!CustomDriveModePolicy.validSettingBody(row, vin)) fail("FEATURE_BODY_INVALID")
+            if ("drivingModeSwitch" !in row) {
+                val modes = state.responses["custom_driving_mode"]?.takeIf { it.live }?.data
+                val mode = string(row, "drivingMode")
+                if (CustomDriveModePolicy.parseModes(modes).none {
+                        it.mode.wire == mode && it.param != null && !it.switchReported
+                    }) fail("SETTING_READ_REQUIRED")
+            }
+        }
         else -> if (id.startsWith("mall_") && id !in setOf("mall_address_delete")) required()
     }
 }

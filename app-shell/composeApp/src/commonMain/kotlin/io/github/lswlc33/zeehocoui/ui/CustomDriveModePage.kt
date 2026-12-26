@@ -89,16 +89,11 @@ private data class CdmSnapshot(
     val capabilities: Capabilities,
     val modes: List<DrivingModeItem>,
     val modeSpeeds: Map<DrivingModeCode, Int?>,
-    val modesReplyOk: Boolean,
-    val infoReplyOk: Boolean,
-    val itemsReplyOk: Boolean,
     val error: String? = null,
-) {
-    val readReady: Boolean get() = modesReplyOk && infoReplyOk && itemsReplyOk && modes.isNotEmpty()
-}
+)
 
 private data class CdmPendingToggle(val item: DrivingModeItem, val targetEnabled: Boolean)
-private data class CdmPendingSpeedEdit(val mode: DrivingModeCode, val range: SpeedRange, val currentSpeed: Int?)
+private data class CdmPendingSpeedEdit(val mode: DrivingModeCode, val range: SpeedRange)
 
 @Composable
 internal fun CustomDriveModePage(
@@ -177,9 +172,6 @@ internal fun CustomDriveModePage(
             capabilities = capabilities,
             modes = parsedModes,
             modeSpeeds = modeSpeeds,
-            modesReplyOk = modesLive && parsedModes.isNotEmpty(),
-            infoReplyOk = infoLive,
-            itemsReplyOk = itemsLive && capabilities.hasItemsEvidence,
             error = error ?: when {
                 !modesLive -> modesReply?.message?.ifBlank { "获取驾驶模式失败" }
                 !infoLive -> infoReply?.message?.ifBlank { "车辆设置读取失败" }
@@ -238,8 +230,6 @@ internal fun CustomDriveModePage(
         }
     }
 
-    val readOnly = isPreview || snapshot?.readReady != true
-    val modesReady = isPreview || snapshot?.readReady == true
     val capabilities = snapshot?.capabilities ?: Capabilities(
         hasItemsEvidence = true,
         supportsDrivingModeSetting = true,
@@ -250,20 +240,13 @@ internal fun CustomDriveModePage(
         customFeatureEvidence = true,
     )
 
-    val reportedModeCodes: Set<DrivingModeCode> = remember(snapshot, isPreview) {
-        val loaded = snapshot
-        if (isPreview) DrivingModeCode.entries.toSet()
-        else if (loaded?.modesReplyOk == true) loaded.modes.map { it.mode }.toSet()
-        else emptySet()
-    }
-
+    val canEdit = !isPreview && snapshot?.shared == false && !writing
     val displayModes: List<DrivingModeItem> = remember(snapshot, isPreview) {
         if (isPreview) {
-            CustomDriveModePolicy.sampleModes()
+            CustomDriveModePolicy.sampleModes().filter { it.mode.toggleable }
         } else {
-            val loaded = snapshot
-            val byCode = if (loaded?.modesReplyOk == true) loaded.modes.associateBy { it.mode } else emptyMap()
-            DrivingModeCode.entries.map { code ->
+            val byCode = snapshot?.modes.orEmpty().associateBy { it.mode }
+            DrivingModeCode.entries.filter { it.toggleable }.map { code ->
                 byCode[code] ?: DrivingModeItem(id = null, mode = code, enabled = false, param = null)
             }
         }
@@ -290,16 +273,17 @@ internal fun CustomDriveModePage(
             }
             onDispose { registerBack?.invoke(null) }
         }
+        val detailReadOnly = isPreview || snapshot?.shared != false || activeEditItem.param == null
         CdmDetailScreen(
             item = activeEditItem,
             capabilities = capabilities,
-            readOnly = readOnly || (!isPreview && activeEditItem.param == null),
+            readOnly = detailReadOnly,
             writing = writing,
             snackbar = snackbar,
             onBack = { if (!writing) editingMode = null },
             onSave = { editedParam ->
                 val currentSnap = snapshot ?: return@CdmDetailScreen
-                if (writing || readOnly) return@CdmDetailScreen
+                if (writing || detailReadOnly) return@CdmDetailScreen
                 writing = true
                 scope.launch {
                     try {
@@ -363,7 +347,7 @@ internal fun CustomDriveModePage(
                     },
                     positive = DialogButtonBarAction(
                         stringResource(Res.string.cdm_confirm),
-                        enabled = !writing,
+                        enabled = canEdit && displayModes.any { it == toggle?.item && it.switchReported },
                         recommended = true,
                     ) {
                         val target = toggle ?: return@DialogButtonBarAction
@@ -383,7 +367,7 @@ internal fun CustomDriveModePage(
                                     "set_custom_driving_mode_enable",
                                     body,
                                 ) { refreshed ->
-                                    refreshed.modes.firstOrNull { it.mode == target.item.mode }?.enabled == target.targetEnabled
+                                    refreshed.modes.any { it.mode == target.item.mode && it.switchReported && it.enabled == target.targetEnabled }
                                 }
                                 if (msg.isNotBlank()) snackbar.showSnackbar(msg)
                             } finally {
@@ -469,7 +453,7 @@ internal fun CustomDriveModePage(
                             },
                             positive = DialogButtonBarAction(
                                 stringResource(Res.string.cdm_confirm),
-                                enabled = !readOnly && !writing,
+                                enabled = canEdit && displaySpeeds[editSpeed.mode] != null,
                                 recommended = true,
                             ) {
                                 val chosen = speedDraft
@@ -502,7 +486,7 @@ internal fun CustomDriveModePage(
                     },
                     positive = DialogButtonBarAction(
                         stringResource(Res.string.cdm_confirm),
-                        enabled = !writing,
+                        enabled = canEdit && speedConfirm?.first?.let { displaySpeeds[it] } != null,
                         recommended = true,
                     ) {
                         val target = speedConfirm ?: return@DialogButtonBarAction
@@ -514,7 +498,7 @@ internal fun CustomDriveModePage(
                                 val body = CustomDriveModePolicy.speedPropertyBody(currentSnap.vin, target.first, target.second)
                                 val (_, msg) = confirmedWrite(
                                     currentSnap.identity,
-                                    "set_property",
+                                    "set_custom_driving_mode_speed",
                                     body,
                                 ) { refreshed ->
                                     refreshed.modeSpeeds[target.first] == target.second
@@ -544,54 +528,33 @@ internal fun CustomDriveModePage(
         displayModes.forEach { item ->
             item(key = "mode-" + item.mode.wire) {
                 val modeSpeed = displaySpeeds[item.mode]
-                val speedRange = capabilities.modeSpeedRanges[item.mode]
                 val title = cdmModeTitle(item)
                 val desc = cdmModeDescription(item.mode)
                 val focusModeCard = searchFocus != null && (item.mode == DrivingModeCode.CUSTOM_M1 || (searchFocus == "custom-drive-mode" && displayModes.firstOrNull()?.mode == item.mode))
 
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).searchFocusFlashOverlay(if (focusModeCard) flashAlpha else 0f, highlightColor, 18.dp)) {
                     CardListGroup {
-                        if (item.mode.toggleable) {
-                            item {
-                                SwitchPreference(
-                                    title = title,
-                                    summary = desc,
-                                    checked = item.enabled,
-                                    enabled = modesReady && !readOnly && !writing && item.mode in reportedModeCodes,
-                                    onCheckedChange = { targetEnabled ->
-                                        if (readOnly) {
-                                            scope.launch { snackbar.showSnackbar(getString(Res.string.cdm_readonly_banner)) }
-                                            return@SwitchPreference
+                        item {
+                            SwitchPreference(
+                                title = title,
+                                summary = desc,
+                                checked = item.enabled,
+                                enabled = canEdit && item.switchReported,
+                                onCheckedChange = { targetEnabled ->
+                                    when (CustomDriveModePolicy.evaluateToggle(displayModes, item.mode, targetEnabled)) {
+                                        ToggleDecision.ALLOWED -> pendingToggle = CdmPendingToggle(item, targetEnabled)
+                                        ToggleDecision.ASSIST_LOCKED -> scope.launch {
+                                            snackbar.showSnackbar(getString(Res.string.cdm_assist_always_on))
                                         }
-                                        when (CustomDriveModePolicy.evaluateToggle(displayModes, item.mode, targetEnabled)) {
-                                            ToggleDecision.ALLOWED -> pendingToggle = CdmPendingToggle(item, targetEnabled)
-                                            ToggleDecision.ASSIST_LOCKED -> scope.launch {
-                                                snackbar.showSnackbar(getString(Res.string.cdm_assist_always_on))
-                                            }
-                                            ToggleDecision.MIN_ONE_REQUIRED -> scope.launch {
-                                                snackbar.showSnackbar(getString(Res.string.cdm_min_one_required))
-                                            }
-                                            ToggleDecision.MAX_FIVE_REACHED -> scope.launch {
-                                                snackbar.showSnackbar(getString(Res.string.cdm_max_five_reached))
-                                            }
+                                        ToggleDecision.MIN_ONE_REQUIRED -> scope.launch {
+                                            snackbar.showSnackbar(getString(Res.string.cdm_min_one_required))
                                         }
-                                    },
-                                )
-                            }
-                        } else {
-                            item {
-                                BasicComponent(
-                                    title = title,
-                                    summary = desc,
-                                    endActions = {
-                                        Text(
-                                            text = stringResource(Res.string.cdm_assist_always_on),
-                                            style = COUITheme.textStyles.bodyM,
-                                            color = COUITheme.colorScheme.labelTertiary,
-                                        )
-                                    },
-                                )
-                            }
+                                        ToggleDecision.MAX_FIVE_REACHED -> scope.launch {
+                                            snackbar.showSnackbar(getString(Res.string.cdm_max_five_reached))
+                                        }
+                                    }
+                                },
+                            )
                         }
 
                         if (!item.mode.custom && item.mode.rideModel != null) {
@@ -605,7 +568,7 @@ internal fun CustomDriveModePage(
                                 }
                                 ArrowPreference(
                                     title = stringResource(Res.string.cdm_top_speed),
-                                    enabled = modesReady && !readOnly && !writing && modeSpeed != null,
+                                    enabled = canEdit && modeSpeed != null,
                                     endActions = {
                                         Text(
                                             text = speedText,
@@ -614,16 +577,12 @@ internal fun CustomDriveModePage(
                                         )
                                     },
                                     onClick = {
-                                        val range = speedRange ?: CustomDriveModePolicy.DEFAULT_MODE_SPEED_RANGES[item.mode]
-                                            ?: SpeedRange(15, 60)
-                                        val allowUnlimited = item.mode == DrivingModeCode.SPORT
-                                        speedDraft = when {
-                                            allowUnlimited && modeSpeed == CustomDriveModePolicy.SPEED_UNLIMITED_WIRE ->
-                                                CustomDriveModePolicy.SPEED_UNLIMITED_WIRE
-                                            modeSpeed != null && modeSpeed in range.min..range.max -> modeSpeed
-                                            else -> range.max
-                                        }
-                                        speedEditor = CdmPendingSpeedEdit(item.mode, range, modeSpeed)
+                                        val current = modeSpeed ?: return@ArrowPreference
+                                        val range = capabilities.speedEditorRange(item.mode, current)
+                                        speedDraft = if (item.mode == DrivingModeCode.SPORT &&
+                                            current == CustomDriveModePolicy.SPEED_UNLIMITED_WIRE
+                                        ) current else range.clamp(current)
+                                        speedEditor = CdmPendingSpeedEdit(item.mode, range)
                                     },
                                 )
                             }
@@ -631,6 +590,7 @@ internal fun CustomDriveModePage(
                             item {
                                 ArrowPreference(
                                     title = stringResource(Res.string.cdm_drive_params),
+                                    enabled = canEdit && item.param != null,
                                     endActions = {
                                         Text(
                                             text = stringResource(Res.string.cdm_go_setting),
@@ -1235,9 +1195,6 @@ internal fun CustomDriveModeDetailRoutePage(
             capabilities = capabilities,
             modes = parsedModes,
             modeSpeeds = CustomDriveModePolicy.parseModeSpeeds(infoData),
-            modesReplyOk = modesLive && parsedModes.isNotEmpty(),
-            infoReplyOk = infoLive,
-            itemsReplyOk = itemsLive && capabilities.hasItemsEvidence,
             error = when {
                 !modesLive -> modesReply?.message?.ifBlank { "获取驾驶模式失败" }
                 !infoLive -> infoReply?.message?.ifBlank { "车辆设置读取失败" }
@@ -1252,8 +1209,6 @@ internal fun CustomDriveModeDetailRoutePage(
         if (!isPreview) snapshot = loadSnapshot()
     }
 
-    val readOnly = isPreview || snapshot?.readReady != true
-    val modesReady = isPreview || snapshot?.readReady == true
     val capabilities = snapshot?.capabilities ?: Capabilities(
         hasItemsEvidence = true,
         supportsDrivingModeSetting = true,
@@ -1266,7 +1221,7 @@ internal fun CustomDriveModeDetailRoutePage(
     val reportedItem = remember(snapshot, targetMode) {
         snapshot?.modes?.firstOrNull { it.mode == targetMode }
     }
-    val detailReadOnly = readOnly || (!isPreview && reportedItem?.param == null)
+    val detailReadOnly = isPreview || snapshot?.shared != false || reportedItem?.param == null
     val activeItem = remember(reportedItem, isPreview, targetMode) {
         reportedItem
             ?: CustomDriveModePolicy.sampleModes().firstOrNull { it.mode == targetMode }

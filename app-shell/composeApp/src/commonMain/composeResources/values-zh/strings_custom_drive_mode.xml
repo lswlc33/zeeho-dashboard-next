@@ -1,7 +1,7 @@
 <resources>
     <string name="cdm_title">自定义模式设置</string>
     <string name="cdm_section_title">驾驶模式</string>
-    <string name="cdm_section_subtitle">仪表展示模式跟随您的设置变化，最少需开启一个模式，最多开启5个，助力模式不支持关闭</string>
+    <string name="cdm_section_subtitle">仪表展示模式跟随您的设置变化，最少需开启一个模式，最多开启5个</string>
     <string name="cdm_mode_assist_title">Assist 助力模式</string>
     <string name="cdm_mode_assist_desc">速度低动力足，用户过天桥，推上楼梯等场景</string>
     <string name="cdm_mode_eco_title">ECO 经济模式</string>

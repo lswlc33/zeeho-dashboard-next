@@ -64,6 +64,7 @@ public object CustomDriveModePolicy {
         public val mode: DrivingModeCode,
         public val enabled: Boolean,
         public val param: CustomDriveModeParam?,
+        public val switchReported: Boolean = false,
     )
 
     public enum class CapabilityState { True, False, Unknown }
@@ -82,6 +83,13 @@ public object CustomDriveModePolicy {
     ) {
         public fun supportsCustomFeature(code: String): Boolean = customFeatureEvidence && code in customFeatures
         public fun hasSpeedRange(mode: DrivingModeCode): Boolean = mode in modeSpeedRanges
+
+        public fun speedEditorRange(mode: DrivingModeCode, current: Int): SpeedRange {
+            modeSpeedRanges[mode]?.let { return it }
+            val defaults = DEFAULT_MODE_SPEED_RANGES.getValue(mode)
+            if (current !in 5..200) return defaults
+            return SpeedRange(minOf(defaults.min, current), maxOf(defaults.max, current))
+        }
     }
 
     public enum class ToggleDecision { ALLOWED, ASSIST_LOCKED, MIN_ONE_REQUIRED, MAX_FIVE_REACHED }
@@ -284,13 +292,14 @@ public object CustomDriveModePolicy {
         for (el in array) {
             val row = el as? JsonObject ?: continue
             val mode = DrivingModeCode.fromWire(row.str("drivingMode")) ?: continue
-            val sw = row.int("drivingModeSwitch", if (mode == DrivingModeCode.ASSIST) 1 else 0)
+            val sw = row.int("drivingModeSwitch", -1)
             val paramObj = row["appCustomDrivingModeParamVO"] as? JsonObject
-            val param = if (mode.custom) parseCustomParam(paramObj, mode, speedRange) else null
+            val param = if (mode.custom && !paramObj.isNullOrEmpty()) parseCustomParam(paramObj, mode, speedRange) else null
             parsed += DrivingModeItem(
                 id = row.str("id").takeIf { it.isNotBlank() && it != "null" },
                 mode = mode,
-                enabled = if (mode == DrivingModeCode.ASSIST) true else sw == 1,
+                enabled = mode == DrivingModeCode.ASSIST || sw == 1,
+                switchReported = sw in 0..1,
                 param = param,
             )
         }
@@ -299,12 +308,11 @@ public object CustomDriveModePolicy {
     }
 
     private fun parseCustomParam(
-        obj: JsonObject?,
+        obj: JsonObject,
         mode: DrivingModeCode,
         speedRange: SpeedRange,
     ): CustomDriveModeParam {
         val fallback = defaultCustomParam(mode, speedRange)
-        if (obj == null) return fallback
         val points = ArrayList<PowerCurvePoint>()
         (obj["powerCurve"] as? JsonArray)?.forEach { el ->
             val p = el as? JsonObject ?: return@forEach
@@ -335,7 +343,8 @@ public object CustomDriveModePolicy {
         for (mode in listOf(DrivingModeCode.ECO, DrivingModeCode.STREET, DrivingModeCode.SPORT)) {
             val key = mode.speedField ?: continue
             val prim = info[key] as? JsonPrimitive
-            result[mode] = prim?.intOrNull ?: prim?.content?.trim()?.toIntOrNull()
+            val speed = prim?.intOrNull ?: prim?.content?.trim()?.toIntOrNull()
+            result[mode] = speed?.takeIf { it in 0..999 }
         }
         return result
     }
@@ -365,8 +374,24 @@ public object CustomDriveModePolicy {
     ): JsonObject = buildJsonObject {
         put("appCustomDrivingModeParamBO", buildParamJson(editedParam, speedRange, includeExtended = false))
         put("drivingMode", item.mode.wire)
-        put("drivingModeSwitch", if (item.enabled) 1 else 0)
+        if (item.switchReported) put("drivingModeSwitch", if (item.enabled) 1 else 0)
         put("vin", vin)
+    }
+
+    internal fun validSpeedPropertyBody(body: JsonObject, vin: String, info: JsonObject, items: JsonArray?): Boolean {
+        val raw = (body["commondParam"] as? JsonPrimitive)?.content ?: return false
+        val parameter = try {
+            kotlinx.serialization.json.Json.parseToJsonElement(raw) as? JsonObject
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        val target = (parameter?.get("speed") as? JsonPrimitive)?.intOrNull ?: return false
+        val capabilities = parseCapabilities(items)
+        return parseModeSpeeds(info).any { (mode, current) ->
+            if (current == null || body != speedPropertyBody(vin, mode, target)) return@any false
+            val range = capabilities.speedEditorRange(mode, current)
+            target in range.min..range.max || (mode == DrivingModeCode.SPORT && target == SPEED_UNLIMITED_WIRE)
+        }
     }
 
     public fun speedPropertyBody(vin: String, mode: DrivingModeCode, targetSpeed: Int): JsonObject {
@@ -419,8 +444,10 @@ public object CustomDriveModePolicy {
         if (body.str("vin") != vin) return false
         val mode = DrivingModeCode.fromWire(body.str("drivingMode")) ?: return false
         if (!mode.custom) return false
-        val sw = body.exactInt("drivingModeSwitch") ?: return false
-        if (sw !in 0..1) return false
+        if ("drivingModeSwitch" in body) {
+            val sw = body.exactInt("drivingModeSwitch") ?: return false
+            if (sw !in 0..1) return false
+        }
         val bo = body["appCustomDrivingModeParamBO"] as? JsonObject ?: return false
         return validParamBo(bo)
     }

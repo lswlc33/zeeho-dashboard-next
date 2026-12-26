@@ -175,6 +175,7 @@ public object AppFeatureEndpoints {
     public val byId: Map<String, AppFeatureEndpoint> = all.associateBy { it.id } + mapOf(
         "set_items" to all.first { it.id == "vehicle_set_items" },
         "set_info" to all.first { it.id == "vehicle_set_info" },
+        "set_custom_driving_mode_speed" to all.first { it.id == "set_property" }.copy(id = "set_custom_driving_mode_speed"),
         "custom_audio_upload" to all.first { it.id == "custom_audio_add" },
         "wallpaper_upload" to all.first { it.id == "wallpaper_save" },
     )
