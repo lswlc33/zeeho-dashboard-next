@@ -33,7 +33,7 @@ class CastRouteCapabilityTest {
         val syntheticIdentity = AppFeatureIdentity("synthetic-account", "synthetic-owner", "synthetic-vin", 1, 1)
 
         assertFalse(MediaCapability.ScreenCast in NoMediaHostPort.capabilities)
-        assertFalse(NoMediaHostPort.cast(syntheticIdentity, "start", JsonObject(emptyMap())))
+        assertFalse(NoMediaHostPort.project(syntheticIdentity, "start"))
     }
 
     @Test

@@ -3,8 +3,8 @@ package com.example.carwithin;
 import io.github.lswlc33.zeehowebnext.BuildConfig;
 import io.github.lswlc33.zeehowebnext.AppLog;
 import io.github.lswlc33.zeehowebnext.InstrumentSocketDiagnostics;
-import io.github.lswlc33.zeehowebnext.cast.CastStatusSocket;
-import io.github.lswlc33.zeehowebnext.cast.EasyConnDiscovery;
+import io.github.lswlc33.zeehowebnext.vehiclelink.CastStatusSocket;
+import io.github.lswlc33.zeehowebnext.vehiclelink.EasyConnDiscovery;
 
 import android.os.Build;
 import android.util.Base64;

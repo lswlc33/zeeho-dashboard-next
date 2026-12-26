@@ -1,3 +1,4 @@
+// The navigation workspace owns the map preview and projects through the unified engine.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -7,66 +8,59 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = relative => readFileSync(path.join(root, relative), 'utf8');
 
 const page = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProjectionNavigationPage.kt');
-const castPage = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidMediaProjection.kt');
-const entry = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/VehicleLinkEntry.kt');
-const settings = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/VehicleProjectionSettingsPage.kt');
-const settingsStrings = read('app-shell/composeApp/src/commonMain/composeResources/values-zh/strings_vehicle_projection.xml');
-const vehicleStrings = read('app-shell/composeApp/src/commonMain/composeResources/values-zh/strings_vehicle_settings.xml');
-const metadata = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/navigation/CouiRouteMetadata.kt');
-const host = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/AndroidMediaHostPort.kt');
+const workspace = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProjectionWorkspacePage.kt');
+const settings = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProjectionSettingsPage.kt');
+const routes = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/SharedAndroidRoutes.kt');
 const mediaPort = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/platform/MediaHostPort.kt');
-const service = read('app-shell/webnext/src/main/java/com/example/carwithin/ProjectionService.kt');
-const wifi = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/cast/CastP2pLink.java');
+const adapter = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/platform/MediaProjectionHostAdapter.kt');
+const engine = read('app-shell/webnext/src/main/java/com/example/carwithin/ProjectionService.kt');
+const renderer = read('app-shell/webnext/src/main/java/com/example/carwithin/ProjectionNavigationRenderer.kt');
 
-assert.match(metadata, /CouiRouteMetadata\("projection_navigation",\s*isAndroidOnly\s*=\s*true\)/);
-assert.match(page, /selectedPlace != null && route != null && !routeLoading/,
-  'full screen and projection actions require a planned route');
-assert.match(page, /cameraAction = ProjectionMapCameraAction\.Overview/,
-  'opening full screen starts with a route overview');
-assert.match(page, /unifiedProjection\(currentIdentity, UnifiedProjectionTarget\.Navigation, "connect"\)/,
-  'navigation uses the one click connection action');
-assert.match(host, /"navigation-connect"/);
-assert.match(host, /withTimeoutOrNull\(45_000\)/,
-  'connection orchestration has a bounded timeout');
-assert.match(host, /var nextScanAt = 0L/,
-  'navigation keeps a throttled P2P fallback scan after the initial Wi-Fi attempt');
-assert.match(host, /if \(!held\.state\.value\.connecting && now >= nextScanAt\)/,
-  'fallback scanning waits for the current attempt before retrying');
-assert.match(service, /ensureNavigationConnection\(canReconnect: Boolean\)/);
-assert.match(service, /startCarLife\(withInstrument = true, canReconnect = canReconnect\)/);
-assert.match(wifi, /public static boolean hasConnectedVehicleWifi\(Context context\)/,
-  'navigation can detect a validated vehicle Wi-Fi route');
-assert.match(host, /connectedVehicleWifi\(\)/);
-assert.match(mediaPort, /enum class UnifiedProjectionTarget \{ Screen, CarLife, Navigation \}/,
-  'screen cast, CarLife and navigation share one projection target contract');
-assert.match(mediaPort, /suspend fun unifiedProjection\(/,
-  'shared media host exposes one projection operation');
-assert.match(host, /override suspend fun unifiedProjection\(/,
-  'Android host implements the shared projection boundary');
-assert.match(host, /UnifiedProjectionTarget\.Navigation -> carLife\(identity, when \(action\)/,
-  'navigation uses the same native CarLife transport boundary');
+// Routing: the navigation entry has its own workspace; mirror and car link share the other.
+assert.match(routes, /root == "projection_navigation" -> ProjectionNavigationPage\(repository, state, onBack, onOpen\)/);
+assert.match(routes, /root == "projection_mirror" -> ProjectionWorkspacePage\(ProjectionMode\.Mirror/);
+assert.match(routes, /root == "projection_car_link" -> ProjectionWorkspacePage\(ProjectionMode\.CarLink/);
+assert.match(routes, /root == "projection_settings" -> ProjectionSettingsPage\(state, onBack\)/);
 
-assert.match(page, /navigationTabLabels/,
-  'navigation exposes destination and cruise entry labels');
-assert.match(page, /SegmentButton\([\s\S]*selectedIndex\s*=\s*navigationTab/,
-  'navigation mode switch is rendered below the hero');
-assert.match(page, /onOpen\("vehicle_link\/settings"\)/,
-  'navigation opens the shared projection settings page');
-assert.match(castPage, /Res\.string\.vp_cast_settings/,
-  'screen cast uses the shared settings label');
-assert.match(castPage, /Res\.string\.vp_project_now/,
-  'screen cast uses the shared action label');
-assert.equal((castPage.match(/label = stringResource\(Res\.string\.vp_project_now\)/g) || []).length, 2,
-  'cast and CarLife use the same immediate projection label');
-assert.match(page, /label = stringResource\(Res\.string\.vp_project_now\)/,
-  'navigation uses the same immediate projection label');
-assert.match(settings, /FloatingEditToolbarItem\([\s\S]*vp_project_now/,
-  'shared projection settings keeps the common action');
-assert.doesNotMatch(entry, /vs_vehicle_link_subtitle/,
-  'vehicle link entry must not expose transport implementation copy');
-assert.doesNotMatch(settingsStrings, /手机投屏、车联和导航共用车机连接入口/,
-  'shared settings description must not advertise an implementation channel');
-assert.doesNotMatch(vehicleStrings, /投屏、车联和导航共用同一车机投放通道/,
-  'vehicle settings entry must not advertise an implementation channel');
+// Destination navigation and cruise are separate tabs on one segment switch.
+assert.match(page, /navigationTabLabels/);
+assert.match(page, /SegmentButton\([\s\S]*selectedIndex\s*=\s*navigationTab/);
+assert.match(page, /val destinationMode = navigationTab == 0/);
+assert.match(page, /ProjectionContent\.NavigationMap\(/);
 
+// The map preview and the interactive viewer both come from the shared 3D map surface.
+assert.match(page, /historyHost\.ProjectionMap3D\(/);
+assert.match(page, /ProjectionMapHeadingMode\.Route/);
+assert.match(page, /ProjectionMapCameraAction\.Overview/);
+assert.match(page, /openFullscreen/);
+assert.match(page, /setProjectionFullscreen\(true/);
+assert.match(page, /setProjectionFullscreen\(false\)/);
+assert.match(page, /searchProjectionPlaces\(/);
+assert.match(page, /planProjectionRoute\(/);
+
+// Navigation projects through the one engine entry and never claims a frame from a command.
+assert.match(page, /host\.connectProjection\(currentIdentity, manual = false\)/);
+assert.match(page, /host\.project\(currentIdentity, "start", content, args\)/);
+assert.match(page, /host\.project\(currentIdentity, "stop"\)/);
+assert.match(mediaPort, /suspend fun project\(/);
+assert.match(mediaPort, /suspend fun connectProjection\(/);
+assert.match(adapter, /media\.project\(/);
+
+// The engine owns the frame producer and refuses to build map geometry while the map is hidden.
+assert.match(engine, /internal suspend fun project\(content: ProjectionContent\): Boolean/);
+assert.match(engine, /ProjectionContent\.Navigation/);
+assert.match(engine, /val mapVisible = \(args\["mapVisible"\] as\? JsonPrimitive\)/);
+assert.match(renderer, /MapSnapshotter/);
+assert.match(renderer, /useFallback/);
+
+// The mirror workspace must not draw a navigation placeholder for its own preview.
+assert.doesNotMatch(workspace, /ProjectionMapPreview/);
+assert.match(workspace, /ProjectionPreviewCard/);
+assert.match(workspace, /host\.Preview\(modifier\)/);
+
+// Shared settings: target class, Wi-Fi, connection mode, dynamic test and per-mode options.
+for (const token of [
+  'projection_settings_vehicle_target', 'projection_settings_wifi_name', 'projection_settings_wifi_password',
+  'projection_settings_connect_mode', 'projection_settings_dynamic_test', 'projection_settings_nav_map_kind',
+]) assert.ok(settings.includes(token), token);
 console.log('projection navigation contract: ok');

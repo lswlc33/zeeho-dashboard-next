@@ -74,7 +74,7 @@ test('unified projection routes use the shared workspace and host boundary', asy
   const host = await readFile(new URL('kotlin/io/github/lswlc33/zeehocoui/platform/ProjectionHostPort.kt', shared), 'utf8');
   assert.match(routing, /root == "projection_mirror" -> ProjectionWorkspacePage\(ProjectionMode\.Mirror/);
   assert.match(routing, /root == "projection_car_link" -> ProjectionWorkspacePage\(ProjectionMode\.CarLink/);
-  assert.match(routing, /root == "projection_navigation" -> ProjectionWorkspacePage\(ProjectionMode\.Navigation/);
+  assert.match(routing, /root == "projection_navigation" -> ProjectionNavigationPage\(repository, state, onBack, onOpen\)/);
   assert.match(routing, /root == "projection_settings" -> ProjectionSettingsPage/);
   assert.match(workspace, /LocalProjectionHostPort\.current/);
   assert.match(workspace, /ProjectionHeroCard/);
@@ -100,7 +100,9 @@ test('audio, cast, artwork and mall keep their original form and entry structure
     'media_cm_vehicle_actions', 'media_sa_local_prepare', 'media_sa_download_prepare', 'media_cs_connection', 'media_cs_slots', 'media_cs_write_note']) assert.ok(audio.includes(label), label);
   assert.match(audio, /"sound_apply\/" \+ audio.text\("id", "audioId"\) \+ "\/" \+ code/);
   const workspace = await readFile(new URL('ProjectionWorkspacePage.kt', ui), 'utf8');
-  for (const label of ['projection_preview_title', 'projection_logs_title', 'projection_one_tap', 'ProjectionMode.Navigation']) assert.ok(workspace.includes(label), label);
+  for (const label of ['projection_preview_title', 'projection_logs_title', 'projection_one_tap', 'ProjectionMode.Mirror', 'ProjectionMode.CarLink']) assert.ok(workspace.includes(label), label);
+  const navigation = await readFile(new URL('ProjectionNavigationPage.kt', ui), 'utf8');
+  for (const label of ['proj_nav_title', 'ProjectionMap3D', 'ProjectionContent.NavigationMap', 'navigationTabLabels']) assert.ok(navigation.includes(label), label);
   const visual = pages['AndroidMediaVisual.kt'];
   for (const label of ['media_cw_tab_mine', 'media_cw_tab_market', 'media_host_wallpaper_slot_main', 'media_host_wallpaper_slot_speed', 'media_home_wallpaper_enabled',
     'media_home_wallpaper_alpha', 'media_home_wallpaper_blur', 'media_vm_style_title', 'media_vm_source_title', 'media_vm_custom_pick']) assert.ok(visual.includes(label), label);

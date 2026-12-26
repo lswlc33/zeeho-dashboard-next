@@ -25,7 +25,7 @@ import android.os.SystemClock
 import android.view.Surface
 import com.example.carwithin.vendor.carlife.CarLifeLink
 import com.example.carwithin.vendor.media.H264Decoder
-import io.github.lswlc33.zeehowebnext.cast.CastP2pLink
+import io.github.lswlc33.zeehowebnext.vehiclelink.CastP2pLink
 import io.github.lswlc33.zeehowebnext.CouiMainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +36,12 @@ import kotlinx.serialization.json.contentOrNull
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Bounded wait for the instrument route and the P2P rescan throttle. */
+private const val CONNECT_TIMEOUT_MS = 45_000L
+private const val RESCAN_INTERVAL_MS = 3_000L
 
 internal data class ProjectionState(
     val source: String = "车机互联未连接",
@@ -50,6 +56,8 @@ internal data class ProjectionState(
     val width: Int = InstrumentOutput.WIDTH,
     val height: Int = InstrumentOutput.HEIGHT,
     val outputRunning: Boolean = false,
+    /** True after the encoder actually wrote a frame to the instrument link. */
+    val firstFrameSent: Boolean = false,
     val testPattern: Boolean = false,
     val fps: Int = 60,
     val displayMode: String = "fullscreen",
@@ -70,6 +78,23 @@ private data class LocalScreenCapture(
     val bitmap: Bitmap,
     val buffer: ByteArray,
 )
+
+/**
+ * The one content contract of the projection engine. Every phone-to-instrument feature
+ * hands one of these to [ProjectionService.project]; connection, encoding and the
+ * instrument protocol are shared and never chosen by the caller.
+ */
+internal sealed interface ProjectionContent {
+    /** Whole-phone mirroring from an already granted MediaProjection result. */
+    data class Screen(val resultCode: Int, val resultData: Intent, val requestedSize: Pair<Int, Int>? = null) : ProjectionContent
+    /** The local car link host (CarLife / CarWith / Car+ / Jovi) feeding the instrument. */
+    data class CarLink(val hostMode: String) : ProjectionContent
+    /** Navigation frames rendered from [args] (route, origin, HUD text). */
+    data class Navigation(val args: JsonObject) : ProjectionContent
+}
+
+/** What the caller asks the engine to do with a [ProjectionContent]. */
+internal enum class ProjectionAction { Connect, Start, Stop, Test, Status }
 
 class ProjectionService : Service() {
     internal inner class LocalBinder : Binder() {
@@ -393,6 +418,74 @@ class ProjectionService : Service() {
         releaseForegroundIfIdle()
     }
 
+    /**
+     * Brings the phone onto the instrument route. A validated vehicle Wi-Fi route is
+     * preferred; bounded P2P discovery remains the fallback. Nothing is rendered yet.
+     * Returns false when the route is not up when the bounded wait expires.
+     */
+    internal suspend fun connectVehicle(): Boolean {
+        if (route != null) return true
+        val vehicleWifi = connectedVehicleWifi()
+        record(if (vehicleWifi) "已检测到车辆 Wi-Fi，开始连接仪表" else "未检测到车辆 Wi-Fi，开始 P2P 扫描")
+        if (!vehicleWifi) scan()
+        val ready = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+            var nextScanAt = 0L
+            while (!state.value.connected) {
+                val now = SystemClock.elapsedRealtime()
+                // Throttled fallback: wait for the current attempt before rescanning.
+                if (!state.value.connecting && now >= nextScanAt) {
+                    scan()
+                    nextScanAt = now + RESCAN_INTERVAL_MS
+                }
+                connectDiscoveredTarget()
+                delay(300)
+            }
+            true
+        } != null
+        if (ready) record("仪表路由已连接") else record("未找到仪表，请确认仪表已进入投屏模式")
+        return ready
+    }
+
+    /**
+     * Starts [content] on the instrument output. The caller has already brought the
+     * route up with [connectVehicle]; the engine picks the frame source, starts the
+     * encoder session and reports every stage through [record].
+     */
+    internal suspend fun project(content: ProjectionContent): Boolean {
+        if (route == null && connectVehicle().not()) return false
+        if (!state.value.connected) { record("仪表路由未连接，无法开始投送"); return false }
+        // One content at a time: switching content replaces the previous frame source
+        // instead of stacking a second encoder on the same instrument output.
+        val busy = source != null || localScreenCapture != null || navigationRenderer != null
+        if (busy) { record("已有投送内容在运行，请先停止"); return false }
+        return when (content) {
+            is ProjectionContent.Screen -> startLocalScreenCapture(content.resultCode, content.resultData, content.requestedSize)
+            is ProjectionContent.CarLink -> {
+                selectHostMode(content.hostMode)
+                val before = state.value
+                startCarLife(withInstrument = true, canReconnect = true)
+                state.value.carLifeRunning || state.value.source != before.source
+            }
+            is ProjectionContent.Navigation -> startNavigation(content.args)
+        }
+    }
+
+    /** Sends the animated test pattern on the same instrument output as real content. */
+    internal fun runDynamicTest(): Boolean {
+        if (route == null || !state.value.connected) return false
+        if (source != null || localScreenCapture != null || navigationRenderer != null) stopOutput("切换到动态测试图")
+        startOutput(true)
+        return state.value.testPattern
+    }
+
+    /** Stops the current content and releases the instrument output; the route is kept. */
+    internal fun stopProjection() {
+        stopNavigation()
+        stopLocalScreenCapture()
+        if (state.value.testPattern) stopOutput("动态测试图已停止") else stopOutput()
+        autoOutput = false
+    }
+
     internal fun startLocalScreenCapture(resultCode: Int, resultData: Intent, requestedSize: Pair<Int, Int>?): Boolean {
         if (route == null || source != null || output != null || localScreenCapture != null) return false
         val manager = getSystemService(MediaProjectionManager::class.java) ?: return false
@@ -587,6 +680,14 @@ class ProjectionService : Service() {
                     }
                 }
             },
+            onFirstFrame = {
+                main.post {
+                    if (output === session) {
+                        mutableState.update { it.copy(firstFrameSent = true, output = "首帧已送达仪表") }
+                        record("首帧已送达仪表")
+                    }
+                }
+            },
         )
         output = session
         if (!testPattern) source?.enableInstrument(true)
@@ -617,7 +718,7 @@ class ProjectionService : Service() {
         keys.reset()
         session.stop()
         source?.enableInstrument(false)
-        mutableState.update { it.copy(outputRunning = false, testPattern = false, output = message) }
+        mutableState.update { it.copy(outputRunning = false, firstFrameSent = false, testPattern = false, output = message) }
         releaseForegroundIfIdle()
     }
 

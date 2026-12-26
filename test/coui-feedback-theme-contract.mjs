@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 const shared = new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/', import.meta.url);
-const sources = Object.fromEntries(await Promise.all(['CouiPage.kt', 'CouiBlur.kt', 'MediaHomeSurface.kt', 'VehicleLinkEntry.kt'].map(async name =>
+const sources = Object.fromEntries(await Promise.all(['CouiPage.kt', 'CouiBlur.kt', 'MediaHomeSurface.kt'].map(async name =>
   [name, await readFile(new URL(name, shared), 'utf8')])));
 const native = await readFile(new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiPage.kt', import.meta.url), 'utf8');
 const theme = await readFile(new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/theme/CouiTheme.kt', import.meta.url), 'utf8');
@@ -27,9 +27,8 @@ test('wallpaper and translucent home cards resolve against COUI grouped-page/car
   assert.match(media, /defaultColor\.compositeOver\(COUITheme\.colorScheme\.backgroundWithCard\)/);
   assert.match(media, /CardDefaults\.defaultColors\(\)/);
   assert.doesNotMatch(media, /Color\(0x[0-9A-Fa-f]{6,8}\)/);
-  const vehicleLink = sources['VehicleLinkEntry.kt'];
-  assert.match(vehicleLink, /mediaHomeSurfaceBackground\([\s\S]*surfaceAlpha = if \(LocalMediaRootWallpaper\.current\) 0\.42f else null/,
-    'vehicle link tiles use the wallpaper surface instead of an opaque theme card');
+  // The three projection entries are catalog rows in the Meter group now; the old
+  // wallpaper-surface entry card was removed with the legacy pages.
 });
 
 test('shared controller retains independent COUI dark and Monet palettes', () => {

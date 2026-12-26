@@ -1885,8 +1885,6 @@ public final class AppLog {
         try { NotifyLog.clearStored(context); } catch (Exception failure) { errors.add("notify_clear_failed"); }
         try { CaptureLog.clearAppLogDiagnostics(context); } catch (Exception failure) { errors.add("capture_clear_failed"); }
         try { InductiveDiagnostics.clearAppLogDiagnostics(context); } catch (Exception failure) { errors.add("inductive_clear_failed"); }
-        try { io.github.lswlc33.zeehowebnext.cast.CastService.clearAppLogDiagnostics(); }
-        catch (Exception failure) { errors.add("cast_clear_failed"); }
         if (!errors.isEmpty()) throw new IOException(errors.get(0));
     }
 }

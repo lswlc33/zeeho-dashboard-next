@@ -19,7 +19,8 @@ has(main, 'MediaProjectionHostAdapter');
 has(main, 'LocalProjectionHostPort provides projectionHost');
 has(bridge, 'IosNativeCarPlayBridge');
 has(workspace, 'ProjectionMode.CarLink');
-has(workspace, 'ProjectionLandscapeViewer');
+// The mirror and car link workspaces share one host preview; the navigation workspace
+// owns the real map surface through HistoryHostPort.ProjectionMap3D.
 has(host, 'carPlay.start');
 has(host, 'carPlay.stop');
 absent(workspace, 'bridge.action("wifi")');

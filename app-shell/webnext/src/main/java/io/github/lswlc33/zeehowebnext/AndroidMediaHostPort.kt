@@ -37,7 +37,10 @@ import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.theme.CouiThemePreferenceKeys
 import io.github.lswlc33.zeehocoui.platform.*
-import io.github.lswlc33.zeehowebnext.cast.*
+import io.github.lswlc33.zeehocoui.projection.ProjectionContent
+import io.github.lswlc33.zeehowebnext.vehiclelink.CastP2pLink
+import io.github.lswlc33.zeehowebnext.vehiclelink.CastProfile
+import io.github.lswlc33.zeehowebnext.vehiclelink.VehicleLinkPermissions
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.*
@@ -132,10 +135,11 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     private var sound: CouiSoundSession? = null
     private var soundIdentity: AppFeatureIdentity? = null
     private var soundWait: CompletableDeferred<Boolean>? = null
-    private var castLink: CastP2pLink? = null
-    private val castSerial = AtomicLong()
-    private var castOwner: AppFeatureIdentity? = null
     private var projection: ProjectionService? = null
+    private var projectionWait: CompletableDeferred<ProjectionService>? = null
+    private var carLifeOwner: AppFeatureIdentity? = null
+    /** Last granted MediaProjection result for the current identity, consumed by a start. */
+    private var grantedCapture: Pair<Int, Intent>? = null
     private var bound = false
     private var projectionCollection: Job? = null
     private var wallpaperJobs: WallpaperTransferJobs? = null
@@ -469,436 +473,199 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
             check(current(identity)); return acknowledged
         } finally { if(soundWait===wait) soundWait=null; held.close(); if(sound===held) { sound=null; soundIdentity=null } }
     }
-    private var castP2pPhase: String = ""
-    private var castTarget: String? = null
-    private var castWifiVerified = false
-
-    private fun castProfile(home: JsonObject): CastProfile? =
-        CastProfile.parse((home["wifiAddress"] as? JsonPrimitive)?.contentOrNull.orEmpty()).takeIf { it.ok }?.profile
-
-    private fun targetP2pReady(profile: CastProfile): Boolean =
-        castTarget == profile.p2pMac && castLink?.isTargetP2pConnected() == true
-
-    private suspend fun targetWifiReady(profile: CastProfile): Boolean =
-        targetP2pReady(profile) || withContext(Dispatchers.IO) { CastP2pLink.isTargetWifiConnected(app, profile) }
-
-    private fun clearCastLink() {
-        castSerial.incrementAndGet()
-        castLink?.stop()
-        castLink = null
-        castTarget = null
-        castWifiVerified = false
-        castP2pPhase = ""
-        castP2pReason = ""
+    private fun buildProjectionSnapshot(state: com.example.carwithin.ProjectionState): JsonObject = buildJsonObject {
+        put("source", state.source); put("connection", state.connection); put("output", state.output)
+        put("connected", state.connected); put("connecting", state.connecting)
+        put("carLifeRunning", state.carLifeRunning); put("localScreenRunning", state.localScreenRunning)
+        put("navigationRunning", state.navigationRunning)
+        put("outputRunning", state.outputRunning); put("testPattern", state.testPattern)
+        put("width", state.width); put("height", state.height)
+        put("fps", state.fps); put("highRateSupported", state.highRateSupported)
+        put("displayMode", state.displayMode); put("highQuality", state.highQuality)
+        put("outputWidth", state.model.profile.width()); put("outputHeight", state.model.profile.height())
+        put("minAreaSize", DisplayArea.MIN_SIZE); put("modelTitle", state.model.title); put("model", state.model.name)
+        put("models", JsonArray(com.example.carwithin.InstrumentModel.entries.map { m -> buildJsonObject {
+            put("id", m.name); put("title", m.title); put("width", m.profile.width()); put("height", m.profile.height()); put("fps", m.profile.fps())
+        } }))
+        // Installed phone link hosts, so the protocol picker only offers what this
+        // device can actually launch. Probing packages is cheap and read-only.
+        val installedHosts = runCatching { com.example.carwithin.LocalCarLifeHost.installed(app) }.getOrDefault(emptyList())
+        put("linkHosts", JsonArray(com.example.carwithin.LocalCarLifeHost.entries.map { h -> buildJsonObject {
+            put("id", h.name); put("title", h.title); put("installed", h in installedHosts); put("protocolMinor", h.protocolMinor)
+        } }))
+        put("hostMode", state.hostMode)
+        put("peers", JsonArray(state.peers.filter { state.model.matches(it.deviceName) }.map { device ->
+            buildJsonObject { put("name", device.deviceName.orEmpty()); put("address", device.deviceAddress.orEmpty()) }
+        }))
+        put("logs", JsonArray(state.logs.takeLast(30).map { JsonPrimitive(it) }))
+        // Frame facts come from the engine state; the page never infers a frame from a command.
+        put("firstFrame", state.firstFrameSent)
+        put("previewAvailable", state.carLifeRunning || state.localScreenRunning || state.navigationRunning || state.testPattern)
+        // The consent stays valid until it is consumed by a start, the session stops or the
+        // identity changes; a granted-but-not-yet-started capture is still "permission granted".
+        put("permissionGranted", state.localScreenRunning || grantedCapture != null)
+        vehicleLinkSnapshot(state.connected).forEach { (key, value) -> put(key, value) }
     }
-    private var castP2pReason: String = ""
-    private val castLogs = ArrayDeque<String>()
-    private fun appendCastLog(line: String) {
-        synchronized(castLogs) {
-            if (castLogs.size >= 40) castLogs.removeFirst()
-            castLogs.addLast(line)
-        }
-    }
-    private fun buildCastSnapshot(home: JsonObject): JsonObject {
-        val serviceSnap = json(CastService.statusSnapshot())
-        val parsed = castProfile(home)
-        val active = CastService.isSessionActive()
-        val logsCopy = synchronized(castLogs) { castLogs.toList() }
-        val diagLines = runCatching {
-            val arr = CastService.diagnostics(30)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    val ev = item.optString("event").orEmpty()
-                    if (ev.isBlank()) continue
-                    val detail = (item.optJSONObject("payload") ?: item.optJSONObject("data"))?.let { d ->
-                        val parts = mutableListOf<String>()
-                        listOf("from", "to", "code", "reason", "detail", "port", "host", "error", "tier", "width", "height", "fps").forEach { k ->
-                            val v = d.optString(k, "")
-                            if (v.isNotBlank() && v != "null") parts.add("$k=$v")
-                        }
-                        if (parts.isEmpty()) "" else " (" + parts.joinToString(", ") + ")"
-                    }.orEmpty()
-                    add("[投屏] $ev$detail")
-                }
-            }
-        }.getOrDefault(emptyList())
-        return buildJsonObject {
-            serviceSnap.forEach { (k, v) -> put(k, v) }
-            if (parsed != null) {
-                put("ssid", parsed.ssid)
-                put("password", parsed.password)
-                put("profileModelId", parsed.modelId)
-            }
-            // The running service does not by itself prove a connection to the selected meter.
-            val verified = parsed != null && !active && (castWifiVerified || targetP2pReady(parsed))
-            put("wifiVerified", verified)
-            put("profileAvailable", parsed != null)
-            if (!active && (verified || castP2pPhase.isNotBlank())) {
-                put("phase", if (verified) CastP2pLink.PHASE_WIFI_READY else castP2pPhase)
-                put("reason", if (verified) "" else castP2pReason)
-            }
-            // Plain facts for the unified projection host. The environment code is a
-            // CastErrors id so the page can explain a disabled Wi-Fi or an active hotspot
-            // instead of reporting a generic "not connected".
-            val stats = serviceSnap["stats"] as? JsonObject
-            val sentFrames = stats?.let { (it["sentFrames"] as? JsonPrimitive)?.intOrNull } ?: 0
-            val projectionReady = (serviceSnap["projectionReady"] as? JsonPrimitive)?.booleanOrNull == true
-            put("firstFrame", sentFrames > 0)
-            put("permissionGranted", projectionReady || active)
-            val environment = if (verified || active) "" else CastP2pLink.environmentError(app).orEmpty()
-            put("environmentError", environment)
-            put("wifiEnabled", wifiEnabled())
-            put("logs", JsonArray((logsCopy + diagLines).takeLast(60).map { JsonPrimitive(it) }))
-        }
+
+    /** Environment facts only: no join, no permission request, no output. */
+    private fun vehicleLinkSnapshot(connected: Boolean): JsonObject = buildJsonObject {
+        val pairing = vehiclePairing()
+        val environment = if (connected) "" else runCatching { CastP2pLink.environmentError(app).orEmpty() }.getOrDefault("")
+        put("environmentError", environment)
+        put("wifiEnabled", wifiEnabled())
+        put("vehicleWifiRoute", runCatching { CastP2pLink.hasConnectedVehicleWifi(app) }.getOrDefault(false))
+        put("directSupported", CastP2pLink.hasWifiDirect(app))
+        put("profileAvailable", pairing != null)
+        pairing?.let { put("ssid", it.ssid); put("password", it.password); put("profileModelId", it.modelId) }
     }
 
     private fun wifiEnabled(): Boolean = runCatching {
-        (app.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager)?.isWifiEnabled == true
+        (app.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager)?.isWifiEnabled == true
     }.getOrDefault(false)
 
-    override fun castSettings(): Map<String, String> {
-        val preferences = app.getSharedPreferences("coui_ui", Context.MODE_PRIVATE)
-        return buildMap {
-            listOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection").forEach { key ->
-                preferences.getString("cast_" + key, null)?.let { put(key, it) }
-            }
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val held = (binder as ProjectionService.LocalBinder).service; projection = held; projectionWait?.complete(held)
+            projectionCollection?.cancel(); projectionCollection = scope.launch { held.state.collect { state ->
+                if (carLifeOwner?.let(::current) == false) {
+                    held.stopProjection(); held.stopCarLife(); held.disconnect(); return@collect
+                }
+                mutable.update { old -> old.copy(carLife = buildProjectionSnapshot(state)) }
+            } }
+        }
+        override fun onServiceDisconnected(name: ComponentName) { projection = null; projectionCollection?.cancel() }
+    }
+
+    private suspend fun projectionService(identity: AppFeatureIdentity): ProjectionService {
+        check(current(identity) && foreground); carLifeOwner = identity
+        projection?.let { return it }
+        val wait = CompletableDeferred<ProjectionService>(); projectionWait = wait
+        if (!bound) bound = context.bindService(Intent(context, ProjectionService::class.java), connection, Context.BIND_AUTO_CREATE)
+        check(bound); return withTimeout(10_000) { wait.await() }
+    }
+
+    /* ---------------- unified projection engine: the only phone-to-instrument path ---------------- */
+
+    private val projectionSettingsStore by lazy { app.getSharedPreferences("coui_ui", Context.MODE_PRIVATE) }
+
+    /** The pairing credentials of the selected vehicle; the only source of SSID and password. */
+    private fun vehiclePairing(): CastProfile? {
+        val home = repository.state.value.responses["vehicle_home"]?.data as? JsonObject ?: return null
+        val pairingText = (home["wifiAddress"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        return CastProfile.parse(pairingText).takeIf { it.ok }?.profile
+    }
+
+    override fun castSettings(): Map<String, String> = buildMap {
+        val preferences = projectionSettingsStore
+        listOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection", "mapKind", "followTheme").forEach { key ->
+            preferences.getString("projection_" + key, null)?.let { put(key, it) }
         }
     }
 
     override fun saveCastSettings(options: Map<String, String>) {
-        val editor = app.getSharedPreferences("coui_ui", Context.MODE_PRIVATE).edit()
-        options.filterKeys { it in setOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection") }.forEach { (key, value) ->
-            editor.putString("cast_" + key, value)
-        }
+        val editor = projectionSettingsStore.edit()
+        options.filterKeys { it in setOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection", "mapKind", "followTheme") }
+            .forEach { (key, value) -> editor.putString("projection_" + key, value) }
         editor.apply()
     }
 
     /**
-     * Single native projection boundary used by the three projection surfaces.
-     * The existing cast and CarLife implementations remain the protocol owners;
-     * this adapter only normalizes target and action names so pages cannot grow
-     * separate connection lifecycles.
+     * Joins (or, in manual mode, only verifies) the vehicle network. It starts no content.
+     * Android negotiates the Wi-Fi Direct group from the pairing credentials; a manual join
+     * is accepted once the phone is already on the vehicle SSID or an instrument P2P route.
      */
-    override suspend fun unifiedProjection(
-        identity: AppFeatureIdentity,
-        target: UnifiedProjectionTarget,
-        action: String,
-        args: JsonObject,
-    ): Boolean = when (target) {
-        UnifiedProjectionTarget.Screen -> cast(
-            identity = identity,
-            action = action,
-            home = args,
-            tier = (args["tier"] as? JsonPrimitive)?.contentOrNull ?: "auto",
-            displayMode = (args["displayMode"] as? JsonPrimitive)?.contentOrNull ?: "original",
-            fps = (args["fps"] as? JsonPrimitive)?.intOrNull ?: 60,
-            bitrate = (args["bitrate"] as? JsonPrimitive)?.intOrNull ?: 6_291_456,
-        )
-        UnifiedProjectionTarget.CarLife -> carLife(identity, action, args)
-        UnifiedProjectionTarget.Navigation -> carLife(identity, when (action) {
-            "connect" -> "navigation-connect"
-            "start" -> "navigation-start"
-            "stop" -> "navigation-stop"
-            else -> action
-        }, args)
+    override suspend fun connectProjection(identity: AppFeatureIdentity, manual: Boolean): Boolean {
+        if (!current(identity) || !foreground) return false
+        val service = projectionService(identity)
+        val manualReady = manual && runCatching {
+            vehiclePairing()?.let { CastP2pLink.isTargetWifiConnected(app, it) } ?: CastP2pLink.hasConnectedVehicleWifi(app)
+        }.getOrDefault(false)
+        val ready = manualReady || service.connectVehicle()
+        if (!current(identity)) return false
+        publishProjection()
+        return ready
     }
 
-    override suspend fun cast(identity:AppFeatureIdentity,action:String,home:JsonObject,tier:String,displayMode:String,fps:Int,bitrate:Int):Boolean {
+    /**
+     * The single projection entry. [content] selects the frame source; the engine owns
+     * connection, encoding and the instrument protocol. A true result only means the
+     * engine accepted the request: frames are reported through the snapshot.
+     */
+    override suspend fun project(
+        identity: AppFeatureIdentity,
+        action: String,
+        content: ProjectionContent?,
+        args: JsonObject,
+    ): Boolean {
+        if (!current(identity) || !foreground) return false
+        val service = projectionService(identity)
+        val result = when (action) {
+            "status" -> true
+            "stop" -> { grantedCapture = null; service.stopProjection(); true }
+            "wifi-settings" -> openProjectionWifiSettings()
+            "test" -> service.runDynamicTest()
+            "request-permission" -> requestCaptureConsent(identity)?.also { grantedCapture = it } != null
+            "start" -> {
+                when (val target = content ?: return false) {
+                    is ProjectionContent.FullScreenMirror -> {
+                        // A previously granted capture (step 1) is reused; otherwise ask now
+                        // so a one-tap start still asks the system only when needed.
+                        val consent = grantedCapture ?: requestCaptureConsent(identity)
+                        grantedCapture = null
+                        if (consent == null) return@project false
+                        service.project(com.example.carwithin.ProjectionContent.Screen(consent.first, consent.second))
+                    }
+                    is ProjectionContent.LocalCarLink ->
+                        service.project(com.example.carwithin.ProjectionContent.CarLink(target.protocol))
+                    is ProjectionContent.NavigationMap ->
+                        service.project(com.example.carwithin.ProjectionContent.Navigation(args))
+                }
+            }
+            else -> false
+        }
         if (!current(identity)) return false
-        if(action=="stop") {
-            clearCastLink(); CastService.stopSession(app); castOwner=null
-            castP2pPhase = "idle"; castP2pReason = "已停止投屏"
-            appendCastLog("投屏会话已停止")
-            mutable.update { it.copy(cast = buildCastSnapshot(home)) }
-            return true
-        }
-        if(action=="wifi-settings") { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)); return true }
-        val profile = castProfile(home)
-        if (action == "status") {
-            if (!foreground) return false
-            val serial = castSerial.get()
-            val ready = !CastService.isSessionActive() && profile != null && targetWifiReady(profile)
-            if (!current(identity) || serial != castSerial.get()) return false
-            castWifiVerified = ready
-            if (!ready && castP2pPhase == CastP2pLink.PHASE_WIFI_READY) {
-                castP2pPhase = "idle"
-                castP2pReason = ""
-            }
-            mutable.update { it.copy(cast = buildCastSnapshot(home)) }
-            return true
-        }
-        if (!foreground || profile == null || CastService.isSessionActive()) return false
-        val frame = native(identity)
-        if (!requestPermissions(ZeehoCastShell.castPermissions()) || !current(identity) || !foreground) return false
-        val ready = targetWifiReady(profile)
-        if (!current(identity) || !foreground || CastService.isSessionActive()) return false
-        castWifiVerified = ready
-        if (action == "check" || (action == "connect" && ready)) {
-            mutable.update { it.copy(cast = buildCastSnapshot(home)) }
-            return ready
-        }
-        if(action=="connect") {
-            if (castP2pPhase in setOf("connecting", "provisioning")) return false
-            clearCastLink()
-            val serial = castSerial.get(); val wait=CompletableDeferred<Boolean>()
-            castP2pPhase = "connecting"; castP2pReason = "正在连接车机 Wi-Fi…"
-            appendCastLog("开始连接极核车机 Wi-Fi Direct")
-            mutable.update { it.copy(cast = buildCastSnapshot(home)) }
-            val link=CastP2pLink(context,object:CastP2pLink.Callback {
-                override fun onPhase(phase:String,reason:String) {
-                    if(serial!=castSerial.get() || !current(identity)) return
-                    castP2pPhase = phase; castP2pReason = reason
-                    castWifiVerified = phase == CastP2pLink.PHASE_WIFI_READY
-                    appendCastLog("Wi-Fi 状态：" + phase + (if (reason.isNotBlank()) " · " + reason else ""))
-                    mutable.update { it.copy(cast = buildCastSnapshot(home)) }
-                    if(phase==CastP2pLink.PHASE_WIFI_READY) wait.complete(true)
-                }
-                override fun onError(code:String,detail:String) {
-                    if(serial==castSerial.get() && current(identity)) {
-                        castWifiVerified = false
-                        castP2pPhase = "failed"; castP2pReason = (code + " " + detail).trim()
-                        appendCastLog("Wi-Fi 连接失败：" + code + " " + detail)
-                        mutable.update { it.copy(cast = buildCastSnapshot(home)) }
-                        wait.complete(false)
-                    }
-                }
-                override fun onProbed(host:String,elapsedMs:Long) { appendCastLog("已探测到车机：" + host + " (" + elapsedMs + "ms)") }
-                override fun onListenersReady() {}
-                override fun onSocket(port:Int,socket:java.net.Socket) { socket.close() }
-                override fun onLog(event:String,payload:JSONObject) { appendCastLog(event) }
-            },castSerial)
-            castLink=link; castOwner=identity; castTarget=profile.p2pMac
-            var connected = false
-            try {
-                link.connectWifi(profile,serial)
-                connected = withTimeoutOrNull(40_000) { wait.await() } == true && current(identity) && serial == castSerial.get()
-                return connected
-            } finally {
-                if (!connected && serial == castSerial.get()) {
-                    val reason = castP2pReason.takeIf { castP2pPhase == "failed" }.orEmpty()
-                    clearCastLink()
-                    castP2pPhase = "failed"
-                    castP2pReason = reason
-                    if (current(identity)) mutable.update { it.copy(cast = buildCastSnapshot(home)) }
-                }
-            }
-        }
-        if (action != "start" || !ready) {
-            mutable.update { it.copy(cast = buildCastSnapshot(home)) }
-            return false
-        }
-        if (projection?.state?.value?.localScreenRunning == true) return false
-        val manager=context.getSystemService(MediaProjectionManager::class.java) ?: return false
-        val (code,data)=requestActivity(ZeehoCastShell.screenCaptureIntent(manager))
-        if (code != Activity.RESULT_OK || data == null || !current(identity) || !targetWifiReady(profile) ||
-            !current(identity) || projection?.state?.value?.localScreenRunning == true || CastService.isSessionActive()) return false
-        val receipt=CastService.deliverProjectionResultWithReceipt(context,code,data)
-        if(receipt<=0) return false
-        return try {
-            withTimeout(10_000) { while(!CastService.isProjectionReady(receipt)) { check(current(identity));delay(50) } }
-            check(current(identity))
-            // Auto is model-independent: the receiver supplies its actual capture dimensions in command 16.
-            // The service learns the automatic tier itself. Do not pin it to performance.
-            val effectiveTier = if (tier == "safe") CastTiers.DECODER_SAFE else tier
-            val options=JSONObject()
-                .put("profile", profile.toJson())
-                .put("requireConnectedTarget", true)
-                .put("captureSource", "screen")
-                .put("frameFormat", "traditional")
-                .put("tier", effectiveTier)
-                .put("displayMode", displayMode)
-                .put("fps", fps)
-                .put("bitrate", bitrate)
-            appendCastLog("启动车机投屏（档位：" + effectiveTier + "）")
-            val started=CastService.startSession(context,options.toString()) { current(identity) && NativeStore.receiptState(frame)==1 }
-            if (started) {
-                castOwner = identity
-                castLink?.detachConnectedWifi()
-                clearCastLink()
-            }
-            mutable.update { it.copy(cast = buildCastSnapshot(home)) }; started
-        } catch(cancelled:kotlinx.coroutines.CancellationException) { CastService.stopSession(app);throw cancelled }
+        publishProjection()
+        return result
     }
-    private var carLifeOwner:AppFeatureIdentity?=null
-    private var projectionWait:CompletableDeferred<ProjectionService>?=null
-    private val connection=object:ServiceConnection {
-        override fun onServiceConnected(name:ComponentName,binder:IBinder) {
-            val held=(binder as ProjectionService.LocalBinder).service;projection=held;projectionWait?.complete(held)
-            projectionCollection?.cancel();projectionCollection=scope.launch { held.state.collect { state ->
-                if(carLifeOwner?.let(::current)==false) { held.stopLocalScreenCapture();held.pauseOutput();held.stopCarLife();held.disconnect();return@collect }
-                mutable.update { old -> old.copy(carLife=buildJsonObject {
-                    put("source",state.source);put("connection",state.connection);put("output",state.output)
-                    put("connected",state.connected);put("connecting",state.connecting);put("carLifeRunning",state.carLifeRunning);put("localScreenRunning",state.localScreenRunning);put("navigationRunning",state.navigationRunning)
-                    put("outputRunning",state.outputRunning);put("testPattern",state.testPattern);put("width",state.width);put("height",state.height)
-                    put("fps",state.fps);put("highRateSupported",state.highRateSupported)
-                    put("displayMode",state.displayMode);put("highQuality",state.highQuality)
-                    put("outputWidth",state.model.profile.width());put("outputHeight",state.model.profile.height())
-                    put("minAreaSize",DisplayArea.MIN_SIZE);put("modelTitle",state.model.title);put("model",state.model.name)
-                    put("models",JsonArray(com.example.carwithin.InstrumentModel.entries.map { m -> buildJsonObject { put("id",m.name);put("title",m.title);put("width",m.profile.width());put("height",m.profile.height());put("fps",m.profile.fps()) } }))
-                    // Installed phone link hosts, so the protocol picker only offers what this
-                    // device can actually launch. Probing packages is cheap and read-only.
-                    val installedHosts = runCatching { com.example.carwithin.LocalCarLifeHost.installed(app) }.getOrDefault(emptyList())
-                    put("linkHosts",JsonArray(com.example.carwithin.LocalCarLifeHost.entries.map { h -> buildJsonObject {
-                        put("id",h.name);put("title",h.title);put("installed",h in installedHosts);put("protocolMinor",h.protocolMinor)
-                    } }))
-                    put("hostMode",state.hostMode)
-                    put("resolvedHostTitle",held.resolvedHost()?.title.orEmpty())
-                    put("rotation",state.model.profile.rotation());put("scale",state.model.profile.scale().name)
-                    put("keyActions",buildJsonObject { CarLifeKeyBinding.entries.forEach { binding ->
-                        put(binding.name,(state.keyActions[binding] ?: binding.defaultAction).name)
-                    } })
-                    put("left",state.displayArea.left());put("right",state.displayArea.right());put("top",state.displayArea.top());put("bottom",state.displayArea.bottom())
-                    put("peers",JsonArray(state.peers.filter { state.model.matches(it.deviceName) }.map { device -> buildJsonObject { put("name",device.deviceName.orEmpty());put("address",device.deviceAddress.orEmpty()) } }))
-                    put("logs",JsonArray(state.logs.takeLast(30).map { JsonPrimitive(it) }))
-                }) }
-            } }
-        }
-        override fun onServiceDisconnected(name:ComponentName) { projection=null;projectionCollection?.cancel() }
+
+    /** Asks the system screen-capture consent; null when denied or the identity changed. */
+    private suspend fun requestCaptureConsent(identity: AppFeatureIdentity): Pair<Int, Intent>? {
+        if (!current(identity) || !foreground) return null
+        if (!requestPermissions(VehicleLinkPermissions.projectionPermissions())) return null
+        val manager = context.getSystemService(MediaProjectionManager::class.java) ?: return null
+        val (code, data) = requestActivity(VehicleLinkPermissions.screenCaptureIntent(manager))
+        if (code != Activity.RESULT_OK || data == null || !current(identity)) return null
+        return code to data
     }
-    private suspend fun projectionService(identity:AppFeatureIdentity):ProjectionService {
-        check(current(identity) && foreground);carLifeOwner=identity
-        projection?.let { return it }
-        val wait=CompletableDeferred<ProjectionService>();projectionWait=wait
-        if(!bound) bound=context.bindService(Intent(context,ProjectionService::class.java),connection,Context.BIND_AUTO_CREATE)
-        check(bound);return withTimeout(10_000) { wait.await() }
+
+    override suspend fun openProjectionWifiSettings(): Boolean = runCatching {
+        context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)); true
+    }.getOrDefault(false)
+
+    private fun publishProjection() {
+        projection?.state?.value?.let { state -> mutable.update { it.copy(carLife = buildProjectionSnapshot(state)) } }
     }
-    override suspend fun carLife(identity:AppFeatureIdentity,action:String,args:JsonObject):Boolean {
-        val held=projectionService(identity)
-        check(current(identity) && foreground)
-        if (action in listOf("status", "source", "test", "local-screen", "display-mode")) {
-            val keys = app.getSharedPreferences(CouiThemePreferenceKeys.STORE, Context.MODE_PRIVATE)
-                .getString(CouiThemePreferenceKeys.WS_VEHICLES, "").orEmpty().split(',')
-            val ws = repository.featureSha256(identity.vin.encodeToByteArray()) in keys
-            if (!ws && action == "display-mode") return false
-            held.applyFirmwareMode(ws)
+
+    /** Engine configuration (instrument class, link host, output shape); valid only while idle. */
+    override suspend fun configureProjection(identity: AppFeatureIdentity, key: String, args: JsonObject): Boolean {
+        if (!current(identity) || !foreground) return false
+        val held = projectionService(identity)
+        val text = { name: String -> (args[name] as? JsonPrimitive)?.contentOrNull.orEmpty() }
+        val idle = !held.state.value.carLifeRunning && !held.state.value.outputRunning && !held.state.value.localScreenRunning && !held.state.value.navigationRunning
+        val applied = when (key) {
+            "model" -> text("model").takeIf { it.isNotBlank() }?.let { held.selectModel(it); true } ?: false
+            "host" -> text("host").takeIf { it.isNotBlank() }?.let { held.selectHostMode(it); true } ?: false
+            "fps" -> (args["fps"] as? JsonPrimitive)?.intOrNull?.takeIf { it in listOf(20, 25, 30, 60) && idle }
+                ?.let { held.selectFps(it); true } ?: false
+            "displayMode" -> text("displayMode").takeIf { it in listOf("fullscreen", "original") && idle }
+                ?.let { held.selectDisplayMode(it); true } ?: false
+            "quality" -> text("quality").takeIf { it in listOf("high", "standard") && idle }
+                ?.let { held.selectQuality(it == "high"); true } ?: false
+            else -> false
         }
-        when(action) {
-            "status" -> Unit // Bind and restore local settings without scanning or starting output.
-            "scan","connect" -> {
-                val permissions=if(Build.VERSION.SDK_INT>=33) arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES) else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION)
-                check(requestPermissions(permissions));check(current(identity))
-                if(action=="scan") held.scan() else held.state.value.peers.singleOrNull { it.deviceAddress==(args["address"] as? JsonPrimitive)?.content }?.let(held::connect) ?: return false
-            }
-            "disconnect" -> held.disconnect()
-            "model" -> {
-                val id = (args["model"] as? JsonPrimitive)?.content.orEmpty()
-                if (id.isBlank()) return false
-                held.selectModel(id)
-            }
-            "host" -> {
-                val mode = (args["host"] as? JsonPrimitive)?.content.orEmpty()
-                if (mode.isBlank()) return false
-                held.selectHostMode(mode)
-            }
-            "source" -> {
-                val permission=if(Build.VERSION.SDK_INT>=33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
-                held.startCarLife(withInstrument=true,canReconnect=context.checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED)
-                held.launchHost(context)
-            }
-            "stop-source" -> held.stopCarLife()
-            "local-screen" -> {
-                val requestedWidth = (args["width"] as? JsonPrimitive)?.intOrNull
-                val requestedHeight = (args["height"] as? JsonPrimitive)?.intOrNull
-                val requestedSize = if (requestedWidth == null && requestedHeight == null) null else {
-                    if (requestedWidth == null || requestedWidth !in 320..3840 || requestedHeight == null || requestedHeight !in 240..2160) return false
-                    requestedWidth to requestedHeight
-                }
-                val state = held.state.value
-                if (!state.connected || state.carLifeRunning || state.outputRunning || state.localScreenRunning || CastService.isSessionActive()) return false
-                val manager = context.getSystemService(MediaProjectionManager::class.java) ?: return false
-                val (code, data) = requestActivity(ZeehoCastShell.screenCaptureIntent(manager))
-                if (code != Activity.RESULT_OK || data == null || !current(identity) || CastService.isSessionActive()) return false
-                if (!held.startLocalScreenCapture(code, data, requestedSize)) return false
-            }
-            "stop-local-screen" -> held.stopLocalScreenCapture()
-            "projection-navigation", "navigation-start" -> {
-                val state = held.state.value
-                if (!state.connected || state.localScreenRunning || CastService.isSessionActive()) return false
-                if (!held.startNavigation(args)) return false
-            }
-            "navigation-connect", "vehicle-connect" -> {
-                val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES
-                    else Manifest.permission.ACCESS_FINE_LOCATION
-                check(requestPermissions(arrayOf(permission))); check(current(identity))
-                val vehicleWifi = held.connectedVehicleWifi()
-                // Navigation reuses the CarLife source session; phone link only needs the
-                // instrument route, so it never starts the local CarLife host here.
-                if (action == "navigation-connect") {
-                    if (!held.ensureNavigationConnection(canReconnect = true)) return false
-                }
-                // Prefer the already validated vehicle Wi-Fi route. CarLife gets first chance to
-                // complete its direct handshake; discovery remains the bounded fallback when no
-                // route is present or the direct handshake does not produce an instrument route.
-                // This host currently uses the CarLife instrument route for navigation;
-                // the CastP2pLink Wi-Fi Network is only used as a readiness signal here.
-                // Keep the wording explicit so the UI/logs do not claim a direct socket
-                // handoff that has not been wired into ProjectionService yet.
-                held.record(if (vehicleWifi) "已检测到车辆 Wi-Fi，启动车联并保留 P2P 回退" else "未检测到车辆 Wi-Fi，启动 P2P 扫描")
-                if (!vehicleWifi) held.scan()
-                // Keep the connection attempt inside this operation so the navigation page can
-                // present one clear connecting/failed state instead of asking the user to switch
-                // to CarLife and guess when it is ready.
-                // A direct Wi-Fi route is only a first attempt.  CarLife can still fail to
-                // expose the instrument route (or the initial P2P discovery can fail on a
-                // transient Android Wi-Fi state), so keep a bounded, throttled discovery
-                // fallback for both paths.  The old branch scanned only when `vehicleWifi`
-                // was true, which left a failed first scan stuck until the 45 second timeout.
-                val ready = withTimeoutOrNull(45_000) {
-                    var nextScanAt = 0L
-                    while (!held.state.value.connected) {
-                        val now = SystemClock.elapsedRealtime()
-                        if (!held.state.value.connecting && now >= nextScanAt) {
-                            held.scan()
-                            nextScanAt = now + 3_000L
-                        }
-                        held.connectDiscoveredTarget()
-                        delay(300)
-                    }
-                    true
-                } != null
-                check(current(identity))
-                ready
-            }
-            "stop-projection-navigation", "navigation-stop" -> held.stopNavigation()
-            "output" -> { check(held.state.value.connected && held.state.value.carLifeRunning && !held.state.value.outputRunning);held.startOutput(false) }
-            "test" -> { check(held.state.value.connected && !held.state.value.outputRunning);held.startOutput(true) }
-            "stop-output" -> held.pauseOutput()
-            "fps" -> {
-                val fps=(args["fps"] as? JsonPrimitive)?.intOrNull ?: return false
-                check(!held.state.value.carLifeRunning && !held.state.value.outputRunning)
-                require(fps in listOf(20,25,30,60))
-                held.selectFps(fps)
-            }
-            "display-mode" -> {
-                check(!held.state.value.carLifeRunning && !held.state.value.outputRunning)
-                val mode = (args["displayMode"] as? JsonPrimitive)?.content ?: return false
-                require(mode in listOf("fullscreen", "original"))
-                held.selectDisplayMode(mode)
-            }
-            "quality" -> {
-                check(!held.state.value.carLifeRunning && !held.state.value.outputRunning)
-                val quality = (args["quality"] as? JsonPrimitive)?.content ?: return false
-                require(quality in listOf("high", "standard"))
-                held.selectQuality(quality == "high")
-            }
-            "key-action" -> {
-                val binding=CarLifeKeyBinding.entries.firstOrNull { it.name==(args["binding"] as? JsonPrimitive)?.content } ?: return false
-                val actionValue=CarLifeKeyAction.entries.firstOrNull { it.name==(args["action"] as? JsonPrimitive)?.content } ?: return false
-                held.selectKeyAction(binding,actionValue)
-            }
-            "area" -> {
-                check(!held.state.value.outputRunning)
-                fun value(key:String)=checkNotNull((args[key] as? JsonPrimitive)?.intOrNull).also { require(it>=0) }
-                val left=value("left");val right=value("right");val top=value("top");val bottom=value("bottom")
-                val profile=held.state.value.model.profile
-                require(left.toLong()+right<=maxOf(0,profile.width()-DisplayArea.MIN_SIZE) &&
-                    top.toLong()+bottom<=maxOf(0,profile.height()-DisplayArea.MIN_SIZE))
-                held.setDisplayArea(DisplayArea(left,right,top,bottom))
-            }
-            else -> return false
-        }
-        return current(identity)
+        if (!current(identity)) return false
+        publishProjection()
+        return applied
     }
     fun resumeWallpaper() {
         if (!openingWallpaperWifiSettings) return
@@ -964,11 +731,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         repository.state.collect {
             if(soundIdentity?.let(::current)==false) clearSoundSession()
             if (wallpaperIdentity?.let(::current) == false) discardWallpaperPreparation()
-            if (castOwner?.let(::current) == false) {
-                clearCastLink(); CastService.stopSession(app); castOwner = null
-                mutable.update { old -> old.copy(cast = JsonObject(emptyMap())) }
-            }
-            if(carLifeOwner?.let(::current)==false) { projection?.let { service -> service.stopNavigation();service.stopLocalScreenCapture();service.pauseOutput();service.stopCarLife();service.disconnect() };carLifeOwner=null }
+            if(carLifeOwner?.let(::current)==false) { grantedCapture=null; projection?.let { service -> service.stopNavigation();service.stopLocalScreenCapture();service.pauseOutput();service.stopCarLife();service.disconnect() };carLifeOwner=null }
         }
     }
     fun pause() {
@@ -978,9 +741,9 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     }
     override fun cancel() {
         openingWallpaperWifiSettings = false
-        generation.incrementAndGet();pause();clearCastLink()
+        generation.incrementAndGet();pause()
+        projection?.let { it.stopProjection(); it.stopCarLife(); it.disconnect() }
         mutable.update { it.copy(cast = JsonObject(emptyMap())) }
-        if(!CastService.isSessionActive()) castOwner=null
     }
     fun dispose() {
         cancel();identityWatcher.cancel();projectionCollection?.cancel();projectionCollection=null

@@ -58,7 +58,7 @@ try {
  const activity=readFileSync(path.join(src,'WallpaperActivity.java'),'utf8');
  const ids=[...new Set([...activity.matchAll(/R\.string\.(\w+)/g)].map(m=>m[1]))];
  nativeSources.push(put('io/github/lswlc33/zeehowebnext/R.java','package io.github.lswlc33.zeehowebnext; final class R {static final class string {'+ids.map((id,i)=>'static final int '+id+'='+(i+1)+';').join('')+'}}'));
- for(const name of ['WallpaperActivity.java','WallpaperLocalPackage.java','WallpaperWire.java','CouiWallpaperReceipt.java','CouiWallpaperManualRoute.java','cast/CastProfile.java','cast/CastErrors.java']) nativeSources.push(path.join(src,name));
+ for(const name of ['WallpaperActivity.java','WallpaperLocalPackage.java','WallpaperWire.java','CouiWallpaperReceipt.java','CouiWallpaperManualRoute.java','vehiclelink/CastProfile.java','vehiclelink/CastErrors.java','vehiclelink/CastP2pLink.java','vehiclelink/CastStatusSocket.java','vehiclelink/EasyConnDiscovery.java','vehiclelink/PxcWire.java','vehiclelink/VehicleLinkPermissions.java','InstrumentSocketDiagnostics.java']) nativeSources.push(path.join(src,name));
  run(javac,['-J-Dfile.encoding=UTF-8','-encoding','UTF-8','--release','17','-cp',[android,gson].join(path.delimiter),'-d',classes,...nativeSources]);
  const runtimeSources=Object.entries(runtimeFixtures).map(([name,text])=>put(name,text));
  run(javac,['-J-Dfile.encoding=UTF-8','-encoding','UTF-8','--release','17','-cp',[classes,android,gson].join(path.delimiter),'-d',classes,...runtimeSources,path.join(contract,'WallpaperNativeContract.java')]);

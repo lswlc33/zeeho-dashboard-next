@@ -25,8 +25,11 @@ import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.text
+import io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort
 import io.github.lswlc33.zeehocoui.platform.MediaCapability
-import io.github.lswlc33.zeehocoui.platform.UnifiedProjectionTarget
+import io.github.lswlc33.zeehocoui.projection.ProjectionContent
+import io.github.lswlc33.zeehocoui.projection.ProjectionMapKind
+import io.github.lswlc33.zeehocoui.projection.ProjectionMode
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -67,7 +70,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     val carConnecting = carLifeStatus.text("connecting") == "true"
     val navigationRunning = carLifeStatus.text("navigationRunning") == "true"
     val carLifeBlocked = carLifeStatus.text("carLifeRunning") == "true" ||
-        carLifeStatus.text("outputRunning") == "true" || mediaSnapshot.cast.text("sessionActive") == "true"
+        carLifeStatus.text("outputRunning") == "true"
     val logs = (carLifeStatus["logs"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
     var pageLogs by remember(identity) { mutableStateOf(emptyList<String>()) }
     var city by remember(identity) { mutableStateOf<ProjectionNavCity?>(null) }
@@ -146,7 +149,9 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         1 -> 0.0
         else -> bearing
     }
-    val visibleLogs = (logs + pageLogs).takeLast(30)
+    val visibleLogs = (logs.map { entry ->
+        if (entry.length >= 23) entry else formatHomeLocalDateTime(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss.SSS") + " " + entry
+    } + pageLogs).takeLast(30)
 
     fun saveNavigationSettings(orientationValue: Int = orientationIndex, themeValue: Int = themeIndex, modeValue: Int = modeIndex, widthValue: Int = width, heightValue: Int = height) {
         historyHost?.saveProjectionNavigationPreferences(ProjectionNavigationPreferences(
@@ -157,7 +162,8 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         ))
     }
     fun logProjection(event: String, result: String) {
-        pageLogs = (pageLogs + event.take(40) + " · " + result.take(40)).takeLast(30)
+        val stamp = formatHomeLocalDateTime(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss.SSS")
+        pageLogs = (pageLogs + stamp + " " + event.take(40) + " · " + result.take(40)).takeLast(30)
         historyHost?.logProjectionNavigation(event, result)
     }
     fun navigationArgs(): JsonObject = buildJsonObject {
@@ -188,14 +194,21 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             }
             if (!carConnected) {
                 logProjection("cast-connect", "requested")
-                if (!host.unifiedProjection(currentIdentity, UnifiedProjectionTarget.Navigation, "connect")) {
+                if (!host.connectProjection(currentIdentity, manual = false)) {
                     logProjection("cast-connect", "failed")
                     return@launch
                 }
                 logProjection("cast-connect", "ready")
             }
             logProjection("cast-start", "requested")
-            val started = host.unifiedProjection(currentIdentity, UnifiedProjectionTarget.Navigation, "start", navigationArgs())
+            val args = navigationArgs()
+            val content = ProjectionContent.NavigationMap(
+                mapKind = ProjectionMapKind.Driving,
+                routeReady = destinationMode && route != null,
+                cruise = !destinationMode,
+                frameArgs = args,
+            )
+            val started = host.project(currentIdentity, "start", content, args)
             logProjection("cast-start", if (started) "started" else "rejected")
             check(started)
         }
@@ -205,7 +218,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         val currentIdentity = identity ?: return
         mediaSession.launch {
             logProjection("cast-stop", "requested")
-            val stopped = host.unifiedProjection(currentIdentity, UnifiedProjectionTarget.Navigation, "stop")
+            val stopped = host.project(currentIdentity, "stop")
             logProjection("cast-stop", if (stopped) "stopped" else "rejected")
             check(stopped)
         }
@@ -260,10 +273,12 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         logProjection("destination", "cleared")
     }
     fun openFullscreen() {
-        // A full-screen navigation surface is useful only after a destination has a
-        // route. Opening it earlier produced an empty map and hid the search controls.
-        if (destinationMode && state.mapVisible && selectedPlace != null && route != null && !routeLoading) {
-            cameraAction = ProjectionMapCameraAction.Overview
+        // Destination navigation opens the viewer once a route is planned (otherwise the map
+        // is empty). Cruise has no destination: it opens as soon as the map and position exist.
+        val ready = destinationMode && selectedPlace != null && route != null && !routeLoading ||
+            !destinationMode && origin != null
+        if (state.mapVisible && ready) {
+            cameraAction = if (destinationMode) ProjectionMapCameraAction.Overview else ProjectionMapCameraAction.Follow
             cameraActionId++
             fullscreen = true
         }
@@ -701,7 +716,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                         onClick = { scope.launch { repository.setMapVisible(true) } },
                     )
                     if (origin == null && !positionLoading && state.mapVisible && identity != null) BasicComponent(title = stringResource(Res.string.proj_nav_location_retry), summary = if (positionFailed) stringResource(Res.string.proj_nav_location_missing) else "", onClick = { positionRefresh++ })
-                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp))) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp)).clickable(onClick = ::openFullscreen)) {
                         ProjectionMapCanvas(
                             historyHost,
                             identity,
@@ -720,6 +735,12 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                             0,
                             false,
                             Modifier.fillMaxSize(),
+                        )
+                        Text(
+                            stringResource(Res.string.projection_preview_open),
+                            Modifier.align(Alignment.BottomCenter).padding(8.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 6.dp),
+                            style = COUITheme.textStyles.bodyXS,
+                            color = Color.White,
                         )
                         if (state.mapVisible) ProjectionWeatherCard(weather, weatherLoading, Modifier.align(Alignment.TopStart).padding(10.dp))
                         if (state.mapVisible) Text(width.toString() + " × " + height, Modifier.align(Alignment.TopEnd).padding(10.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 3.dp), style = COUITheme.textStyles.bodyXS, color = Color.White)
@@ -788,7 +809,11 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                     when { nearbyLoading -> Text(stringResource(Res.string.proj_nav_loading), style = COUITheme.textStyles.bodyXS); nearby == null -> Text(stringResource(Res.string.proj_nav_data_unavailable), style = COUITheme.textStyles.bodyXS); nearby.isNullOrEmpty() -> Text(stringResource(Res.string.proj_nav_nearby_empty), style = COUITheme.textStyles.bodyXS); else -> nearby.orEmpty().take(8).forEach { place -> Card(Modifier.fillMaxWidth()) { BasicComponent(title = place.name, summary = listOf(place.district, place.address, projectionAwayText(origin, place.point)).filter { it.isNotBlank() }.joinToString(" · "), onClick = { choosePlace(place) }) } } }
                 }
             }
-            item(key = "projection_logs") { if (destinationMode) ProjectionNavSection(stringResource(Res.string.proj_nav_logs)) { ProjectionLogsCard(visibleLogs, Modifier.fillMaxWidth()) } }
+            item(key = "projection_logs") {
+                ProjectionNavSection(stringResource(Res.string.proj_nav_logs)) {
+                    ProjectionLogsCard(visibleLogs, Modifier.fillMaxWidth())
+                }
+            }
         }
     }
 }
@@ -965,11 +990,19 @@ private fun ProjectionHudSecondary(dark: Boolean) = COUITheme.colorScheme.labelS
 
 @Composable
 private fun ProjectionLogsCard(lines: List<String>, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    val media = LocalMediaHostPort.current
     Card(modifier) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(stringResource(Res.string.proj_nav_logs), style = COUITheme.textStyles.headlineXS)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(Res.string.proj_nav_logs), style = COUITheme.textStyles.headlineXS)
+                BasicComponent(title = stringResource(Res.string.projection_copy_logs), enabled = lines.isNotEmpty(), onClick = {
+                    val text = lines.joinToString("\n")
+                    if (text.isNotBlank()) scope.launch { media.copyText(text) }
+                })
+            }
             if (lines.isEmpty()) Text(stringResource(Res.string.proj_nav_logs_empty), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-            lines.forEach { line -> Text(line, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            lines.takeLast(20).forEach { line -> Text(line, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }

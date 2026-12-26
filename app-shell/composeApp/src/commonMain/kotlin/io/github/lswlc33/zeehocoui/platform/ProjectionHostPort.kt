@@ -8,7 +8,6 @@ import io.github.lswlc33.zeehocoui.projection.ProjectionCatalog
 import io.github.lswlc33.zeehocoui.projection.ProjectionRequest
 import io.github.lswlc33.zeehocoui.projection.ProjectionSettings
 import io.github.lswlc33.zeehocoui.projection.ProjectionSnapshot
-import io.github.lswlc33.zeehocoui.projection.ProjectionWifiState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,26 +24,6 @@ public enum class ProjectionCapability {
     LandscapeViewer,
     /** The platform can render a moving test pattern onto the instrument. */
     DynamicTest,
-}
-
-public interface ProjectionMapHost {
-    public val available: Boolean
-
-    @Composable
-    public fun Preview(modifier: Modifier = Modifier)
-
-    @Composable
-    public fun LandscapeViewer(modifier: Modifier = Modifier)
-}
-
-public object NoProjectionMapHost : ProjectionMapHost {
-    override val available: Boolean = false
-
-    @Composable
-    override fun Preview(modifier: Modifier) { Box(modifier) }
-
-    @Composable
-    override fun LandscapeViewer(modifier: Modifier) { Box(modifier) }
 }
 
 /** The only platform boundary used by the unified projection pages. */
@@ -79,11 +58,9 @@ public interface ProjectionHostPort {
     public fun enterLandscapeViewer(): Boolean
     public fun exitLandscapeViewer(): Boolean
 
+    /** Live source surface of the running mirror or car link. Draws nothing for navigation. */
     @Composable
     public fun Preview(modifier: Modifier = Modifier)
-
-    @Composable
-    public fun LandscapeViewer(modifier: Modifier = Modifier)
 
     /** Host lifetime hook for adapters that own a native observation scope. */
     public fun close() {}
@@ -142,11 +119,6 @@ public object NoProjectionHostPort : ProjectionHostPort {
 
     @Composable
     override fun Preview(modifier: Modifier) {
-        Box(modifier)
-    }
-
-    @Composable
-    override fun LandscapeViewer(modifier: Modifier) {
         Box(modifier)
     }
 

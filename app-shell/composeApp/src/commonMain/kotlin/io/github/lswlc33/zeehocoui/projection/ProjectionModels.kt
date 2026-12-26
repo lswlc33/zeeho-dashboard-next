@@ -80,6 +80,8 @@ public data class ProjectionWifiState(
     /** Pairing credentials (SSID, password, P2P address) were parsed from the vehicle response. */
     val credentialsAvailable: Boolean = false,
     val ssid: String = "",
+    /** Shown only on the settings page and copied on explicit request; never logged. */
+    val password: String = "",
     /** A CastErrors style code; blank when the environment is ready. */
     val environmentError: String = "",
 )

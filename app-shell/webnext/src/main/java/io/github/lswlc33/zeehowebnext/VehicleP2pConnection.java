@@ -31,7 +31,7 @@ import java.net.Socket;
 import java.util.Enumeration;
 import java.util.function.BooleanSupplier;
 
-import io.github.lswlc33.zeehowebnext.cast.CastProfile;
+import io.github.lswlc33.zeehowebnext.vehiclelink.CastProfile;
 
 /** 只负责指定车辆的 P2P 连接；不持久化配对资料、不打开投屏端口、不猜默认路由。 */
 public final class VehicleP2pConnection implements AutoCloseable {

@@ -94,6 +94,7 @@ internal class InstrumentOutput(
     onStatus: (String) -> Unit,
     onLog: (String) -> Unit,
     onFinished: () -> Unit,
+    onFirstFrame: () -> Unit = {},
 ) {
     private val frameSource = preview?.source(profile, margins) ?: object : MirrorSession.FrameSource {
         private var outputProfile = profile
@@ -125,6 +126,7 @@ internal class InstrumentOutput(
         override fun requestedFps() = requestedFps
         override fun displayMode() = displayMode
         override fun key(code: Int, type: Int) = onKey(code, type)
+        override fun frameSent(totalFrames: Long) { if (totalFrames == 1L) onFirstFrame() }
     })
 
     fun run() = session.run()

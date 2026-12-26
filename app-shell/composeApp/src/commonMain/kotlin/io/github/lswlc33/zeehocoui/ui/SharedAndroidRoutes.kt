@@ -141,7 +141,7 @@ internal fun SharedAndroidRoutePage(
         root in androidSystemRoutes -> AndroidSystemPage(root, state, onBack, onOpen)
         root == "projection_mirror" -> ProjectionWorkspacePage(ProjectionMode.Mirror, state, onBack, { onOpen("projection_settings") })
         root == "projection_car_link" -> ProjectionWorkspacePage(ProjectionMode.CarLink, state, onBack, { onOpen("projection_settings") })
-        root == "projection_navigation" -> ProjectionWorkspacePage(ProjectionMode.Navigation, state, onBack, { onOpen("projection_settings") })
+        root == "projection_navigation" -> ProjectionNavigationPage(repository, state, onBack, onOpen)
         root == "projection_settings" -> ProjectionSettingsPage(state, onBack)
         root == "cast" -> ProjectionWorkspacePage(ProjectionMode.Mirror, state, onBack, { onOpen("projection_settings") })
         root == "carlife" || root == "carplay" || root == "vehicle_link" -> {

@@ -8,7 +8,6 @@ import androidx.compose.ui.Modifier
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.projection.ProjectionCatalog
-import io.github.lswlc33.zeehocoui.projection.ProjectionContent
 import io.github.lswlc33.zeehocoui.projection.ProjectionConnectionMode
 import io.github.lswlc33.zeehocoui.projection.ProjectionDriver
 import io.github.lswlc33.zeehocoui.projection.ProjectionDriverResult
@@ -27,35 +26,29 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 /**
- * The unified projection host on top of the platform media seam.
+ * The unified projection host.
  *
- * It owns no protocol: connection, capture and instrument output stay in the native
- * `CastService` / `ProjectionService` chain reached through [MediaHostPort]. What it
- * adds is the one thing the pages must never do themselves — sequencing the vehicle
- * network, the content source and the instrument output into a single request, and
- * refusing to report a frame that the platform has not actually produced.
+ * It owns no protocol: every mode (whole-phone mirror, local car link, navigation map) is one
+ * [MediaHostPort.project] call with a different [io.github.lswlc33.zeehocoui.projection.ProjectionContent],
+ * and the platform engine owns connection, encoding and the instrument protocol. What this
+ * adapter adds is the sequencing the pages must never do themselves — vehicle network first,
+ * then the content, then the instrument output — and the refusal to report a frame the engine
+ * has not produced.
  */
-@Suppress("DEPRECATION")
 public class MediaProjectionHostAdapter(
     private val media: MediaHostPort,
     private val carPlay: IosCarPlayBridge = NoIosCarPlayBridge,
-    private val mapHost: ProjectionMapHost = NoProjectionMapHost,
-    /** Reads the last `vehicle_home` reply; its `wifiAddress` carries the pairing credentials. */
-    private val vehicleHome: () -> JsonObject? = { null },
 ) : ProjectionHostPort {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var currentRequest: ProjectionRequest? = null
@@ -69,29 +62,25 @@ public class MediaProjectionHostAdapter(
     )
 
     override val capabilities: Set<ProjectionCapability> = buildSet {
-        if (mapHost.available || MediaCapability.ScreenCast in media.capabilities) {
-            add(ProjectionCapability.Navigation)
-        }
-        if (MediaCapability.ScreenCast in media.capabilities) {
+        val cast = MediaCapability.ScreenCast in media.capabilities
+        val carLife = MediaCapability.CarLife in media.capabilities
+        if (cast || carLife || carPlay.available) add(ProjectionCapability.Navigation)
+        if (cast) {
             add(ProjectionCapability.ScreenCapture)
             add(ProjectionCapability.ManualWifi)
         }
-        if (MediaCapability.CarLife in media.capabilities || carPlay.available) {
-            add(ProjectionCapability.CarLink)
-        }
-        if (MediaCapability.CarLife in media.capabilities) add(ProjectionCapability.DynamicTest)
+        if (carLife || carPlay.available) add(ProjectionCapability.CarLink)
+        if (carLife) add(ProjectionCapability.DynamicTest)
         if (carPlay.available) add(ProjectionCapability.CarPlay)
-        // Wi-Fi Direct group negotiation exists only on the Android cast chain.
-        if (MediaCapability.ScreenCast in media.capabilities && MediaCapability.CarLife in media.capabilities) {
-            add(ProjectionCapability.AutomaticP2p)
-        }
-        if (mapHost.available) add(ProjectionCapability.LandscapeViewer)
+        // Wi-Fi Direct group negotiation exists only on the Android engine.
+        if (cast && carLife) add(ProjectionCapability.AutomaticP2p)
+        add(ProjectionCapability.LandscapeViewer)
     }
 
     override val snapshot: StateFlow<io.github.lswlc33.zeehocoui.projection.ProjectionSnapshot> = orchestrator.snapshot
 
     init {
-        // Native hosts report source, connection and preview changes through these flows. The
+        // The engine reports source, connection and frame changes through this flow. The
         // orchestrator remains the sole owner of the public phase transitions.
         scope.launch {
             combine(media.snapshot, carPlay.state) { _, _ -> Unit }.collect { syncNativeState() }
@@ -101,13 +90,10 @@ public class MediaProjectionHostAdapter(
     /* ------------------------------------------------------------------ settings */
 
     override fun settings(): ProjectionSettings {
-        val raw = buildMap {
-            putAll(media.castSettings())
-            putAll(carPlay.projectionSettings())
-        }
-        val carLife = media.snapshot.value.carLife
-        val savedModel = carLife.text("model").ifBlank { raw["targetModel"].orEmpty() }
-        val savedHost = carLife.text("hostMode").ifBlank { raw["protocol"].orEmpty() }
+        val raw = media.castSettings() + carPlay.projectionSettings()
+        val engine = media.snapshot.value.carLife
+        val savedModel = engine.text("model").ifBlank { raw["targetModel"].orEmpty() }
+        val savedHost = engine.text("hostMode").ifBlank { raw["protocol"].orEmpty() }
         val savedInstrument = instrument(savedModel)
         return ProjectionSettings(
             targetModel = savedModel.ifBlank { DEFAULT_INSTRUMENT },
@@ -135,25 +121,27 @@ public class MediaProjectionHostAdapter(
     }
 
     override fun saveSettings(settings: ProjectionSettings) {
-        val mediaOptions = mapOf(
-            "fps" to settings.fps.toString(),
-            "quality" to settings.quality,
-            "displayMode" to settings.displayMode,
-            "connectionMode" to settings.connectionMode.name,
-            "rememberConnection" to settings.rememberConnection.toString(),
-            "mapKind" to settings.mapKind.name,
-            "followTheme" to settings.followTheme.toString(),
+        media.saveCastSettings(
+            mapOf(
+                "fps" to settings.fps.toString(),
+                "quality" to settings.quality,
+                "displayMode" to settings.displayMode,
+                "connectionMode" to settings.connectionMode.name,
+                "rememberConnection" to settings.rememberConnection.toString(),
+                "mapKind" to settings.mapKind.name,
+                "followTheme" to settings.followTheme.toString(),
+            ),
         )
-        media.saveCastSettings(mediaOptions)
-        carPlay.saveProjectionSettings(mediaOptions + mapOf("targetModel" to settings.targetModel))
+        carPlay.saveProjectionSettings(mapOf("targetModel" to settings.targetModel))
         scope.launch {
-            // The instrument class is owned by the native CarLife session: it fixes the
-            // output frame size and which P2P device name counts as the selected meter.
+            // The instrument class and link host are owned by the engine: they fix the output
+            // frame size and which local car link app is launched.
             val identity = currentIdentity ?: return@launch
-            val selected = instrument(settings.targetModel)?.id ?: return@launch
-            runCatching { media.carLife(identity, "model", buildJsonObject { put("model", selected) }) }
-            runCatching {
-                media.carLife(identity, "host", buildJsonObject { put("host", settings.protocol.ifBlank { HOST_AUTO }) })
+            instrument(settings.targetModel)?.let {
+                runCatching { media.configureProjection(identity, "model", buildJsonObject { put("model", it.id) }) }
+            }
+            if (settings.protocol.isNotBlank()) {
+                runCatching { media.configureProjection(identity, "host", buildJsonObject { put("host", settings.protocol) }) }
             }
         }
     }
@@ -161,8 +149,8 @@ public class MediaProjectionHostAdapter(
     /* ------------------------------------------------------------------- catalog */
 
     override fun catalog(): ProjectionCatalog {
-        val carLife = media.snapshot.value.carLife
-        val instruments = rows(carLife["models"]).mapNotNull { row ->
+        val engine = media.snapshot.value.carLife
+        val instruments = rows(engine["models"]).mapNotNull { row ->
             ProjectionInstrument(
                 id = row.text("id"),
                 title = row.text("title").ifBlank { row.text("id") },
@@ -171,7 +159,7 @@ public class MediaProjectionHostAdapter(
                 fps = row.text("fps").toIntOrNull() ?: 0,
             ).takeIf { it.id.isNotBlank() && it.width > 0 && it.height > 0 }
         }
-        val hosts = rows(carLife["linkHosts"]).mapNotNull { row ->
+        val hosts = rows(engine["linkHosts"]).mapNotNull { row ->
             ProjectionLinkHost(
                 id = row.text("id"),
                 title = row.text("title").ifBlank { row.text("id") },
@@ -186,23 +174,19 @@ public class MediaProjectionHostAdapter(
 
     /** Environment facts only. It never joins a network, requests a permission or starts output. */
     private fun wifiState(): ProjectionWifiState {
-        val cast = media.snapshot.value.cast
-        val environment = cast.text("environmentError")
-        val pairing = CastPairing.parse(pairingText())
-        val credentials = cast.text("profileAvailable") == "true" || pairing?.valid == true
-        val vehicleConnected = cast.text("wifiVerified") == "true" ||
-            media.snapshot.value.carLife.text("connected") == "true"
+        val engine = media.snapshot.value.carLife
+        val environment = engine.text("environmentError")
+        val vehicleConnected = engine.text("connected") == "true" || engine.text("vehicleWifiRoute") == "true"
         return ProjectionWifiState(
-            wifiEnabled = cast.text("wifiEnabled") == "true" || environment == "wifi_permission_denied" ||
-                environment == "hotspot_active" || environment == "wifi_direct_unsupported",
+            wifiEnabled = engine.text("wifiEnabled") == "true",
             wifiConnected = vehicleConnected || environment.isBlank(),
             vehicleConnected = vehicleConnected,
             hotspotActive = environment == "hotspot_active",
-            directSupported = environment != "wifi_direct_unsupported",
+            directSupported = engine.text("directSupported") == "true",
             permissionGranted = environment != "wifi_permission_denied",
-            credentialsAvailable = credentials,
-            // The network name is shown to the user; the password is copied only on request.
-            ssid = cast.text("ssid").ifBlank { pairing?.ssid.orEmpty() },
+            credentialsAvailable = engine.text("profileAvailable") == "true",
+            ssid = engine.text("ssid"),
+            password = engine.text("password"),
             environmentError = environment,
         )
     }
@@ -256,7 +240,7 @@ public class MediaProjectionHostAdapter(
 
     override suspend fun openWifiSettings(): Boolean {
         val identity = currentIdentity ?: return false
-        return runCatching { media.cast(identity, "wifi-settings", castHome()) }.getOrDefault(false)
+        return runCatching { media.openProjectionWifiSettings().also { media.project(identity, "status") } }.getOrDefault(false)
     }
 
     override fun enterLandscapeViewer(): Boolean = ProjectionCapability.LandscapeViewer in capabilities
@@ -268,20 +252,13 @@ public class MediaProjectionHostAdapter(
         val state by snapshot.collectAsState()
         val request = state.request
         when {
-            request == null -> Unit
+            // Mirroring and car link show the live engine surface. Navigation has no surface
+            // here: the page draws the real map, so a mirror preview can never fall back to a map.
+            request == null -> Box(modifier)
             request.mode == ProjectionMode.CarLink && useCarPlay(request) -> carPlay.Preview(modifier)
-            request.mode == ProjectionMode.CarLink -> media.CarLifePreview(request.identity, modifier)
-            request.mode == ProjectionMode.Navigation -> mapHost.Preview(modifier)
-            // Mirroring has no frame tap on this platform yet; the page draws its own waiting
-            // state so a mirror preview can never be mistaken for a navigation map.
-            else -> Unit
+            request.mode == ProjectionMode.Navigation -> Box(modifier)
+            else -> media.CarLifePreview(request.identity, modifier)
         }
-    }
-
-    @Composable
-    override fun LandscapeViewer(modifier: Modifier) {
-        val request = snapshot.value.request
-        if (request?.mode == ProjectionMode.Navigation) mapHost.LandscapeViewer(modifier) else Preview(modifier)
     }
 
     override fun close() {
@@ -309,9 +286,6 @@ public class MediaProjectionHostAdapter(
         return true
     }
 
-    /** The pairing text from the vehicle response; it is the only source of SSID and password. */
-    private fun pairingText(): String = vehicleHome()?.text("wifiAddress").orEmpty()
-
     private fun instrument(id: String): ProjectionInstrument? = catalog().instrument(id)
 
     private fun useCarPlay(request: ProjectionRequest): Boolean {
@@ -321,76 +295,34 @@ public class MediaProjectionHostAdapter(
         return MediaCapability.CarLife !in media.capabilities
     }
 
-    private fun castHome(): JsonObject = buildJsonObject {
-        media.snapshot.value.cast.forEach { (key, value) -> put(key, value) }
-        val options = settings()
-        put("model", options.targetModel)
-        put("width", options.targetWidth)
-        put("height", options.targetHeight)
-        // Without the pairing text the native cast chain has no SSID, password or P2P
-        // address and every action would silently degrade to "not ready".
-        pairingText().takeIf { it.isNotBlank() }?.let { put("wifiAddress", it) }
-    }
-
-    private fun commandOptions(request: ProjectionRequest): JsonObject = buildJsonObject {
-        put("model", request.settings.targetModel)
-        put("width", request.settings.targetWidth)
-        put("height", request.settings.targetHeight)
-        put("protocol", request.settings.protocol)
-        put("fps", request.settings.fps)
-        put("quality", request.settings.quality)
-    }
-
-    /**
-     * The native CarPlay session validates the instrument size and the vehicle hotspot
-     * credentials before it starts; the pairing text is the only place they come from.
-     */
-    private fun carPlayOptions(request: ProjectionRequest): Map<String, String> {
-        val profile = CastPairing.parse(pairingText())
-        return mapOf(
-            "model" to request.settings.targetModel,
-            "width" to request.settings.targetWidth.toString(),
-            "height" to request.settings.targetHeight.toString(),
-            "protocol" to request.settings.protocol,
-            "fps" to request.settings.fps.toString(),
-            "quality" to request.settings.quality,
-            "channel" to (profile?.channel ?: 36).toString(),
-            "ssid" to profile?.ssid.orEmpty(),
-            "password" to profile?.password.orEmpty(),
-        )
-    }
-
     private fun navigationArgs(request: ProjectionRequest): JsonObject {
-        val content = request.content as? ProjectionContent.NavigationMap
+        val content = request.content as? io.github.lswlc33.zeehocoui.projection.ProjectionContent.NavigationMap
         val base = buildJsonObject {
             put("width", request.settings.targetWidth.coerceIn(320, 3840))
             put("height", request.settings.targetHeight.coerceIn(240, 2160))
             put("mode", request.settings.mapKind.name)
             put("cruise", content?.cruise == true)
         }
-        val frame = content?.frameArgs ?: JsonObject(emptyMap())
-        return JsonObject(base + frame)
+        return JsonObject(base + (content?.frameArgs ?: JsonObject(emptyMap())))
     }
 
-    /**
-     * Polls the native status so the snapshot reflects the real session. A failed probe
-     * is advisory: the next command still returns an explicit failure.
-     */
+    private fun engineContent(request: ProjectionRequest): io.github.lswlc33.zeehocoui.projection.ProjectionContent? =
+        when (request.mode) {
+            ProjectionMode.Mirror -> io.github.lswlc33.zeehocoui.projection.ProjectionContent.FullScreenMirror
+            ProjectionMode.CarLink -> io.github.lswlc33.zeehocoui.projection.ProjectionContent.LocalCarLink(request.settings.protocol)
+            ProjectionMode.Navigation -> io.github.lswlc33.zeehocoui.projection.ProjectionContent.NavigationMap(
+                mapKind = request.settings.mapKind,
+                cruise = (request.content as? io.github.lswlc33.zeehocoui.projection.ProjectionContent.NavigationMap)?.cruise == true,
+                frameArgs = navigationArgs(request),
+            )
+        }
+
+    /** Re-reads the engine so the snapshot reflects the real session; a failed probe is advisory. */
     private suspend fun pollNative(request: ProjectionRequest) {
         val identity = request.identity ?: return
         try {
-            when (request.mode) {
-                ProjectionMode.Mirror -> media.cast(
-                    identity = identity,
-                    action = "status",
-                    home = castHome(),
-                    tier = request.settings.quality,
-                    displayMode = request.settings.displayMode,
-                    fps = request.settings.fps,
-                )
-                ProjectionMode.CarLink -> if (!useCarPlay(request)) media.carLife(identity, "status")
-                ProjectionMode.Navigation -> media.carLife(identity, "status")
-            }
+            if (useCarPlay(request)) return
+            media.project(identity, "status", args = buildJsonObject { put("mode", request.mode.name) })
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -416,45 +348,30 @@ public class MediaProjectionHostAdapter(
     }
 
     private fun nativeState(request: ProjectionRequest): NativeState = when (request.mode) {
-        ProjectionMode.Mirror -> castNativeState()
-        ProjectionMode.CarLink -> if (useCarPlay(request)) carPlayNativeState() else carLifeNativeState()
-        ProjectionMode.Navigation -> carLifeNativeState(navigation = true)
-    }
-
-    private fun castNativeState(): NativeState {
-        val status = media.snapshot.value.cast
-        val phase = status.text("phase").lowercase()
-        val sessionActive = status.text("sessionActive") == "true"
-        val outputPhase = phase in setOf("handshaking", "ready", "casting", "active", "paused", "streaming")
-        val firstFrame = status.text("firstFrame") == "true" || status.text("previewAvailable") == "true"
-        return NativeState(
-            accepted = MediaCapability.ScreenCast in media.capabilities,
-            permissionGranted = status.text("permissionGranted") == "true" || sessionActive || outputPhase,
-            connected = (status.text("wifiVerified") == "true" || sessionActive) && (outputPhase || sessionActive),
-            firstFrame = firstFrame,
-            previewAvailable = firstFrame,
-            outputStarted = sessionActive,
-            message = status.text("reason", "message", "connection", fallback = phase),
-            wifi = wifiState(),
+        ProjectionMode.Mirror -> engineNativeState(sourceReady = { it.text("localScreenRunning") == "true" })
+        ProjectionMode.CarLink -> if (useCarPlay(request)) carPlayNativeState()
+        else engineNativeState(sourceReady = { it.text("carLifeRunning") == "true" })
+        ProjectionMode.Navigation -> engineNativeState(
+            sourceReady = { it.text("navigationRunning") == "true" },
+            navigation = true,
         )
     }
 
-    private fun carLifeNativeState(navigation: Boolean = false): NativeState {
-        val status = media.snapshot.value.carLife
-        val source = status.text("source").lowercase()
-        val sourceReady = status.text("carLifeRunning") == "true" || source.contains("start") || source.contains("ready")
-        val outputRunning = status.text("outputRunning") == "true"
-        val firstFrame = status.text("firstFrame") == "true" || status.text("previewAvailable") == "true"
-        val navigationRunning = status.text("navigationRunning") == "true"
+    private fun engineNativeState(sourceReady: (JsonObject) -> Boolean, navigation: Boolean = false): NativeState {
+        val engine = media.snapshot.value.carLife
+        val outputRunning = engine.text("outputRunning") == "true"
+        val testPattern = engine.text("testPattern") == "true"
         return NativeState(
-            accepted = MediaCapability.CarLife in media.capabilities,
-            sourceReady = if (navigation) navigationRunning else sourceReady,
-            connected = status.text("connected") == "true",
-            firstFrame = firstFrame,
-            previewAvailable = firstFrame || navigationRunning,
+            accepted = true,
+            permissionGranted = engine.text("permissionGranted") == "true" || engine.text("localScreenRunning") == "true",
+            sourceReady = sourceReady(engine),
+            connected = engine.text("connected") == "true",
+            firstFrame = engine.text("firstFrame") == "true",
+            previewAvailable = engine.text("previewAvailable") == "true",
             outputStarted = outputRunning,
-            message = status.text("error", "connection", "output", fallback = source),
+            message = engine.text("error", "connection", "output", fallback = engine.text("source")),
             wifi = wifiState(),
+            testPattern = testPattern,
         )
     }
 
@@ -479,12 +396,11 @@ public class MediaProjectionHostAdapter(
             pollNative(request)
             val state = nativeState(request)
             return when (request.mode) {
-                ProjectionMode.Mirror -> state.result()
-                ProjectionMode.CarLink -> state.result()
+                ProjectionMode.Mirror, ProjectionMode.CarLink -> state.result()
                 ProjectionMode.Navigation -> ProjectionDriverResult(
-                    accepted = MediaCapability.CarLife in media.capabilities || MediaCapability.ScreenCast in media.capabilities,
+                    accepted = ProjectionCapability.Navigation in capabilities,
                     mapReady = true,
-                    previewAvailable = true,
+                    connected = state.connected,
                     message = "导航内容已就绪",
                     wifi = state.wifi,
                 )
@@ -492,16 +408,14 @@ public class MediaProjectionHostAdapter(
         }
 
         override suspend fun environment(): ProjectionWifiState {
-            val identity = currentIdentity
-            if (identity != null) pollNative(currentRequest ?: return wifiState())
+            currentRequest?.let { pollNative(it) }
             return wifiState()
         }
 
         /**
-         * Brings the phone onto the vehicle network. Android negotiates the Wi-Fi Direct
-         * group from the pairing credentials (or, in manual mode, only verifies the SSID
-         * the user joined by hand). iOS has no P2P: it joins the vehicle hotspot through
-         * the system prompt or relies on the CarPlay session.
+         * Brings the phone onto the vehicle network. Android negotiates the Wi-Fi Direct group
+         * from the pairing credentials; manual mode only verifies the network the user joined.
+         * iOS has no P2P: CarPlay establishes its own session.
          */
         override suspend fun connectVehicle(request: ProjectionRequest): ProjectionDriverResult {
             val identity = request.identity ?: return ProjectionDriverResult(accepted = false, message = "需要账号与车辆信息")
@@ -515,45 +429,40 @@ public class MediaProjectionHostAdapter(
             if (manual && !environment.wifiEnabled) {
                 return ProjectionDriverResult(accepted = false, message = "Wi-Fi 未开启，请先开启 Wi-Fi 并连接车机网络", wifi = environment)
             }
-            return when (request.mode) {
-                ProjectionMode.Mirror -> {
-                    if (pairingText().isBlank() && !manual) {
-                        ProjectionDriverResult(accepted = false, message = "缺少车机配对信息，请先在投放设置中手动连接车机 Wi-Fi", wifi = environment)
-                    } else {
-                        val action = if (manual) "check" else "connect"
-                        val accepted = commandCast(request, action)
-                        pollNative(request)
-                        val state = nativeState(request)
-                        state.result(
-                            accepted = accepted || state.connected,
-                            message = state.message.ifBlank { if (state.connected) "车机网络已连接" else "车机网络连接失败，请确认车机已进入投屏模式" },
-                        )
-                    }
-                }
-                ProjectionMode.CarLink, ProjectionMode.Navigation -> {
-                    val accepted = runCatching { media.carLife(identity, "vehicle-connect") }
-                        .onFailure { if (it is CancellationException) throw it }
-                        .getOrDefault(false)
-                    pollNative(request)
-                    val state = nativeState(request)
-                    state.result(
-                        accepted = accepted || state.connected,
-                        message = state.message.ifBlank { if (state.connected) "车机网络已连接" else "未找到车机，请确认车机已进入投屏模式" },
-                    )
-                }
-            }
-        }
-
-        override suspend fun requestScreenCapturePermission(request: ProjectionRequest): ProjectionDriverResult {
-            if (request.identity == null || ProjectionCapability.ScreenCapture !in capabilities) {
-                return ProjectionDriverResult(accepted = false, message = "此设备不支持录屏")
-            }
-            val accepted = commandCast(request, "start")
+            val accepted = command(request) { media.connectProjection(identity, manual) }
             pollNative(request)
             val state = nativeState(request)
             return state.result(
-                accepted = accepted || state.permissionGranted || state.connected,
-                message = state.message.ifBlank { if (accepted) "等待录屏授权" else "录屏授权被拒绝" },
+                accepted = accepted && state.connected,
+                connected = state.connected,
+                message = when {
+                    state.connected -> "车机网络已连接"
+                    environment.environmentError == "wifi_disabled" -> "Wi-Fi 未开启，请先开启 Wi-Fi"
+                    environment.environmentError == "hotspot_active" -> "热点已开启，请先关闭热点"
+                    environment.environmentError == "wifi_permission_denied" -> "缺少附近设备或定位权限"
+                    !environment.credentialsAvailable && !manual -> "缺少车机配对信息，请在投放设置中手动连接车机 Wi-Fi"
+                    else -> state.message.ifBlank { "未找到车机，请确认车机已进入投屏模式" }
+                },
+            )
+        }
+
+        override suspend fun requestScreenCapturePermission(request: ProjectionRequest): ProjectionDriverResult {
+            val identity = request.identity
+            if (identity == null || ProjectionCapability.ScreenCapture !in capabilities) {
+                return ProjectionDriverResult(accepted = false, message = "此设备不支持录屏")
+            }
+            // Step 1 of phone mirroring: bring the vehicle network up and ask the system for
+            // screen capture now. The granted result is cached by the host and reused by the
+            // start step, so "start projection" does not ask a second time.
+            val connected = connectVehicle(request)
+            if (!connected.connected) return connected
+            val granted = command(request) { media.project(it, "request-permission") }
+            pollNative(request)
+            val state = nativeState(request)
+            val permission = granted || state.permissionGranted
+            return state.copy(permissionGranted = permission, connected = true).result(
+                accepted = permission,
+                message = if (permission) "录屏权限已获得" else "录屏权限未授予",
             )
         }
 
@@ -562,11 +471,11 @@ public class MediaProjectionHostAdapter(
                 return ProjectionDriverResult(accepted = false, message = "此设备不支持手机互联")
             }
             val accepted = if (useCarPlay(request)) {
-                runCatching { carPlay.start(carPlayOptions(request)) }
+                runCatching { carPlay.start(mapOf("model" to request.settings.targetModel)) }
                     .onFailure { if (it is CancellationException) throw it }
                     .getOrDefault(false)
             } else {
-                commandCarLife(request, "source")
+                command(request) { media.project(it, "start", engineContent(request)) }
             }
             pollNative(request)
             val state = nativeState(request)
@@ -577,28 +486,18 @@ public class MediaProjectionHostAdapter(
         }
 
         override suspend fun startVehicleOutput(request: ProjectionRequest): ProjectionDriverResult {
-            var state = nativeState(request)
-            if (state.outputStarted) return state.result()
+            nativeState(request).takeIf { it.outputStarted }?.let { return it.result() }
             val accepted = when (request.mode) {
-                ProjectionMode.Mirror -> commandCast(request, "start")
-                ProjectionMode.CarLink -> {
-                    if (useCarPlay(request)) {
-                        // CarPlay's start command owns both the source and its receiver session.
-                        state.connected
-                    } else {
-                        waitForInstrumentRoute()
-                        commandCarLife(request, "output")
-                    }
+                ProjectionMode.CarLink -> if (useCarPlay(request)) {
+                    nativeState(request).connected
+                } else {
+                    command(request) { media.project(it, "start", engineContent(request)) }
                 }
-                ProjectionMode.Navigation -> {
-                    waitForInstrumentRoute()
-                    runCatching { media.carLife(request.identity!!, "navigation-start", navigationArgs(request)) }
-                        .onFailure { if (it is CancellationException) throw it }
-                        .getOrDefault(false)
-                }
+                ProjectionMode.Mirror, ProjectionMode.Navigation ->
+                    command(request) { media.project(it, "start", engineContent(request)) }
             }
             pollNative(request)
-            state = nativeState(request)
+            val state = nativeState(request)
             return state.result(
                 accepted = accepted || state.outputStarted || state.connected,
                 message = state.message.ifBlank { if (accepted) "车机输出已启动，等待首帧" else "车机输出启动失败" },
@@ -609,20 +508,16 @@ public class MediaProjectionHostAdapter(
             if (ProjectionCapability.DynamicTest !in capabilities) {
                 return ProjectionDriverResult(accepted = false, message = "此设备不支持动态图投送测试")
             }
-            val identity = request.identity ?: return ProjectionDriverResult(accepted = false, message = "需要账号与车辆信息")
-            waitForInstrumentRoute()
-            val accepted = runCatching { media.carLife(identity, "test") }
-                .onFailure { if (it is CancellationException) throw it }
-                .getOrDefault(false)
+            val accepted = command(request) { media.project(it, "test") }
             pollNative(request)
             val state = nativeState(request)
-            val streaming = media.snapshot.value.carLife.text("testPattern") == "true"
+            val streaming = state.testPattern
             return state.result(
                 accepted = accepted || streaming,
                 firstFrame = streaming,
                 previewAvailable = streaming,
                 connected = streaming || state.connected,
-                message = if (streaming) "动态测试图正在投送" else state.message.ifBlank { "动态图测试启动失败" },
+                message = if (streaming) "动态测试图正在投送" else state.message.ifBlank { "动态图测试启动失败，请先连接车机" },
             )
         }
 
@@ -630,52 +525,19 @@ public class MediaProjectionHostAdapter(
             val request = currentRequest ?: return
             val identity = request.identity ?: return
             try {
-                when (request.mode) {
-                    ProjectionMode.Mirror -> media.cast(identity, "stop", castHome())
-                    ProjectionMode.CarLink -> if (useCarPlay(request)) {
-                        carPlay.stop()
-                    } else {
-                        media.carLife(identity, "stop-output")
-                        media.carLife(identity, "stop-source")
-                    }
-                    ProjectionMode.Navigation -> media.carLife(identity, "navigation-stop")
-                }
+                if (request.mode == ProjectionMode.CarLink && useCarPlay(request)) carPlay.stop()
+                else media.project(identity, "stop")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Stop remains idempotent even when the native session already disappeared.
+                // Stop remains idempotent even when the engine session already disappeared.
             }
         }
 
-        /** The instrument route is negotiated asynchronously; output is rejected without it. */
-        private suspend fun waitForInstrumentRoute() {
-            withTimeoutOrNull(ROUTE_WAIT_MS) {
-                while (media.snapshot.value.carLife.text("connected") != "true") delay(150)
-            }
-        }
-
-        private suspend fun commandCast(request: ProjectionRequest, action: String): Boolean {
+        private suspend fun command(request: ProjectionRequest, block: suspend (AppFeatureIdentity) -> Boolean): Boolean {
             val identity = request.identity ?: return false
             return try {
-                media.cast(
-                    identity = identity,
-                    action = action,
-                    home = castHome(),
-                    tier = request.settings.quality,
-                    displayMode = request.settings.displayMode,
-                    fps = request.settings.fps,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        private suspend fun commandCarLife(request: ProjectionRequest, action: String): Boolean {
-            val identity = request.identity ?: return false
-            return try {
-                media.carLife(identity, action, commandOptions(request))
+                block(identity)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -694,6 +556,7 @@ public class MediaProjectionHostAdapter(
         val outputStarted: Boolean = false,
         val message: String = "",
         val wifi: ProjectionWifiState = ProjectionWifiState(),
+        val testPattern: Boolean = false,
     ) {
         fun result(
             accepted: Boolean = this.accepted,
@@ -714,8 +577,6 @@ public class MediaProjectionHostAdapter(
     }
 
     public companion object {
-        /** Bounded wait for the P2P route; `navigation-connect` itself allows 45 s. */
-        private const val ROUTE_WAIT_MS = 46_000L
         private const val HOST_AUTO = "AUTO"
         private const val DEFAULT_INSTRUMENT = "ZEEHO"
     }

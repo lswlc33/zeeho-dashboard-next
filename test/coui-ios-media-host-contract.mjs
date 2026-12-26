@@ -14,8 +14,8 @@ for(const capability of ['Files','Playback','AudioEditing','WallpaperRendering',
 has(host,'MediaCapability.ScreenCast');
 absent(host,'MediaCapability.CarLife');
 has(host,'screenCast?.targetAvailable == true');
-for(const action of ['"connect" ->','"check" ->','"wifi-settings" ->','openCastWifiSettings','IosMeterNetworkClient.probeCastStatus']) has(host,action);
-for(const token of ['put("wifiVerified", castWifiVerified)','put("profileAvailable", delegate.targetAvailable && network.profileReady)','put("logs", buildJsonArray']) has(host,token);
+for(const action of ['"status" ->','"start" ->','"stop" ->','openCastWifiSettings','IosMeterNetworkClient.probeCastStatus','override suspend fun connectProjection']) has(host,action);
+for(const token of ['put("wifiVerified", castWifiVerified)','put("profileAvailable", delegate?.targetAvailable == true && network.profileReady)','put("logs", buildJsonArray']) has(host,token);
 for(const method of ['override suspend fun pick','override suspend fun prepareAudio','override suspend fun renderWallpaper','override suspend fun previewAudio','override fun stopPreview','override suspend fun saveHomeAppearance','override fun HomeWallpaper']) has(host,method);
 for(const token of ['AVAudioPlayer','AVAssetExportSession','AVAssetExportPresetAppleM4A','CMTimeRangeMake','UIImagePNGRepresentation','UIImageJPEGRepresentation','UIGraphicsBeginImageContextWithOptions','iosReadBounded','NSDataWritingFileProtectionComplete','MediaHomeWallpaperHost']) has(host,token);
 for(const token of ['UIDocumentPickerViewController','didPickDocumentsAtURLs','documentPickerWasCancelled','presentationControllerDidDismiss','presenter: () -> UIViewController?']) has(picker,token);

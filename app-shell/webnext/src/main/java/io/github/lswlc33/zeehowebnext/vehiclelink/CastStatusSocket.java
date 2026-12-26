@@ -1,4 +1,4 @@
-package io.github.lswlc33.zeehowebnext.cast;
+package io.github.lswlc33.zeehowebnext.vehiclelink;
 
 import java.io.IOException;
 import java.net.ConnectException;
@@ -23,12 +23,12 @@ public final class CastStatusSocket {
     }
 
     public static boolean isAnnouncementPort(int port) {
-        return port >= CastWire.PORT_STATUS && port <= CastWire.PORT_STATUS + 9;
+        return port >= PxcWire.PORT_STATUS && port <= PxcWire.PORT_STATUS + 9;
     }
 
     public static Socket connect(String host, int timeout, boolean zeeho, int advertisedPort,
                                  BoundSocket bound, Attempt attempt) throws IOException {
-        int first = CastWire.PORT_STATUS;
+        int first = PxcWire.PORT_STATUS;
         LinkedHashSet<Integer> ports = new LinkedHashSet<>();
         if (zeeho && isAnnouncementPort(advertisedPort)) ports.add(advertisedPort);
         // EasyConn firmware tries ten consecutive ports if the default bind fails.

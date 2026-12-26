@@ -5,23 +5,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Box
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
+import io.github.lswlc33.zeehocoui.projection.ProjectionContent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 
 /** Native work only. Cloud requests and their confirmation/readback live in common UI. */
 enum class MediaCapability { Files, Playback, AudioEditing, SoundTransfer, SoundDirect, WallpaperRendering, WallpaperTransfer, ScreenCast, CarLife, HomeWallpaper, VehicleArtwork }
 enum class MediaAssetKind { Audio, Image, Model }
-
-/**
- * The three phone-to-instrument surfaces share one projection transport.  The
- * target only selects the content producer; connection, identity and lifecycle
- * remain owned by the native host.
- */
-enum class UnifiedProjectionTarget { Screen, CarLife, Navigation }
 
 /** sourceRef is opaque to common UI; bytes are bounded and belong to this selection. */
 class MediaAsset(
@@ -76,44 +68,31 @@ interface MediaHostPort {
     suspend fun scanSound(identity: AppFeatureIdentity): Boolean = false
     /** true only after the vehicle acknowledges this payload. Does not update the cloud. */
     suspend fun sendSound(identity: AppFeatureIdentity, address: String, deviceName: String, audioNo: Int, payload: ByteArray): Boolean = false
+
     /**
-     * Legacy page/native seam. New projection pages must use [ProjectionHostPort] instead.
-     * Retained so existing non-projection media consumers remain source-compatible during migration.
+     * The single phone-to-instrument projection entry. [content] picks the frame source
+     * (whole-phone mirror, local car link or navigation map); the platform owns connection,
+     * encoding and the instrument protocol. `action` is one of `status`, `start`, `stop`,
+     * `test`, `wifi-settings`. A true result only means the request was accepted: a frame is
+     * reported through [snapshot] and never inferred from this return value.
      */
-    @Deprecated("Use ProjectionHostPort for projection pages; retained for legacy media consumers.")
-    suspend fun cast(identity: AppFeatureIdentity, action: String, home: JsonObject, tier: String = "auto", displayMode: String = "original", fps: Int = 60, bitrate: Int = 6_291_456): Boolean = false
-    /** Unified entry point for screen cast, CarLife and navigation projection. */
-    suspend fun unifiedProjection(
+    suspend fun project(
         identity: AppFeatureIdentity,
-        target: UnifiedProjectionTarget,
         action: String,
+        content: ProjectionContent? = null,
         args: JsonObject = JsonObject(emptyMap()),
-    ): Boolean = when (target) {
-        UnifiedProjectionTarget.Screen -> cast(
-            identity = identity,
-            action = action,
-            home = args,
-            tier = (args["tier"] as? JsonPrimitive)?.contentOrNull ?: "auto",
-            displayMode = (args["displayMode"] as? JsonPrimitive)?.contentOrNull ?: "original",
-            fps = (args["fps"] as? JsonPrimitive)?.intOrNull ?: 60,
-            bitrate = (args["bitrate"] as? JsonPrimitive)?.intOrNull ?: 6_291_456,
-        )
-        UnifiedProjectionTarget.CarLife -> carLife(identity, action, args)
-        UnifiedProjectionTarget.Navigation -> carLife(identity, when (action) {
-            "connect" -> "navigation-connect"
-            "start" -> "navigation-start"
-            "stop" -> "navigation-stop"
-            else -> action
-        }, args)
-    }
+    ): Boolean = false
+
+    /** Joins (manual = only verifies) the vehicle network. Starts no content. */
+    suspend fun connectProjection(identity: AppFeatureIdentity, manual: Boolean = false): Boolean = false
+
+    /** Changes one engine setting (model, host, fps, displayMode, quality) while idle. */
+    suspend fun configureProjection(identity: AppFeatureIdentity, key: String, args: JsonObject = JsonObject(emptyMap())): Boolean = false
+
+    suspend fun openProjectionWifiSettings(): Boolean = false
+
     @Composable
     fun ScreenCastPicker(modifier: Modifier) {}
-    /**
-     * Legacy page/native seam. New projection pages must use [ProjectionHostPort] instead.
-     * Retained so existing non-projection media consumers remain source-compatible during migration.
-     */
-    @Deprecated("Use ProjectionHostPort for projection pages; retained for legacy media consumers.")
-    suspend fun carLife(identity: AppFeatureIdentity, action: String, args: JsonObject = JsonObject(emptyMap())): Boolean = false
     /** Native package/connection work. Cloud detail and receipt calls remain in common. */
     suspend fun wallpaper(identity: AppFeatureIdentity, action: String, spec: JsonObject,
         main: MediaAsset? = null, speed: MediaAsset? = null, manual: Boolean = false): Boolean = false
@@ -144,7 +123,10 @@ interface MediaHostPort {
     ) {
         VehicleArtworkPreview(identity, modifier, fallback = fallback)
     }
-    /** Live decoded source surface and touch bridge only; settings/layout remain in common UI. */
+    /**
+     * Live decoded source surface of the running projection (car link picture or the
+     * mirrored phone screen) and its touch bridge. Idle platforms render nothing.
+     */
     @Composable
     fun CarLifePreview(identity: AppFeatureIdentity?, modifier: Modifier) { Box(modifier) }
     fun cancel() { stopPreview() }

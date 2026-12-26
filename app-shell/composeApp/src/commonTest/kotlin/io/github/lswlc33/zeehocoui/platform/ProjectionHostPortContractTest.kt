@@ -54,37 +54,32 @@ class ProjectionHostPortContractTest {
 
     @Test
     fun acceptedNativeStartWithoutFrameRemainsWaiting() = runTest {
-        val mediaState = MutableStateFlow(
+        // The engine reports the route up and the output session running, but has not sent
+        // a frame yet. The host must stay in WaitingFirstFrame and never claim Streaming.
+        val snapshot = MutableStateFlow(
             MediaHostSnapshot(
-                cast = buildJsonObject {
-                    put("phase", "active")
-                    put("sessionActive", true)
-                    put("wifiVerified", true)
+                carLife = buildJsonObject {
+                    put("connected", true)
+                    put("localScreenRunning", true)
+                    put("outputRunning", true)
+                    put("firstFrame", false)
+                    put("previewAvailable", false)
+                    put("profileAvailable", true)
                 },
             ),
         )
         val media = object : MediaHostPort {
-            override val capabilities: Set<MediaCapability> = setOf(MediaCapability.ScreenCast)
-            override val snapshot = mediaState.asStateFlow()
+            override val capabilities: Set<MediaCapability> = setOf(MediaCapability.ScreenCast, MediaCapability.CarLife)
+            override val snapshot = snapshot.asStateFlow()
 
-            override suspend fun cast(
+            override suspend fun connectProjection(identity: AppFeatureIdentity, manual: Boolean): Boolean = true
+
+            override suspend fun project(
                 identity: AppFeatureIdentity,
                 action: String,
-                home: JsonObject,
-                tier: String,
-                displayMode: String,
-                fps: Int,
-                bitrate: Int,
-            ): Boolean {
-                mediaState.value = mediaState.value.copy(
-                    cast = buildJsonObject {
-                        put("phase", "active")
-                        put("sessionActive", true)
-                        put("wifiVerified", true)
-                    },
-                )
-                return action == "start"
-            }
+                content: ProjectionContent?,
+                args: JsonObject,
+            ): Boolean = action == "start" || action == "status"
         }
 
         val host = MediaProjectionHostAdapter(media, NoIosCarPlayBridge)
@@ -93,7 +88,6 @@ class ProjectionHostPortContractTest {
         assertFalse(result)
         assertEquals(ProjectionPhase.WaitingFirstFrame, host.snapshot.value.phase)
         assertFalse(host.snapshot.value.firstFrame)
-        assertFalse(host.snapshot.value.previewAvailable)
         assertTrue(host.snapshot.value.phase != ProjectionPhase.Streaming)
         host.close()
     }

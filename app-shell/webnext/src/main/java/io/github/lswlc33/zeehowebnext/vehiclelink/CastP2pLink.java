@@ -1,4 +1,4 @@
-package io.github.lswlc33.zeehowebnext.cast;
+package io.github.lswlc33.zeehowebnext.vehiclelink;
 
 import io.github.lswlc33.zeehowebnext.InstrumentSocketDiagnostics;
 
@@ -750,7 +750,7 @@ public final class CastP2pLink {
                     int advertisedPort = zeeho ? EasyConnDiscovery.findPort(context, route, host,
                             () -> isProbeActive(generation)) : 0;
                     if (zeeho && isProbeActive(generation)) log("status-discovery", payload("port", advertisedPort));
-                    socket = CastStatusSocket.connect(host, CastWire.STATUS_PROBE_CONNECT_TIMEOUT_MS, zeeho, advertisedPort, () -> {
+                    socket = CastStatusSocket.connect(host, PxcWire.STATUS_PROBE_CONNECT_TIMEOUT_MS, zeeho, advertisedPort, () -> {
                         synchronized (lifecycleLock) {
                             if (!isProbeActive(generation)) throw new IOException("probe stopped");
                             probeSocket = newSocketBoundTo(target, route);
@@ -765,17 +765,17 @@ public final class CastP2pLink {
                         put(detail, "elapsedMs", elapsedMs);
                         if (isProbeActive(generation)) log("status-connect", detail);
                     });
-                    socket.setSoTimeout(CastWire.STATUS_PROBE_READ_TIMEOUT_MS);
+                    socket.setSoTimeout(PxcWire.STATUS_PROBE_READ_TIMEOUT_MS);
                     String legacyBody = String.format(PROBE_BODY_TEMPLATE, context.getPackageName());
                     String body = legacyBody.substring(0, legacyBody.length() - 1)
                             + ",\"displayMode\":\"" + displayMode + "\"}";
                     OutputStream output = socket.getOutputStream();
-                    CastWire.writeFrame(output, new CastWire.ControlFrame(
-                            CastWire.STATUS_PROBE_REQUEST, body.getBytes(UTF_8)).toBytes());
+                    PxcWire.writeFrame(output, new PxcWire.ControlFrame(
+                            PxcWire.STATUS_PROBE_REQUEST, body.getBytes(UTF_8)).toBytes());
                     log("status-request-sent", payload("port", socket.getPort()));
-                    CastWire.ControlFrame reply = CastWire.ControlFrame.read(socket.getInputStream());
+                    PxcWire.ControlFrame reply = PxcWire.ControlFrame.read(socket.getInputStream());
                     boolean accepted = reply != null
-                            && reply.type == CastWire.STATUS_PROBE_RESPONSE
+                            && reply.type == PxcWire.STATUS_PROBE_RESPONSE
                             && acceptsDisplayMode(displayMode, reply.bodyText());
                     long elapsed = System.currentTimeMillis() - startedAt;
                     synchronized (lifecycleLock) {
@@ -948,7 +948,7 @@ public final class CastP2pLink {
             connectedPorts = 0;
             streaming = false;
             final long generation = listenerSerial.incrementAndGet();
-            int[] ports = new int[]{CastWire.PORT_DATA, CastWire.PORT_MEDIA, CastWire.PORT_CONTROL};
+            int[] ports = new int[]{PxcWire.PORT_DATA, PxcWire.PORT_MEDIA, PxcWire.PORT_CONTROL};
             for (int i = 0; i < ports.length; i++) {
                 final int port = ports[i];
                 if (!isActive() || listenerSerial.get() != generation) return;
@@ -1055,7 +1055,7 @@ public final class CastP2pLink {
                     if (protocolAccepted) deliverSocket(port, socket);
                     else {
                         // 10922 允许并发双控制通道；其余端口仅保留最新连接，协议应答前不处理请求。
-                        if (port != CastWire.PORT_CONTROL) {
+                        if (port != PxcWire.PORT_CONTROL) {
                             for (int i = pendingSockets.size() - 1; i >= 0; i--) {
                                 if (pendingSockets.get(i).port == port) {
                                     closeQuietly(pendingSockets.remove(i).socket);
@@ -1070,7 +1070,7 @@ public final class CastP2pLink {
     }
 
     private void deliverSocket(int port, Socket socket) {
-        connectedPorts |= port == CastWire.PORT_DATA ? 1 : port == CastWire.PORT_MEDIA ? 2 : 4;
+        connectedPorts |= port == PxcWire.PORT_DATA ? 1 : port == PxcWire.PORT_MEDIA ? 2 : 4;
         if (connectedPorts == 7 && streaming) cancelTimeout();
         callback.onSocket(port, socket);
     }
@@ -1086,10 +1086,10 @@ public final class CastP2pLink {
 
     /** 各端口 accept 时的读超时（CAST.md §3.1；10920 在收到 113 后会切到 2 s）。 */
     public static int soTimeoutFor(int port) {
-        if (port == CastWire.PORT_CONTROL) {
+        if (port == PxcWire.PORT_CONTROL) {
             return SO_TIMEOUT_CONTROL;
         }
-        if (port == CastWire.PORT_DATA) {
+        if (port == PxcWire.PORT_DATA) {
             return SO_TIMEOUT_DATA_BEFORE_CAST;
         }
         return SO_TIMEOUT_MEDIA;

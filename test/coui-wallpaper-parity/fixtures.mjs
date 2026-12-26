@@ -30,7 +30,7 @@ final class InductiveUi {
 }`,
 'io/github/lswlc33/zeehowebnext/VehicleP2pConnection.java': `package io.github.lswlc33.zeehowebnext;
 import android.content.Context; import android.os.Handler; import java.net.Socket; import java.io.IOException;
-import io.github.lswlc33.zeehowebnext.cast.CastProfile;
+import io.github.lswlc33.zeehowebnext.vehiclelink.CastProfile;
 final class VehicleP2pConnection {
  interface Listener { void onConnected(long job,Connection c); void onError(long job,String code); }
  static final class Connection { String carIp; Socket newSocket() throws IOException {throw new IOException("fixture");} }

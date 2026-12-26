@@ -1,7 +1,7 @@
 package io.github.lswlc33.zeehowebnext;
 
 import io.github.lswlc33.zeehowebnext.CouiWallpaperManualRoute.WifiRouteCompatibility;
-import io.github.lswlc33.zeehowebnext.cast.CastP2pLink;
+import io.github.lswlc33.zeehowebnext.vehiclelink.CastP2pLink;
 import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;

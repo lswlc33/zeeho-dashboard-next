@@ -4,13 +4,10 @@
 # 以下保留约束防止 R8 后入口静默失效，不能因语言类型就省掉。
 
 # ---------------- 1. WebView 的 JS 接口（仅对存活类生效） ----------------
-# 保留存活类上的 @JavascriptInterface 方法名；废弃的旧 Web 壳桥（ShellBridge / ZeehoCastBridge）
-# 已不再整体保活，原生代码对其静态方法的调用由 R8 自动追踪保留。
+# 保留存活类上的 @JavascriptInterface 方法名；已移除的旧 Web 壳桥不再保活。
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
-# 投屏服务由 Manifest 按名字拉起（foregroundServiceType=mediaProjection），显式保留。
--keep class io.github.lswlc33.zeehowebnext.cast.CastService { *; }
 
 # ---------------- 2. 四大组件与入口类 ----------------
 # AndroidManifest 里实际声明的 Activity/Service/Provider/Receiver 已由 AGP 自动生成的

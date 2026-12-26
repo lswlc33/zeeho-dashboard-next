@@ -64,8 +64,6 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
-import io.github.lswlc33.zeehowebnext.cast.ZeehoCastBridge;
-import io.github.lswlc33.zeehowebnext.cast.ZeehoCastShell;
 
 import java.util.Locale;
 
@@ -157,7 +155,6 @@ public final class MainActivity extends Activity {
      * 必须留字段强引用：WebView 侧不保证持住 JavaBridge 对象，被 GC 掉的表现是
      * 页面调 {@code window.ZeehoCast.xxx()} 报 “object has no method”。
      */
-    private ZeehoCastBridge castBridge;
     private String baseUrl = PROD_BASE_FOR_CACHE;
     private String versionName = "1.0";
     private int versionCode;
@@ -470,12 +467,8 @@ public final class MainActivity extends Activity {
         // 挂桥只是暴露能力，页面默认仍走网页直连，账号页里选「App 代发」才用它。
         txnBridge = new WebRequestBridge(this);
         webView.addJavascriptInterface(txnBridge, "ZeehoShellTxn");
-        // 投屏桥（2026-10-30）：页面里的 window.ZeehoCast。挂桥本身不申请任何权限、不起服务，
-        // 只是把方法暴露出去；真正开始投屏要等页面点“开始投屏”。
-        castBridge = ZeehoCastShell.install(this, webView);
-        // 权限**现在就申请一次**，别等用户点开始：Wi-Fi Direct 扫描和前台服务通知都要它，
-        // 等点下去再弹窗会让第一次投屏必然失败一轮（这是 Motexa 那边的原始行为）。
-        ZeehoCastShell.requestPermissions(this);
+        // Vehicle projection moved to the unified engine behind the native COUI pages; the
+        // WebView no longer exposes a projection bridge and no permission is asked here.
         applyBarAppearance(dark);
 
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -757,9 +750,6 @@ public final class MainActivity extends Activity {
         // 挂着的摄像头请求同样必须 deny：否则页面里那句 await getUserMedia 永不 settle
         revokeCameraScanDocument();
         settleMediaRequest(false); settleAudioRequest(false);
-        // 解绑投屏事件监听（不会停掉正在跑的投屏服务：那是前台服务，用户从通知里停）
-        ZeehoCastShell.release(castBridge);
-        castBridge = null;
         if (cache != null) cache.shutdown();
         if (marketRoute != null) marketRoute.close();
         // 生命周期不等磁盘；进程级队列不会随 Activity 销毁丢掉最后一份待办。
@@ -1121,9 +1111,30 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** Default ports for http/https; other schemes keep their explicit port. */
+    private static int effectivePort(Uri uri) {
+        int port = uri.getPort();
+        if (port >= 0) return port;
+        String scheme = uri.getScheme();
+        if (scheme == null) return -1;
+        if (scheme.equalsIgnoreCase("http")) return 80;
+        if (scheme.equalsIgnoreCase("https")) return 443;
+        return -1;
+    }
+
+    /** Full same-origin check including the port; helper pages still pass the main document gate. */
+    private static boolean sameOrigin(Uri left, Uri right) {
+        if (left == null || right == null || left.getScheme() == null || right.getScheme() == null
+                || left.getHost() == null || right.getHost() == null) return false;
+        // Download mirrors do not change the WebView's logical origin.
+        return left.getScheme().equalsIgnoreCase(right.getScheme())
+                && left.getHost().equalsIgnoreCase(right.getHost())
+                && effectivePort(left) == effectivePort(right);
+    }
+
     /** 完整同源包含端口；同源辅助页面仍需另过主文档身份闸门。 */
     private boolean samePanelOrigin(Uri origin) {
-        try { return ZeehoCastShell.sameOrigin(origin, Uri.parse(baseUrl)); }
+        try { return sameOrigin(origin, Uri.parse(baseUrl)); }
         catch (RuntimeException ignored) { return false; }
     }
 
@@ -1283,7 +1294,6 @@ public final class MainActivity extends Activity {
             return;
         }
         // 投屏权限（NEARBY_WIFI_DEVICES / 定位）：回来就通知页面刷新按钮，别等 2 秒轮询
-        if (ZeehoCastShell.forwardPermissionResult(castBridge, requestCode)) return;
         // 摄像头（投屏页扫码）：结果交给挂起的 getUserMedia
         if (requestCode == REQ_AUDIO) { finishAudioPermission(permissions, grantResults); return; }
         if (requestCode == REQ_CAMERA) {
@@ -1325,7 +1335,6 @@ public final class MainActivity extends Activity {
         }
         // 投屏的录屏授权（MediaProjection）：必须在 REQ_VPN 那个提前 return 之前拦下来，
         // 否则会被当成别的东西直接丢掉，表现就是“点允许了但一直说没授权”。
-        if (ZeehoCastShell.forwardActivityResult(castBridge, requestCode, resultCode, data)) return;
         if (requestCode != REQ_VPN) return;
         CaptureLog.add(this, "ui", "vpn permission result="
             + (resultCode == RESULT_OK ? "ok" : "denied/cancel"));
@@ -3365,7 +3374,6 @@ public final class MainActivity extends Activity {
         else if (cache != null && cache.active() != null) target.appendQueryParameter("b", cache.active().build);
         target.appendQueryParameter("_shellNav", id);
         String url = target.build().toString();
-        if (castBridge != null) castBridge.setDocumentTrusted(false);
         revokeCameraScanDocument();
         settleMediaRequest(false); settleAudioRequest(false);
         trustWallpaperDocument(null);
@@ -3393,7 +3401,6 @@ public final class MainActivity extends Activity {
     private void leavePanelDocument() {
         if (panelLine != null) panelLine.leaving();
         if (bridge != null) bridge.invalidatePageSync();
-        if (castBridge != null) castBridge.setDocumentTrusted(false);
         revokeCameraScanDocument();
         settleMediaRequest(false); settleAudioRequest(false);
         trustWallpaperDocument(null);
@@ -3929,8 +3936,7 @@ public final class MainActivity extends Activity {
                     loadPanelDocument(url, "1".equals(Uri.parse(url).getQueryParameter("fallback")));
                     return;
                 }
-                if (castBridge != null) castBridge.setDocumentTrusted(false);
-                documentStartedId = panelNavigation.id;
+                        documentStartedId = panelNavigation.id;
                 visibleDocumentUrl = WebCache.documentUrl(url);
                 pageLoaded = false;
                 return;
@@ -3962,7 +3968,6 @@ public final class MainActivity extends Activity {
                 || (cache != null && cache.isPanelDocument(url) && !isCurrentPanelDocument(url))) return;
             boolean documentCurrent = isCurrentPanelDocument(url) && panelNavigation.snapshot != null
                 && panelNavigation.snapshot.structurallyValid && "snapshot".equals(panelNavigation.source);
-            if (castBridge != null) castBridge.setDocumentTrusted(documentCurrent);
             trustCameraScanDocument(documentCurrent ? panelNavigation : null);
             trustWallpaperDocument(documentCurrent ? panelNavigation : null);
             if (wallpaperReady) notifyNearbyResume();

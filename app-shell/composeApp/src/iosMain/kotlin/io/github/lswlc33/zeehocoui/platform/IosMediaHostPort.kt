@@ -18,6 +18,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitView
 import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.projection.ProjectionContent
 import io.github.lswlc33.zeehocoui.ui.MediaHomeWallpaperHost
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -776,10 +777,77 @@ public class IosMediaHostPort(
         return settings != null
     }
 
-    override suspend fun cast(identity: AppFeatureIdentity, action: String, home: JsonObject, tier: String, displayMode: String, fps: Int, bitrate: Int): Boolean {
+    /**
+     * The single projection entry on iOS. The platform has two verified producers only:
+     * ReplayKit for whole-phone mirroring and the existing CarPlay accessory session for
+     * the phone link. Navigation has no native map-frame producer on iOS, so it is refused
+     * instead of being reported as started.
+     */
+    override suspend fun project(
+        identity: AppFeatureIdentity,
+        action: String,
+        content: ProjectionContent?,
+        args: JsonObject,
+    ): Boolean {
+        if (!repository.featureIdentityCurrent(identity)) return false
+        return when (content) {
+            is ProjectionContent.FullScreenMirror -> screenProject(identity, action, args)
+            is ProjectionContent.LocalCarLink -> carPlayProject(identity, action, args)
+            is ProjectionContent.NavigationMap -> false
+            null -> when (action) {
+                "status" -> { updateCarWithin(); true }
+                "stop" -> { screenCast?.stop(); carPlay?.stop(); true }
+                "wifi-settings" -> openCastWifiSettings()
+                else -> false
+            }
+        }
+    }
+
+    /** Joins (manual = only verifies) the vehicle network. Starts no capture and no output. */
+    override suspend fun connectProjection(identity: AppFeatureIdentity, manual: Boolean): Boolean {
+        if (!repository.featureIdentityCurrent(identity)) return false
+        val network = parseCastNetwork(repository.state.value.responses["vehicle_home"]?.data as? JsonObject ?: JsonObject(emptyMap()))
+        if (network != castNetwork) {
+            castNetwork = network
+            castWifiVerified = false
+            castBroadcastProbed = false
+        }
+        if (!network.profileReady) {
+            addCastLog("Cast Wi-Fi profile is incomplete")
+            updateCastSnapshot(network)
+            return false
+        }
+        if (!manual) {
+            addCastLog("Cast Wi-Fi connect requested")
+            joinCarWithinHotspot(network.ssid, network.password)
+        }
+        castWifiVerified = probeCast(network, "original")
+        addCastLog(if (castWifiVerified) "Vehicle cast probe succeeded" else "Vehicle cast probe did not answer")
+        updateCastSnapshot(network)
+        return castWifiVerified
+    }
+
+    /** Changes one engine setting while idle. iOS owns only the instrument class. */
+    override suspend fun configureProjection(identity: AppFeatureIdentity, key: String, args: JsonObject): Boolean {
+        if (!repository.featureIdentityCurrent(identity)) return false
+        return when (key) {
+            "model" -> {
+                val id = args.text("model")
+                if (id.isBlank()) return false
+                carWithinModel = id
+                updateCarWithin()
+                true
+            }
+            else -> false
+        }
+    }
+
+    override suspend fun openProjectionWifiSettings(): Boolean = openCastWifiSettings()
+
+    private suspend fun screenProject(identity: AppFeatureIdentity, action: String, args: JsonObject): Boolean {
         val delegate = screenCast ?: return false
         if (!repository.featureIdentityCurrent(identity)) return false
-        val network = parseCastNetwork(home)
+        val network = parseCastNetwork(args)
         if (network != castNetwork) {
             castNetwork = network
             castWifiVerified = false
@@ -787,28 +855,7 @@ public class IosMediaHostPort(
         }
         val ok = when (action) {
             "status" -> true
-            "connect" -> {
-                if (!network.profileReady) {
-                    addCastLog("Cast Wi-Fi profile is incomplete")
-                    false
-                } else {
-                    addCastLog("Cast Wi-Fi connect requested")
-                    joinCarWithinHotspot(network.ssid, network.password)
-                    castWifiVerified = probeCast(network, displayMode)
-                    addCastLog(if (castWifiVerified) "Vehicle cast probe succeeded" else "Vehicle cast probe did not answer")
-                    castWifiVerified
-                }
-            }
-            "check" -> {
-                castWifiVerified = network.profileReady && probeCast(network, displayMode)
-                addCastLog(if (castWifiVerified) "Vehicle cast probe succeeded" else "Vehicle cast probe did not answer")
-                castWifiVerified
-            }
-            "wifi-settings" -> {
-                addCastLog("System Wi-Fi settings requested")
-                openCastWifiSettings()
-            }
-            "start", "prepare" -> {
+            "start" -> {
                 val started = delegate.start()
                 if (started) addCastLog("ReplayKit broadcast picker requested")
                 started
@@ -823,10 +870,16 @@ public class IosMediaHostPort(
         val state = delegate.status()
         if (state == 3 && !castBroadcastProbed) {
             castBroadcastProbed = true
-            castWifiVerified = probeCast(network, displayMode)
+            castWifiVerified = probeCast(network, "original")
             addCastLog(if (castWifiVerified) "Broadcast is live; vehicle cast probe succeeded" else "Broadcast is live; vehicle cast probe did not answer")
         }
         if (state !in setOf(3, 4, 5)) castBroadcastProbed = false
+        updateCastSnapshot(network, state)
+        return ok
+    }
+
+    private fun updateCastSnapshot(network: IosCastNetwork, state: Int = screenCast?.status() ?: 0) {
+        val delegate = screenCast
         val phase = when (state) {
             2 -> "starting"
             3 -> "active"
@@ -839,105 +892,38 @@ public class IosMediaHostPort(
         mutable.update { it.copy(cast = buildJsonObject {
             put("phase", phase)
             put("sessionActive", state in setOf(2, 3, 4, 5))
-            put("targetAvailable", delegate.targetAvailable)
+            put("targetAvailable", delegate?.targetAvailable == true)
             put("wifiVerified", castWifiVerified)
-            put("profileAvailable", delegate.targetAvailable && network.profileReady)
+            put("profileAvailable", delegate?.targetAvailable == true && network.profileReady)
             put("ssid", network.ssid)
             put("password", network.password)
             put("model", network.modelId)
             put("host", network.host)
             put("logs", buildJsonArray { castLogs.forEach { line -> add(line) } })
         }) }
-        return ok
     }
 
-    override suspend fun carLife(identity: AppFeatureIdentity, action: String, args: JsonObject): Boolean {
-        if (!repository.featureIdentityCurrent(identity)) return false
-        val serial = ++carWithinSerial
-        val network = carWithinNetwork()
-        carWithinHost = network.host
-        carWithinError = ""
-        when (action) {
-            "status" -> { updateCarWithin(); return true }
-            "model" -> { carWithinModel = args.text("model").ifBlank { carWithinModel }; updateCarWithin(); return true }
-            "disconnect" -> {
-                carWithinConnected = false; carWithinConnecting = false; carWithinSource = false; carWithinOutput = false
-                updateCarWithin(); return true
+    private suspend fun carPlayProject(identity: AppFeatureIdentity, action: String, args: JsonObject): Boolean {
+        val bridge = carPlay ?: return false
+        return when (action) {
+            "status" -> bridge.available
+            "start" -> {
+                if (!validCarPlayOptions(args)) return false
+                bridge.start(args.stringValues())
             }
-            "scan", "connect" -> {
-                carWithinConnecting = true; updateCarWithin()
-                // The shared page calls this action scan; with known vehicle credentials it is
-                // the explicit user request that starts NEHotspotConfiguration.
-                if (network.ssid.isNotBlank() && network.password.isNotBlank()) {
-                    if (!joinCarWithinHotspot(network.ssid, network.password)) {
-                        carWithinConnecting = false; carWithinError = "HOTSPOT_JOIN_REJECTED"; updateCarWithin(); return false
-                    }
-                }
-                val found = IosMeterNetworkClient.discoverMeters()
-                if (serial != carWithinSerial || !repository.featureIdentityCurrent(identity)) return false
-                val endpoint = found.firstOrNull { it.host == network.host } ?: found.firstOrNull()
-                if (endpoint != null) {
-                    carWithinHost = endpoint.host
-                    carWithinPort = endpoint.port
-                }
-                carWithinConnected = endpoint != null
-                carWithinConnecting = false
-                if (!carWithinConnected) carWithinError = "VEHICLE_STATUS_UNAVAILABLE"
-                updateCarWithin(); return carWithinConnected
-            }
-            "stop-source", "stop-output" -> {
-                if (action == "stop-source") carWithinSource = false else carWithinOutput = false
-                updateCarWithin(); return true
-            }
-            "source", "output", "test" -> {
-                // iOS has no verified CarLife decoder or ReplayKit-to-CarLife encoder.
+            "stop" -> bridge.stop()
+            "test" -> {
+                // iOS has no verified CarLife decoder or ReplayKit-to-CarLife encoder, so a
+                // dynamic test pattern cannot be produced here.
                 carWithinError = "IOS_PREVIEW_UNAVAILABLE"
-                updateCarWithin(); return false
+                updateCarWithin()
+                false
             }
-            else -> return false
+            else -> false
         }
     }
 
-    /**
-     * Route the shared projection API to the verified native producer on iOS.
-     * Screen remains ReplayKit; the CarLife slot is served by this app's existing
-     * CarPlay accessory session. Navigation is intentionally Android-only because
-     * this host has no native map-frame producer.
-     */
-    override suspend fun unifiedProjection(
-        identity: AppFeatureIdentity,
-        target: UnifiedProjectionTarget,
-        action: String,
-        args: JsonObject,
-    ): Boolean {
-        if (!repository.featureIdentityCurrent(identity)) return false
-        return when (target) {
-            UnifiedProjectionTarget.Screen -> cast(
-                identity = identity,
-                action = action,
-                home = args,
-                tier = args.text("tier").ifBlank { "auto" },
-                displayMode = args.text("displayMode").ifBlank { "original" },
-                fps = args.text("fps").toIntOrNull() ?: 60,
-                bitrate = args.text("bitrate").toIntOrNull() ?: 6_291_456,
-            )
-            UnifiedProjectionTarget.CarLife -> {
-                val bridge = carPlay ?: return false
-                when (action) {
-                    "status" -> bridge.available
-                    "connect", "start" -> {
-                        if (!validUnifiedCarPlayOptions(args)) return false
-                        bridge.start(args.stringValues())
-                    }
-                    "disconnect", "stop" -> bridge.stop()
-                    else -> false
-                }
-            }
-            UnifiedProjectionTarget.Navigation -> false
-        }
-    }
-
-    private fun validUnifiedCarPlayOptions(args: JsonObject): Boolean {
+    private fun validCarPlayOptions(args: JsonObject): Boolean {
         val values = args.stringValues()
         val width = values["width"]?.toIntOrNull() ?: return false
         val height = values["height"]?.toIntOrNull() ?: return false

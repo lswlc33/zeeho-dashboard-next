@@ -1,4 +1,4 @@
-package io.github.lswlc33.zeehowebnext.cast;
+package io.github.lswlc33.zeehowebnext.vehiclelink;
 
 import java.util.HashMap;
 import java.util.Map;

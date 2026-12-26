@@ -21,8 +21,8 @@ import android.widget.TextView;
 
 import android.content.pm.PackageManager;
 import android.view.View;
-import io.github.lswlc33.zeehowebnext.cast.CastProfile;
-import io.github.lswlc33.zeehowebnext.cast.CastP2pLink;
+import io.github.lswlc33.zeehowebnext.vehiclelink.CastProfile;
+import io.github.lswlc33.zeehowebnext.vehiclelink.CastP2pLink;
 
 import org.json.JSONObject;
 

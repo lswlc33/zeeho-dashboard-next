@@ -107,9 +107,11 @@ try {
  assert.ok(readFileSync(path.join(source,'CouiForegroundRefresh.kt'),'utf8').includes('CouiPagePolling(30_000') && readFileSync(path.join(source,'CouiForegroundRefresh.kt'),'utf8').includes('repository.refreshVisible()'), 'Retained foreground refresh component stays callable');
  const settings=readFileSync(path.join(source,'vehicle/settings/ui/CouiVehicleSettingsPage.kt'),'utf8');
  assert.ok(settings.includes('CouiVehicleSettingsSync(state, blocked = loading || writing || editorOpen || editorChoice != null || pending != null'), '设置页必须接入实际快照同步及草稿门禁');
- assert.ok(readFileSync(path.join(source,'cast/CastService.java'),'utf8').includes('mainHandler.postDelayed(this, 1000L)'),'Cast service polling must remain lifecycle-owned');
+ const projectionHost=readFileSync(path.join(source,'AndroidMediaHostPort.kt'),'utf8');
+ assert.ok(projectionHost.includes('private val identityWatcher=scope.launch')&&projectionHost.includes('if(carLifeOwner?.let(::current)==false)'),'Projection identity supervision stays owned by the host, not the page');
  assert.ok(readFileSync(path.join(source,'CouiVehicleSettingsSync.kt'),'utf8').includes('CouiVehicleSettingsSync('), 'Retained vehicle settings snapshot sync remains implemented');
- const service=readFileSync(path.join(source,'cast/CastService.java'),'utf8');assert.ok(service.includes('mainHandler.postDelayed(this, 1000L)')&&service.includes('ownerIsCurrent(ownerCurrent)'),'后台投屏身份监督仍由服务独立持有');
+ const engine=readFileSync(path.join(root,'app-shell/webnext/src/main/java/com/example/carwithin/ProjectionService.kt'),'utf8');
+ assert.ok(engine.includes('releaseForegroundIfIdle')&&engine.includes('stopSelf()'),'投送引擎的前台服务在空闲时自行释放');
  compile(polling,external);execute(run());
  const oldPoll=polling.replace('lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED)', 'run');assert.notEqual(oldPoll,polling);
  compile(oldPoll,external);execute(run('polling'),true);console.log('PASS：后台仍按秒读取的旧行为被拒绝');

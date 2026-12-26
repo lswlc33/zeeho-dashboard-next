@@ -15,6 +15,8 @@ public final class MirrorSession {
         default int requestedFps() { return 60; }
         default String displayMode() { return "fullscreen"; }
         default void key(int code, int type) {}
+        /** Called after a real encoded frame has been written to the instrument link. */
+        default void frameSent(long totalFrames) {}
     }
     public interface FrameSource {
         boolean draw(Canvas canvas, Paint paint, int frame);
@@ -234,7 +236,7 @@ public final class MirrorSession {
                         if(stopped)throw new InterruptedIOException("已停止");
                         if(kcpRef!=null){kcpRef.send(p);kcpRef.update(SystemClock.elapsedRealtime());}
                         else{if(video!=null)video.send(new DatagramPacket(p,p.length));packets[0]++;bytes[0]+=p.length;}
-                    });frames++;
+                    });frames++;listener.frameSent(frames);
                     long sentNs=SystemClock.elapsedRealtimeNanos(),sendElapsed=sentNs-sendStartedNs;
                     if(lastOutputNs>0)outputGapMaxNs=Math.max(outputGapMaxNs,sentNs-lastOutputNs);
                     lastOutputNs=sentNs;maxFrameBytes=Math.max(maxFrameBytes,data.length);if(key)keyCount++;
@@ -340,7 +342,7 @@ public final class MirrorSession {
                         protocol.sendFrame(data,lastTimestamp,p->{
                             if(stopped)throw new InterruptedIOException("已停止");
                             if(video!=null)video.send(new DatagramPacket(p,p.length));packetCount[0]++;byteCount[0]+=p.length;
-                        });frames++;source.submitted();
+                        });frames++;listener.frameSent(frames);source.submitted();
                     }
                     nextFrame=FramePacing.nextDeadline(SystemClock.elapsedRealtime(),nextFrame,profile.fps());
                 }
@@ -389,7 +391,7 @@ public final class MirrorSession {
                 if(now>=next) {
                     if(source.draw(canvas,paint,frames)) {
                         encoded.reset();if(!bitmap.compress(Bitmap.CompressFormat.JPEG,profile.jpegQuality(),encoded))throw new IOException("JPEG编码失败");
-                        connection.send(encoded.toByteArray());frames++;source.submitted();
+                        connection.send(encoded.toByteArray());frames++;listener.frameSent(frames);source.submitted();
                     }
                     next=FramePacing.nextDeadline(SystemClock.elapsedRealtime(),next,profile.fps());
                 }

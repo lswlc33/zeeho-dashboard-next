@@ -187,14 +187,6 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice|location" />
 
-        <!-- 车机投屏：mediaProjection 类型的前台服务。
-             exported=false —— 只由本应用 startForegroundService 拉起，不让外部拉起；
-             录屏授权（MediaProjection token）通过 Intent 带进来，见 CastService.EXTRA_RESULT_DATA。 -->
-        <service
-            android:name=".cast.CastService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-
         <!-- 方案 3：VPN 自动抓取。BIND_VPN_SERVICE 由系统在用户授权后绑定。 -->
         <service
             android:name=".AutoCaptureService"

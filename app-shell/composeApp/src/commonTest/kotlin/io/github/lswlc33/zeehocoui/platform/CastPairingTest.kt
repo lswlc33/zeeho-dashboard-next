@@ -26,7 +26,7 @@ class CastPairingTest {
 
     @Test
     fun acceptsUrlFormAndAlternateKeys() {
-        val text = "https://example.invalid/pair?version=1&mode=9&channel=SYNTH-02&ssid=NET&password=12345678&p2p_mac=A1B2C3D4E5F6"
+        val text = "https://example.invalid/pair?version=1&mode=9&channel=SYNTH-02&ssid=NET&password=12345678&p2p_mac=a1:b2:c3:d4:e5:f6"
         val pairing = CastPairing.parse(text)
         assertNotNull(pairing)
         assertEquals("SYNTH-02", pairing.modelId)

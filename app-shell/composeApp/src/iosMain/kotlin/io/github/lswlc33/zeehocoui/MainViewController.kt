@@ -88,9 +88,8 @@ private fun createMainViewController(
         val mediaPort = remember(repository, client, screenCast, carPlayBridge) {
             IosMediaHostPort(repository, client, { controller }, screenCast, carPlayBridge)
         }
-        val mapHost = remember { IosProjectionMapHost() }
-        val projectionHost = remember(mediaPort, carPlayBridge, mapHost) {
-            MediaProjectionHostAdapter(mediaPort, carPlayBridge ?: io.github.lswlc33.zeehocoui.platform.NoIosCarPlayBridge, mapHost)
+        val projectionHost = remember(mediaPort, carPlayBridge) {
+            MediaProjectionHostAdapter(mediaPort, carPlayBridge ?: io.github.lswlc33.zeehocoui.platform.NoIosCarPlayBridge)
         }
         val mallPort = remember(repository, client) { IosMallHostPort(repository, client) }
         val vehicleSettingsPort = remember { IosVehicleSettingsPlatformPort() }
