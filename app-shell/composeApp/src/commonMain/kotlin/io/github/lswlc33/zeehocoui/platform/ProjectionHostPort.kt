@@ -4,9 +4,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import io.github.lswlc33.zeehocoui.projection.ProjectionCatalog
 import io.github.lswlc33.zeehocoui.projection.ProjectionRequest
 import io.github.lswlc33.zeehocoui.projection.ProjectionSettings
 import io.github.lswlc33.zeehocoui.projection.ProjectionSnapshot
+import io.github.lswlc33.zeehocoui.projection.ProjectionWifiState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,10 +18,13 @@ public enum class ProjectionCapability {
     ScreenCapture,
     CarLink,
     Navigation,
+    /** Wi-Fi Direct group negotiation from the pairing credentials; Android only. */
     AutomaticP2p,
     ManualWifi,
     CarPlay,
     LandscapeViewer,
+    /** The platform can render a moving test pattern onto the instrument. */
+    DynamicTest,
 }
 
 public interface ProjectionMapHost {
@@ -47,8 +52,14 @@ public interface ProjectionHostPort {
     public val capabilities: Set<ProjectionCapability>
     public val snapshot: StateFlow<ProjectionSnapshot>
 
+    /** Target table, phone link hosts and the current Wi-Fi environment of this platform. */
+    public fun catalog(): ProjectionCatalog = ProjectionCatalog()
+
     public fun settings(): ProjectionSettings
     public fun saveSettings(settings: ProjectionSettings)
+
+    /** Joins the vehicle network (or verifies a manual join). Starts no capture and no output. */
+    public suspend fun connectVehicle(request: ProjectionRequest): Boolean
 
     /** Requests capture permission for the active request, without starting vehicle output. */
     public suspend fun requestScreenCapturePermission(): Boolean
@@ -63,6 +74,8 @@ public interface ProjectionHostPort {
     public fun availableCarLinkProtocols(): List<String>
     public fun copyLogs(): String
     public suspend fun copyLogsToClipboard(): Boolean = copyLogs().isNotBlank()
+    /** Opens the system Wi-Fi settings so a manual connection can be completed. */
+    public suspend fun openWifiSettings(): Boolean = false
     public fun enterLandscapeViewer(): Boolean
     public fun exitLandscapeViewer(): Boolean
 
@@ -87,6 +100,11 @@ public object NoProjectionHostPort : ProjectionHostPort {
     override fun settings(): ProjectionSettings = ProjectionSettings()
 
     override fun saveSettings(settings: ProjectionSettings) = Unit
+
+    override suspend fun connectVehicle(request: ProjectionRequest): Boolean {
+        unsupported(request)
+        return false
+    }
 
     override suspend fun requestScreenCapturePermission(): Boolean {
         val request = mutableSnapshot.value.request ?: return false

@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehocoui.projection
 
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
+import kotlinx.serialization.json.JsonObject
 
 /** The three kinds of content that share the vehicle projection transport. */
 public enum class ProjectionMode {
@@ -31,13 +32,6 @@ public enum class ProjectionPhase {
     Failed,
 }
 
-public enum class ProjectionConnectionMode {
-    AutomaticP2p,
-    ManualWifi,
-    CarPlay,
-    CarLife,
-}
-
 public enum class ProjectionMapKind {
     Motorcycle,
     Walking,
@@ -45,16 +39,73 @@ public enum class ProjectionMapKind {
     Electric,
 }
 
+/** How the phone reaches the vehicle network before any output starts. */
+public enum class ProjectionConnectionMode {
+    /** Android only: Wi-Fi Direct group negotiated from the pairing credentials. */
+    AutomaticP2p,
+    /** The user joins the vehicle Wi-Fi by hand; output starts only after the SSID matches. */
+    ManualWifi,
+    CarPlay,
+    CarLife,
+}
+
+/** One instrument class of the upstream target table: it fixes the output frame size. */
+public data class ProjectionInstrument(
+    val id: String,
+    val title: String,
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+) {
+    public val aspectRatio: Float get() = if (height <= 0) 16f / 9f else width.toFloat() / height
+}
+
+/** A phone-side CarLife class host the local car link can launch. */
+public data class ProjectionLinkHost(
+    val id: String,
+    val title: String,
+    val installed: Boolean,
+    val protocolMinor: Int = 0,
+)
+
+/** Environment facts for the vehicle connection. Never carries the Wi-Fi password itself. */
+public data class ProjectionWifiState(
+    val wifiEnabled: Boolean = false,
+    /** A Wi-Fi route is present; it is the vehicle only when [vehicleConnected] is true. */
+    val wifiConnected: Boolean = false,
+    val vehicleConnected: Boolean = false,
+    val hotspotActive: Boolean = false,
+    val directSupported: Boolean = false,
+    val permissionGranted: Boolean = false,
+    /** Pairing credentials (SSID, password, P2P address) were parsed from the vehicle response. */
+    val credentialsAvailable: Boolean = false,
+    val ssid: String = "",
+    /** A CastErrors style code; blank when the environment is ready. */
+    val environmentError: String = "",
+)
+
+/** Everything the settings page and the workspaces need to render target-specific options. */
+public data class ProjectionCatalog(
+    val instruments: List<ProjectionInstrument> = emptyList(),
+    val linkHosts: List<ProjectionLinkHost> = emptyList(),
+    val wifi: ProjectionWifiState = ProjectionWifiState(),
+) {
+    public fun instrument(id: String): ProjectionInstrument? = instruments.firstOrNull { it.id == id }
+}
+
 public data class ProjectionSettings(
     val targetModel: String = "ZEEHO",
     val targetWidth: Int = 1024,
     val targetHeight: Int = 480,
     val connectionMode: ProjectionConnectionMode = ProjectionConnectionMode.AutomaticP2p,
+    /** Reuse the saved vehicle network automatically on the next projection. */
+    val rememberConnection: Boolean = true,
     val protocol: String = "AUTO",
     val fps: Int = 30,
     val quality: String = "balanced",
     val mapKind: ProjectionMapKind = ProjectionMapKind.Driving,
     val followTheme: Boolean = true,
+    val displayMode: String = "original",
 )
 
 public sealed interface ProjectionContent {
@@ -65,6 +116,8 @@ public sealed interface ProjectionContent {
         val destinationQuery: String = "",
         val routeReady: Boolean = false,
         val cruise: Boolean = false,
+        /** Renderer arguments already in the native frame format; empty keeps the vehicle idle. */
+        val frameArgs: JsonObject = JsonObject(emptyMap()),
     ) : ProjectionContent
 }
 
@@ -86,11 +139,17 @@ public data class ProjectionDriverResult(
     val mapReady: Boolean = false,
     val previewAvailable: Boolean = false,
     val message: String = "",
+    val wifi: ProjectionWifiState = ProjectionWifiState(),
 )
 
 /** Platform work is deliberately expressed as small, serial steps. */
 public interface ProjectionDriver {
     public suspend fun prepare(request: ProjectionRequest): ProjectionDriverResult = ProjectionDriverResult()
+    /** Brings the phone onto the vehicle network before capture or output; idempotent. */
+    public suspend fun connectVehicle(request: ProjectionRequest): ProjectionDriverResult =
+        ProjectionDriverResult(accepted = true, connected = true)
+    /** Environment facts only; it must never join a network, request permission or start output. */
+    public suspend fun environment(): ProjectionWifiState = ProjectionWifiState()
     public suspend fun requestScreenCapturePermission(request: ProjectionRequest): ProjectionDriverResult =
         ProjectionDriverResult(accepted = false, message = "screen_capture_unsupported")
     public suspend fun startLocalSource(request: ProjectionRequest): ProjectionDriverResult =
@@ -113,6 +172,7 @@ public data class ProjectionSnapshot(
     val previewAvailable: Boolean = false,
     val message: String = "",
     val logs: List<ProjectionLogEntry> = emptyList(),
+    val wifi: ProjectionWifiState = ProjectionWifiState(),
 ) {
     public val active: Boolean
         get() = phase != ProjectionPhase.Idle && phase != ProjectionPhase.Failed

@@ -502,7 +502,11 @@ class ProjectionService : Service() {
         // Cruise mode renders the current vehicle position without a planned
         // destination. Destination mode still requires a validated route.
         val cruise = (args["cruise"] as? JsonPrimitive)?.contentOrNull == "true"
-        if ((route == null && !cruise) || !state.value.connected || localScreenCapture != null || navigationRenderer != null) return false
+        // Location privacy (zeeho.map-visibility.v1): with the map hidden the shared page
+        // sends no coordinates and this frame producer must not build any map geometry.
+        val mapVisible = (args["mapVisible"] as? JsonPrimitive)?.contentOrNull != "false"
+        val hasOrigin = args["origin"] is JsonObject
+        if (!mapVisible || (!cruise && !hasOrigin) || (route == null && !cruise) || !state.value.connected || localScreenCapture != null || navigationRenderer != null) return false
         if (output != null) stopOutput("切换到导航帧")
         keepRunning()
         val renderer = ProjectionNavigationRenderer(this, main, navigationPreview, args) { message ->

@@ -37,8 +37,33 @@ public class ProjectionOrchestrator(
             val preparedSnapshot = mutableSnapshot.value.copy(
                 previewAvailable = prepared.previewAvailable,
                 message = prepared.message,
+                wifi = prepared.wifi,
             )
             mutableSnapshot.value = preparedSnapshot
+            // Every mode first needs the phone on the vehicle network. A failure here
+            // is reported as its own step so the log shows whether capture or the
+            // connection was the cause.
+            if (!prepared.connected) {
+                mutableSnapshot.value = mutableSnapshot.value.copy(phase = ProjectionPhase.Connecting, message = "正在连接车机网络")
+                appendLog("连接车机网络")
+                val link = driver.connectVehicle(request)
+                if (!isCurrent(request, serial)) return false
+                mutableSnapshot.value = mutableSnapshot.value.copy(wifi = link.wifi)
+                if (!link.accepted) {
+                    fail(request, serial, link.message.ifBlank { "车机网络连接失败" })
+                    return false
+                }
+                if (!link.connected) {
+                    mutableSnapshot.value = mutableSnapshot.value.copy(
+                        phase = ProjectionPhase.Connecting,
+                        step = ProjectionStep.VehicleOutput,
+                        message = link.message.ifBlank { "等待车机网络" },
+                    )
+                    appendLog("等待车机网络")
+                    return false
+                }
+                appendLog("车机网络已连接")
+            }
             when (request.mode) {
                 ProjectionMode.Mirror -> startMirror(request, serial, prepared)
                 ProjectionMode.CarLink -> startCarLink(request, serial, prepared)
@@ -98,6 +123,18 @@ public class ProjectionOrchestrator(
         activeRequest = request
         publish(request, ProjectionPhase.Connecting, ProjectionStep.VehicleOutput, event = "开始动态图投送测试")
         return try {
+            // The test pattern rides the same instrument route as real content, so the
+            // vehicle network has to be up before any frame can leave the phone.
+            if (mutableSnapshot.value.connected.not()) {
+                val link = driver.connectVehicle(request)
+                if (!isCurrent(request, serial)) return false
+                mutableSnapshot.value = mutableSnapshot.value.copy(wifi = link.wifi)
+                if (!link.accepted || !link.connected) {
+                    fail(request, serial, link.message.ifBlank { "车机网络未连接，无法投送测试图" })
+                    return false
+                }
+                appendLog("车机网络已连接")
+            }
             val result = driver.runDynamicTest(request)
             if (!isCurrent(request, serial)) return false
             if (!result.accepted) {
@@ -126,6 +163,53 @@ public class ProjectionOrchestrator(
         } finally {
             busy = false
         }
+    }
+
+    /** Re-reads the environment without starting anything; used by the settings page. */
+    public suspend fun connectVehicle(request: ProjectionRequest): Boolean {
+        if (busy) return false
+        busy = true
+        val serial = ++operationSerial
+        activeSerial = serial
+        activeRequest = request
+        publish(request, ProjectionPhase.Connecting, ProjectionStep.VehicleOutput, event = "检查车机网络")
+        return try {
+            val link = driver.connectVehicle(request)
+            if (!isCurrent(request, serial)) return false
+            mutableSnapshot.value = mutableSnapshot.value.copy(wifi = link.wifi)
+            when {
+                !link.accepted -> {
+                    fail(request, serial, link.message.ifBlank { "车机网络连接失败" })
+                    false
+                }
+                !link.connected -> {
+                    mutableSnapshot.value = mutableSnapshot.value.copy(
+                        message = link.message.ifBlank { "车机网络未连接" },
+                    )
+                    appendLog("车机网络未连接")
+                    false
+                }
+                else -> {
+                    mutableSnapshot.value = mutableSnapshot.value.copy(
+                        phase = ProjectionPhase.SourceReady,
+                        connected = true,
+                        message = link.message.ifBlank { "车机网络已连接" },
+                    )
+                    appendLog("车机网络已连接")
+                    true
+                }
+            }
+        } finally {
+            busy = false
+        }
+    }
+
+    /** Idle environment probe that keeps the log and never changes the session phase. */
+    public suspend fun probeEnvironment(): ProjectionWifiState {
+        if (busy) return mutableSnapshot.value.wifi
+        val state = driver.environment()
+        mutableSnapshot.value = mutableSnapshot.value.copy(wifi = state)
+        return state
     }
 
     public suspend fun stop(): Boolean {

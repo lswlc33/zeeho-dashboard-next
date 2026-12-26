@@ -538,14 +538,29 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 put("phase", if (verified) CastP2pLink.PHASE_WIFI_READY else castP2pPhase)
                 put("reason", if (verified) "" else castP2pReason)
             }
+            // Plain facts for the unified projection host. The environment code is a
+            // CastErrors id so the page can explain a disabled Wi-Fi or an active hotspot
+            // instead of reporting a generic "not connected".
+            val stats = serviceSnap["stats"] as? JsonObject
+            val sentFrames = stats?.let { (it["sentFrames"] as? JsonPrimitive)?.intOrNull } ?: 0
+            val projectionReady = (serviceSnap["projectionReady"] as? JsonPrimitive)?.booleanOrNull == true
+            put("firstFrame", sentFrames > 0)
+            put("permissionGranted", projectionReady || active)
+            val environment = if (verified || active) "" else CastP2pLink.environmentError(app).orEmpty()
+            put("environmentError", environment)
+            put("wifiEnabled", wifiEnabled())
             put("logs", JsonArray((logsCopy + diagLines).takeLast(60).map { JsonPrimitive(it) }))
         }
     }
 
+    private fun wifiEnabled(): Boolean = runCatching {
+        (app.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager)?.isWifiEnabled == true
+    }.getOrDefault(false)
+
     override fun castSettings(): Map<String, String> {
         val preferences = app.getSharedPreferences("coui_ui", Context.MODE_PRIVATE)
         return buildMap {
-            listOf("displayMode", "fps", "quality").forEach { key ->
+            listOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection").forEach { key ->
                 preferences.getString("cast_" + key, null)?.let { put(key, it) }
             }
         }
@@ -553,7 +568,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
 
     override fun saveCastSettings(options: Map<String, String>) {
         val editor = app.getSharedPreferences("coui_ui", Context.MODE_PRIVATE).edit()
-        options.filterKeys { it in setOf("displayMode", "fps", "quality") }.forEach { (key, value) ->
+        options.filterKeys { it in setOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection") }.forEach { (key, value) ->
             editor.putString("cast_" + key, value)
         }
         editor.apply()
@@ -720,7 +735,13 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                     put("displayMode",state.displayMode);put("highQuality",state.highQuality)
                     put("outputWidth",state.model.profile.width());put("outputHeight",state.model.profile.height())
                     put("minAreaSize",DisplayArea.MIN_SIZE);put("modelTitle",state.model.title);put("model",state.model.name)
-                    put("models",JsonArray(com.example.carwithin.InstrumentModel.entries.map { m -> buildJsonObject { put("id",m.name);put("title",m.title) } }))
+                    put("models",JsonArray(com.example.carwithin.InstrumentModel.entries.map { m -> buildJsonObject { put("id",m.name);put("title",m.title);put("width",m.profile.width());put("height",m.profile.height());put("fps",m.profile.fps()) } }))
+                    // Installed phone link hosts, so the protocol picker only offers what this
+                    // device can actually launch. Probing packages is cheap and read-only.
+                    val installedHosts = runCatching { com.example.carwithin.LocalCarLifeHost.installed(app) }.getOrDefault(emptyList())
+                    put("linkHosts",JsonArray(com.example.carwithin.LocalCarLifeHost.entries.map { h -> buildJsonObject {
+                        put("id",h.name);put("title",h.title);put("installed",h in installedHosts);put("protocolMinor",h.protocolMinor)
+                    } }))
                     put("hostMode",state.hostMode)
                     put("resolvedHostTitle",held.resolvedHost()?.title.orEmpty())
                     put("rotation",state.model.profile.rotation());put("scale",state.model.profile.scale().name)
@@ -796,12 +817,16 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 if (!state.connected || state.localScreenRunning || CastService.isSessionActive()) return false
                 if (!held.startNavigation(args)) return false
             }
-            "navigation-connect" -> {
+            "navigation-connect", "vehicle-connect" -> {
                 val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES
                     else Manifest.permission.ACCESS_FINE_LOCATION
                 check(requestPermissions(arrayOf(permission))); check(current(identity))
                 val vehicleWifi = held.connectedVehicleWifi()
-                if (!held.ensureNavigationConnection(canReconnect = true)) return false
+                // Navigation reuses the CarLife source session; phone link only needs the
+                // instrument route, so it never starts the local CarLife host here.
+                if (action == "navigation-connect") {
+                    if (!held.ensureNavigationConnection(canReconnect = true)) return false
+                }
                 // Prefer the already validated vehicle Wi-Fi route. CarLife gets first chance to
                 // complete its direct handshake; discovery remains the bounded fallback when no
                 // route is present or the direct handshake does not produce an instrument route.
