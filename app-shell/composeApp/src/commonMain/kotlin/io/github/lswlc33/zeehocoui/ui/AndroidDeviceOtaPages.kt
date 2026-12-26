@@ -470,6 +470,10 @@ internal fun AndroidDeviceOtaPushPage(
     val session = LocalDeviceHostSession.current
     val showTransport = owned && wsFirmware
     var bluetooth by remember(identity, showTransport) { mutableStateOf(false) }
+    val scanning = meter["scanning"] == JsonPrimitive(true)
+    LaunchedEffect(bluetooth, scanning, busy) {
+        if (bluetooth && scanning && !busy) feedback.host(DeviceHostAction.MeterStop, emptyMap())
+    }
     val defaultPort = (session?.defaultFlashPort ?: 10086).toString()
     var port by remember(identity, defaultPort) { mutableStateOf(defaultPort) }
     val validPort = (port.toIntOrNull() ?: 0) in 1..65535
@@ -571,10 +575,8 @@ internal fun AndroidDeviceOtaPushPage(
         if (showTransport && !transferring) item("transport") {
             SegmentButton(items = listOf(stringResource(Res.string.ota_wifi), stringResource(Res.string.ota_bluetooth)),
                 selectedIndex = if (bluetooth) 1 else 0, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
-                onSelectedIndexChange = { if (!busy && !connecting) {
-                    if (it == 1 && meter["scanning"] == JsonPrimitive(true)) feedback.host(DeviceHostAction.MeterStop, emptyMap())
-                    bluetooth = it == 1
-                } })
+                enabled = !connecting && (!busy || phase == "verify"),
+                onSelectedIndexChange = { bluetooth = it == 1 })
         }
         item("package") {
             val transfer = showingDownload
@@ -624,7 +626,6 @@ internal fun AndroidDeviceOtaPushPage(
                 }
             }
         } else item("connection") {
-            val scanning = meter["scanning"] == JsonPrimitive(true)
             val peers = (meter["peers"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
             RowsCard {
                 item { BasicComponent(
