@@ -46,6 +46,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.time.Clock
 
 @Composable
 internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState, onBack: () -> Unit, onOpen: (String) -> Unit) {
@@ -130,7 +131,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     // or a link address): sanitize before display/copy, stamp them, then show oldest-first
     // so the newest event is last, matching the page's own timestamped log lines.
     val visibleLogs = (logs.reversed().map { entry ->
-        formatHomeLocalDateTime(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss.SSS") + " " + sanitizeProjectionLog(entry)
+        formatHomeLocalDateTime(Clock.System.now().toEpochMilliseconds(), "yyyy-MM-dd HH:mm:ss.SSS") + " " + sanitizeProjectionLog(entry)
     } + pageLogs).takeLast(30)
 
     fun saveNavigationSettings(orientationValue: Int = orientationIndex, themeValue: Int = themeIndex, modeValue: Int = modeIndex, widthValue: Int = width, heightValue: Int = height) {
@@ -142,7 +143,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         ))
     }
     fun logProjection(event: String, result: String) {
-        val stamp = formatHomeLocalDateTime(System.currentTimeMillis(), "yyyy-MM-dd HH:mm:ss.SSS")
+        val stamp = formatHomeLocalDateTime(Clock.System.now().toEpochMilliseconds(), "yyyy-MM-dd HH:mm:ss.SSS")
         pageLogs = (pageLogs + stamp + " " + event.take(40) + " · " + result.take(40)).takeLast(30)
         historyHost?.logProjectionNavigation(event, result)
     }
