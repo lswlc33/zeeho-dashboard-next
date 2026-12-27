@@ -408,10 +408,9 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             IconButton(onClick = { onOpen("vehicle_link/settings") }) { Text("⚙", style = COUITheme.textStyles.bodyM) }
         },
         snackbarHostState = mediaSession.snackbar,
+        floatingToolbarScrim = true,
         floatingToolbar = {
-            Box(Modifier.navigationBarsPadding()) {
-                FloatingNavigationBarScrim(Modifier.align(Alignment.BottomCenter))
-                FloatingEditToolbar(visible = true, materialEffect = true) {
+            FloatingEditToolbar(visible = true, materialEffect = true, defaultWindowInsetsPadding = false) {
                     FloatingEditToolbarItem(
                         onClick = { onOpen("vehicle_link/settings") },
                         icon = COUIIcons.Settings,
@@ -425,7 +424,6 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                         enabled = canStartNavigation || navigationRunning,
                     )
                 }
-            }
         },
         overlays = {
             AndroidMediaSessionOverlays(mediaSession)

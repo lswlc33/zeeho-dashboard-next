@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppRepository
@@ -96,6 +97,7 @@ internal fun AndroidMediaFloatingPage(
     actions: @Composable RowScope.() -> Unit = {},
     topBarBottomContent: @Composable () -> Unit = {},
     floatingToolbar: @Composable () -> Unit = {},
+    floatingToolbarScrim: Boolean = false,
     snackbarHostState: SnackbarHostState? = null,
     overlays: @Composable () -> Unit = {},
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
@@ -112,6 +114,7 @@ internal fun AndroidMediaFloatingPage(
                 content()
                 item("media_toolbar_tail") { Spacer(Modifier.height(88.dp)) }
             }
+            if (floatingToolbarScrim) FloatingNavigationBarScrim(Modifier.align(Alignment.BottomCenter))
             overlays()
         }
     }

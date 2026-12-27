@@ -22,6 +22,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.Display
 import android.view.Surface
 import com.example.carwithin.vendor.carlife.CarLifeLink
 import com.example.carwithin.vendor.media.H264Decoder
@@ -42,6 +44,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Bounded wait for the instrument route and the P2P rescan throttle. */
 private const val CONNECT_TIMEOUT_MS = 45_000L
 private const val RESCAN_INTERVAL_MS = 3_000L
+private const val LOCAL_SCREEN_RESIZE_DEBOUNCE_MS = 160L
+private const val LOCAL_SCREEN_FIRST_FRAME_TIMEOUT_MS = 350L
+private const val LOCAL_SCREEN_RETIRED_READER_GRACE_MS = 1_200L
+private const val LOCAL_SCREEN_RESIZE_RETRIES = 2
 
 internal data class ProjectionState(
     val source: String = "车机互联未连接",
@@ -70,14 +76,22 @@ internal data class ProjectionState(
     val logs: List<String> = emptyList(),
 )
 
-private data class LocalScreenCapture(
+private class LocalScreenCapture(
     val projection: MediaProjection,
     val callback: MediaProjection.Callback,
+    val requestedSize: Pair<Int, Int>?,
+    val densityDpi: Int,
+    val width: Int,
+    val height: Int,
     val reader: ImageReader,
     val display: VirtualDisplay,
     val bitmap: Bitmap,
     val buffer: ByteArray,
-)
+) {
+    var lastFrameAt = 0L
+    var firstFrameAt = 0L
+    var resizeRecoveryAttempts = 0
+}
 
 /**
  * The one content contract of the projection engine. Every phone-to-instrument feature
@@ -113,6 +127,16 @@ class ProjectionService : Service() {
     private var route: P2pController.Route? = null
     private var source: CarLifeSession? = null
     private var localScreenCapture: LocalScreenCapture? = null
+    private val resizeLocalScreenRunnable = Runnable { resizeLocalScreenCapture() }
+    private val closeRetiredLocalReadersRunnable = Runnable { closeRetiredLocalReaders() }
+    private val retiredLocalReaders = ArrayList<ImageReader>()
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) scheduleLocalScreenResize()
+        }
+    }
     private var navigationRenderer: ProjectionNavigationRenderer? = null
     private var output: InstrumentOutput? = null
     private var foreground = false
@@ -197,6 +221,7 @@ class ProjectionService : Service() {
         })
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "投屏会话", NotificationManager.IMPORTANCE_LOW))
+        getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, main)
     }
 
     override fun onBind(intent: Intent): IBinder = LocalBinder()
@@ -555,13 +580,12 @@ class ProjectionService : Service() {
     ): Boolean {
         if (source != null || output != null || localScreenCapture != null) return false
         if (!previewOnly && (route == null || !state.value.connected)) return false
+        main.removeCallbacks(resizeLocalScreenRunnable)
+        closeRetiredLocalReaders()
         val manager = getSystemService(MediaProjectionManager::class.java) ?: return false
         keepRunning(mediaProjection = true)
         var projection: MediaProjection? = null
         var callback: MediaProjection.Callback? = null
-        var reader: ImageReader? = null
-        var display: VirtualDisplay? = null
-        var bitmap: Bitmap? = null
         var capture: LocalScreenCapture? = null
         try {
             val owner = manager.getMediaProjection(resultCode, resultData) ?: run {
@@ -569,52 +593,27 @@ class ProjectionService : Service() {
                 return false
             }
             projection = owner
-            val metrics = resources.displayMetrics
-            val (width, height) = requestedSize ?: run {
-                val edge = FramePacing.captureEdge(state.value.model.profile)
-                val scale = minOf(1f, edge.toFloat() / maxOf(metrics.widthPixels, metrics.heightPixels))
-                (metrics.widthPixels * scale).roundToInt() to (metrics.heightPixels * scale).roundToInt()
-            }
-            val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-            reader = imageReader
-            val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bitmap = frame
-            val buffer = ByteArray(width * height * 4)
-            var lastFrameAt = 0L
+            val metrics = displayMetricsForCapture()
+            val densityDpi = metrics.densityDpi
+            val (width, height) = localScreenCaptureSize(requestedSize, metrics)
             val projectionCallback = object : MediaProjection.Callback() {
                 override fun onStop() {
                     main.post {
                         if (localScreenCapture?.projection === owner) stopLocalScreenCapture("系统已停止屏幕共享")
                     }
                 }
+
+                override fun onCapturedContentResize(width: Int, height: Int) {
+                    scheduleLocalScreenResize()
+                }
             }
             callback = projectionCallback
             owner.registerCallback(projectionCallback, main)
-            val virtualDisplay = owner.createVirtualDisplay(
-                "CarWithinLocalScreen", width, height, metrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader.surface, null, main,
-            ) ?: error("本机屏幕虚拟显示创建失败")
-            display = virtualDisplay
-            val session = LocalScreenCapture(owner, projectionCallback, imageReader, virtualDisplay, frame, buffer)
+            val session = createLocalScreenCapture(owner, projectionCallback, requestedSize, densityDpi, width, height)
             capture = session
             preview.clear()
             localScreenCapture = session
-            imageReader.setOnImageAvailableListener({ images ->
-                images.acquireLatestImage()?.use { image ->
-                    val now = SystemClock.uptimeMillis()
-                    if (now - lastFrameAt >= 1_000L / minOf(state.value.fps, 30)) {
-                        lastFrameAt = now
-                        val plane = image.planes[0]
-                        val rowBytes = width * 4
-                        for (row in 0 until height) {
-                            plane.buffer.position(row * plane.rowStride)
-                            plane.buffer.get(buffer, row * rowBytes, rowBytes)
-                        }
-                        frame.copyPixelsFromBuffer(ByteBuffer.wrap(buffer))
-                        preview.update(frame)
-                    }
-                }
-            }, main)
+            bindLocalScreenCapture(session)
             mutableState.update { it.copy(localScreenRunning = true, source = "本机画面采集中") }
             record(if (previewOnly) "启动本机画面预览" else "启动本机画面投屏")
             if (!previewOnly) startOutput(false)
@@ -625,10 +624,7 @@ class ProjectionService : Service() {
                 localScreenCapture = null
                 releaseLocalScreenCapture(session)
             } ?: run {
-                display?.release()
                 callback?.let { projection?.unregisterCallback(it) }
-                reader?.close()
-                bitmap?.recycle()
                 projection?.stop()
             }
             mutableState.update { it.copy(localScreenRunning = false, source = "本机画面投屏启动失败") }
@@ -638,8 +634,169 @@ class ProjectionService : Service() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun displayMetricsForCapture(): DisplayMetrics {
+        val display = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+            ?: error("默认显示不可用")
+        val metrics = DisplayMetrics()
+        display.getRealMetrics(metrics)
+        return metrics
+    }
+
+    private fun localScreenCaptureSize(requestedSize: Pair<Int, Int>?, metrics: DisplayMetrics): Pair<Int, Int> {
+        if (requestedSize != null) return requestedSize
+        val size = FramePacing.captureSize(state.value.model.profile, metrics.widthPixels, metrics.heightPixels)
+        return size[0] to size[1]
+    }
+
+    private fun createLocalScreenCapture(
+        owner: MediaProjection,
+        callback: MediaProjection.Callback,
+        requestedSize: Pair<Int, Int>?,
+        densityDpi: Int,
+        width: Int,
+        height: Int,
+    ): LocalScreenCapture {
+        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        var bitmap: Bitmap? = null
+        try {
+            val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            bitmap = frame
+            val display = owner.createVirtualDisplay(
+                "CarWithinLocalScreen", width, height, densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, main,
+            ) ?: error("本机屏幕虚拟显示创建失败")
+            return LocalScreenCapture(
+                owner, callback, requestedSize, densityDpi, width, height,
+                reader, display, frame, ByteArray(width * height * 4),
+            )
+        } catch (failure: RuntimeException) {
+            bitmap?.recycle()
+            reader.close()
+            throw failure
+        }
+    }
+
+    private fun bindLocalScreenCapture(session: LocalScreenCapture) {
+        session.reader.setOnImageAvailableListener({ images ->
+            if (localScreenCapture !== session) return@setOnImageAvailableListener
+            images.acquireLatestImage()?.use { image ->
+                val now = SystemClock.uptimeMillis()
+                if (now - session.lastFrameAt < 1_000L / minOf(state.value.fps, 30)) return@use
+                val plane = image.planes.firstOrNull() ?: return@use
+                val crop = image.cropRect
+                if (!LocalScreenFrame.copy(
+                        plane.buffer, plane.pixelStride, plane.rowStride,
+                        image.width, image.height,
+                        crop.left, crop.top, crop.right, crop.bottom,
+                        session.width, session.height, session.buffer,
+                    )
+                ) return@use
+                if (session.firstFrameAt == 0L) {
+                    session.firstFrameAt = now
+                    closeRetiredLocalReaders()
+                }
+                session.lastFrameAt = now
+                session.bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(session.buffer))
+                preview.update(session.bitmap)
+            }
+        }, main)
+    }
+
+    private fun scheduleLocalScreenResize() {
+        main.removeCallbacks(resizeLocalScreenRunnable)
+        main.postDelayed(resizeLocalScreenRunnable, LOCAL_SCREEN_RESIZE_DEBOUNCE_MS)
+    }
+
+    private fun resizeLocalScreenCapture() {
+        val session = localScreenCapture ?: return
+        if (session.requestedSize != null) return
+        val (width, height) = localScreenCaptureSize(null, displayMetricsForCapture())
+        if (width == session.width && height == session.height) return
+        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        val frame = try {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        } catch (failure: RuntimeException) {
+            reader.close()
+            record("本机画面方向切换失败：" + failure.javaClass.simpleName)
+            return
+        }
+        val next = LocalScreenCapture(
+            session.projection, session.callback, null, session.densityDpi, width, height,
+            reader, session.display, frame, ByteArray(width * height * 4),
+        )
+        bindLocalScreenCapture(next)
+        localScreenCapture = next
+        try {
+            // Android 14+ allows only one createVirtualDisplay() per MediaProjection session.
+            // Detach before resizing so frames rendered at the old size cannot land in the new
+            // reader with a different layout; then attach the new surface at the new size.
+            session.display.setSurface(null)
+            session.display.resize(width, height, session.densityDpi)
+            session.display.setSurface(reader.surface)
+        } catch (failure: RuntimeException) {
+            localScreenCapture = session
+            reader.setOnImageAvailableListener(null, null)
+            val restored = try {
+                session.display.setSurface(null)
+                session.display.resize(session.width, session.height, session.densityDpi)
+                session.display.setSurface(session.reader.surface)
+                true
+            } catch (restoreFailure: RuntimeException) {
+                false
+            }
+            reader.close()
+            frame.recycle()
+            if (restored) {
+                record("本机画面方向切换失败：" + failure.javaClass.simpleName)
+            } else {
+                stopLocalScreenCapture("本机画面方向切换失败")
+            }
+            return
+        }
+        session.reader.setOnImageAvailableListener(null, null)
+        retireLocalReader(session.reader)
+        session.bitmap.recycle()
+        armLocalScreenResizeRecovery(next)
+    }
+
+    private fun armLocalScreenResizeRecovery(session: LocalScreenCapture) {
+        main.postDelayed({
+            if (localScreenCapture !== session || session.firstFrameAt != 0L) return@postDelayed
+            if (session.resizeRecoveryAttempts >= LOCAL_SCREEN_RESIZE_RETRIES) {
+                record("本机画面方向切换后未收到有效画面")
+                return@postDelayed
+            }
+            session.resizeRecoveryAttempts++
+            try {
+                session.display.setSurface(null)
+                session.display.resize(session.width, session.height, session.densityDpi)
+                session.display.setSurface(session.reader.surface)
+            } catch (failure: RuntimeException) {
+                record("本机画面方向切换恢复失败：" + failure.javaClass.simpleName)
+                return@postDelayed
+            }
+            armLocalScreenResizeRecovery(session)
+        }, LOCAL_SCREEN_FIRST_FRAME_TIMEOUT_MS)
+    }
+
+    private fun retireLocalReader(reader: ImageReader) {
+        reader.setOnImageAvailableListener(null, null)
+        retiredLocalReaders.add(reader)
+        main.removeCallbacks(closeRetiredLocalReadersRunnable)
+        main.postDelayed(closeRetiredLocalReadersRunnable, LOCAL_SCREEN_RETIRED_READER_GRACE_MS)
+    }
+
+    private fun closeRetiredLocalReaders() {
+        main.removeCallbacks(closeRetiredLocalReadersRunnable)
+        if (retiredLocalReaders.isEmpty()) return
+        retiredLocalReaders.forEach { reader -> runCatching { reader.close() } }
+        retiredLocalReaders.clear()
+    }
+
     internal fun stopLocalScreenCapture(message: String = "本机画面投屏已停止") {
         val session = localScreenCapture ?: return
+        main.removeCallbacks(resizeLocalScreenRunnable)
         stopOutput(message)
         localScreenCapture = null
         releaseLocalScreenCapture(session)
@@ -656,6 +813,7 @@ class ProjectionService : Service() {
         session.projection.stop()
         session.reader.close()
         session.bitmap.recycle()
+        closeRetiredLocalReaders()
     }
 
     internal fun startNavigation(args: JsonObject): Boolean {
@@ -712,6 +870,7 @@ class ProjectionService : Service() {
         session = InstrumentOutput(
             this, target, settings.model.profile.withBitrate(if (settings.highQuality) maxOf(settings.model.profile.bitrate(), 6_291_456) else settings.model.profile.bitrate()), settings.displayArea, framePreview,
             requestedFps = minOf(settings.fps, source?.fallback?.fps() ?: if (localScreenCapture != null || navigationRenderer != null) 30 else settings.fps),
+            preserveSourceAspect = localScreenCapture != null,
             displayMode = settings.displayMode,
             onKey = { code, type ->
                 val now = SystemClock.uptimeMillis()
@@ -859,6 +1018,7 @@ class ProjectionService : Service() {
     }
 
     override fun onDestroy() {
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
         navigationRenderer?.stop()
         navigationRenderer = null
         navigationPreview.clear()

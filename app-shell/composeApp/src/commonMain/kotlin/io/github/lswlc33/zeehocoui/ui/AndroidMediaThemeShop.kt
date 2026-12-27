@@ -123,10 +123,10 @@ internal fun AndroidMediaThemePage(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 10.dp),
             )
         },
+        floatingToolbarScrim = tab == 0 && enabled && state.vehicle?.shared == false,
         floatingToolbar = {
             if (tab == 0 && enabled && state.vehicle?.shared == false) {
-                Box(Modifier.navigationBarsPadding()) {
-                    FloatingEditToolbar(visible = true, materialEffect = true) {
+                FloatingEditToolbar(visible = true, materialEffect = true, defaultWindowInsetsPadding = false) {
                         FloatingEditToolbarItem(
                             onClick = { session.launch { restoreDefault() } },
                             icon = COUIIcons.Reset,
@@ -134,7 +134,6 @@ internal fun AndroidMediaThemePage(
                             enabled = !session.busy,
                         )
                     }
-                }
             }
         },
         overlays = { AndroidMediaSessionOverlays(session) },

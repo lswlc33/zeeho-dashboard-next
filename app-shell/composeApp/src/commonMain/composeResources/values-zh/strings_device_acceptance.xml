@@ -12,10 +12,6 @@
     <string name="device_acceptance_cext_discharging">放电中</string>
     <string name="device_acceptance_cext_idle">静置</string>
     <string name="device_acceptance_cext_unknown_value">—</string>
-    <string name="device_acceptance_cext_sign_note">电流、功率：放电为正，充电为负</string>
-    <string name="device_acceptance_cext_no_data">尚未收到外设数据</string>
-    <string name="device_acceptance_cext_stale">数据已过期，仅供参考</string>
-    <string name="device_acceptance_cext_last_data">最近数据：%1$s</string>
     <string name="device_acceptance_cext_remembered_title">当前车辆外设</string>
     <string name="device_acceptance_cext_session_title">当前会话设备</string>
     <string name="device_acceptance_cext_remembered_empty">当前车辆尚未配对外设</string>

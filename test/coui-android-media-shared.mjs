@@ -116,7 +116,8 @@ test('wallpaper and mall retain original floating capsules and transfer hierarch
   const mall = pages['AndroidMediaMall.kt'];
   for (const source of [visual, mall]) {
     assert.match(source, /(?:AndroidMediaFloatingPage|CouiPageScaffold)\(/);
-    assert.match(source, /FloatingEditToolbar\(visible\s*=\s*true,\s*materialEffect\s*=\s*true\)/);
+    assert.match(source, /FloatingEditToolbar\(visible\s*=\s*true,\s*materialEffect\s*=\s*true,\s*defaultWindowInsetsPadding\s*=\s*false\)/);
+    assert.match(source, /floatingToolbarScrim|FloatingNavigationBarScrim/);
     assert.doesNotMatch(source, /bottomBar\s*=/);
     assert.doesNotMatch(source, /FloatingEditToolbar\([^)]*\)\s*\{\s*Row\(/);
   }

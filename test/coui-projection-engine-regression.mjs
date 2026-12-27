@@ -33,6 +33,7 @@ try {
 import java.nio.*;
 public class ProjectionEngineContract {
     static void check(boolean v) { if (!v) throw new AssertionError(); }
+    static boolean near(float a, float b) { return Math.abs(a - b) < 0.01f; }
     static byte[] config(int width, int height, int fps, int bitrate) {
         return ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN).putShort((short) width).putShort((short) height)
             .putInt(fps).putInt(2).putLong(0).putInt(bitrate).array();
@@ -59,12 +60,57 @@ public class ProjectionEngineContract {
         var bytes = frame.toBytes();
         check(bytes.length == 16 + 2);
         check(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt() == io.github.lswlc33.zeehowebnext.vehiclelink.PxcWire.STATUS_PROBE_REQUEST);
-        System.out.println("PASS projection engine profiles, negotiated capture, rate fallback and PXC framing");
+        // Phone mirroring keeps the captured aspect: zeeho62 remains STRETCH for its normal
+        // sources, while the explicit FIT placement centers a portrait phone frame.
+        var z62 = StreamProfile.zeeho62();
+        var stretched = z62.rect(1080, 2400);
+        check(stretched[0] == 0f && stretched[1] == 0f && stretched[2] == 1024f && stretched[3] == 480f);
+        check(java.util.Arrays.equals(stretched, z62.rect(1080, 2400, DisplayArea.FULL, StreamProfile.Scale.STRETCH)));
+        var portrait = z62.rect(1080, 2400, DisplayArea.FULL, StreamProfile.Scale.FIT);
+        check(near(portrait[0], 404f) && near(portrait[1], 0f) && near(portrait[2], 620f) && near(portrait[3], 480f));
+        var inset = z62.rect(1080, 2400, new DisplayArea(100, 100, 40, 40), StreamProfile.Scale.FIT);
+        check(near(inset[0], 422f) && near(inset[1], 40f) && near(inset[2], 602f) && near(inset[3], 440f));
+        var fitDefault = new StreamProfile(1024, 480, 25, 2500000, 0, StreamProfile.Scale.FIT)
+            .rect(1080, 2400, new DisplayArea(100, 100, 40, 40));
+        check(java.util.Arrays.equals(inset, fitDefault));
+        var landscape = z62.rect(800, 400, DisplayArea.FULL, StreamProfile.Scale.FIT);
+        check(near(landscape[0], 32f) && near(landscape[1], 0f) && near(landscape[2], 992f) && near(landscape[3], 480f));
+        // Phone mirroring captures at the current display orientation within the profile edge budget.
+        var portraitCapture = FramePacing.captureSize(z62, 1080, 2400);
+        check(portraitCapture[0] == 461 && portraitCapture[1] == 1024);
+        var landscapeCapture = FramePacing.captureSize(z62, 2400, 1080);
+        check(landscapeCapture[0] == 1024 && landscapeCapture[1] == 461);
+        var smallCapture = FramePacing.captureSize(z62, 300, 700);
+        check(smallCapture[0] == 300 && smallCapture[1] == 700);
+        var landscapeFit = z62.rect(1024, 461, DisplayArea.FULL, StreamProfile.Scale.FIT);
+        check(near(landscapeFit[0], 0f) && near(landscapeFit[1], 9.5f) && near(landscapeFit[2], 1024f) && near(landscapeFit[3], 470.5f));
+        // Screen-capture copy accepts only full, tightly packed frames at the session size.
+        byte[] copiedFrame = new byte[4 * 2 * 4];
+        byte[] planeBytes = new byte[2 * 20];
+        for (int capRow = 0; capRow < 2; capRow++) {
+            for (int capCol = 0; capCol < 16; capCol++) planeBytes[capRow * 20 + capCol] = (byte) (capRow * 16 + capCol + 1);
+            for (int pad = 16; pad < 20; pad++) planeBytes[capRow * 20 + pad] = (byte) 0x7f;
+        }
+        check(LocalScreenFrame.copy(ByteBuffer.wrap(planeBytes), 4, 20, 4, 2, 0, 0, 4, 2, 4, 2, copiedFrame));
+        for (int capRow = 0; capRow < 2; capRow++) for (int capCol = 0; capCol < 16; capCol++)
+            check(copiedFrame[capRow * 16 + capCol] == (byte) (capRow * 16 + capCol + 1));
+        byte[] untouched = new byte[copiedFrame.length];
+        java.util.Arrays.fill(untouched, (byte) 9);
+        byte[] rejected = untouched.clone();
+        // Old-orientation frame, crop, pixel stride, row stride and short buffer are all rejected without writes.
+        check(!LocalScreenFrame.copy(ByteBuffer.wrap(planeBytes), 4, 20, 2, 4, 0, 0, 2, 4, 4, 2, rejected));
+        check(!LocalScreenFrame.copy(ByteBuffer.wrap(planeBytes), 4, 20, 4, 2, 1, 0, 4, 2, 4, 2, rejected));
+        check(!LocalScreenFrame.copy(ByteBuffer.wrap(planeBytes), 3, 20, 4, 2, 0, 0, 4, 2, 4, 2, rejected));
+        check(!LocalScreenFrame.copy(ByteBuffer.wrap(planeBytes), 4, 12, 4, 2, 0, 0, 4, 2, 4, 2, rejected));
+        check(!LocalScreenFrame.copy(ByteBuffer.wrap(new byte[16]), 4, 20, 4, 2, 0, 0, 4, 2, 4, 2, rejected));
+        check(java.util.Arrays.equals(rejected, untouched));
+        System.out.println("PASS projection engine profiles, negotiated capture, frame copy, rate fallback and PXC framing");
     }
 }`);
   run(exe('javac'), ['-encoding', 'UTF-8', '--release', '17', '-d', classes,
     path.join(engine, 'StreamProfile.java'), path.join(engine, 'DisplayArea.java'),
     path.join(engine, 'ProjectionRateFallback.java'), path.join(engine, 'FramePacing.java'),
+    path.join(engine, 'LocalScreenFrame.java'),
     path.join(vehiclelink, 'PxcWire.java'), contract]);
   run(exe('java'), ['-cp', classes, 'com.example.carwithin.ProjectionEngineContract']);
 } finally {

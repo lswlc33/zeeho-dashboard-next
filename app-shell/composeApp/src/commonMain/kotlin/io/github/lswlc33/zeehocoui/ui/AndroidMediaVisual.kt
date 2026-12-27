@@ -66,12 +66,13 @@ internal fun AndroidMediaWallpaperPage(state:AppState,onBack:()->Unit,onOpen:(St
         modifier=modifier,
         onBack=onBack,
         actions={ IconButton(onClick=::refresh,enabled=!session.busy) { Icon(COUIIcons.Refresh,stringResource(Res.string.media_cw_refresh)) };if(tab==0) IconButton(onClick={ onOpen("wallpaper_experimental") }) { Icon(COUIIcons.UploadCloud,"本地应用壁纸") } },
+        floatingToolbarScrim=tab==0,
         topBarBottomContent={ SegmentButton(items=listOf(stringResource(Res.string.media_cw_tab_mine),stringResource(Res.string.media_cw_tab_market)),selectedIndex=tab,onSelectedIndexChange={ tab=it },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(top=4.dp,bottom=10.dp)) },
         floatingToolbar={
-            if(tab==0) Box(Modifier.navigationBarsPadding()) { FloatingEditToolbar(visible=true,materialEffect=true) {
+            if(tab==0) FloatingEditToolbar(visible=true,materialEffect=true,defaultWindowInsetsPadding=false) {
                 FloatingEditToolbarItem(onClick={ session.launch { offerWrite(review,writeNote,"wallpaper_use",body=androidMediaWallpaperUseBody(state.selectedVin,0L)) { sent -> val back=read("wallpaper_page",mapOf("pageNum" to "1","pageSize" to "50"));mediaMutationAccepted(sent) && back.ok && androidMediaWallpaperListInUse(back.data)==false } } },icon=COUIIcons.Reset,label=stringResource(Res.string.media_cw_restore_default),enabled=!session.busy && state.vehicle?.shared==false)
                 FloatingEditToolbarItem(onClick={ onOpen("wallpaper_new") },icon=COUIIcons.Add,label=stringResource(Res.string.media_cw_new))
-            } }
+            }
         },
         overlays={ AndroidMediaSessionOverlays(session) },
         snackbarHostState=session.snackbar,
@@ -432,8 +433,9 @@ internal fun AndroidMediaWallpaperDetailPage(wallpaperId:String,state:AppState,o
         title="壁纸预览",
         modifier=modifier,
         onBack=onBack,
+        floatingToolbarScrim=row!=null,
         floatingToolbar={
-            if(row!=null) Box(Modifier.navigationBarsPadding()) { FloatingEditToolbar(visible=true,materialEffect=true) {
+            if(row!=null) FloatingEditToolbar(visible=true,materialEffect=true,defaultWindowInsetsPadding=false) {
                 FloatingEditToolbarItem(onClick={ onOpen("wallpaper_apply/"+wallpaperId) },icon=COUIIcons.Send,label=stringResource(Res.string.media_host_apply),enabled=!session.busy && applicable)
                 FloatingEditToolbarItem(onClick={ session.launch { publishWallpaperToMarket(state,row,canvas,review) } },icon=COUIIcons.UploadCloud,label=stringResource(Res.string.media_host_publish),enabled=!session.busy && canvas!=null && state.vehicle?.shared==false && row.text("state","auditState")=="1")
                 FloatingEditToolbarItem(onClick={ session.launch {
@@ -445,7 +447,7 @@ internal fun AndroidMediaWallpaperDetailPage(wallpaperId:String,state:AppState,o
                         removed
                     }
                 } },icon=COUIIcons.Delete,label=stringResource(Res.string.media_cm_delete),enabled=!session.busy && state.vehicle?.shared==false)
-            } }
+            }
         },
         overlays={ AndroidMediaSessionOverlays(session) },
         snackbarHostState=session.snackbar,

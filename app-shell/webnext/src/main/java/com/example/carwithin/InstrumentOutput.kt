@@ -64,7 +64,7 @@ internal class VideoPreview {
         return this.serial to destination
     }
 
-    fun source(profile: StreamProfile, margins: DisplayArea): MirrorSession.FrameSource = object : MirrorSession.FrameSource {
+    fun source(profile: StreamProfile, margins: DisplayArea, preserveSourceAspect: Boolean = false): MirrorSession.FrameSource = object : MirrorSession.FrameSource {
         private var outputProfile = profile
         override fun configure(profile: StreamProfile) { outputProfile = profile; drawn = -1L }
         private var drawn = -1L
@@ -77,7 +77,13 @@ internal class VideoPreview {
             if (drawn != serial) {
                 val profile = outputProfile
                 val margins = margins.takeIf { it.validFor(profile.width(), profile.height()) } ?: DisplayArea.FULL
-                val bounds = profile.rect(picture.width, picture.height, margins)
+                val bounds = if (preserveSourceAspect) {
+                    // Phone mirroring keeps the captured orientation instead of being stretched
+                    // into the landscape instrument profile.
+                    profile.rect(picture.width, picture.height, margins, StreamProfile.Scale.FIT)
+                } else {
+                    profile.rect(picture.width, picture.height, margins)
+                }
                 area.set(bounds[0], bounds[1], bounds[2], bounds[3])
                 canvas.drawColor(Color.BLACK)
                 canvas.save()
@@ -114,8 +120,9 @@ internal class InstrumentOutput(
     onLog: (String) -> Unit,
     onFinished: () -> Unit,
     onFirstFrame: () -> Unit = {},
+    preserveSourceAspect: Boolean = false,
 ) {
-    private val frameSource = preview?.source(profile, margins) ?: object : MirrorSession.FrameSource {
+    private val frameSource = preview?.source(profile, margins, preserveSourceAspect) ?: object : MirrorSession.FrameSource {
         private var outputProfile = profile
         override fun configure(profile: StreamProfile) { outputProfile = profile }
         override fun draw(canvas: Canvas, paint: Paint, frame: Int): Boolean {

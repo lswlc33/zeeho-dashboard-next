@@ -12,10 +12,6 @@
     <string name="device_acceptance_cext_discharging">Discharging</string>
     <string name="device_acceptance_cext_idle">Idle</string>
     <string name="device_acceptance_cext_unknown_value">—</string>
-    <string name="device_acceptance_cext_sign_note">Current and power: positive for discharge, negative for charge</string>
-    <string name="device_acceptance_cext_no_data">No device data received yet</string>
-    <string name="device_acceptance_cext_stale">Stale data · for reference only</string>
-    <string name="device_acceptance_cext_last_data">Last data: %1$s</string>
     <string name="device_acceptance_cext_remembered_title">Device for current vehicle</string>
     <string name="device_acceptance_cext_session_title">Current session device</string>
     <string name="device_acceptance_cext_remembered_empty">No device paired for this vehicle</string>

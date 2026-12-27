@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehocoui.platform
 
 import androidx.compose.runtime.*
+import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppState
 import kotlinx.serialization.json.JsonObject
@@ -30,6 +31,7 @@ public interface SystemHostPort {
     public val repository: AppRepository? get() = null
     public val capabilities: Set<String>
     @Composable public fun aggregateVehicles(): Boolean = false
+    @Composable public fun nearbyVehicleRssi(identity: AppFeatureIdentity?, hidden: Boolean): Int? = null
     public suspend fun saveAggregateVehicles(identity: SystemHostIdentity, aggregate: Boolean): Boolean = false
     @Composable public fun messageReadIds(identity: SystemHostIdentity): Set<String> = emptySet()
     /** Local display only; never calls the vendor's whole-inbox read endpoint. */

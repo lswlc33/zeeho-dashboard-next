@@ -6,6 +6,7 @@
     <string name="home_dashboard_seat">Open seat</string>
     <string name="home_dashboard_location">Parking location</string>
     <string name="home_dashboard_location_hidden">Location hidden</string>
+    <string name="home_dashboard_nearby_present">Your vehicle is nearby\n%1$d dBm</string>
     <string name="home_dashboard_location_unknown">Location unavailable</string>
     <string name="home_dashboard_show_location">Show location</string>
     <string name="home_dashboard_hide_location">Hide location</string>

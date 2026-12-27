@@ -88,9 +88,9 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
         positioning = row?.positioning ?: false; history = row?.rideHistory ?: false; editor = true
     }
     CouiPage(title = stringResource(Res.string.device_parity_cap_share_title), onBack = onBack, modifier = modifier,
-        wide = isWideWindow(), snackbarHostState = feedback.snackbar,
+        wide = isWideWindow(), snackbarHostState = feedback.snackbar, floatingToolbarScrim = true,
         floatingToolbar = {
-            FloatingEditToolbar(visible = true, materialEffect = true) {
+            FloatingEditToolbar(visible = true, materialEffect = true, defaultWindowInsetsPadding = false) {
                 FloatingEditToolbarItem(onClick = { openEditor(null) }, icon = COUIIcons.Add,
                     label = stringResource(Res.string.device_parity_cap_share_add), enabled = handle != null && !pageBusy && !shareBusyKeys.contains("new"))
                 FloatingEditToolbarItem(onClick = { handle?.let { page -> load({ page.shares.load() }) } }, icon = COUIIcons.Refresh,
@@ -261,9 +261,9 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
     var remove by remember { mutableStateOf<AndroidDeviceNfcRow?>(null) }
     var draft by remember { mutableStateOf("") }
     CouiPage(title = stringResource(Res.string.device_parity_cap_nfc_title), onBack = onBack, modifier = modifier,
-        wide = isWideWindow(), snackbarHostState = feedback.snackbar,
+        wide = isWideWindow(), snackbarHostState = feedback.snackbar, floatingToolbarScrim = true,
         floatingToolbar = {
-            FloatingEditToolbar(visible = true, materialEffect = true) {
+            FloatingEditToolbar(visible = true, materialEffect = true, defaultWindowInsetsPadding = false) {
                 FloatingEditToolbarItem(onClick = { confirmLearn = true }, icon = COUIIcons.Add,
                     label = stringResource(Res.string.device_parity_cap_nfc_add), enabled = handle != null && !busy && !cleanupPending && !knownOffline)
                 FloatingEditToolbarItem(onClick = { handle?.let { page -> run({ page.nfc.load() }) } }, icon = COUIIcons.Refresh,

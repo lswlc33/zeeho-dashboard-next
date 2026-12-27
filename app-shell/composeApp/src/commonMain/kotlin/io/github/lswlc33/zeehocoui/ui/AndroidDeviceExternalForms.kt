@@ -285,14 +285,6 @@ internal fun AndroidDeviceExternalTelemetry(snapshot: DeviceExternalSnapshot, on
                     } }
                 } }
             }
-            val lastData = when {
-                snapshot.stale -> stringResource(Res.string.device_acceptance_cext_stale)
-                snapshot.lastDataAtMs <= 0 || snapshot.lastDataLabel.isBlank() -> stringResource(Res.string.device_acceptance_cext_no_data)
-                else -> stringResource(Res.string.device_acceptance_cext_last_data, snapshot.lastDataLabel)
-            }
-            Text(lastData, Modifier.padding(top = 12.dp), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-            Text(stringResource(Res.string.device_acceptance_cext_sign_note), Modifier.padding(top = 4.dp),
-                style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
         }
     }
 }

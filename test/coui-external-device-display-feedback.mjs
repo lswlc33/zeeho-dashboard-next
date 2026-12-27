@@ -70,7 +70,8 @@ export function runExternalDeviceDisplayFeedbackContract({ page, legacyActions, 
     assert.match(telemetry, /Text\(stringResource\(label\), style = COUITheme\.textStyles\.bodyXS/);
     assert.match(legacyTelemetry, /Text\(stringResource\(label\), style = COUITheme\.textStyles\.bodyXS/);
     assert.match(telemetry, /snapshot\.stale/);
-    assert.match(telemetry, /lastDataAtMs/);
+    assert.doesNotMatch(telemetry, /lastDataAtMs|lastDataLabel|device_acceptance_cext_last_data|device_acceptance_cext_sign_note|device_acceptance_cext_stale|device_acceptance_cext_no_data/);
+    assert.doesNotMatch(legacyTelemetry, /lastDataAtMs|cext_last_data|cext_sign_note|cext_stale|cext_no_data/);
     assert.doesNotMatch(telemetry, /DeviceHostAction|feedback\.host|DeviceHostCommand/);
   });
 

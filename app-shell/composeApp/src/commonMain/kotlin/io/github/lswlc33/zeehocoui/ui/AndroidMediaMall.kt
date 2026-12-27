@@ -138,6 +138,7 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
         val cartEditing = cartRows.singleOrNull()
         val detail = session.detail?.takeIf { current.screen == MallScreen.Detail && it.product.id == current.id }
         val detailOpen = session.writable && detail != null && detail.saleFlag == "1" && detail.skus.any { (detail.maximum(it) ?: 0) > 0 }
+        val showsToolbar = current.screen in setOf(MallScreen.Browse, MallScreen.Detail, MallScreen.Cart, MallScreen.Addresses)
         CouiPageScaffold(title = stringResource(mallTitle(current.screen)), modifier = modifier, onBack = ::back, wide = isWideWindow(),
             actions = {
                 if (current.screen != MallScreen.Order) IconButton(onClick = ::reload, enabled = !session.busy) {
@@ -165,8 +166,8 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp))
             },
             floatingToolbar = {
-                if (current.screen in setOf(MallScreen.Browse, MallScreen.Detail, MallScreen.Cart, MallScreen.Addresses)) Box(Modifier.navigationBarsPadding()) {
-                    FloatingEditToolbar(visible = true, materialEffect = true) {
+                if (showsToolbar) {
+                    FloatingEditToolbar(visible = true, materialEffect = true, defaultWindowInsetsPadding = false) {
                         when (current.screen) {
                             MallScreen.Browse -> {
                                 FloatingEditToolbarItem(onClick = { push(MallScreen.Cart) }, icon = MallCartIcon, label = stringResource(Res.string.media_cmall_cart), enabled = !session.busy)
@@ -305,6 +306,7 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
             }
             Box(Modifier.fillMaxSize()) {
                 if (current.screen == MallScreen.Order) list() else CouiPullToRefresh(refreshing, refresh, layout.contentPadding, list)
+                if (showsToolbar) FloatingNavigationBarScrim(Modifier.align(Alignment.BottomCenter))
                 // Only the active animation entry owns dialogs and editors.
                 if (current == destination) {
                     MallReviewDialog(session)

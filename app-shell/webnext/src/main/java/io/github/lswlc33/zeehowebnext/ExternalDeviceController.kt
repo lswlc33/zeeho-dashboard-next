@@ -395,13 +395,17 @@ class ExternalDeviceController internal constructor(
             preferWriteWithResponse = (write.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
             flippedWriteMode = false
             mutableState.value = state.value.copy(connection = ExternalConnectionState.SUBSCRIBING)
-            if (!g.setCharacteristicNotification(notify, true)) { fail(ExternalError.NOTIFY_FAILED); return }
-            val descriptor = notify.getDescriptor(CCCD) ?: run { fail(ExternalError.NOTIFY_FAILED); return }
-            val bytes = if (notify.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-            val subscribed = CompletableDeferred<Boolean>(); descriptorWaiter = subscribed
-            val accepted = if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(descriptor, bytes) == BluetoothStatusCodes.SUCCESS
-                else { @Suppress("DEPRECATION") descriptor.value = bytes; @Suppress("DEPRECATION") g.writeDescriptor(descriptor) }
-            if (!accepted || !withTimeout(5_000) { subscribed.await() }) { fail(ExternalError.NOTIFY_FAILED); return }
+            val localSubscribed = runCatching { g.setCharacteristicNotification(notify, true) }.getOrDefault(false)
+            if (!localSubscribed && family != ExternalFamily.YANYANG) { fail(ExternalError.NOTIFY_FAILED); return }
+            val descriptor = notify.getDescriptor(CCCD)
+            if (descriptor == null && family != ExternalFamily.YANYANG) { fail(ExternalError.NOTIFY_FAILED); return }
+            if (descriptor != null) {
+                val bytes = if (notify.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                val subscribed = CompletableDeferred<Boolean>(); descriptorWaiter = subscribed
+                val accepted = if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(descriptor, bytes) == BluetoothStatusCodes.SUCCESS
+                    else { @Suppress("DEPRECATION") descriptor.value = bytes; @Suppress("DEPRECATION") g.writeDescriptor(descriptor) }
+                if (!accepted || !withTimeout(5_000) { subscribed.await() }) { fail(ExternalError.NOTIFY_FAILED); return }
+            }
             if (!current() || g !== gatt || token != generation) return
             waitingSince = SystemClock.elapsedRealtime()
             mutableState.value = state.value.copy(connection = ExternalConnectionState.WAITING_DATA)

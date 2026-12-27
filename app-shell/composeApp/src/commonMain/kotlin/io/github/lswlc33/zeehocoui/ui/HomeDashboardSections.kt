@@ -264,8 +264,10 @@ fun HomeDashboardLocationCard(
             }
             BoxWithConstraints(previewBackground(Modifier.fillMaxWidth().weight(1f)), contentAlignment = Alignment.Center) {
                 if (!model.vehicle.locationVisible) {
-                    Text(stringResource(Res.string.home_dashboard_location_hidden),
-                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                    val nearby = model.nearbyPresent && model.locationText.isNotBlank()
+                    Text(if (nearby) model.locationText else stringResource(Res.string.home_dashboard_location_hidden),
+                        style = COUITheme.textStyles.bodyS,
+                        color = if (nearby) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
                         maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 } else if (mapPreview != null) mapPreview()
                 else Text(model.locationText.ifBlank { stringResource(Res.string.home_dashboard_location_unknown) },

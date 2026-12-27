@@ -68,6 +68,10 @@ public class AndroidSystemHostPort(
         uiPreferences.getString("acc_mode", "separate") == "aggregate"
     }
 
+    @Composable
+    override fun nearbyVehicleRssi(identity: AppFeatureIdentity?, hidden: Boolean): Int? =
+        rememberAndroidNearbyVehicleRssi(repository, identity, hidden)
+
     override suspend fun saveAggregateVehicles(identity: SystemHostIdentity, aggregate: Boolean): Boolean = withContext(Dispatchers.IO) {
         check(identity)
         uiPreferences.edit().putString("acc_mode", if (aggregate) "aggregate" else "separate").commit().also { check(identity) }

@@ -45,8 +45,6 @@ import io.github.suqi8.coui.kmp.preference.InputPreference
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
-import java.text.DateFormat
-import java.util.Date
 
 private object ExternalDevicesUiDefaults {
     val Margin = 16.dp
@@ -356,15 +354,6 @@ private fun ExternalTelemetrySurface(
                 }
             }
         }
-        val description = when {
-            state.lastDataAtMs <= 0 -> stringResource(R.string.cext_no_data)
-            state.stale -> stringResource(R.string.cext_stale)
-            else -> stringResource(R.string.cext_last_data,
-                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(state.lastDataAtMs)))
-        }
-        Text(description, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-        Text(stringResource(R.string.cext_sign_note), modifier = Modifier.padding(top = 4.dp),
-            style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
     }
 }
 

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.sp
 import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
 import io.github.suqi8.coui.kmp.basic.FabPosition
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarScrim
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Scaffold
@@ -255,6 +256,7 @@ fun CouiPage(
     snackbarHostState: SnackbarHostState? = null,
     bottomBar: @Composable () -> Unit = {},
     floatingToolbar: @Composable () -> Unit = {},
+    floatingToolbarScrim: Boolean = false,
     listState: LazyListState = rememberLazyListState(),
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
@@ -325,6 +327,7 @@ fun CouiPage(
                     item(key = "coui_search_results_tail") { Spacer(Modifier.height(tailHeight)) }
                 }
             }
+            if (floatingToolbarScrim) FloatingNavigationBarScrim(Modifier.align(Alignment.BottomCenter))
             CompositionLocalProvider(
                 LocalMediaRootWallpaper provides false,
                 LocalMediaHomeSurface provides io.github.lswlc33.zeehocoui.platform.MediaHomeAppearance(),

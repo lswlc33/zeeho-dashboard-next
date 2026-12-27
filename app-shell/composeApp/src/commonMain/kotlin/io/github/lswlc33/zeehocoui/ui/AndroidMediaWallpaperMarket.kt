@@ -214,9 +214,10 @@ internal fun AndroidMediaWallpaperMarketDetailPage(wallpaperId:String,state:AppS
         title="壁纸预览",
         modifier=modifier,
         onBack=onBack,
+        floatingToolbarScrim=row!=null,
         floatingToolbar={
-            if(row!=null) Box(Modifier.navigationBarsPadding()) {
-                FloatingEditToolbar(visible=true,materialEffect=true) {
+            if(row!=null) {
+                FloatingEditToolbar(visible=true,materialEffect=true,defaultWindowInsetsPadding=false) {
                         FloatingEditToolbarItem(onClick={ session.launch { uploadMarketWallpaperToMine(state,row,canvas,review,writeNote) } },icon=COUIIcons.UploadCloud,label=stringResource(Res.string.media_mk_upload_to_mine),enabled=!session.busy && canvas!=null && state.vehicle?.shared==false)
                         FloatingEditToolbarItem(onClick={ session.launch { applyMarketWallpaperOffline(state,row,canvas,review,writeNote) } },icon=COUIIcons.Send,label=stringResource(Res.string.media_mk_offline_use),enabled=!session.busy && canvas!=null)
                         FloatingEditToolbarItem(onClick={ session.offer(review,titleText) {
@@ -235,7 +236,6 @@ internal fun AndroidMediaWallpaperMarketDetailPage(wallpaperId:String,state:AppS
         },
         overlays={
             Box(Modifier.fillMaxSize()) {
-                FloatingNavigationBarScrim(Modifier.align(Alignment.BottomCenter))
                 AndroidMediaSessionOverlays(session)
                 if(row!=null) OverlayInputDialog(
                     show=commentDialogVisible,

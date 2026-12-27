@@ -18,11 +18,11 @@ for (const title of ['projection_mirror_title', 'projection_car_link_title', 'pr
   assert.match(zh, new RegExp(`name="${title}"`));
   assert.match(en, new RegExp(`name="${title}"`));
 }
-for (const token of ['ProjectionMode.Mirror', 'ProjectionMode.CarLink', 'ProjectionHeroCard', 'ProjectionPreviewCard', 'ProjectionLogCard', 'FloatingEditToolbar', 'FloatingNavigationBarScrim', 'projection_one_tap']) {
+for (const token of ['ProjectionMode.Mirror', 'ProjectionMode.CarLink', 'ProjectionHeroCard', 'ProjectionPreviewCard', 'ProjectionLogCard', 'FloatingEditToolbar', 'floatingToolbarScrim = true', 'defaultWindowInsetsPadding = false', 'projection_one_tap']) {
   assert.ok(workspace.includes(token), `workspace missing ${token}`);
 }
 // The navigation workspace is its own page and must carry the same shell pieces.
-for (const token of ['ProjectionMode', 'navigationTabLabels', 'SegmentButton', 'ProjectionMap3D', 'floatingToolbar', 'FloatingEditToolbar']) {
+for (const token of ['ProjectionMode', 'navigationTabLabels', 'SegmentButton', 'ProjectionMap3D', 'floatingToolbar', 'FloatingEditToolbar', 'floatingToolbarScrim = true', 'defaultWindowInsetsPadding = false']) {
   assert.ok(navigation.includes(token), `navigation missing ${token}`);
 }
 for (const route of ['projection_mirror', 'projection_car_link', 'projection_navigation', 'projection_settings']) assert.match(routes, new RegExp(route));

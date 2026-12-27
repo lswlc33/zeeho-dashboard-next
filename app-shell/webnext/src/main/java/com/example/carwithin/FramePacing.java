@@ -27,4 +27,10 @@ public final class FramePacing {
     public static int captureEdge(StreamProfile profile) {
         return profile.scale()==StreamProfile.Scale.CROP?1280:Math.min(1280,Math.max(640,Math.max(profile.width(),profile.height())));
     }
+    /** Capture at the current display aspect within the profile's edge budget. */
+    public static int[] captureSize(StreamProfile profile,int displayWidth,int displayHeight) {
+        int edge=captureEdge(profile);
+        float scale=Math.min(1f,edge/(float)Math.max(displayWidth,displayHeight));
+        return new int[]{Math.round(displayWidth*scale),Math.round(displayHeight*scale)};
+    }
 }

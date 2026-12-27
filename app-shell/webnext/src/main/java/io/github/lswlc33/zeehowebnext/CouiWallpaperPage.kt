@@ -336,6 +336,7 @@ private fun CouiWallpaperPageContent(
             FloatingEditToolbar(
                 visible = true,
                 materialEffect = true,
+                defaultWindowInsetsPadding = false,
             ) {
                 // FloatingEditToolbar 的胶囊自己按 item 数量测量排布（FloatingNavigationBar 那套
                 // 固定等宽 + 间距的几何），所以每个 item 必须是胶囊的**直接子节点**。

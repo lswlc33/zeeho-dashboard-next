@@ -6,6 +6,7 @@
     <string name="home_dashboard_seat">开坐垫</string>
     <string name="home_dashboard_location">停车位置</string>
     <string name="home_dashboard_location_hidden">位置已隐藏</string>
+    <string name="home_dashboard_nearby_present">车辆正在附近\n%1$d dBm</string>
     <string name="home_dashboard_location_unknown">暂无位置信息</string>
     <string name="home_dashboard_show_location">显示位置</string>
     <string name="home_dashboard_hide_location">隐藏位置</string>

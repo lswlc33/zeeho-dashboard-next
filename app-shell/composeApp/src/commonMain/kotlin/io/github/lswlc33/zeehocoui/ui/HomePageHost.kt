@@ -22,6 +22,7 @@ import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
 import io.github.lswlc33.zeehocoui.platform.DeviceExternalSnapshot
 import io.github.lswlc33.zeehocoui.platform.LocalDeviceHostPort
+import io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.home.*
 import io.github.suqi8.coui.kmp.basic.*
@@ -156,6 +157,10 @@ internal fun HomePage(
     val historyHost = LocalHistoryHostPort.current
     val parkingIdentity = state.historyIdentity()
     val homeWindowFocused = LocalWindowInfo.current.isWindowFocused
+    val nearbyRssi = LocalSystemHostPort.current.nearbyVehicleRssi(
+        parkingIdentity,
+        hidden = !readOnlyPreview && !state.mapVisible && pageActive && homeWindowFocused,
+    )
     var nowMs by remember { mutableLongStateOf(Clock.System.now().toEpochMilliseconds()) }
     LaunchedEffect(homeWindowFocused, pageActive, readOnlyPreview) {
         if (!homeWindowFocused || !pageActive || readOnlyPreview) return@LaunchedEffect
@@ -200,6 +205,10 @@ internal fun HomePage(
     val parkingDisplay = parkingSession.display
     val parking = parkingPositionForDisplay(parkingDisplay, home)
     val parkingAddress = rememberParkingAddress(state, parking, historyHost, parkingDisplay, parkingSession.requestsActive)
+    val nearbyText = if (nearbyRssi != null && !readOnlyPreview && parkingIdentity != null &&
+        !state.mapVisible && pageActive && homeWindowFocused) {
+        stringResource(Res.string.home_dashboard_nearby_present, nearbyRssi)
+    } else null
     val locationText = if (!parkingDisplay) "" else
         parking?.let { point -> parkingAddress.ifBlank {
             stringResource(Res.string.home_dashboard_location_coordinates, parkingCoordinate(point.longitude), parkingCoordinate(point.latitude))
@@ -328,7 +337,8 @@ internal fun HomePage(
         frontTire = tire(1), rearTire = tire(2), charging = charging,
         locationTitle = stringResource(Res.string.home_dashboard_location),
         footer = updatedClock?.let { stringResource(Res.string.home_dashboard_updated_at, it) },
-        locationText = locationText, locationMeta = locationMeta,
+        locationText = nearbyText ?: locationText, locationMeta = locationMeta,
+        nearbyPresent = nearbyText != null,
     )
     fun request(action: String) {
         if (readOnlyPreview || controlTask.busy) return

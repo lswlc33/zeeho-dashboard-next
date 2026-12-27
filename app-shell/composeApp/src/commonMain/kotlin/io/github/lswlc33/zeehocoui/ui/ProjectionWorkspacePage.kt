@@ -92,7 +92,6 @@ import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.FloatingEditToolbar
 import io.github.suqi8.coui.kmp.basic.FloatingEditToolbarItem
-import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarScrim
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
@@ -214,15 +213,14 @@ internal fun ProjectionWorkspacePage(
         modifier = modifier,
         wide = isWideWindow(),
         snackbarHostState = snackbar,
+        floatingToolbarScrim = true,
         actions = {
             IconButton(onClick = onOpenSettings) {
                 Icon(COUIIcons.Settings, stringResource(Res.string.projection_settings))
             }
         },
         floatingToolbar = {
-            Box(Modifier.navigationBarsPadding()) {
-                FloatingNavigationBarScrim(Modifier.align(Alignment.BottomCenter))
-                FloatingEditToolbar(visible = true, materialEffect = true) {
+            FloatingEditToolbar(visible = true, materialEffect = true, defaultWindowInsetsPadding = false) {
                     FloatingEditToolbarItem(
                         onClick = onOpenSettings,
                         icon = COUIIcons.Settings,
@@ -241,7 +239,6 @@ internal fun ProjectionWorkspacePage(
                         enabled = host.capabilities.isNotEmpty() && !actionRunning,
                     )
                 }
-            }
         },
         content = {
             item("projection-hero") {

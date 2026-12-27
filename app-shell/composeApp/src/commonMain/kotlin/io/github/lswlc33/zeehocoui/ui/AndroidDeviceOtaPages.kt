@@ -232,12 +232,12 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
         else stock == null && (metadata == null || (metadata.infoFailed && metadata.contentFailed))
 
     CouiPage(title = stringResource(Res.string.device_parity_firmware_title), onBack = { downloadJob?.cancel(); onBack() }, modifier = modifier,
-        wide = isWideWindow(), actions = {
+        wide = isWideWindow(), floatingToolbarScrim = true, actions = {
             IconButton(onClick = { onOpen("ota_settings") }, enabled = downloading == null) {
                 Icon(CouiMaterialSymbols.Settings, stringResource(Res.string.ota_sources), Modifier.size(22.dp))
             }
         }, floatingToolbar = {
-            FloatingEditToolbar(visible = true, materialEffect = true) {
+            FloatingEditToolbar(visible = true, materialEffect = true, defaultWindowInsetsPadding = false) {
                 FloatingEditToolbarItem(onClick = ::check, icon = COUIIcons.Refresh,
                     label = stringResource(if (refreshing) Res.string.device_acceptance_fwc_checking else Res.string.device_parity_fwc_check),
                     enabled = !refreshing && downloading == null)

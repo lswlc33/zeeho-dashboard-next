@@ -94,12 +94,17 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     }
 
     public float[] rect(int sourceWidth, int sourceHeight, DisplayArea area) {
+        return rect(sourceWidth, sourceHeight, area, scale);
+    }
+
+    /** Placement for a source that must use an explicit scale mode instead of the profile default. */
+    public float[] rect(int sourceWidth, int sourceHeight, DisplayArea area, Scale mode) {
         if(sourceWidth<=0||sourceHeight<=0)throw new IllegalArgumentException("源尺寸无效");
         int w=rotation%180==0?sourceWidth:sourceHeight,h=rotation%180==0?sourceHeight:sourceWidth;
         int innerWidth = width - area.left() - area.right();
         int innerHeight = height - area.top() - area.bottom();
-        if (scale == Scale.STRETCH) return new float[]{area.left(), area.top(), width - area.right(), height - area.bottom()};
-        float ratio = scale == Scale.FIT ? Math.min((float) innerWidth / w, (float) innerHeight / h)
+        if (mode == Scale.STRETCH) return new float[]{area.left(), area.top(), width - area.right(), height - area.bottom()};
+        float ratio = mode == Scale.FIT ? Math.min((float) innerWidth / w, (float) innerHeight / h)
                 : Math.max((float) innerWidth / w, (float) innerHeight / h);
         float rw = w * ratio, rh = h * ratio;
         float x = area.left() + (innerWidth - rw) / 2, y = area.top() + (innerHeight - rh) / 2;
