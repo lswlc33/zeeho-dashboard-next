@@ -255,7 +255,8 @@
     <string name="vs_search_hint">Search vehicle settings</string>
     <string name="vs_search_history">Recent searches</string>
     <string name="vs_vehicle_link_carlife">Phone link</string>
-    <string name="vs_vehicle_link_carlife_hint">CarLife / CarPlay</string>
+    <string name="vs_vehicle_link_carlife_hint">CarLife</string>
+    <string name="vs_vehicle_link_carplay_hint">CarPlay</string>
     <string name="vs_vehicle_link_cast">Phone mirroring</string>
     <string name="vs_vehicle_link_cast_hint">Phone screen</string>
     <string name="vs_vehicle_link_navigation">Projected navigation</string>

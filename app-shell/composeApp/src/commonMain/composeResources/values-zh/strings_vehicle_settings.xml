@@ -254,8 +254,9 @@
     <string name="vs_search_empty">没有匹配的车辆设置</string>
     <string name="vs_search_hint">搜索车辆设置</string>
     <string name="vs_search_history">最近搜索</string>
-    <string name="vs_vehicle_link_carlife">手机互联</string>
-    <string name="vs_vehicle_link_carlife_hint">CarLife / CarPlay</string>
+    <string name="vs_vehicle_link_carlife">手机车联</string>
+    <string name="vs_vehicle_link_carlife_hint">CarLife</string>
+    <string name="vs_vehicle_link_carplay_hint">CarPlay</string>
     <string name="vs_vehicle_link_cast">手机镜像</string>
     <string name="vs_vehicle_link_cast_hint">手机屏幕</string>
     <string name="vs_vehicle_link_navigation">投屏导航</string>

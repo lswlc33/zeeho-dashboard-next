@@ -29,6 +29,7 @@
     <string name="projection_settings">投放设置</string>
     <string name="projection_one_tap">一键投放</string>
     <string name="projection_stop">停止投送</string>
+    <string name="projection_action_failed">操作未完成，请查看投送日志。</string>
     <string name="projection_request_permission">获取投屏权限</string>
     <string name="projection_start_source">启动本机内容</string>
     <string name="projection_start_output">开始投放到车机</string>

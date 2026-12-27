@@ -460,8 +460,13 @@ class ProjectionService : Service() {
         // only starts the instrument output on top of it.
         return when (content) {
             is ProjectionContent.Screen -> {
-                if (source != null || localScreenCapture != null || navigationRenderer != null) {
+                if (source != null || navigationRenderer != null) {
                     record("已有投送内容在运行，请先停止"); false
+                } else if (localScreenCapture != null) {
+                    // The mirror preview is already capturing; starting the projection only
+                    // needs the instrument output on top of that source.
+                    if (output == null) startOutput(false)
+                    state.value.outputRunning
                 } else {
                     startLocalScreenCapture(content.resultCode, content.resultData, content.requestedSize)
                 }
@@ -527,8 +532,29 @@ class ProjectionService : Service() {
         autoOutput = false
     }
 
-    internal fun startLocalScreenCapture(resultCode: Int, resultData: Intent, requestedSize: Pair<Int, Int>?): Boolean {
-        if (route == null || source != null || output != null || localScreenCapture != null) return false
+    /**
+     * Starts only the local screen capture and the Compose preview, without touching the
+     * instrument route or output. The user's capture consent is consumed here so the
+     * mirror preview appears as soon as permission is granted.
+     */
+    internal fun startLocalScreenPreview(resultCode: Int, resultData: Intent, requestedSize: Pair<Int, Int>? = null): Boolean =
+        startLocalScreenCapture(resultCode, resultData, requestedSize, previewOnly = true)
+
+    /** Starts the instrument output for an already-capturing mirror preview. */
+    internal fun startLocalScreenOutput(): Boolean {
+        if (localScreenCapture == null || route == null || !state.value.connected) return false
+        if (output == null) startOutput(false)
+        return output != null
+    }
+
+    internal fun startLocalScreenCapture(
+        resultCode: Int,
+        resultData: Intent,
+        requestedSize: Pair<Int, Int>?,
+        previewOnly: Boolean = false,
+    ): Boolean {
+        if (source != null || output != null || localScreenCapture != null) return false
+        if (!previewOnly && (route == null || !state.value.connected)) return false
         val manager = getSystemService(MediaProjectionManager::class.java) ?: return false
         keepRunning(mediaProjection = true)
         var projection: MediaProjection? = null
@@ -590,8 +616,8 @@ class ProjectionService : Service() {
                 }
             }, main)
             mutableState.update { it.copy(localScreenRunning = true, source = "本机画面采集中") }
-            record("启动本机画面投屏")
-            startOutput(false)
+            record(if (previewOnly) "启动本机画面预览" else "启动本机画面投屏")
+            if (!previewOnly) startOutput(false)
             return true
         } catch (failure: RuntimeException) {
             capture?.let { session ->

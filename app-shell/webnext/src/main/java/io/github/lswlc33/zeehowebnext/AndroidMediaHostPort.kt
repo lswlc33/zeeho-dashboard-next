@@ -657,7 +657,16 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
             }
             "wifi-settings" -> openProjectionWifiSettings()
             "test" -> service.runDynamicTest()
-            "request-permission" -> requestCaptureConsent(identity)?.also { grantedCapture = it } != null
+            "request-permission" -> when {
+                service.state.value.localScreenRunning -> true
+                grantedCapture != null -> true
+                else -> {
+                    val consent = requestCaptureConsent(identity) ?: return@project false
+                    service.startLocalScreenPreview(consent.first, consent.second).also { started ->
+                        if (started) grantedCapture = null
+                    }
+                }
+            }
             "start-source" -> when (val target = content) {
                 is ProjectionContent.LocalCarLink -> service.startCarLinkSource(target.protocol)
                 else -> false
@@ -665,12 +674,18 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
             "start" -> {
                 when (val target = content ?: return false) {
                     is ProjectionContent.FullScreenMirror -> {
-                        // A previously granted capture (step 1) is reused; otherwise ask now
-                        // so a one-tap start still asks the system only when needed.
-                        val consent = grantedCapture ?: requestCaptureConsent(identity)
-                        grantedCapture = null
-                        if (consent == null) return@project false
-                        service.project(com.example.carwithin.ProjectionContent.Screen(consent.first, consent.second))
+                        // The preview capture is already running from the permission step;
+                        // starting the projection reuses it and only starts the instrument output.
+                        if (service.state.value.localScreenRunning) {
+                            service.project(com.example.carwithin.ProjectionContent.Screen(0, Intent()))
+                        } else {
+                            // A previously granted capture (step 1) is reused; otherwise ask now
+                            // so a one-tap start still asks the system only when needed.
+                            val consent = grantedCapture ?: requestCaptureConsent(identity)
+                            grantedCapture = null
+                            if (consent == null) return@project false
+                            service.project(com.example.carwithin.ProjectionContent.Screen(consent.first, consent.second))
+                        }
                     }
                     is ProjectionContent.LocalCarLink ->
                         service.project(com.example.carwithin.ProjectionContent.CarLink(target.protocol))

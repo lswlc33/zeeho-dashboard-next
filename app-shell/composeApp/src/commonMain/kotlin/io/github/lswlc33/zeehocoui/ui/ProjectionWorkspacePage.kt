@@ -48,6 +48,7 @@ import io.github.lswlc33.zeehocoui.projection.ProjectionRequest
 import io.github.lswlc33.zeehocoui.projection.ProjectionSettings
 import io.github.lswlc33.zeehocoui.projection.ProjectionStep
 import io.github.lswlc33.zeehocoui.resources.Res
+import io.github.lswlc33.zeehocoui.resources.projection_action_failed
 import io.github.lswlc33.zeehocoui.resources.projection_car_link_title
 import io.github.lswlc33.zeehocoui.resources.projection_connection_category
 import io.github.lswlc33.zeehocoui.resources.projection_copy_logs
@@ -98,6 +99,7 @@ import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Close
+import io.github.suqi8.coui.kmp.icon.extended.Copy
 import io.github.suqi8.coui.kmp.icon.extended.Send
 import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
@@ -126,6 +128,8 @@ internal fun ProjectionWorkspacePage(
     val snackbar = remember { SnackbarHostState() }
     val historyHost = LocalHistoryHostPort.current
     val copiedText = stringResource(Res.string.projection_logs_copied)
+    val actionFailed = stringResource(Res.string.projection_action_failed)
+    var actionRunning by remember { mutableStateOf(false) }
     var viewer by rememberSaveable(mode) { mutableStateOf(false) }
     var protocolIndex by rememberSaveable(mode) { mutableStateOf(-1) }
     val identity = state.historyIdentity()
@@ -166,6 +170,28 @@ internal fun ProjectionWorkspacePage(
         if (identity != null) runCatching { media.project(identity, "status") }
     }
 
+    fun runAction(block: suspend () -> Boolean) {
+        if (actionRunning) return
+        actionRunning = true
+        scope.launch {
+            val ok = try {
+                block()
+            } finally {
+                actionRunning = false
+            }
+            if (!ok) {
+                val message = host.snapshot.value.message
+                snackbar.showSnackbar(message.ifBlank { actionFailed })
+            }
+        }
+    }
+
+    suspend fun prepareRequest(): Boolean {
+        val current = host.snapshot.value
+        if (current.active && current.request?.requestId != request.requestId) return host.stop()
+        return true
+    }
+
     if (viewer) {
         DisposableEffect(historyHost) {
             historyHost?.setProjectionFullscreen(true, "landscape")
@@ -204,13 +230,15 @@ internal fun ProjectionWorkspacePage(
                     )
                     FloatingEditToolbarItem(
                         onClick = {
-                            scope.launch {
-                                if (snapshot.active) host.stop() else host.start(request)
+                            runAction {
+                                if (host.snapshot.value.active) host.stop()
+                                else if (prepareRequest()) host.start(request)
+                                else false
                             }
                         },
                         icon = COUIIcons.Send,
                         label = stringResource(if (snapshot.active) Res.string.projection_stop else Res.string.projection_one_tap),
-                        enabled = host.capabilities.isNotEmpty(),
+                        enabled = host.capabilities.isNotEmpty() && !actionRunning,
                     )
                 }
             }
@@ -232,12 +260,12 @@ internal fun ProjectionWorkspacePage(
                     ProjectionMode.Mirror -> MirrorControls(
                         host = host,
                         media = media,
-                        request = request,
-                        scope = scope,
+                        actionRunning = actionRunning,
+                        onRequestPermission = { runAction { if (prepareRequest()) host.requestScreenCapturePermission(request) else false } },
+                        onStart = { runAction { if (prepareRequest()) host.start(request) else false } },
                     )
                     ProjectionMode.CarLink -> CarLinkControls(
                         host = host,
-                        request = request,
                         catalog = catalog,
                         protocolHosts = protocolHosts,
                         selectedProtocol = selectedProtocol,
@@ -246,14 +274,16 @@ internal fun ProjectionWorkspacePage(
                             val next = protocolHosts.getOrNull(index)?.id ?: return@CarLinkControls
                             host.saveSettings(host.settings().copy(protocol = next))
                         },
-                        scope = scope,
+                        actionRunning = actionRunning,
+                        onStartLocalSource = { runAction { if (prepareRequest()) host.startLocalSource(request) else false } },
+                        onStart = { runAction { if (prepareRequest()) host.start(request) else false } },
                     )
                     ProjectionMode.Navigation -> Unit
                 }
             }
             item("projection-logs") {
                 ProjectionLogCard(
-                    logs = snapshot.logs,
+                    lines = snapshot.logs.map { it.format() },
                     onCopy = {
                         scope.launch {
                             if (host.copyLogsToClipboard()) snackbar.showSnackbar(copiedText)
@@ -261,6 +291,7 @@ internal fun ProjectionWorkspacePage(
                     },
                 )
             }
+            item("projection-tail") { Spacer(Modifier.height(96.dp)) }
         },
     )
 }
@@ -269,8 +300,9 @@ internal fun ProjectionWorkspacePage(
 private fun MirrorControls(
     host: io.github.lswlc33.zeehocoui.platform.ProjectionHostPort,
     media: io.github.lswlc33.zeehocoui.platform.MediaHostPort,
-    request: ProjectionRequest,
-    scope: kotlinx.coroutines.CoroutineScope,
+    actionRunning: Boolean,
+    onRequestPermission: () -> Unit,
+    onStart: () -> Unit,
 ) {
     // iOS grants screen capture through the system ReplayKit broadcast picker, which must be
     // embedded so the user can tap it; Android asks via the system consent dialog instead.
@@ -282,26 +314,27 @@ private fun MirrorControls(
     ProjectionStepCard(
         category = stringResource(Res.string.projection_step_permission),
         title = stringResource(Res.string.projection_request_permission),
-        enabled = ProjectionCapability.ScreenCapture in host.capabilities,
-        onClick = { scope.launch { host.requestScreenCapturePermission(request) } },
+        enabled = ProjectionCapability.ScreenCapture in host.capabilities && !actionRunning,
+        onClick = onRequestPermission,
     )
     ProjectionStepCard(
         category = stringResource(Res.string.projection_step_output),
         title = stringResource(Res.string.projection_start_output),
-        enabled = ProjectionCapability.ScreenCapture in host.capabilities,
-        onClick = { scope.launch { host.start(request) } },
+        enabled = ProjectionCapability.ScreenCapture in host.capabilities && !actionRunning,
+        onClick = onStart,
     )
 }
 
 @Composable
 private fun CarLinkControls(
     host: io.github.lswlc33.zeehocoui.platform.ProjectionHostPort,
-    request: ProjectionRequest,
     catalog: ProjectionCatalog,
     protocolHosts: List<io.github.lswlc33.zeehocoui.projection.ProjectionLinkHost>,
     selectedProtocol: String,
     onProtocol: (Int) -> Unit,
-    scope: kotlinx.coroutines.CoroutineScope,
+    actionRunning: Boolean,
+    onStartLocalSource: () -> Unit,
+    onStart: () -> Unit,
 ) {
     PreferenceCategory(title = stringResource(Res.string.projection_connection_category))
     if (protocolHosts.isEmpty()) {
@@ -327,14 +360,14 @@ private fun CarLinkControls(
     ProjectionStepCard(
         category = stringResource(Res.string.projection_step_source),
         title = stringResource(Res.string.projection_start_source),
-        enabled = ProjectionCapability.CarLink in host.capabilities,
-        onClick = { scope.launch { host.startLocalSource(request) } },
+        enabled = ProjectionCapability.CarLink in host.capabilities && !actionRunning,
+        onClick = onStartLocalSource,
     )
     ProjectionStepCard(
         category = stringResource(Res.string.projection_step_output),
         title = stringResource(Res.string.projection_start_output),
-        enabled = ProjectionCapability.CarLink in host.capabilities,
-        onClick = { scope.launch { host.start(request) } },
+        enabled = ProjectionCapability.CarLink in host.capabilities && !actionRunning,
+        onClick = onStart,
     )
 }
 
@@ -425,7 +458,7 @@ private fun ProjectionPreviewCard(
         cornerRadius = 22.dp,
     ) {
         Box(
-            Modifier.fillMaxWidth().padding(12.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(COUITheme.colorScheme.backgroundWithCard),
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(22.dp)).background(COUITheme.colorScheme.backgroundWithCard),
             contentAlignment = Alignment.Center,
         ) {
             if (previewAvailable) {
@@ -443,30 +476,26 @@ private fun ProjectionPreviewCard(
                     color = COUITheme.colorScheme.labelSecondary,
                 )
             }
-            Text(
-                stringResource(Res.string.projection_preview_open),
-                Modifier.align(Alignment.BottomCenter).padding(10.dp).clip(RoundedCornerShape(14.dp)).background(COUITheme.colorScheme.backgroundWithCard.copy(alpha = 0.82f)).padding(horizontal = 12.dp, vertical = 7.dp),
-                style = COUITheme.textStyles.bodyXS,
-                color = COUITheme.colorScheme.labelSecondary,
-            )
         }
     }
 }
 
 @Composable
-private fun ProjectionLogCard(logs: List<ProjectionLogEntry>, onCopy: () -> Unit) {
+internal fun ProjectionLogCard(lines: List<String>, onCopy: () -> Unit, modifier: Modifier = Modifier) {
     PreferenceCategory(title = stringResource(Res.string.projection_logs_title))
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), cornerRadius = 18.dp) {
+    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), cornerRadius = 18.dp) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(Res.string.projection_logs_title), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                BasicComponent(title = stringResource(Res.string.projection_copy_logs), onClick = onCopy)
+                IconButton(onClick = onCopy, enabled = lines.isNotEmpty(), modifier = Modifier.size(32.dp)) {
+                    Icon(COUIIcons.Copy, stringResource(Res.string.projection_copy_logs))
+                }
             }
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(COUITheme.colorScheme.labelTertiary.copy(alpha = .08f)).padding(11.dp)) {
-                if (logs.isEmpty()) Text(stringResource(Res.string.projection_logs_empty), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+                if (lines.isEmpty()) Text(stringResource(Res.string.projection_logs_empty), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
                 else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    logs.takeLast(20).forEach { log ->
-                        Text(log.format(), style = COUITheme.textStyles.bodyXS.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp), color = COUITheme.colorScheme.labelPrimary.copy(alpha = .88f))
+                    lines.takeLast(20).forEach { line ->
+                        Text(line, style = COUITheme.textStyles.bodyXS.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp), color = COUITheme.colorScheme.labelPrimary.copy(alpha = .88f))
                     }
                 }
             }

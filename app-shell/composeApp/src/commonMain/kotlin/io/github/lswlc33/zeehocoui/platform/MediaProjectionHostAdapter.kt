@@ -504,16 +504,14 @@ public class MediaProjectionHostAdapter(
             if (identity == null || ProjectionCapability.ScreenCapture !in capabilities) {
                 return ProjectionDriverResult(accepted = false, message = "此设备不支持录屏")
             }
-            // Step 1 of phone mirroring: bring the vehicle network up and ask the system for
-            // screen capture now. The granted result is cached by the host and reused by the
-            // start step, so "start projection" does not ask a second time.
-            val connected = connectVehicle(request)
-            if (!connected.connected) return connected
+            // Ask for screen capture before touching the vehicle network: the system consent
+            // dialog must appear immediately, and the granted result is cached by the host for
+            // the later start step. Connection is handled by the output step.
             val granted = command(request) { media.project(it, "request-permission") }
             pollNative(request)
             val state = nativeState(request)
             val permission = granted || state.permissionGranted
-            return state.copy(permissionGranted = permission, connected = true).result(
+            return state.copy(permissionGranted = permission).result(
                 accepted = permission,
                 message = if (permission) "录屏权限已获得" else "录屏权限未授予",
             )

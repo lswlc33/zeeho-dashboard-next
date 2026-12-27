@@ -29,6 +29,7 @@
     <string name="projection_settings">Projection settings</string>
     <string name="projection_one_tap">Project now</string>
     <string name="projection_stop">Stop projection</string>
+    <string name="projection_action_failed">Action did not complete. Check the projection log.</string>
     <string name="projection_request_permission">Get screen recording permission</string>
     <string name="projection_start_source">Start phone source</string>
     <string name="projection_start_output">Start vehicle output</string>

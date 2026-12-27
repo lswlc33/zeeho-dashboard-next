@@ -28,15 +28,18 @@ assert.match(page, /SegmentButton\([\s\S]*selectedIndex\s*=\s*navigationTab/);
 assert.match(page, /val destinationMode = navigationTab == 0/);
 assert.match(page, /ProjectionContent\.NavigationMap\(/);
 
-// The map preview and the interactive viewer both come from the shared 3D map surface.
+// The map preview comes from the shared 3D map surface and never opens a fullscreen HUD.
 assert.match(page, /historyHost\.ProjectionMap3D\(/);
 assert.match(page, /ProjectionMapHeadingMode\.Route/);
-assert.match(page, /ProjectionMapCameraAction\.Overview/);
-assert.match(page, /openFullscreen/);
-assert.match(page, /setProjectionFullscreen\(true/);
-assert.match(page, /setProjectionFullscreen\(false\)/);
+assert.match(page, /ProjectionMapCameraAction\.None/);
+assert.doesNotMatch(page, /openFullscreen|setProjectionFullscreen|ProjectionHud/);
 assert.match(page, /searchProjectionPlaces\(/);
 assert.match(page, /planProjectionRoute\(/);
+
+// Search and route controls sit below the preview; selecting a destination starts projection.
+assert.match(page, /SearchBar\(/);
+assert.match(page, /pendingAutoStart/);
+assert.match(page, /ProjectionLogCard\(/);
 
 // Navigation projects through the one engine entry and never claims a frame from a command.
 assert.match(page, /host\.connectProjection\(currentIdentity, manual = false\)/);

@@ -104,6 +104,8 @@ public class ProjectionOrchestrator(
                         phase = ProjectionPhase.Idle,
                         step = ProjectionStep.LocalSource,
                         completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.Permission,
+                        sourceReady = mutableSnapshot.value.sourceReady || result.sourceReady,
+                        previewAvailable = mutableSnapshot.value.previewAvailable || result.previewAvailable,
                         message = result.message,
                     )
                     appendLog("录屏权限已获得")
