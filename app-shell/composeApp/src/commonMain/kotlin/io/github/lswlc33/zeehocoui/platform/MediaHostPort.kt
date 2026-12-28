@@ -140,6 +140,11 @@ interface MediaHostPort {
      */
     @Composable
     fun CarLifePreview(identity: AppFeatureIdentity?, modifier: Modifier) { Box(modifier) }
+    /** Reports a frame from the live preview source, not merely a running capture session. */
+    @Composable
+    fun CarLifePreviewWithFrameState(identity: AppFeatureIdentity?, modifier: Modifier, onFrameState: (Boolean) -> Unit) {
+        CarLifePreview(identity, modifier)
+    }
     fun cancel() { stopPreview() }
 }
 

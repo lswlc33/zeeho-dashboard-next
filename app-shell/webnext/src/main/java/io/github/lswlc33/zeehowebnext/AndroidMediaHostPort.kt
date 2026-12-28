@@ -365,6 +365,11 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
 
     @Composable
     override fun CarLifePreview(identity: AppFeatureIdentity?, modifier: Modifier) {
+        CarLifePreviewWithFrameState(identity, modifier) {}
+    }
+
+    @Composable
+    override fun CarLifePreviewWithFrameState(identity: AppFeatureIdentity?, modifier: Modifier, onFrameState: (Boolean) -> Unit) {
         val status by snapshot.collectAsState()
         val held = projection
         val carLink = status.carLife["carLifeRunning"] as? JsonPrimitive
@@ -377,7 +382,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 // The car link decodes its own Surface; the mirror has no Surface, so its
                 // latest frame comes from the engine preview bitmap.
                 mirroring?.booleanOrNull == true && carLink?.booleanOrNull != true ->
-                    ProjectionFramePreview(held, { foreground && current(requireNotNull(identity)) }, modifier)
+                    ProjectionFramePreview(held, { foreground && current(requireNotNull(identity)) }, modifier, onFrameState = onFrameState)
                 else -> {
                     // factory 不是组合作用域，圆角像素值要先在这里算好。
                     val radius = with(LocalDensity.current) { PREVIEW_CORNER_RADIUS.toPx() }
@@ -406,8 +411,19 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
      * serial changed. It never forwards touches: the preview card is view-only.
      */
     @Composable
-    private fun ProjectionFramePreview(service: ProjectionService, current: () -> Boolean, modifier: Modifier, navigation: Boolean = false) {
+    private fun ProjectionFramePreview(
+        service: ProjectionService,
+        current: () -> Boolean,
+        modifier: Modifier,
+        navigation: Boolean = false,
+        onFrameState: (Boolean) -> Unit = {},
+    ) {
         var frame by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+        val reportFrameState = rememberUpdatedState(onFrameState)
+        DisposableEffect(service, navigation) {
+            reportFrameState.value(false)
+            onDispose { reportFrameState.value(false) }
+        }
         LaunchedEffect(service) {
             var serial = -1L
             while (currentCoroutineContext().isActive) {
@@ -419,6 +435,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                     if (next != null) {
                         serial = nextSerial
                         frame = next.asImageBitmap()
+                        reportFrameState.value(true)
                     }
                 }
                 delay(120)

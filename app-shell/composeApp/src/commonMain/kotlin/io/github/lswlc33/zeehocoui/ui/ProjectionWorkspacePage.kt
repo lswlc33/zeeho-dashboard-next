@@ -168,6 +168,7 @@ internal fun ProjectionWorkspacePage(
     var viewer by rememberSaveable(mode) { mutableStateOf(false) }
     var protocolIndex by rememberSaveable(mode) { mutableStateOf(-1) }
     val identity = state.historyIdentity()
+    var actualPreviewFrame by remember(mode, identity) { mutableStateOf(false) }
     val pageSnapshot = snapshot.request?.takeIf { it.mode == mode && it.identity == identity }?.let { snapshot }
     val catalog = remember(mediaSnapshot, host) { host.catalog() }
     val settings = remember(mediaSnapshot, host) { host.settings() }
@@ -255,14 +256,17 @@ internal fun ProjectionWorkspacePage(
 
     fun leaveWorkspace() {
         val current = host.snapshot.value
-        if (mode != ProjectionMode.Mirror || current.request?.let { it.mode == mode && it.identity == identity } != true || !current.active) {
+        if (mode != ProjectionMode.Mirror || identity == null) {
             onBack()
             return
         }
         if (actionRunning) return
         actionRunning = true
         scope.launch {
-            try { host.stop() } finally { actionRunning = false; onBack() }
+            try {
+                if (current.request?.let { it.mode == ProjectionMode.Mirror && it.identity == identity } == true) host.stop()
+                else if (media.snapshot.value.carLife.text("localScreenRunning") == "true") media.project(identity, "stop")
+            } finally { actionRunning = false; onBack() }
         }
     }
 
@@ -302,9 +306,9 @@ internal fun ProjectionWorkspacePage(
                 ProjectionPreviewCard(
                     mode = mode,
                     previewAvailable = pageSnapshot?.previewAvailable == true || castSessionActive || castPreviewReady,
-                    frameReady = pageSnapshot?.firstFrame == true || castPreviewReady,
-                    onOpenViewer = { if (pageSnapshot?.firstFrame == true || castPreviewReady) viewer = true },
-                    preview = { modifier -> host.Preview(modifier) },
+                    frameReady = pageSnapshot?.firstFrame == true || castPreviewReady || actualPreviewFrame,
+                    onOpenViewer = { if (pageSnapshot?.firstFrame == true || castPreviewReady || actualPreviewFrame) viewer = true },
+                    preview = { modifier -> host.PreviewWithFrameState(modifier) { actualPreviewFrame = it } },
                 )
             }
             item("projection-controls") {

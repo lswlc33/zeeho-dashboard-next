@@ -67,6 +67,10 @@ public interface ProjectionHostPort {
     @Composable
     public fun Preview(modifier: Modifier = Modifier)
 
+    /** Reports whether the current preview source has an actual frame to draw. */
+    @Composable
+    public fun PreviewWithFrameState(modifier: Modifier, onFrameState: (Boolean) -> Unit) { Preview(modifier) }
+
     /** Host lifetime hook for adapters that own a native observation scope. */
     public fun close() {}
 }

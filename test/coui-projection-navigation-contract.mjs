@@ -183,6 +183,14 @@ assert.match(workspace, /previewAvailable = pageSnapshot\?\.previewAvailable == 
 assert.match(workspace, /lines = pageSnapshot\?\.logs\.orEmpty()/);
 assert.match(workspace, /if \(pageSnapshot\?\.active == true\) host\.stop\(\)/);
 assert.match(workspace, /fun leaveWorkspace\(\)[\s\S]*?host\.stop\(\)[\s\S]*?onBack\(\)/);
+assert.match(workspace, /var actualPreviewFrame by remember\(mode, identity\)/);
+assert.match(workspace, /frameReady = pageSnapshot\?\.firstFrame == true \|\| castPreviewReady \|\| actualPreviewFrame/);
+assert.match(workspace, /host\.PreviewWithFrameState\(modifier\) \{ actualPreviewFrame = it \}/);
+assert.match(androidMedia, /reportFrameState\.value\(true\)/);
+assert.match(androidMedia, /onDispose \{ reportFrameState\.value\(false\) \}/);
+assert.match(workspace, /if \(current\.request\?\.let \{ it\.mode == ProjectionMode\.Mirror && it\.identity == identity \} == true\) host\.stop\(\)/);
+assert.match(workspace, /else if \(media\.snapshot\.value\.carLife\.text\("localScreenRunning"\) == "true"\) media\.project\(identity, "stop"\)/);
+assert.doesNotMatch(workspace, /!current\.active/);
 assert.match(workspace, /var actionRunning by rememberSaveable\(mode\)/);
 // The bottom toolbar must switch its label to Stop while running instead of inviting another tap that stops the cast.
 assert.match(page, /label = stringResource\(if \(navigationRunning\) Res\.string\.proj_nav_cast_stop else Res\.string\.vp_project_now\)/);
@@ -239,7 +247,7 @@ assert.match(darkStyle, /"id": "park_outline"[\s\S]*?"line-opacity": 0/);
 // The mirror workspace must not draw a navigation placeholder for its own preview.
 assert.doesNotMatch(workspace, /ProjectionMapPreview/);
 assert.match(workspace, /ProjectionPreviewCard/);
-assert.match(workspace, /host\.Preview\(modifier\)/);
+assert.match(workspace, /host\.Preview\(Modifier\.fillMaxSize\(\)\)/);
 
 // Shared settings: target class, Wi-Fi, connection mode, dynamic test and per-mode options.
 for (const token of [

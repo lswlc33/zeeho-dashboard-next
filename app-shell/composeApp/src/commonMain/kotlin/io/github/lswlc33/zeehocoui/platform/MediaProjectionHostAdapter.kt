@@ -254,7 +254,10 @@ public class MediaProjectionHostAdapter(
     override fun exitLandscapeViewer(): Boolean = ProjectionCapability.LandscapeViewer in capabilities
 
     @Composable
-    override fun Preview(modifier: Modifier) {
+    override fun Preview(modifier: Modifier) { PreviewWithFrameState(modifier) {} }
+
+    @Composable
+    override fun PreviewWithFrameState(modifier: Modifier, onFrameState: (Boolean) -> Unit) {
         val state by snapshot.collectAsState()
         val mediaState by media.snapshot.collectAsState()
         val request = state.request
@@ -262,11 +265,11 @@ public class MediaProjectionHostAdapter(
         when {
             // Mirroring and car link show the live engine surface. Navigation has no surface
             // here: the page draws the real map, so a mirror preview can never fall back to a map.
-            request == null && castLive -> media.CarLifePreview(currentIdentity, modifier)
+            request == null && castLive -> media.CarLifePreviewWithFrameState(currentIdentity, modifier, onFrameState)
             request == null -> Box(modifier)
             request.mode == ProjectionMode.CarLink && useCarPlay(request) -> carPlay.Preview(modifier)
             request.mode == ProjectionMode.Navigation -> media.ProjectionNavigationPreview(request.identity, modifier)
-            else -> media.CarLifePreview(request.identity, modifier)
+            else -> media.CarLifePreviewWithFrameState(request.identity, modifier, onFrameState)
         }
     }
 
