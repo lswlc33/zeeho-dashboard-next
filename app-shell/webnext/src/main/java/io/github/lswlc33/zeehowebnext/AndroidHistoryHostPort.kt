@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.Manifest
-import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -347,9 +347,12 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         }.getOrDefault(false)
     }
 
+    private fun navigationAllowed(identity: AppFeatureIdentity) = current(identity) &&
+        context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
     override suspend fun projectionCity(identity: AppFeatureIdentity, point: HistoryMapPoint): ProjectionNavCity? {
         val caller = currentCoroutineContext()
-        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        fun allowed() = caller[Job]?.isActive != false && navigationAllowed(identity)
         caller.ensureActive()
         if (!allowed()) return null
         CouiAmapRegeo.projectionCity(point.latitude, point.longitude, ::allowed)?.let { return it }
@@ -370,7 +373,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
 
     override suspend fun searchProjectionPlaces(identity: AppFeatureIdentity, city: ProjectionNavCity, keyword: String): List<ProjectionNavPlace>? {
         val caller = currentCoroutineContext()
-        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        fun allowed() = caller[Job]?.isActive != false && navigationAllowed(identity)
         caller.ensureActive()
         if (!allowed()) return null
         val amap = CouiAmapRegeo.searchProjectionPlaces(city, keyword, ::allowed)
@@ -404,7 +407,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
 
     override suspend fun nearbyProjectionPlaces(identity: AppFeatureIdentity, point: HistoryMapPoint): List<ProjectionNavPlace>? {
         val caller = currentCoroutineContext()
-        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        fun allowed() = caller[Job]?.isActive != false && navigationAllowed(identity)
         caller.ensureActive()
         if (!allowed()) return null
         return CouiAmapRegeo.nearbyProjectionPlaces(point.latitude, point.longitude, ::allowed)
@@ -412,7 +415,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
 
     override suspend fun planProjectionRoute(identity: AppFeatureIdentity, origin: HistoryMapPoint, destination: HistoryMapPoint, mode: ProjectionNavMode): ProjectionNavRoute? {
         val caller = currentCoroutineContext()
-        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        fun allowed() = caller[Job]?.isActive != false && navigationAllowed(identity)
         caller.ensureActive()
         if (!allowed()) return null
         return CouiAmapRegeo.planProjectionRoute(origin, destination, mode, ::allowed)
@@ -420,7 +423,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
 
     override suspend fun projectionWeather(identity: AppFeatureIdentity, city: ProjectionNavCity): ProjectionNavWeather? {
         val caller = currentCoroutineContext()
-        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        fun allowed() = caller[Job]?.isActive != false && navigationAllowed(identity)
         caller.ensureActive()
         if (!allowed()) return null
         return CouiAmapRegeo.projectionWeather(city, ::allowed)
@@ -428,7 +431,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
 
     override suspend fun projectionTraffic(identity: AppFeatureIdentity, points: List<HistoryMapPoint>): ProjectionNavTraffic? {
         val caller = currentCoroutineContext()
-        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        fun allowed() = caller[Job]?.isActive != false && navigationAllowed(identity)
         caller.ensureActive()
         if (!allowed()) return null
         return CouiAmapRegeo.projectionTraffic(points, ::allowed)
@@ -453,6 +456,12 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
             .putInt("width", value.width.coerceIn(320, 3840))
             .putInt("height", value.height.coerceIn(240, 2160))
             .apply()
+    }
+
+    override fun projectionCutoutInGap(top: Float, bottom: Float): Boolean {
+        val view = activity?.window?.decorView ?: return false
+        val holes = ViewCompat.getRootWindowInsets(view)?.displayCutout?.boundingRects ?: return false
+        return holes.isNotEmpty() && holes.all { it.top >= top * view.height && it.bottom <= bottom * view.height }
     }
 
     override fun setProjectionFullscreen(enabled: Boolean, orientation: String) {
@@ -554,11 +563,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         return withContext(Dispatchers.IO) { context.getSharedPreferences("coui_ui", 0).edit().putString(CouiMapProvider.KEY, provider).commit() }
     }
 
-    override suspend fun locateDevice(): HistoryMapPoint? {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
-        return withContext(Dispatchers.IO) { historyMapLocateOnce(context) }
-    }
+    override suspend fun locateDevice(): HistoryMapPoint? = withContext(Dispatchers.IO) { historyMapLocateOnce(context) }
 
     override fun openLocationSettings(): Boolean = runCatching {
         val manager = context.getSystemService(LocationManager::class.java)
@@ -599,11 +604,10 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
 
     @Composable
     override fun ProjectionMap3D(request: ProjectionMapRequest, modifier: Modifier) {
-        val app by repository.state.collectAsState()
-        if (!request.visible || !app.mapVisible || !current(request.identity)) return
+        if (!request.visible || !navigationAllowed(request.identity)) return
         key(request.identity) {
             AndroidView(modifier = modifier, factory = { ProjectionMapLibreView(it) }, update = { view ->
-                if (request.visible && repository.state.value.mapVisible && current(request.identity)) {
+                if (navigationAllowed(request.identity)) {
                     view.setRequest(request)
                 }
             })

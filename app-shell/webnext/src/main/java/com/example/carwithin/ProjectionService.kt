@@ -1,5 +1,6 @@
 package com.example.carwithin
 
+import io.github.lswlc33.zeehocoui.ui.ProjectionHudState
 import android.app.Notification
 import io.github.lswlc33.zeehowebnext.AppLog
 import android.app.NotificationChannel
@@ -121,7 +122,6 @@ class ProjectionService : Service() {
     private val mutableState = MutableStateFlow(ProjectionState())
     internal val state = mutableState.asStateFlow()
     private val preview = VideoPreview()
-    private val navigationPreview = VideoPreview()
     private var previewSurface: Surface? = null
     private lateinit var p2p: P2pController
     private var route: P2pController.Route? = null
@@ -541,6 +541,10 @@ class ProjectionService : Service() {
     internal fun copyPreviewForUi(serial: Long, target: Bitmap?): Pair<Long, Bitmap?> =
         preview.copyForPreview(serial, target)
 
+    /** Copies the exact composed navigation frame also sent to InstrumentOutput. */
+    internal fun copyNavigationPreviewForUi(serial: Long, target: Bitmap?): Pair<Long, Bitmap?> =
+        navigationRenderer?.preview?.copyForPreview(serial, target) ?: (serial to null)
+
     /** Sends the animated test pattern on the same instrument output as real content. */
     internal fun runDynamicTest(): Boolean {
         if (route == null || !state.value.connected) return false
@@ -827,13 +831,13 @@ class ProjectionService : Service() {
         if (!mapVisible || (!cruise && !hasOrigin) || (route == null && !cruise) || !state.value.connected || localScreenCapture != null || navigationRenderer != null) return false
         if (output != null) stopOutput("切换到导航帧")
         keepRunning()
-        val renderer = ProjectionNavigationRenderer(this, main, navigationPreview, args) { message ->
+        val renderer = ProjectionNavigationRenderer(this, main, args) { message ->
             record(message)
             mutableState.update { it.copy(output = message) }
         }
         navigationRenderer = renderer
         mutableState.update { it.copy(navigationRunning = true, source = "导航帧准备中") }
-        if (!renderer.start()) {
+        if (!renderer.start(state.value.model.profile, state.value.displayArea)) {
             navigationRenderer = null
             mutableState.update { it.copy(navigationRunning = false, source = "导航帧启动失败") }
             releaseForegroundIfIdle()
@@ -848,12 +852,15 @@ class ProjectionService : Service() {
         return true
     }
 
+    internal fun updateNavigationHud(view: ProjectionHudState) {
+        navigationRenderer?.updateHud(view)
+    }
+
     internal fun stopNavigation(message: String = "导航帧投放已停止") {
         val renderer = navigationRenderer ?: return
         navigationRenderer = null
         renderer.stop()
         stopOutput(message)
-        navigationPreview.clear()
         mutableState.update { it.copy(navigationRunning = false, source = message, output = message) }
         record(message)
         releaseForegroundIfIdle()
@@ -866,7 +873,7 @@ class ProjectionService : Service() {
         lateinit var session: InstrumentOutput
         val settings = state.value
         var failed: String? = null
-        val framePreview = if (testPattern) null else if (navigationRenderer != null) navigationPreview else preview
+        val framePreview = if (testPattern) null else navigationRenderer?.preview ?: preview
         session = InstrumentOutput(
             this, target, settings.model.profile.withBitrate(if (settings.highQuality) maxOf(settings.model.profile.bitrate(), 6_291_456) else settings.model.profile.bitrate()), settings.displayArea, framePreview,
             requestedFps = minOf(settings.fps, source?.fallback?.fps() ?: if (localScreenCapture != null || navigationRenderer != null) 30 else settings.fps),
@@ -1021,7 +1028,6 @@ class ProjectionService : Service() {
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
         navigationRenderer?.stop()
         navigationRenderer = null
-        navigationPreview.clear()
         output?.stop()
         output = null
         localScreenCapture?.let { capture ->

@@ -4,9 +4,7 @@
     <string name="proj_nav_search_hint">Search places in the current city</string>
     <string name="proj_nav_current_city">Current city</string>
     <string name="proj_nav_city_loading">Resolving current city…</string>
-    <string name="proj_nav_need_map_visible">Show map location in Settings to use the current city, nearby places and routes.</string>
-    <string name="proj_nav_open_map_settings">Enable map location</string>
-    <string name="proj_nav_open_map_settings_hint">Enable this to search places, plan routes, and use projection navigation.</string>
+    <string name="proj_nav_locating">Locating this phone…</string>
     <string name="proj_nav_location_missing">Could not get this phone's location. Check location permission.</string>
     <string name="proj_nav_search_history">Search history</string>
     <string name="proj_nav_clear_history">Clear</string>

@@ -1,5 +1,11 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,18 +21,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +44,6 @@ import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.text
-import io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort
 import io.github.lswlc33.zeehocoui.platform.MediaCapability
 import io.github.lswlc33.zeehocoui.projection.ProjectionContent
 import io.github.lswlc33.zeehocoui.projection.ProjectionMapKind
@@ -74,10 +77,10 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     val identity = state.historyIdentity()
     val savedPreferences = remember(identity, historyHost) { historyHost?.projectionNavigationPreferences() ?: ProjectionNavigationPreferences() }
     var deviceOrigin by remember(identity) { mutableStateOf<HistoryMapPoint?>(null) }
-    var positionLoading by remember(identity) { mutableStateOf(false) }
-    var positionFailed by remember(identity) { mutableStateOf(false) }
+    var positionLoading by remember(identity) { mutableStateOf(identity != null) }
+    var returningFromSettings by remember(identity) { mutableStateOf(false) }
     var positionRefresh by remember(identity) { mutableIntStateOf(0) }
-    val origin = if (state.mapVisible) deviceOrigin else null
+    val origin = deviceOrigin
     val mediaSession = rememberAndroidMediaSession(repository)
     val media = mediaSession.host
     val mediaSnapshot by media.snapshot.collectAsState()
@@ -126,11 +129,10 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     var mapDetached by remember(identity) { mutableStateOf(false) }
     var cameraActionId by remember(identity) { mutableIntStateOf(0) }
     var headingModeIndex by rememberSaveable(identity) { mutableIntStateOf(1) }
-    var originScreenX by remember(identity) { mutableFloatStateOf(0.72f) }
-    var originScreenY by remember(identity) { mutableFloatStateOf(0.64f) }
+    var originScreenX by remember(identity) { mutableStateOf<Float?>(null) }
+    var originScreenY by remember(identity) { mutableStateOf<Float?>(null) }
     val headingModes = listOf(ProjectionMapHeadingMode.Phone, ProjectionMapHeadingMode.Route, ProjectionMapHeadingMode.North)
     val headingMode = headingModes.getOrElse(headingModeIndex) { ProjectionMapHeadingMode.Route }
-
 
     var width by rememberSaveable(identity) { mutableIntStateOf(savedPreferences.width) }
     var height by rememberSaveable(identity) { mutableIntStateOf(savedPreferences.height) }
@@ -185,9 +187,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         put("route", buildJsonArray { outputRoute?.points.orEmpty().forEach { point -> add(buildJsonObject { put("lat", point.latitude); put("lon", point.longitude) }) } })
         put("places", buildJsonArray { if (destinationMode) nearby.orEmpty().take(5).forEach { place -> add(buildJsonObject { put("lat", place.point.latitude); put("lon", place.point.longitude); put("name", place.name) }) } })
         put("cruise", !destinationMode)
-        // The privacy switch travels with the frame arguments so the engine can refuse to
-        // build map geometry even if another caller forgot to check it.
-        put("mapVisible", state.mapVisible)
+        put("mapVisible", origin != null)
         outputRoute?.steps?.firstOrNull()?.let { step -> put("instruction", step.instruction); put("instructionDistance", step.distanceMeters); put("road", step.road) }
         put("action", hudTexts.maneuver.name)
         put("guidanceDistance", hudTexts.guidanceDistance)
@@ -195,11 +195,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         put("tripTitle", hudTexts.tripTitle)
         put("tripDetail", hudTexts.tripDetail)
         put("speedUnit", hudTexts.speedUnit)
-        put("overviewLabel", if (mapOverview || mapDetached) hudTexts.recenterLabel else hudTexts.overviewLabel)
         put("headingMode", headingMode.name)
-        put("headingPhoneLabel", hudTexts.headingPhoneLabel)
-        put("headingRouteLabel", hudTexts.headingRouteLabel)
-        put("headingNorthLabel", hudTexts.headingNorthLabel)
     }
     /** The map kind chosen in the projection settings page (defaults to driving). */
     fun selectedMapKind(): ProjectionMapKind = when (media.castSettings()["mapKind"]?.lowercase()) {
@@ -288,8 +284,8 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         val text = value.trim().take(100)
         if (text.isBlank()) return
         query = text
-        if (identity == null || !state.mapVisible || city == null || origin == null || historyHost == null) {
-            logProjection("search-blocked", if (!state.mapVisible) "map-hidden" else "data-missing")
+        if (identity == null || city == null || origin == null || historyHost == null) {
+            logProjection("search-blocked", "data-missing")
             return
         }
         submittedQuery = text
@@ -304,41 +300,47 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     }
 
     LaunchedEffect(Unit) { logProjection("page-open", "opened") }
-    LaunchedEffect(identity, state.mapVisible, positionRefresh) {
-        if (identity == null || !state.mapVisible) { positionLoading = false; return@LaunchedEffect }
-        positionLoading = true
-        positionFailed = false
-        val point = historyHost?.locateDevice()
-        if (point != null) deviceOrigin = point
-        positionFailed = point == null
-        logProjection("device-position", if (point == null) "missing" else "ready")
-        positionLoading = false
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) {
+        if (focused && returningFromSettings) {
+            returningFromSettings = false
+            positionRefresh++
+        }
     }
-    LaunchedEffect(identity, origin, state.mapVisible, historyHost) {
+    LaunchedEffect(identity, historyHost, media, positionRefresh) {
+        if (identity == null || historyHost == null) { positionLoading = false; return@LaunchedEffect }
+        positionLoading = true
+        val point = if (media.requestNavigationLocation(identity)) historyHost.locateDevice() else null
+        if (!repository.featureIdentityCurrent(identity)) return@LaunchedEffect
+        deviceOrigin = point
+        positionLoading = false
+        logProjection("device-position", if (point == null) "missing" else "ready")
+    }
+    LaunchedEffect(identity, origin, historyHost) {
         cityLoading = false
         nearbyLoading = false
-        if (!state.mapVisible || identity == null || origin == null || historyHost == null) {
+        if (identity == null || origin == null || historyHost == null) {
             city = null; nearby = null; return@LaunchedEffect
         }
         city = null; nearby = null
         cityLoading = true
         val resolved = historyHost.projectionCity(identity, origin)
-        if (!repository.featureIdentityCurrent(identity) || !repository.state.value.mapVisible) return@LaunchedEffect
+        if (!repository.featureIdentityCurrent(identity)) return@LaunchedEffect
         city = resolved
         cityLoading = false
         logProjection("city-result", if (resolved == null) "failed" else "ready")
         if (resolved == null) return@LaunchedEffect
         nearbyLoading = true
         val places = historyHost.nearbyProjectionPlaces(identity, origin)
-        if (repository.featureIdentityCurrent(identity) && repository.state.value.mapVisible) {
+        if (repository.featureIdentityCurrent(identity)) {
             nearby = places
             nearbyLoading = false
             logProjection("nearby-result", if (places == null) "failed" else "ready")
         }
     }
-    LaunchedEffect(identity, city, submittedQuery, searchNonce, historyHost, state.mapVisible) {
+    LaunchedEffect(identity, city, submittedQuery, searchNonce, historyHost) {
         val keyword = submittedQuery
-        if (searchNonce == 0 || keyword.isBlank() || identity == null || city == null || historyHost == null || !state.mapVisible) {
+        if (searchNonce == 0 || keyword.isBlank() || identity == null || city == null || historyHost == null) {
             searchLoading = false
             return@LaunchedEffect
         }
@@ -346,14 +348,14 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         searchLoading = true
         searchFailed = false
         val result = historyHost.searchProjectionPlaces(identity, currentCity, keyword)
-        if (repository.featureIdentityCurrent(identity) && repository.state.value.mapVisible && city == currentCity && submittedQuery == keyword) {
+        if (repository.featureIdentityCurrent(identity) && city == currentCity && submittedQuery == keyword) {
             searchResults = result
             searchFailed = result == null
             searchLoading = false
             logProjection("search-result", if (result == null) "failed" else "ready")
         }
     }
-    LaunchedEffect(identity, origin, selectedPlace, mode, historyHost, state.mapVisible, routeRetry, destinationMode) {
+    LaunchedEffect(identity, origin, selectedPlace, mode, historyHost, routeRetry, destinationMode) {
         if (!destinationMode) {
             routeLoading = false
             routeFailed = false
@@ -363,13 +365,13 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         routeLoading = false
         routeFailed = false
         if (destination == null) { route = null; return@LaunchedEffect }
-        if (identity == null || origin == null || historyHost == null || !state.mapVisible) { route = null; return@LaunchedEffect }
+        if (identity == null || origin == null || historyHost == null) { route = null; return@LaunchedEffect }
         route = null
         routeLoading = true
         val capturedMode = mode
         logProjection("route-start", "requested")
         val result = historyHost.planProjectionRoute(identity, origin, destination.point, capturedMode)
-        if (repository.featureIdentityCurrent(identity) && repository.state.value.mapVisible && selectedPlace == destination && mode == capturedMode) {
+        if (repository.featureIdentityCurrent(identity) && selectedPlace == destination && mode == capturedMode) {
             route = result
             if (result != null && result.usedMode != capturedMode) logProjection("route-mode", "fallback")
             routeFailed = result == null
@@ -377,14 +379,14 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             logProjection("route-result", if (result == null) "failed" else "ready")
         }
     }
-    LaunchedEffect(identity, route, historyHost, state.mapVisible) {
+    LaunchedEffect(identity, route, historyHost) {
         val currentRoute = route
         traffic = null
         trafficLoading = false
-        if (!state.mapVisible || identity == null || historyHost == null || currentRoute == null || currentRoute.points.size < 2) return@LaunchedEffect
+        if (identity == null || historyHost == null || currentRoute == null || currentRoute.points.size < 2) return@LaunchedEffect
         trafficLoading = true
         val result = historyHost.projectionTraffic(identity, currentRoute.points)
-        if (repository.featureIdentityCurrent(identity) && repository.state.value.mapVisible && route == currentRoute) {
+        if (repository.featureIdentityCurrent(identity) && route == currentRoute) {
             traffic = result
             trafficLoading = false
             logProjection("traffic-result", if (result == null) "failed" else "ready")
@@ -392,8 +394,8 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     }
     val currentRoute = route
     val currentCityName = city?.name
+    val mapPlaceholder = stringResource(if (positionLoading) Res.string.proj_nav_locating else Res.string.proj_nav_data_unavailable)
     val cityStatus = when {
-        !state.mapVisible -> stringResource(Res.string.proj_nav_need_map_visible)
         identity == null -> stringResource(Res.string.proj_nav_data_unavailable)
         positionLoading || cityLoading -> stringResource(Res.string.proj_nav_city_loading)
         currentCityName != null -> stringResource(Res.string.proj_nav_current_city) + ": " + currentCityName
@@ -408,8 +410,8 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         carLifeBlocked -> stringResource(Res.string.proj_nav_cast_blocked)
         else -> stringResource(Res.string.proj_nav_cast_ready)
     }
-    val searchReady = state.mapVisible && identity != null && city != null && origin != null && historyHost != null
-    val canStartNavigation = carLifeAvailable && !mediaSession.busy && state.mapVisible && origin != null &&
+    val searchReady = identity != null && city != null && origin != null && historyHost != null
+    val canStartNavigation = carLifeAvailable && !mediaSession.busy && origin != null &&
         if (destinationMode) selectedPlace != null && currentRoute != null && !routeLoading else true
     val hudTexts = projectionHudTexts(destinationMode, currentRoute, selectedPlace, routeLoading, routeFailed, cityStatus)
 
@@ -419,7 +421,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             keyboardController?.hide()
         }
     }
-    val previewReady = state.mapVisible && identity != null && historyHost != null && origin != null
+    val previewReady = identity != null && historyHost != null && origin != null
     val registerBack = LocalRideBackHandler.current
     val closeFullscreen = rememberUpdatedState { fullscreen = false }
     DisposableEffect(fullscreen, registerBack) {
@@ -427,140 +429,100 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         // 退出全屏时无条件释放返回处理；onDispose 读到的已是新状态，不能用它判断。
         onDispose { registerBack(null) }
     }
-    LaunchedEffect(fullscreen) {
-        if (fullscreen) {
-            mapBearing = null
-            mapOverview = false
-            mapDetached = false
-            cameraActionId++
-            originScreenX = 0.72f
-            originScreenY = 0.64f
+    val speed = if (identity != null && (fullscreen || navigationRunning)) media.navigationSpeedKph(identity) else null
+    val speedText = speed?.let { if (it > 0.0 && it < 1.0) "<1" else it.roundToInt().toString() }
+    val deviceHeading = if ((fullscreen || navigationRunning) && headingMode == ProjectionMapHeadingMode.Phone && !mapOverview) {
+        historyHost?.rememberDeviceHeading()?.value
+    } else null
+    val mapHeading = when {
+        mapOverview || headingMode == ProjectionMapHeadingMode.North -> 0.0
+        headingMode == ProjectionMapHeadingMode.Phone -> deviceHeading ?: bearing ?: 0.0
+        else -> bearing ?: 0.0
+    }
+    if (navigationRunning && identity != null) {
+        val view = ProjectionHudState(headingMode, deviceHeading, mapOverview, speedText)
+        val latestView by rememberUpdatedState(view)
+        DisposableEffect(media, identity) {
+            onDispose {
+                if (latestView.speedText != null) media.updateNavigationHud(identity, latestView.copy(speedText = null))
+            }
         }
+        LaunchedEffect(media, identity, view) { media.updateNavigationHud(identity, view) }
+    }
+    LaunchedEffect(fullscreen) {
+        mapBearing = null
+        mapOverview = false
+        mapDetached = false
+        cameraActionId++
+        originScreenX = null
+        originScreenY = null
     }
     if (fullscreen) {
         DisposableEffect(historyHost, savedPreferences.orientation) {
             historyHost?.setProjectionFullscreen(true, savedPreferences.orientation.name.lowercase())
             onDispose { historyHost?.setProjectionFullscreen(false) }
         }
-        val deviceHeading = historyHost?.rememberDeviceHeading()?.value
-        val mapHeading = when (headingMode) {
-            ProjectionMapHeadingMode.Phone -> deviceHeading ?: bearing ?: 0.0
-            else -> bearing ?: 0.0
-        }
-        val heading = ((mapBearing ?: bearing ?: 0.0) % 360.0 + 360.0) % 360.0
-        val hudSurface = if (dark) Color(0xF7070B12) else Color(0xF7FFFFFF)
+        val hudSurface = if (dark) Color(0xF5091626) else Color(0xF9FFFFFF)
         val hudForeground = if (dark) Color.White else Color(0xFF0B1520)
-        val hudMuted = hudForeground.copy(alpha = 0.72f)
-        Box(Modifier.fillMaxSize().background(if (dark) Color(0xFF07131F) else Color(0xFFE5EFF2))) {
-            ProjectionMapCanvas(
-                historyHost,
-                identity,
-                origin,
-                selectedPlace.takeIf { destinationMode },
-                currentRoute.takeIf { destinationMode },
-                emptyList(),
-                if (destinationMode) traffic?.roads.orEmpty() else emptyList(),
-                state.mapVisible,
-                dark,
-                18.2,
-                mapHeading,
-                headingMode,
-                true,
+        val hudMuted = if (dark) Color(0xFFB5C7DE) else Color(0xFF475569)
+        val accent = if (dark) Color(0xFF58E4FD) else Color(0xFF006AB5)
+        BoxWithConstraints(Modifier.fillMaxSize().background(if (dark) Color(0xFF07131F) else Color(0xFFE5EFF2))) {
+            val hud = remember(maxWidth, maxHeight) { ProjectionHudLayout(maxWidth.value, maxHeight.value, 48f) }
+            if (navigationRunning && identity != null) {
+                media.ProjectionNavigationPreview(identity, Modifier.fillMaxSize())
+            } else ProjectionMapCanvas(
+                historyHost, identity, origin, selectedPlace.takeIf { destinationMode }, currentRoute.takeIf { destinationMode },
+                emptyList(), if (destinationMode) traffic?.roads.orEmpty() else emptyList(), mapPlaceholder, dark,
+                18.2, mapHeading, headingMode, true,
                 if (mapOverview) ProjectionMapCameraAction.Overview else ProjectionMapCameraAction.Follow,
-                cameraActionId,
-                false,
-                Modifier.fillMaxSize(),
+                cameraActionId, false, Modifier.fillMaxSize(),
                 onCameraIdle = { value, _ -> mapBearing = value },
-                targetScreenX = 0.72f,
-                targetScreenY = 0.64f,
+                targetScreenX = hud.anchorX, targetScreenY = hud.anchorY,
                 cameraPaused = mapDetached,
                 onUserGesture = { mapDetached = true },
-                onOriginPosition = { x, y ->
-                    originScreenX = x
-                    originScreenY = y
-                },
+                onOriginPosition = { x, y -> originScreenX = x; originScreenY = y },
             )
-            if (previewReady) {
-                BoxWithConstraints(Modifier.matchParentSize()) {
-                    val compact = maxHeight < 360.dp
-                    val compassSize = if (compact) 128.dp else 156.dp
-                    if (originScreenX in -0.05f..1.05f && originScreenY in -0.05f..1.05f) {
-                        val x = (maxWidth * originScreenX - compassSize / 2f)
-                            .coerceIn(0.dp, (maxWidth - compassSize).coerceAtLeast(0.dp))
-                        val y = (maxHeight * originScreenY - compassSize / 2f)
-                            .coerceIn(0.dp, (maxHeight - compassSize).coerceAtLeast(0.dp))
-                        ProjectionHudOriginCompass(
-                            heading = heading,
-                            compact = compact,
-                            foreground = hudForeground,
-                            modifier = Modifier.offset(x = x, y = y),
-                        )
+            val cutoutInGap = hud.landscape && historyHost?.projectionCutoutInGap(hud.gapTop, hud.gapBottom) == true
+            val safe = if (cutoutInGap) WindowInsets.systemBars else WindowInsets.safeDrawing
+            if (!navigationRunning) {
+                val x = originScreenX ?: hud.anchorX
+                val y = originScreenY ?: hud.anchorY
+                if (previewReady && !mapOverview && x in 0f..1f && y in 0f..1f) {
+                    val radius = (91f * hud.scale).dp
+                    ProjectionHudOriginCompass(mapBearing ?: mapHeading, hud.scale, hudForeground,
+                        Modifier.offset(x = maxWidth * x - radius, y = maxHeight * y - radius))
+                }
+                Box(Modifier.matchParentSize().windowInsetsPadding(safe).padding(hud.inset.dp)) {
+                    ProjectionHudGuidanceCard(hudTexts, hud, hudForeground, accent, hudSurface,
+                        Modifier.align(Alignment.TopStart).size(hud.cardWidth.dp, hud.guidanceHeight.dp))
+                    ProjectionHudTripCard(hudTexts, hud, hudForeground, hudMuted, hudSurface, { fullscreen = false },
+                        Modifier.align(Alignment.BottomStart).size(hud.cardWidth.dp, hud.tripHeight.dp))
+                    ProjectionHudSpeedBubble(speedText, hudTexts.speedUnit, hud.scale, hudForeground, hudMuted, hudSurface,
+                        Modifier.align(Alignment.TopEnd).size(hud.speedSize.dp))
+                    Column(Modifier.align(Alignment.BottomEnd), verticalArrangement = Arrangement.spacedBy(hud.buttonGap.dp)) {
+                        ProjectionHudButton(if (mapOverview) ProjectionHudIcon.Recenter else ProjectionHudIcon.Overview,
+                            if (mapOverview) hudTexts.recenterLabel else hudTexts.overviewLabel, hud, accent, hudSurface) {
+                            mapOverview = !mapOverview; mapDetached = false; cameraActionId++
+                        }
+                        val headingLabel = when (headingMode) {
+                            ProjectionMapHeadingMode.Phone -> hudTexts.headingPhoneLabel
+                            ProjectionMapHeadingMode.Route -> hudTexts.headingRouteLabel
+                            ProjectionMapHeadingMode.North -> hudTexts.headingNorthLabel
+                        }
+                        ProjectionHudButton(ProjectionHudIcon.heading(headingMode), headingLabel, hud, accent, hudSurface) {
+                            headingModeIndex = (headingModeIndex + 1) % headingModes.size
+                            mapOverview = false; mapDetached = false; cameraActionId++
+                        }
                     }
                 }
-            }
-            BoxWithConstraints(
-                Modifier.matchParentSize().statusBarsPadding().navigationBarsPadding().padding(16.dp),
-            ) {
-                val compact = maxHeight < 360.dp
-                val halfWidth = maxWidth * 0.5f
-                ProjectionHudGuidanceCard(
-                    texts = hudTexts,
-                    compact = compact,
-                    foreground = hudForeground,
-                    surface = hudSurface,
-                    modifier = Modifier.align(Alignment.TopStart).width(halfWidth),
-                )
-                ProjectionHudTripCard(
-                    texts = hudTexts,
-                    compact = compact,
-                    foreground = hudForeground,
-                    muted = hudMuted,
-                    surface = hudSurface,
-                    onExit = {
-                        fullscreen = false
-                        mapBearing = null
-                        mapOverview = false
-                        mapDetached = false
-                    },
-                    modifier = Modifier.align(Alignment.BottomStart).width(halfWidth),
-                )
-                Column(
-                    modifier = Modifier.align(Alignment.TopEnd).width(if (compact) 136.dp else 160.dp),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp),
-                ) {
-                    ProjectionHudSpeedBubble(compact, hudSurface, hudForeground, hudMuted)
-                    ProjectionHudOverviewButton(
-                        label = if (mapOverview || mapDetached) hudTexts.recenterLabel else hudTexts.overviewLabel,
-                        compact = compact,
-                        foreground = hudForeground,
-                        surface = hudSurface,
-                        onClick = {
-                            when {
-                                mapOverview -> {
-                                    mapOverview = false
-                                    mapDetached = false
-                                }
-                                mapDetached -> mapDetached = false
-                                else -> mapOverview = true
-                            }
-                            cameraActionId++
-                        },
-                    )
-                    ProjectionHudHeadingSwitch(
-                        labels = listOf(hudTexts.headingPhoneLabel, hudTexts.headingRouteLabel, hudTexts.headingNorthLabel),
-                        selected = headingModeIndex,
-                        compact = compact,
-                        foreground = hudForeground,
-                        muted = hudMuted,
-                        surface = hudSurface,
-                        onSelect = { index ->
-                            headingModeIndex = index
-                            mapOverview = false
-                            mapDetached = false
-                            cameraActionId++
-                        },
-                    )
+            } else {
+                Box(Modifier.matchParentSize().windowInsetsPadding(safe).padding(hud.inset.dp)) {
+                    Box(Modifier.align(Alignment.BottomEnd).padding(bottom = (hud.buttonSize + hud.buttonGap).dp)
+                        .size(hud.controlWidth.dp, hud.buttonSize.dp).clickable { mapOverview = !mapOverview; cameraActionId++ })
+                    Box(Modifier.align(Alignment.BottomEnd).size(hud.controlWidth.dp, hud.buttonSize.dp)
+                        .clickable { headingModeIndex = (headingModeIndex + 1) % headingModes.size; mapOverview = false; cameraActionId++ })
+                    Box(Modifier.align(Alignment.BottomStart).padding(start = hud.inset.dp, bottom = (hud.inset / 2f + (hud.tripHeight - 72f * hud.scale) / 2f).dp)
+                        .size(hud.leadingSize.dp, (72f * hud.scale).dp).clickable { fullscreen = false })
                 }
             }
         }
@@ -597,16 +559,18 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), cornerRadius = 22.dp) {
                 Column(Modifier.fillMaxWidth()) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))) {
-                        ProjectionMapCanvas(
+if (navigationRunning && identity != null) {
+                            media.ProjectionNavigationPreview(identity, Modifier.fillMaxSize())
+                        } else                         ProjectionMapCanvas(
                             historyHost, identity, origin,
                             selectedPlace.takeIf { destinationMode },
                             currentRoute.takeIf { destinationMode },
                             if (destinationMode) nearby.orEmpty() else emptyList(),
                             if (destinationMode) traffic?.roads.orEmpty() else emptyList(),
-                            state.mapVisible, dark, 16.3, bearing, ProjectionMapHeadingMode.Route, false,
+                            mapPlaceholder, dark, 16.3, bearing, ProjectionMapHeadingMode.Route, false,
                             ProjectionMapCameraAction.None, 0, false, Modifier.fillMaxSize(),
                         )
-                        if (previewReady) {
+                        if (previewReady || navigationRunning) {
                             Box(Modifier.matchParentSize().clickable { fullscreen = true })
                             Text(
                                 stringResource(Res.string.proj_nav_preview_fullscreen),
@@ -639,20 +603,11 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                 }
             }
         }
-        val needsMapSettings = !state.mapVisible
-        val needsLocationRetry = origin == null && !positionLoading && state.mapVisible && identity != null
-        if (needsMapSettings || needsLocationRetry) {
-            item(key = "projection_navigation_settings") {
+        if (origin == null && !positionLoading && identity != null) {
+            item(key = "projection_location_retry") {
                 PreferenceCategory(title = stringResource(Res.string.proj_nav_settings))
                 RowsCard {
-                    if (needsMapSettings) item {
-                        BasicComponent(
-                            title = stringResource(Res.string.proj_nav_open_map_settings),
-                            summary = stringResource(Res.string.proj_nav_open_map_settings_hint),
-                            onClick = { scope.launch { repository.setMapVisible(true) } },
-                        )
-                    }
-                    if (needsLocationRetry) item {
+                    item {
                         BasicComponent(
                             title = stringResource(Res.string.proj_nav_location_retry),
                             summary = stringResource(Res.string.proj_nav_location_missing),
@@ -660,7 +615,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                             endActions = {
                                 Text(
                                     stringResource(Res.string.proj_nav_location_settings),
-                                    Modifier.clip(RoundedCornerShape(50)).clickable { historyHost?.openLocationSettings() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    Modifier.clip(RoundedCornerShape(50)).clickable { returningFromSettings = historyHost?.openLocationSettings() == true }.padding(horizontal = 12.dp, vertical = 8.dp),
                                     style = COUITheme.textStyles.bodyM,
                                     color = COUITheme.colorScheme.primary,
                                 )
@@ -763,7 +718,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                     }
                 }
             }
-            if (state.mapVisible && selectedPlace != null) {
+            if (selectedPlace != null) {
                 item(key = "projection_route") {
                     PreferenceCategory(title = stringResource(Res.string.proj_nav_destination_selected))
                     RowsCard {
@@ -815,7 +770,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                         item { BasicComponent(title = stringResource(Res.string.proj_nav_cast), summary = castStatus) }
                     }
                 }
-            } else if (state.mapVisible && results.isEmpty() && searchResults == null && !searching) {
+            } else if (results.isEmpty() && searchResults == null && !searching) {
                 item(key = "projection_no_destination") {
                     EmptyState(title = stringResource(Res.string.proj_nav_no_destination), modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
                 }
@@ -849,7 +804,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
 private fun ProjectionMapCanvas(
     historyHost: HistoryHostPort?, identity: AppFeatureIdentity?, origin: HistoryMapPoint?, destination: ProjectionNavPlace?,
     route: ProjectionNavRoute?, places: List<ProjectionNavPlace>, traffic: List<ProjectionNavTrafficRoad>,
-    mapVisible: Boolean, dark: Boolean, zoom: Double, heading: Double?, headingMode: ProjectionMapHeadingMode = ProjectionMapHeadingMode.Route, interactive: Boolean,
+    placeholder: String, dark: Boolean, zoom: Double, heading: Double?, headingMode: ProjectionMapHeadingMode = ProjectionMapHeadingMode.Route, interactive: Boolean,
     cameraAction: ProjectionMapCameraAction, cameraActionId: Int, rounded: Boolean, modifier: Modifier,
     onCameraIdle: (Double, Double) -> Unit = { _, _ -> },
     targetScreenX: Float = 0.5f,
@@ -858,12 +813,11 @@ private fun ProjectionMapCanvas(
     onUserGesture: (() -> Unit)? = null,
     onOriginPosition: ((Float, Float) -> Unit)? = null,
 ) {
-    val mapped = mapVisible && historyHost != null && identity != null && origin != null
     Box(modifier.then(if (rounded) Modifier.clip(RoundedCornerShape(14.dp)) else Modifier).background(if (dark) Color(0xFF07131F) else Color(0xFFE5EFF2))) {
-        if (mapped) {
+        if (historyHost != null && identity != null && origin != null) {
             historyHost.ProjectionMap3D(
                 ProjectionMapRequest(
-                    identity = identity, visible = mapVisible, origin = origin, destination = destination,
+                    identity = identity, visible = true, origin = origin, destination = destination,
                     route = route?.points.orEmpty(), places = places, dark = dark, interactive = interactive,
                     zoom = zoom, headingDegrees = heading, resetKey = 0, traffic = traffic,
                     cameraAction = cameraAction, cameraActionId = cameraActionId, headingMode = headingMode,
@@ -881,7 +835,7 @@ private fun ProjectionMapCanvas(
             )
         } else {
             Text(
-                stringResource(if (mapVisible) Res.string.proj_nav_data_unavailable else Res.string.proj_nav_need_map_visible),
+                placeholder,
                 Modifier.align(Alignment.Center).padding(16.dp),
                 style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
             )
@@ -1023,214 +977,90 @@ private fun projectionHudTexts(
 }
 
 @Composable
-private fun ProjectionHudGuidanceCard(
-    texts: ProjectionHudTexts,
-    compact: Boolean,
-    foreground: Color,
-    surface: Color,
-    modifier: Modifier,
+private fun ProjectionHudLine(
+    text: String, size: Float, color: Color, modifier: Modifier,
+    weight: FontWeight = FontWeight.Bold, align: TextAlign = TextAlign.Start, minimum: Float = 0.60f,
 ) {
-    val shape = RoundedCornerShape(if (compact) 28.dp else 36.dp)
-    val borderColor = if (foreground.luminance() > 0.5f) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)
-    Row(
-        modifier.clip(shape).background(surface).border(1.5.dp, borderColor, shape)
-            .padding(horizontal = if (compact) 18.dp else 24.dp, vertical = if (compact) 14.dp else 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 18.dp),
-    ) {
-        ProjectionManeuverIcon(texts.maneuver, foreground, Modifier.size(if (compact) 72.dp else 92.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
-        ) {
-            if (texts.guidanceDistance.isNotBlank()) {
-                Text(
-                    texts.guidanceDistance,
-                    style = COUITheme.textStyles.headlineS.copy(
-                        fontSize = if (compact) 56.sp else 72.sp,
-                        lineHeight = if (compact) 60.sp else 76.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    color = foreground,
-                    maxLines = 1,
-                )
-            }
-            Text(
-                texts.guidanceTitle,
-                style = COUITheme.textStyles.headlineS.copy(
-                    fontSize = if (compact) 32.sp else 40.sp,
-                    lineHeight = if (compact) 36.sp else 46.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    val maxSize = with(LocalDensity.current) { size.dp.toSp() }
+    Box(modifier, contentAlignment = Alignment.CenterStart) {
+        BasicText(
+            text, Modifier.fillMaxWidth(), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+            style = COUITheme.textStyles.bodyM.copy(color = color, textAlign = align, fontWeight = weight, lineHeight = TextUnit.Unspecified),
+            autoSize = TextAutoSize.StepBased(minFontSize = maxSize * minimum, maxFontSize = maxSize, stepSize = 1.sp),
+        )
+    }
+}
+
+@Composable
+private fun ProjectionHudGuidanceCard(
+    texts: ProjectionHudTexts, hud: ProjectionHudLayout, foreground: Color, accent: Color, surface: Color, modifier: Modifier,
+) {
+    val scale = hud.scale
+    val shape = RoundedCornerShape(hud.corner.dp)
+    Column(modifier.clip(shape).background(surface).border(hud.border.dp, foreground.copy(alpha = 0.13f), shape)
+        .padding(horizontal = hud.inset.dp, vertical = (hud.inset / 2f).dp)) {
+        Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(hud.inset.dp)) {
+            ProjectionManeuverIcon(texts.maneuver, accent, Modifier.size(hud.leadingSize.dp))
+            val distance = texts.guidanceDistance
+            ProjectionHudLine(distance.ifBlank { texts.guidanceTitle }, (if (distance.isBlank()) 46f else 92f) * scale,
+                foreground, Modifier.weight(1f).fillMaxHeight(), minimum = 0.42f)
+        }
+        if (texts.guidanceDistance.isNotEmpty()) {
+            ProjectionHudLine(texts.guidanceTitle, 44f * scale, foreground, Modifier.fillMaxWidth().height((60f * scale).dp), minimum = 0.74f)
         }
     }
 }
 
 @Composable
 private fun ProjectionHudTripCard(
-    texts: ProjectionHudTexts,
-    compact: Boolean,
-    foreground: Color,
-    muted: Color,
-    surface: Color,
-    onExit: () -> Unit,
-    modifier: Modifier,
+    texts: ProjectionHudTexts, hud: ProjectionHudLayout, foreground: Color, muted: Color, surface: Color,
+    onExit: () -> Unit, modifier: Modifier,
 ) {
-    val shape = RoundedCornerShape(if (compact) 28.dp else 36.dp)
-    val borderColor = if (foreground.luminance() > 0.5f) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)
+    val scale = hud.scale
+    val shape = RoundedCornerShape(hud.corner.dp)
     val exitLabel = stringResource(Res.string.proj_nav_exit)
-    Row(
-        modifier.clip(shape).background(surface).border(1.5.dp, borderColor, shape)
-            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 12.dp else 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 18.dp),
-    ) {
-        Box(
-            Modifier.size(if (compact) 60.dp else 76.dp).clip(CircleShape)
-                .background(foreground.copy(alpha = if (foreground.luminance() > 0.5f) 0.08f else 0.14f))
-                .clickable(onClick = onExit)
-                .semantics { contentDescription = exitLabel },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(COUIIcons.Close, contentDescription = null, tint = foreground, modifier = Modifier.size(if (compact) 28.dp else 36.dp))
+    Row(modifier.clip(shape).background(surface).border(hud.border.dp, foreground.copy(alpha = 0.13f), shape)
+        .padding(horizontal = hud.inset.dp, vertical = (hud.inset / 2f).dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(hud.inset.dp)) {
+        Box(Modifier.width(hud.leadingSize.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(maxOf(48.dp, (72f * scale).dp)).clip(shape).background(foreground.copy(alpha = 0.11f))
+                .clickable(role = Role.Button, onClick = onExit), contentAlignment = Alignment.Center) {
+                Icon(COUIIcons.Close, contentDescription = exitLabel, tint = foreground, modifier = Modifier.fillMaxSize(0.52f))
+            }
         }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp),
-        ) {
-            Text(
-                texts.tripTitle,
-                style = COUITheme.textStyles.bodyM.copy(
-                    fontSize = if (compact) 36.sp else 44.sp,
-                    lineHeight = if (compact) 40.sp else 48.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                texts.tripDetail,
-                style = COUITheme.textStyles.bodyXS.copy(
-                    fontSize = if (compact) 20.sp else 26.sp,
-                    lineHeight = if (compact) 24.sp else 30.sp,
-                ),
-                color = muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Column(Modifier.weight(1f)) {
+            ProjectionHudLine(texts.tripTitle, 46f * scale, foreground, Modifier.weight(0.56f).fillMaxWidth(), minimum = 0.52f)
+            ProjectionHudLine(texts.tripDetail, 34f * scale, muted, Modifier.weight(0.44f).fillMaxWidth(), FontWeight.SemiBold)
         }
     }
 }
 
 @Composable
 private fun ProjectionHudSpeedBubble(
-    compact: Boolean,
-    surface: Color,
-    foreground: Color,
-    muted: Color,
+    speed: String?, unit: String, scale: Float, foreground: Color, muted: Color, surface: Color, modifier: Modifier,
 ) {
-    val description = stringResource(Res.string.proj_nav_speed_unavailable)
-    Column(
-        Modifier.size(if (compact) 80.dp else 92.dp).clip(CircleShape).background(surface)
-            .border(1.dp, foreground.copy(alpha = 0.12f), CircleShape)
-            .semantics { contentDescription = description },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            "--",
-            style = COUITheme.textStyles.headlineM.copy(
-                fontSize = if (compact) 34.sp else 40.sp,
-                lineHeight = if (compact) 36.sp else 42.sp,
-                fontWeight = FontWeight.Bold,
-            ),
-            color = foreground,
-            maxLines = 1,
-        )
-        Spacer(Modifier.height(1.dp))
-        Text(
-            stringResource(Res.string.proj_nav_speed_unit),
-            style = COUITheme.textStyles.bodyXS.copy(
-                fontSize = if (compact) 10.sp else 12.sp,
-                lineHeight = if (compact) 12.sp else 14.sp,
-            ),
-            color = muted,
-            maxLines = 1,
-        )
+    val description = if (speed == null) stringResource(Res.string.proj_nav_speed_unavailable)
+        else stringResource(Res.string.proj_nav_speed) + " $speed $unit"
+    Column(modifier.clip(CircleShape).background(surface).border((4f * scale).dp, Color(0xFF328AFF), CircleShape)
+        .clearAndSetSemantics { contentDescription = description }
+        .padding(horizontal = (10f * scale).dp, vertical = (14f * scale).dp)) {
+        ProjectionHudLine(speed ?: "--", 68f * scale, foreground, Modifier.fillMaxWidth().weight(0.72f), FontWeight.ExtraBold, TextAlign.Center)
+        ProjectionHudLine(unit, 23f * scale, muted, Modifier.fillMaxWidth().weight(0.28f), FontWeight.SemiBold, TextAlign.Center)
     }
 }
 
 @Composable
-private fun ProjectionHudOverviewButton(
-    label: String,
-    compact: Boolean,
-    foreground: Color,
-    surface: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+private fun ProjectionHudButton(
+    icon: ProjectionHudIcon, label: String, hud: ProjectionHudLayout, tint: Color, surface: Color, onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(50)
-    val borderColor = if (foreground.luminance() > 0.5f) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)
-    Box(
-        modifier.fillMaxWidth().clip(shape).background(surface).border(1.dp, borderColor, shape)
-            .clickable(onClick = onClick)
-            .padding(vertical = if (compact) 11.dp else 14.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            style = COUITheme.textStyles.bodyM.copy(
-                fontSize = if (compact) 18.sp else 22.sp,
-                lineHeight = if (compact) 22.sp else 26.sp,
-                fontWeight = FontWeight.Bold,
-            ),
-            color = foreground,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun ProjectionHudHeadingSwitch(
-    labels: List<String>,
-    selected: Int,
-    compact: Boolean,
-    foreground: Color,
-    muted: Color,
-    surface: Color,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(if (compact) 22.dp else 28.dp)
-    val borderColor = if (foreground.luminance() > 0.5f) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f)
-    Column(
-        modifier.fillMaxWidth().clip(shape).background(surface).border(1.dp, borderColor, shape).padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        labels.forEachIndexed { index, label ->
-            val active = index == selected
-            Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
-                    .background(if (active) Color(0xFF2B8CFF) else Color.Transparent)
-                    .clickable { onSelect(index) }
-                    .padding(vertical = if (compact) 8.dp else 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label,
-                    style = COUITheme.textStyles.bodyS.copy(
-                        fontSize = if (compact) 16.sp else 18.sp,
-                        lineHeight = if (compact) 20.sp else 22.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    ),
-                    color = if (active) Color.White else muted,
-                    maxLines = 1,
-                )
+    val shape = RoundedCornerShape(hud.corner.dp)
+    Box(Modifier.size(hud.controlWidth.dp, hud.buttonSize.dp).clip(shape).background(surface)
+        .border(hud.border.dp, tint.copy(alpha = 0.24f), shape)
+        .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size((hud.buttonSize * ProjectionHudIcon.SIZE_FRACTION).dp)) {
+            scale(this.size.minDimension / 24f, pivot = Offset.Zero) {
+                drawPath(icon.path, tint, style = Stroke(ProjectionHudIcon.STROKE, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
     }
@@ -1239,14 +1069,14 @@ private fun ProjectionHudHeadingSwitch(
 @Composable
 private fun ProjectionHudOriginCompass(
     heading: Double,
-    compact: Boolean,
+    scale: Float,
     foreground: Color,
     modifier: Modifier,
 ) {
-    val size = if (compact) 128.dp else 156.dp
-    val labelBoxSize = if (compact) 22.dp else 26.dp
-    val fontSize = if (compact) 15.sp else 18.sp
+    val size = (182f * scale).dp
+    val labelBoxSize = (36f * scale).dp
     val density = LocalDensity.current
+    val fontSize = with(density) { (24f * scale).dp.toSp() }
     val boxPx = with(density) { size.toPx() }
     val labelBoxPx = with(density) { labelBoxSize.toPx() }
     val gapPx = with(density) { 2.dp.toPx() }

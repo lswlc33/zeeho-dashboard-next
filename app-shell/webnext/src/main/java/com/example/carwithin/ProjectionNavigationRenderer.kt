@@ -1,5 +1,11 @@
 package com.example.carwithin
 
+import io.github.lswlc33.zeehocoui.ui.ProjectionHudState
+import io.github.lswlc33.zeehocoui.ui.ProjectionHudIcon
+import io.github.lswlc33.zeehocoui.ui.ProjectionHudLayout
+import io.github.lswlc33.zeehocoui.ui.ProjectionMapHeadingMode
+import androidx.compose.ui.graphics.asAndroidPath
+import org.maplibre.android.geometry.LatLngBounds
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -36,16 +42,15 @@ import kotlin.math.sqrt
 internal class ProjectionNavigationRenderer(
     context: Context,
     private val main: Handler,
-    private val preview: VideoPreview,
     private val args: JsonObject,
     private val onError: (String) -> Unit,
 ) {
     private data class Point(val latitude: Double, val longitude: Double)
     private val appContext = context.applicationContext
-    private val width = ((args["width"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 1280).coerceIn(320, 3840)
-    private val height = ((args["height"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 720).coerceIn(240, 2160)
+    private val maxWidth = ((args["width"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 1280).coerceIn(320, 3840)
+    private val maxHeight = ((args["height"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 720).coerceIn(240, 2160)
     private val dark = (args["dark"] as? JsonPrimitive)?.contentOrNull == "true"
-    private val heading = (args["heading"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+    private val routeBearing = (args["heading"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
     private val distanceMeters = (args["distanceMeters"] as? JsonPrimitive)?.doubleOrNull?.toLong() ?: 0L
     private val durationSeconds = (args["durationSeconds"] as? JsonPrimitive)?.doubleOrNull?.toLong() ?: 0L
     private val origin = point(args["origin"] as? JsonObject)
@@ -66,11 +71,14 @@ internal class ProjectionNavigationRenderer(
         if (destinationName.isNotBlank()) "前往 ${destinationName.take(16)}" else "导航帧投放中"
     }
     private val speedUnit = stringArg("speedUnit").ifBlank { "km/h" }
-    private val overviewLabel = stringArg("overviewLabel").ifBlank { "全览" }
-    private val headingMode = stringArg("headingMode").ifBlank { "Route" }
-    private val headingPhoneLabel = stringArg("headingPhoneLabel").ifBlank { "朝向朝前" }
-    private val headingRouteLabel = stringArg("headingRouteLabel").ifBlank { "路径朝前" }
-    private val headingNorthLabel = stringArg("headingNorthLabel").ifBlank { "正北朝前" }
+    private val initialMode = ProjectionMapHeadingMode.entries.firstOrNull { it.name == stringArg("headingMode") } ?: ProjectionMapHeadingMode.Route
+    private var view = ProjectionHudState(initialMode, null, false, null)
+    private val desiredBearing: Double get() = when {
+        view.overview || view.headingMode == ProjectionMapHeadingMode.North -> 0.0
+        view.headingMode == ProjectionMapHeadingMode.Phone -> view.phoneHeading ?: routeBearing
+        else -> routeBearing
+    }
+    private var heading = 0.0
     private var snapshotter: MapSnapshotter? = null
     private var base: Bitmap? = null
     private var routePixels: List<PointF> = emptyList()
@@ -79,80 +87,125 @@ internal class ProjectionNavigationRenderer(
     private var running = false
     private var fallbackMode = false
     private var fallbackNotified = false
-    private val fps = 10L
-    private val frameTick = object : Runnable {
-        override fun run() {
-            if (!running) return
-            drawFrame()
-            main.postDelayed(this, 1000L / fps)
+    private var width = 0
+    private var height = 0
+    private lateinit var hud: ProjectionHudLayout
+    private var pendingBearing = false
+    private val refreshBearing = Runnable { refreshMap() }
+    val preview = VideoPreview { profile, margins ->
+        main.post { if (running) configure(profile, margins) }
+    }
+
+    fun start(profile: StreamProfile, margins: DisplayArea): Boolean {
+        if (origin == null) return false
+        running = true
+        configure(profile, margins)
+        return true
+    }
+
+    private fun configure(profile: StreamProfile, margins: DisplayArea) {
+        val area = margins.takeIf { it.validFor(profile.width(), profile.height()) } ?: DisplayArea.FULL
+        val availableWidth = profile.width() - area.left() - area.right()
+        val availableHeight = profile.height() - area.top() - area.bottom()
+        // The selected resolution caps the buffer, not the instrument aspect ratio.
+        val ratio = minOf(1f, maxWidth.toFloat() / availableWidth, maxHeight.toFloat() / availableHeight)
+        val w = (availableWidth * ratio).roundToInt()
+        val h = (availableHeight * ratio).roundToInt()
+        if (width == w && height == h) return
+        width = w
+        height = h
+        hud = ProjectionHudLayout(w.toFloat(), h.toFloat())
+        refreshMap()
+    }
+
+    fun updateHud(next: ProjectionHudState) {
+        val previous = view
+        view = next
+        if (next.overview != previous.overview || next.headingMode != previous.headingMode) {
+            refreshMap()
+            return
+        }
+        if (next.speedText != previous.speedText) drawFrame()
+        scheduleBearing()
+    }
+
+    private fun scheduleBearing() {
+        // Coalesce compass chatter without cancelling every in-flight tile request.
+        val delta = kotlin.math.abs((desiredBearing - heading + 540.0) % 360.0 - 180.0)
+        if (delta >= 4.0 && snapshotter == null && !pendingBearing) {
+            pendingBearing = true
+            main.postDelayed(refreshBearing, 600L)
         }
     }
 
-    fun start(): Boolean {
-        if (running) return true
-        val home = origin ?: return false
-        running = true
-        // Render a usable route frame immediately. The online vector style is an
-        // enhancement and may be unavailable while the phone is connected to the
-        // vehicle Wi‑Fi, so it must never be the only source of frames.
+    private fun refreshMap() {
+        pendingBearing = false
+        main.removeCallbacks(refreshBearing)
+        val retired = snapshotter
+        snapshotter = null
+        retired?.cancel()
+        heading = if (view.overview) 0.0 else desiredBearing
         useFallback(null)
+        val home = origin ?: return
         try {
             MapLibre.getInstance(appContext)
             val target = wgs84(home)
-            val camera = CameraPosition.Builder()
-                .target(LatLng(target.latitude, target.longitude))
-                .zoom(18.0)
-                .tilt(58.0)
-                .bearing(heading)
-                .build()
-            val options = MapSnapshotter.Options(width, height)
-                .withCameraPosition(camera)
-                .withLogo(false)
-                .withAttribution(false)
-                .withLocalIdeographFontFamily("sans-serif")
-                .withPadding((width * 0.44f).roundToInt(), (height * 0.28f).roundToInt(), 0, 0)
+            val fitRoute = view.overview && route.size > 1
+            // Camera-only snapshots center their target. Crop an oversized snapshot at
+            // the top left so target and projected route pixels share the same anchor.
+            val bufferWidth = if (fitRoute) width else (width * 2 * hud.anchorX).roundToInt()
+            val bufferHeight = if (fitRoute) height else (height * 2 * hud.anchorY).roundToInt()
+            val options = MapSnapshotter.Options(bufferWidth, bufferHeight)
+                .withLogo(false).withAttribution(false).withLocalIdeographFontFamily("sans-serif")
+            if (fitRoute) {
+                val bounds = LatLngBounds.Builder().include(target)
+                route.forEach { bounds.include(wgs84(it)) }
+                destination?.let { bounds.include(wgs84(it)) }
+                options.withRegion(bounds.build()).withPadding(hud.overviewArea.left.roundToInt(), hud.overviewArea.top.roundToInt(),
+                    (width - hud.overviewArea.right).roundToInt(), (height - hud.overviewArea.bottom).roundToInt())
+            } else {
+                options.withCameraPosition(CameraPosition.Builder().target(target)
+                    .zoom(if (view.overview) 14.2 else 18.2).tilt(if (view.overview) 0.0 else 58.0)
+                    .bearing(heading).build())
+            }
             if (dark) options.withStyleJson(darkStyleJson()) else options.withStyle(DAY_STYLE)
             val next = MapSnapshotter(appContext, options)
             snapshotter = next
             next.start(object : MapSnapshotter.SnapshotReadyCallback {
                 override fun onSnapshotReady(snapshot: MapSnapshot) {
-                    if (!running) return
+                    if (snapshotter !== next) return
+                    snapshotter = null
                     fallbackMode = false
-                    val bitmap = snapshot.bitmap.copy(Bitmap.Config.ARGB_8888, true)
-                    base?.recycle()
-                    base = bitmap
-                    routePixels = route.mapNotNull { snapshot.pixelForLatLng(LatLng(wgs84(it).latitude, wgs84(it).longitude)) }
-                    originPixel = snapshot.pixelForLatLng(LatLng(target.latitude, target.longitude))
-                    destinationPixel = destination?.let { point -> val value = wgs84(point); snapshot.pixelForLatLng(LatLng(value.latitude, value.longitude)) }
+                    Canvas(requireNotNull(base)).drawBitmap(snapshot.bitmap, 0f, 0f, null)
+                    routePixels = route.map { snapshot.pixelForLatLng(wgs84(it)) }
+                    originPixel = snapshot.pixelForLatLng(target)
+                    destinationPixel = destination?.let { snapshot.pixelForLatLng(wgs84(it)) }
                     drawFrame()
-                    startFrameLoop()
+                    scheduleBearing()
                 }
             }, object : MapSnapshotter.ErrorHandler {
                 override fun onError(error: String) {
-                    if (running) useFallback("导航底图不可用，已切换简化导航图：$error")
+                    if (snapshotter !== next) return
+                    snapshotter = null
+                    useFallback("导航底图不可用，已切换简化导航图：$error")
+                    scheduleBearing()
                 }
             })
-            return true
         } catch (failure: Exception) {
             snapshotter = null
             useFallback("导航底图不可用，已切换简化导航图：" + (failure.message ?: failure.javaClass.simpleName))
-            return true
         }
     }
 
     fun stop() {
         running = false
-        main.removeCallbacks(frameTick)
-        snapshotter?.cancel()
+        main.removeCallbacks(refreshBearing)
+        val retired = snapshotter
         snapshotter = null
+        retired?.cancel()
         base?.recycle()
         base = null
         preview.clear()
-    }
-
-    private fun startFrameLoop() {
-        main.removeCallbacks(frameTick)
-        main.post(frameTick)
     }
 
     /**
@@ -189,33 +242,37 @@ internal class ProjectionNavigationRenderer(
             drawFallbackGrid(canvas)
         }
         drawFrame()
-        startFrameLoop()
     }
 
     private fun projectFallback(points: List<Point>): List<PointF> {
-        if (points.isEmpty()) return emptyList()
-        val minLon = points.minOf { it.longitude }
-        val maxLon = points.maxOf { it.longitude }
-        val minLat = points.minOf { it.latitude }
-        val maxLat = points.maxOf { it.latitude }
-        val lonSpan = (maxLon - minLon).coerceAtLeast(0.00001)
-        val latSpan = (maxLat - minLat).coerceAtLeast(0.00001)
-        val scale = layoutScale()
-        val left = width * 0.40f
-        val right = width - 26f * scale
-        val top = 70f * scale
-        val bottom = height - 110f * scale
-        val usableWidth = (right - left).coerceAtLeast(1f)
-        val usableHeight = (bottom - top).coerceAtLeast(1f)
-        return points.map { point ->
-            val x = left + (((point.longitude - minLon) / lonSpan).toFloat() * usableWidth)
-            val y = bottom - (((point.latitude - minLat) / latSpan).toFloat() * usableHeight)
-            PointF(x, y)
+        val home = requireNotNull(origin)
+        val radians = -heading * PI / 180.0
+        val longitudeScale = cos(home.latitude * PI / 180.0)
+        val projected = points.map { point ->
+            val east = (point.longitude - home.longitude) * longitudeScale * 111_320.0
+            val south = (home.latitude - point.latitude) * 111_320.0
+            PointF((east * cos(radians) - south * sin(radians)).toFloat(),
+                (east * sin(radians) + south * cos(radians)).toFloat())
+        }
+        if (!view.overview || route.size < 2) {
+            val pixelsPerMeter = hud.scale * (if (view.overview) 0.15f else 2.4f)
+            return projected.map { PointF(width * hud.anchorX + it.x * pixelsPerMeter, height * hud.anchorY + it.y * pixelsPerMeter) }
+        }
+        val minX = projected.minOf { it.x }
+        val minY = projected.minOf { it.y }
+        val spanX = projected.maxOf { it.x } - minX
+        val spanY = projected.maxOf { it.y } - minY
+        val area = hud.overviewArea
+        val factor = min(area.width / spanX.coerceAtLeast(1f), area.height / spanY.coerceAtLeast(1f))
+        val centerX = area.center.x
+        val centerY = area.center.y
+        return projected.map {
+            PointF(centerX + (it.x - minX - spanX / 2f) * factor, centerY + (it.y - minY - spanY / 2f) * factor)
         }
     }
 
     private fun drawFallbackGrid(canvas: Canvas) {
-        val scale = layoutScale()
+        val scale = hud.scale * 0.68f
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = (0.8f * scale).coerceAtLeast(1f)
@@ -247,24 +304,13 @@ internal class ProjectionNavigationRenderer(
         if (!running) return
         val frame = source.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(frame)
-        val scale = layoutScale()
-        drawRoute(canvas, scale)
-        drawOriginCompass(canvas, scale)
+        val scale = hud.scale
+        drawRoute(canvas, scale * (if (view.overview) 0.40f else 0.76f))
+        if (!view.overview) drawOriginCompass(canvas, scale)
         drawHud(canvas, scale)
-        drawAttribution(canvas, scale)
-        if (fallbackMode) drawFallbackTag(canvas, scale)
+        if (fallbackMode) drawFallbackTag(canvas, scale) else drawAttribution(canvas, scale)
         preview.update(frame)
         frame.recycle()
-    }
-
-    private fun layoutScale(): Float {
-        // Keep the same physical card proportions in portrait and landscape. The
-        // old landscape-only scale made portrait output tiny and left most of the
-        // frame empty.
-        val portrait = height > width
-        val value = if (portrait) min(width / 720f, height / 1280f)
-        else min(width / 1280f, height / 720f)
-        return value.coerceIn(0.5f, 2f)
     }
 
     private fun drawRoute(canvas: Canvas, scale: Float) {
@@ -281,7 +327,12 @@ internal class ProjectionNavigationRenderer(
             drawRouteChevrons(canvas, path, scale)
         }
         destinationPixel?.let { drawDestination(canvas, it, scale) }
-        originPixel?.let { drawOriginArrow(canvas, it, scale) }
+        originPixel?.let {
+            canvas.save()
+            canvas.rotate((routeBearing - heading).toFloat(), it.x, it.y)
+            drawOriginArrow(canvas, it, scale)
+            canvas.restore()
+        }
     }
 
     private fun drawRouteChevrons(canvas: Canvas, path: Path, scale: Float) {
@@ -337,11 +388,11 @@ internal class ProjectionNavigationRenderer(
 
     private fun drawOriginCompass(canvas: Canvas, scale: Float) {
         val point = originPixel ?: return
-        val radius = 86f * scale
+        val radius = 70f * scale
         val ring = strokePaint(2f * scale, Color.argb(90, 255, 255, 255))
         canvas.drawCircle(point.x, point.y, radius, ring)
         val labels = listOf("N" to Color.rgb(255, 90, 95), "E" to Color.WHITE, "S" to Color.WHITE, "W" to Color.WHITE)
-        val paint = textPaint(28f * scale, Color.WHITE, bold = true).apply {
+        val paint = textPaint(24f * scale, Color.WHITE, bold = true).apply {
             textAlign = Paint.Align.CENTER
             setShadowLayer(6f * scale, 0f, 2f * scale, Color.argb(160, 0, 0, 0))
         }
@@ -355,128 +406,103 @@ internal class ProjectionNavigationRenderer(
     }
 
     private fun drawHud(canvas: Canvas, scale: Float) {
-        val surface = if (dark) Color.argb(247, 8, 13, 20) else Color.argb(247, 255, 255, 255)
+        val surface = if (dark) Color.argb(245, 9, 22, 38) else Color.argb(249, 255, 255, 255)
         val foreground = if (dark) Color.WHITE else Color.rgb(11, 21, 32)
-        val muted = if (dark) Color.rgb(168, 184, 202) else Color.rgb(71, 85, 105)
-        val margin = 26f * scale
-        val gap = 18f * scale
-        val leftWidth = width * 0.5f - margin * 2f
-        val top = 24f * scale
-        val bottom = height - 24f * scale
-        drawGuidanceCard(canvas, RectF(margin, top, margin + leftWidth, top + 196f * scale), scale, surface, foreground)
-        val tripHeight = 154f * scale
-        drawTripCard(canvas, RectF(margin, bottom - tripHeight, margin + leftWidth, bottom), scale, surface, foreground, muted)
-        val rightWidth = min(width * 0.22f, 240f * scale)
-        val rightLeft = width - margin - rightWidth
-        val bubbleSize = 108f * scale
-        drawSpeedBubble(canvas, rightLeft + rightWidth / 2f, top + bubbleSize / 2f, bubbleSize, scale, surface, foreground, muted)
-        val overviewTop = top + bubbleSize + 12f * scale
-        val overviewHeight = 66f * scale
-        drawOverviewButton(canvas, RectF(rightLeft, overviewTop, rightLeft + rightWidth, overviewTop + overviewHeight), scale, surface, foreground)
-        val switchTop = overviewTop + overviewHeight + 12f * scale
-        val rowHeight = 50f * scale
-        drawHeadingSwitch(canvas, RectF(rightLeft, switchTop, rightLeft + rightWidth, switchTop + rowHeight * 3f + 12f * scale), rowHeight, scale, surface, muted)
+        val muted = if (dark) Color.rgb(181, 199, 222) else Color.rgb(71, 85, 105)
+        val accent = if (dark) Color.rgb(88, 228, 253) else Color.rgb(0, 106, 181)
+        val margin = hud.inset
+        val bottom = height - margin
+        val right = margin + hud.cardWidth
+        drawGuidanceCard(canvas, RectF(margin, margin, right, margin + hud.guidanceHeight), scale, surface, foreground, accent)
+        drawTripCard(canvas, RectF(margin, bottom - hud.tripHeight, right, bottom), scale, surface, foreground, muted)
+        val radius = hud.speedSize / 2f
+        val cx = width - margin - hud.controlWidth / 2f
+        drawSpeedBubble(canvas, cx, margin + radius, radius, scale, surface, foreground, muted)
+        val cy = bottom - hud.buttonSize / 2f
+        drawHudButton(canvas, cx, cy - hud.buttonSize - hud.buttonGap, surface, accent,
+            if (view.overview) ProjectionHudIcon.Recenter else ProjectionHudIcon.Overview)
+        drawHudButton(canvas, cx, cy, surface, accent, ProjectionHudIcon.heading(view.headingMode))
     }
 
-    private fun drawGuidanceCard(canvas: Canvas, rect: RectF, scale: Float, surface: Int, foreground: Int) {
-        drawRoundedSurface(canvas, rect, 34f * scale, surface, scale)
-        val padH = 26f * scale
-        val iconSize = 92f * scale
-        drawManeuverIcon(canvas, rect.left + padH + iconSize / 2f, rect.centerY(), iconSize, foreground, action)
-        val textLeft = rect.left + padH + iconSize + 22f * scale
-        val maxTextWidth = (rect.right - padH - textLeft).coerceAtLeast(1f)
-        val distancePaint = textPaint(72f * scale, foreground, bold = true)
-        val titlePaint = textPaint(40f * scale, foreground, bold = true)
-        val distance = if (guidanceDistance.isNotBlank()) fitText(guidanceDistance, distancePaint, maxTextWidth) else ""
-        val title = if (guidanceTitle.isNotBlank()) fitText(guidanceTitle, titlePaint, maxTextWidth) else ""
-        val gap = 6f * scale
-        val total = (if (distance.isNotEmpty()) distancePaint.textSize else 0f) + (if (distance.isNotEmpty() && title.isNotEmpty()) gap else 0f) + (if (title.isNotEmpty()) titlePaint.textSize else 0f)
-        var baseline = rect.centerY() - total / 2f
-        if (distance.isNotEmpty()) {
-            baseline += distancePaint.textSize * 0.82f
-            drawTextBaseline(canvas, distance, textLeft, baseline, distancePaint)
-            baseline += distancePaint.textSize * 0.18f + gap
+    private fun drawGuidanceCard(canvas: Canvas, rect: RectF, scale: Float, surface: Int, foreground: Int, accent: Int) {
+        drawRoundedSurface(canvas, rect, hud.corner, surface, scale)
+        val left = rect.left + hud.inset
+        val end = rect.right - hud.inset
+        val iconSize = hud.leadingSize
+        val cy = if (guidanceDistance.isEmpty()) rect.centerY() else rect.top + 61f * scale
+        drawManeuverIcon(canvas, left + iconSize / 2f, cy, iconSize, accent, action)
+        val textLeft = left + iconSize + hud.inset
+        if (guidanceDistance.isEmpty()) {
+            drawLineText(canvas, guidanceTitle, textLeft, cy, end - textLeft, 45f * scale, foreground)
+            return
         }
-        if (title.isNotEmpty()) {
-            baseline += titlePaint.textSize * 0.82f
-            drawTextBaseline(canvas, title, textLeft, baseline, titlePaint)
-        }
+        drawLineText(canvas, guidanceDistance, textLeft, cy, end - textLeft, 92f * scale, foreground, 0.40f)
+        drawLineText(canvas, guidanceTitle, left, rect.bottom - 39f * scale, end - left, 44f * scale, foreground, 0.76f)
     }
 
     private fun drawTripCard(canvas: Canvas, rect: RectF, scale: Float, surface: Int, foreground: Int, muted: Int) {
-        drawRoundedSurface(canvas, rect, 34f * scale, surface, scale)
-        val padH = 18f * scale
-        val iconSize = 76f * scale
-        val iconCx = rect.left + padH + iconSize / 2f
-        val iconCy = rect.centerY()
-        canvas.drawCircle(iconCx, iconCy, iconSize / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (dark) Color.argb(31, 255, 255, 255) else Color.argb(31, 11, 21, 32) })
-        val exit = strokePaint(7f * scale, foreground)
-        canvas.drawLine(iconCx - 16f * scale, iconCy - 16f * scale, iconCx + 16f * scale, iconCy + 16f * scale, exit)
-        canvas.drawLine(iconCx - 16f * scale, iconCy + 16f * scale, iconCx + 16f * scale, iconCy - 16f * scale, exit)
-        val textLeft = rect.left + padH + iconSize + 20f * scale
-        val maxTextWidth = (rect.right - padH - textLeft).coerceAtLeast(1f)
-        val titlePaint = textPaint(54f * scale, foreground, bold = true)
-        val detailPaint = textPaint(30f * scale, muted)
-        val title = fitText(tripTitle, titlePaint, maxTextWidth)
-        val detail = fitText(tripDetail, detailPaint, maxTextWidth)
-        val gap = 4f * scale
-        val total = titlePaint.textSize + gap + detailPaint.textSize
-        val top = rect.centerY() - total / 2f
-        drawTextBaseline(canvas, title, textLeft, top + titlePaint.textSize * 0.82f, titlePaint)
-        drawTextBaseline(canvas, detail, textLeft, top + titlePaint.textSize + gap + detailPaint.textSize * 0.82f, detailPaint)
+        drawRoundedSurface(canvas, rect, hud.corner, surface, scale)
+        val left = rect.left + hud.inset
+        val space = rect.width() - 2f * hud.inset
+        drawLineText(canvas, tripTitle, left, rect.top + 43f * scale, space, 46f * scale, foreground, 0.54f)
+        drawLineText(canvas, tripDetail, left, rect.bottom - 36f * scale, space, 34f * scale, muted)
     }
 
-    private fun drawSpeedBubble(canvas: Canvas, cx: Float, cy: Float, size: Float, scale: Float, surface: Int, foreground: Int, muted: Int) {
-        drawCircleSurface(canvas, cx, cy, size / 2f, surface, scale)
-        val speedPaint = textPaint(size * 0.42f, foreground, bold = true).apply { textAlign = Paint.Align.CENTER }
-        val unitPaint = textPaint(size * 0.16f, muted).apply { textAlign = Paint.Align.CENTER }
-        drawTextBaseline(canvas, "--", cx, cy - size * 0.04f, speedPaint)
-        drawTextBaseline(canvas, speedUnit, cx, cy + size * 0.24f, unitPaint)
+    private fun drawLineText(canvas: Canvas, text: String, x: Float, cy: Float, width: Float, size: Float, color: Int, minimum: Float = 0.65f) {
+        val paint = textPaint(size, color, bold = true)
+        val measured = paint.measureText(text)
+        if (measured > width) paint.textSize = size * max(minimum, width / measured)
+        val line = android.text.TextUtils.ellipsize(text, android.text.TextPaint(paint), width, android.text.TextUtils.TruncateAt.END)
+        canvas.drawText(line.toString(), x, cy - (paint.ascent() + paint.descent()) / 2f, paint)
     }
 
-    private fun drawOverviewButton(canvas: Canvas, rect: RectF, scale: Float, surface: Int, foreground: Int) {
-        drawRoundedSurface(canvas, rect, rect.height() / 2f, surface, scale)
-        val paint = textPaint(rect.height() * 0.40f, foreground, bold = true).apply { textAlign = Paint.Align.CENTER }
-        val label = fitText(overviewLabel, paint, rect.width() - 16f * scale)
-        drawTextBaseline(canvas, label, rect.centerX(), rect.centerY() - (paint.ascent() + paint.descent()) / 2f, paint)
+    private fun drawSpeedBubble(canvas: Canvas, cx: Float, cy: Float, radius: Float, scale: Float, surface: Int, foreground: Int, muted: Int) {
+        drawCircleSurface(canvas, cx, cy, radius, surface, scale)
+        canvas.drawCircle(cx, cy, radius - 2f * scale, strokePaint(4f * scale, Color.rgb(50, 138, 255)))
+        val speed = view.speedText ?: "--"
+        val number = textPaint((if (speed.length > 2) 58f else 68f) * scale, foreground, bold = true).apply { textAlign = Paint.Align.CENTER }
+        val unit = textPaint(23f * scale, muted, bold = true).apply { textAlign = Paint.Align.CENTER }
+        canvas.drawText(speed, cx, cy - 14f * scale - (number.ascent() + number.descent()) / 2f, number)
+        canvas.drawText(speedUnit, cx, cy + 35f * scale - (unit.ascent() + unit.descent()) / 2f, unit)
     }
 
-    private fun drawHeadingSwitch(canvas: Canvas, rect: RectF, rowHeight: Float, scale: Float, surface: Int, muted: Int) {
-        drawRoundedSurface(canvas, rect, 28f * scale, surface, scale)
-        val labels = listOf(headingPhoneLabel, headingRouteLabel, headingNorthLabel)
-        val modes = listOf("Phone", "Route", "North")
-        val selected = modes.indexOf(headingMode).let { if (it < 0) 1 else it }
-        val pad = 6f * scale
-        val paint = textPaint(20f * scale, Color.WHITE, bold = true).apply { textAlign = Paint.Align.CENTER }
-        labels.forEachIndexed { index, label ->
-            val top = rect.top + pad + index * rowHeight
-            if (index == selected) {
-                val selectedRect = RectF(rect.left + pad, top, rect.right - pad, top + rowHeight - pad)
-                canvas.drawRoundRect(selectedRect, (rowHeight - pad) / 2f, (rowHeight - pad) / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(43, 140, 255) })
-            }
-            paint.color = if (index == selected) Color.WHITE else muted
-            val text = fitText(label, paint, rect.width() - pad * 4f)
-            drawTextBaseline(canvas, text, rect.centerX(), top + rowHeight / 2f - (paint.ascent() + paint.descent()) / 2f, paint)
-        }
+    private fun drawHudButton(canvas: Canvas, cx: Float, cy: Float, surface: Int, tint: Int, icon: ProjectionHudIcon) {
+        val halfWidth = hud.controlWidth / 2f
+        val halfHeight = hud.buttonSize / 2f
+        val rect = RectF(cx - halfWidth, cy - halfHeight, cx + halfWidth, cy + halfHeight)
+        drawRoundedSurface(canvas, rect, hud.corner, surface, hud.scale, Color.argb(61, Color.red(tint), Color.green(tint), Color.blue(tint)))
+        canvas.save()
+        canvas.translate(cx, cy)
+        val unit = hud.buttonSize * ProjectionHudIcon.SIZE_FRACTION / 24f
+        canvas.scale(unit, unit)
+        canvas.translate(-12f, -12f)
+        canvas.drawPath(icon.path.asAndroidPath(), strokePaint(ProjectionHudIcon.STROKE, tint))
+        canvas.restore()
     }
 
     private fun drawAttribution(canvas: Canvas, scale: Float) {
-        val paint = textPaint(20f * scale, if (dark) Color.argb(150, 255, 255, 255) else Color.argb(150, 20, 30, 40)).apply { textAlign = Paint.Align.RIGHT }
-        canvas.drawText("© OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors", width - 24f * scale, height - 18f * scale, paint)
+        val paint = textPaint(12f * scale, if (dark) Color.argb(180, 255, 255, 255) else Color.argb(180, 20, 30, 40))
+        val text = "© OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors"
+        val left = hud.cardWidth + hud.inset * 2
+        paint.textScaleX = min(1f, (width - left - hud.controlWidth - hud.inset * 2) / paint.measureText(text))
+        canvas.drawText(text, left, height - 8f * scale, paint)
     }
 
     private fun drawFallbackTag(canvas: Canvas, scale: Float) {
-        val paint = textPaint(24f * scale, Color.argb(190, 255, 255, 255)).apply { textAlign = Paint.Align.CENTER }
-        val label = "离线地图"
-        val pillWidth = paint.measureText(label) + 32f * scale
-        val left = width - 26f * scale - pillWidth
-        val top = 24f * scale
-        val height = 48f * scale
-        drawRoundedSurface(canvas, RectF(left, top, left + pillWidth, top + height), height / 2f, Color.argb(165, 8, 13, 20), scale)
-        drawTextBaseline(canvas, label, left + pillWidth / 2f, top + height / 2f - (paint.ascent() + paint.descent()) / 2f, paint)
+        val paint = textPaint(19f * scale, Color.WHITE).apply { textAlign = Paint.Align.CENTER }
+        val label = if (appContext.resources.configuration.locales[0].language == "zh") "离线地图" else "Offline"
+        val half = paint.measureText(label) / 2f + 12f * scale
+        val cx = width - hud.inset - hud.speedSize / 2f
+        val top = hud.inset * 2 + hud.speedSize
+        val rect = RectF(cx - half, top, cx + half, top + 38f * scale)
+        drawRoundedSurface(canvas, rect, 19f * scale, Color.argb(190, 8, 13, 20), scale)
+        canvas.drawText(label, cx, rect.centerY() - (paint.ascent() + paint.descent()) / 2f, paint)
     }
 
-    private fun drawRoundedSurface(canvas: Canvas, rect: RectF, radius: Float, color: Int, scale: Float) {
+    private fun drawRoundedSurface(
+        canvas: Canvas, rect: RectF, radius: Float, color: Int, scale: Float,
+        borderColor: Int = if (dark) Color.argb(34, 255, 255, 255) else Color.argb(22, 0, 0, 0),
+    ) {
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = color
             style = Paint.Style.FILL
@@ -485,8 +511,8 @@ internal class ProjectionNavigationRenderer(
         canvas.drawRoundRect(rect, radius, radius, fill)
         val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = max(1f, 1.2f * scale)
-            this.color = if (dark) Color.argb(34, 255, 255, 255) else Color.argb(22, 0, 0, 0)
+            strokeWidth = max(1f, hud.border)
+            this.color = borderColor
         }
         canvas.drawRoundRect(rect, radius, radius, border)
     }
@@ -500,7 +526,7 @@ internal class ProjectionNavigationRenderer(
         canvas.drawCircle(cx, cy, radius, fill)
         canvas.drawCircle(cx, cy, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = max(1f, 1.2f * scale)
+            strokeWidth = max(1f, hud.border)
             this.color = if (dark) Color.argb(34, 255, 255, 255) else Color.argb(22, 0, 0, 0)
         })
     }
@@ -589,17 +615,6 @@ internal class ProjectionNavigationRenderer(
         this.color = color
     }
 
-    private fun drawTextBaseline(canvas: Canvas, text: String, x: Float, baseline: Float, paint: Paint) {
-        canvas.drawText(text, x, baseline, paint)
-    }
-
-    private fun fitText(text: String, paint: Paint, maxWidth: Float): String {
-        if (paint.measureText(text) <= maxWidth) return text
-        var end = text.length
-        while (end > 1 && paint.measureText(text.substring(0, end) + "…") > maxWidth) end--
-        return text.substring(0, end) + "…"
-    }
-
     private fun stringArg(name: String): String = (args[name] as? JsonPrimitive)?.contentOrNull.orEmpty()
 
     private fun point(value: JsonObject?): Point? {
@@ -611,13 +626,14 @@ internal class ProjectionNavigationRenderer(
 
     private fun points(value: JsonArray?): List<Point> = value?.mapNotNull { point(it as? JsonObject) }.orEmpty()
 
-    private fun wgs84(point: Point): Point {
+    private fun wgs84(point: Point): LatLng {
+        if (point.longitude !in 72.004..137.8347 || point.latitude !in 0.8293..55.8271) return LatLng(point.latitude, point.longitude)
         val dLat = transformLat(point.longitude - 105.0, point.latitude - 35.0)
         val dLon = transformLon(point.longitude - 105.0, point.latitude - 35.0)
         val radLat = point.latitude / 180.0 * Math.PI
         val magic = 1.0 - 0.00669342162296594323 * sin(radLat) * sin(radLat)
         val sqrtMagic = sqrt(magic)
-        return Point(point.latitude - dLat * 180.0 / ((6378245.0 * (1 - 0.00669342162296594323)) / (magic * sqrtMagic)), point.longitude - dLon * 180.0 / (6378245.0 / sqrtMagic * cos(radLat)))
+        return LatLng(point.latitude - dLat * 180.0 / ((6378245.0 * (1 - 0.00669342162296594323)) / (magic * sqrtMagic)), point.longitude - dLon * 180.0 / (6378245.0 / sqrtMagic * cos(radLat)))
     }
 
     private fun transformLat(x: Double, y: Double): Double = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(kotlin.math.abs(x)) + (20.0 * sin(6.0 * x * Math.PI) + 20.0 * sin(2.0 * x * Math.PI)) * 2.0 / 3.0 + (20.0 * sin(y * Math.PI) + 40.0 * sin(y / 3.0 * Math.PI)) * 2.0 / 3.0 + (160.0 * sin(y / 12.0 * Math.PI) + 320.0 * sin(y * Math.PI / 30.0)) * 2.0 / 3.0

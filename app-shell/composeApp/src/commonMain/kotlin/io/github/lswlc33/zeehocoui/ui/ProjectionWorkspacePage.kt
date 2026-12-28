@@ -44,7 +44,6 @@ import io.github.lswlc33.zeehocoui.projection.ProjectionCatalog
 import io.github.lswlc33.zeehocoui.projection.ProjectionContent
 import io.github.lswlc33.zeehocoui.projection.ProjectionLogEntry
 import io.github.lswlc33.zeehocoui.projection.ProjectionMode
-import io.github.lswlc33.zeehocoui.projection.ProjectionPhase
 import io.github.lswlc33.zeehocoui.projection.ProjectionRequest
 import io.github.lswlc33.zeehocoui.projection.ProjectionSettings
 import io.github.lswlc33.zeehocoui.projection.ProjectionStep
@@ -165,10 +164,11 @@ internal fun ProjectionWorkspacePage(
     val historyHost = LocalHistoryHostPort.current
     val copiedText = stringResource(Res.string.projection_logs_copied)
     val actionFailed = stringResource(Res.string.projection_action_failed)
-    var actionRunning by remember { mutableStateOf(false) }
+    var actionRunning by rememberSaveable(mode) { mutableStateOf(false) }
     var viewer by rememberSaveable(mode) { mutableStateOf(false) }
     var protocolIndex by rememberSaveable(mode) { mutableStateOf(-1) }
     val identity = state.historyIdentity()
+    val pageSnapshot = snapshot.request?.takeIf { it.mode == mode && it.identity == identity }?.let { snapshot }
     val catalog = remember(mediaSnapshot, host) { host.catalog() }
     val settings = remember(mediaSnapshot, host) { host.settings() }
     val protocolHosts = remember(catalog) {
@@ -241,7 +241,9 @@ internal fun ProjectionWorkspacePage(
             onDispose { historyHost?.setProjectionFullscreen(false) }
         }
         Box(Modifier.fillMaxSize().background(COUITheme.colorScheme.background)) {
-            host.Preview(Modifier.fillMaxSize())
+            if (pageSnapshot?.firstFrame == true || mode == ProjectionMode.Mirror && mediaSnapshot.cast.text("previewReady") == "true") {
+                host.Preview(Modifier.fillMaxSize())
+            }
             IconButton(
                 onClick = { viewer = false },
                 material = true,
@@ -251,9 +253,22 @@ internal fun ProjectionWorkspacePage(
         return
     }
 
+    fun leaveWorkspace() {
+        val current = host.snapshot.value
+        if (mode != ProjectionMode.Mirror || current.request?.let { it.mode == mode && it.identity == identity } != true || !current.active) {
+            onBack()
+            return
+        }
+        if (actionRunning) return
+        actionRunning = true
+        scope.launch {
+            try { host.stop() } finally { actionRunning = false; onBack() }
+        }
+    }
+
     CouiPage(
         title = title,
-        onBack = onBack,
+        onBack = ::leaveWorkspace,
         modifier = modifier,
         wide = isWideWindow(),
         snackbarHostState = snackbar,
@@ -268,30 +283,27 @@ internal fun ProjectionWorkspacePage(
                     FloatingEditToolbarItem(
                         onClick = {
                             runAction {
-                                if (host.snapshot.value.active) host.stop()
+                                if (pageSnapshot?.active == true) host.stop()
                                 else if (prepareRequest()) host.start(request)
                                 else false
                             }
                         },
                         icon = COUIIcons.Send,
-                        label = stringResource(if (snapshot.active) Res.string.projection_stop else Res.string.projection_one_tap),
+                        label = stringResource(if (pageSnapshot?.active == true) Res.string.projection_stop else Res.string.projection_one_tap),
                         enabled = host.capabilities.isNotEmpty() && !actionRunning,
                     )
                 }
         },
         content = {
-            item("projection-hero") {
-                ProjectionHeroCard(mode, snapshot.phase, snapshot.message, snapshot.completedSteps)
-            }
             item("projection-preview") {
                 val castMirror = mode == ProjectionMode.Mirror
                 val castPreviewReady = castMirror && mediaSnapshot.cast.text("previewReady") == "true"
                 val castSessionActive = castMirror && mediaSnapshot.cast.text("sessionActive") == "true"
                 ProjectionPreviewCard(
                     mode = mode,
-                    previewAvailable = snapshot.previewAvailable || castSessionActive || castPreviewReady,
-                    frameReady = snapshot.firstFrame || castPreviewReady,
-                    onOpenViewer = { viewer = true },
+                    previewAvailable = pageSnapshot?.previewAvailable == true || castSessionActive || castPreviewReady,
+                    frameReady = pageSnapshot?.firstFrame == true || castPreviewReady,
+                    onOpenViewer = { if (pageSnapshot?.firstFrame == true || castPreviewReady) viewer = true },
                     preview = { modifier -> host.Preview(modifier) },
                 )
             }
@@ -323,7 +335,7 @@ internal fun ProjectionWorkspacePage(
             }
             item("projection-logs") {
                 ProjectionLogCard(
-                    lines = snapshot.logs.map { it.format() },
+                    lines = pageSnapshot?.logs.orEmpty().map { it.format() },
                     onCopy = {
                         scope.launch {
                             if (host.copyLogsToClipboard()) snackbar.showSnackbar(copiedText)
@@ -416,72 +428,6 @@ private fun ProjectionStepCard(category: String, title: String, enabled: Boolean
     PreferenceCategory(title = category)
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         CardListGroup { item { BasicComponent(title = title, enabled = enabled, onClick = onClick) } }
-    }
-}
-
-@Composable
-private fun ProjectionHeroCard(
-    mode: ProjectionMode,
-    phase: ProjectionPhase,
-    message: String,
-    completed: Set<ProjectionStep>,
-) {
-    val title = stringResource(
-        when (mode) {
-            ProjectionMode.Mirror -> Res.string.projection_hero_mirror
-            ProjectionMode.CarLink -> Res.string.projection_hero_car_link
-            ProjectionMode.Navigation -> Res.string.projection_hero_navigation
-        },
-    )
-    val status = when (phase) {
-        ProjectionPhase.Idle -> stringResource(Res.string.projection_hero_idle)
-        ProjectionPhase.Preparing -> stringResource(Res.string.projection_hero_preparing)
-        ProjectionPhase.AwaitingPermission -> stringResource(Res.string.projection_hero_permission)
-        ProjectionPhase.Connecting, ProjectionPhase.Handshaking -> stringResource(Res.string.projection_hero_connecting)
-        ProjectionPhase.SourceStarting -> stringResource(Res.string.projection_hero_source_starting)
-        ProjectionPhase.SourceReady -> stringResource(Res.string.projection_hero_source_ready)
-        ProjectionPhase.WaitingFirstFrame -> stringResource(Res.string.projection_hero_waiting_frame)
-        ProjectionPhase.Streaming -> stringResource(Res.string.projection_hero_streaming)
-        ProjectionPhase.Stopping -> stringResource(Res.string.projection_hero_stopping)
-        ProjectionPhase.Failed -> stringResource(Res.string.projection_hero_failed)
-    }
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), cornerRadius = 24.dp) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(48.dp).clip(CircleShape).background(COUITheme.colorScheme.primary.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    Text(if (mode == ProjectionMode.Navigation) "⌁" else "↗", color = COUITheme.colorScheme.primary, fontSize = 25.sp)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.SemiBold), color = COUITheme.colorScheme.labelPrimary)
-                    Text(status, style = COUITheme.textStyles.bodyS, color = if (phase == ProjectionPhase.Failed) COUITheme.colorScheme.error else COUITheme.colorScheme.labelSecondary)
-                }
-            }
-            if (message.isNotBlank()) Text(message, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val steps = if (mode == ProjectionMode.Mirror) listOf(ProjectionStep.Permission, ProjectionStep.VehicleOutput) else listOf(ProjectionStep.LocalSource, ProjectionStep.VehicleOutput)
-                steps.forEachIndexed { index, step ->
-                    if (index > 0) Spacer(Modifier.width(4.dp))
-                    ProjectionStepPill(step, step in completed)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RowScope.ProjectionStepPill(step: ProjectionStep, done: Boolean) {
-    val label = when (step) {
-        ProjectionStep.Permission -> stringResource(Res.string.projection_step_permission)
-        ProjectionStep.LocalSource -> stringResource(Res.string.projection_step_source)
-        ProjectionStep.VehicleOutput -> stringResource(Res.string.projection_step_output)
-    }
-    Row(
-        Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (done) COUITheme.colorScheme.primary.copy(alpha = 0.14f) else COUITheme.colorScheme.labelTertiary.copy(alpha = 0.08f)).padding(horizontal = 9.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(if (done) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelTertiary))
-        Text(label, style = COUITheme.textStyles.bodyXS, color = if (done) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary, maxLines = 1)
     }
 }
 

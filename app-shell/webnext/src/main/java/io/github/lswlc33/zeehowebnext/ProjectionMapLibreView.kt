@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehowebnext
 
+import io.github.lswlc33.zeehocoui.ui.ProjectionHudLayout
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
@@ -246,9 +247,13 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
                 destination?.let { include(it) }
             }.build()
             ready.setPadding(0, 0, 0, 0)
-            val padding = intArrayOf(dp(30), dp(64), dp(30), dp(72))
-            val fitted = ready.getCameraForLatLngBounds(bounds, padding)
-            val previewTilt = if (value.interactive) 45.0 else 48.0
+            val padding = if (value.interactive) {
+                val hud = ProjectionHudLayout(width.toFloat(), height.toFloat(), dp(48).toFloat())
+                intArrayOf(hud.overviewArea.left.roundToInt(), hud.overviewArea.top.roundToInt(),
+                    (width - hud.overviewArea.right).roundToInt(), (height - hud.overviewArea.bottom).roundToInt())
+            } else intArrayOf(dp(30), dp(64), dp(30), dp(72))
+            val fitted = ready.getCameraForLatLngBounds(bounds, padding, 0.0, 0.0)
+            val previewTilt = if (value.interactive) 0.0 else 48.0
             val position = if (fitted != null) {
                 CameraPosition.Builder().target(fitted.target).zoom(fitted.zoom).tilt(previewTilt).bearing(0.0).build()
             } else {
@@ -258,6 +263,7 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
             return
         }
         val target = origin ?: destination ?: return
+        val overview = value.interactive && value.cameraAction == ProjectionMapCameraAction.Overview
         val heading = when (value.headingMode) {
             ProjectionMapHeadingMode.North -> 0.0
             ProjectionMapHeadingMode.Phone -> value.headingDegrees ?: 0.0
@@ -266,9 +272,9 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
         ready.setPadding(anchorPadding[0], anchorPadding[1], anchorPadding[2], anchorPadding[3])
         val position = CameraPosition.Builder()
             .target(target)
-            .zoom(value.zoom)
-            .tilt(if (value.interactive) 58.0 else 38.0)
-            .bearing(if (value.interactive) heading else 0.0)
+            .zoom(if (overview) value.zoom - 4.0 else value.zoom)
+            .tilt(when { overview -> 0.0; value.interactive -> 58.0; else -> 38.0 })
+            .bearing(if (value.interactive && !overview) heading else 0.0)
             .build()
         ready.moveCamera(CameraUpdateFactory.newCameraPosition(position))
     }
@@ -294,6 +300,7 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
 
     /** Fiord is a blue-grey basemap; deepen it into a saturated night palette with legible roads. */
     private fun restyleBaseMap(style: Style, dark: Boolean) {
+        (style.getLayer("park_outline") as? LineLayer)?.setProperties(PropertyFactory.lineOpacity(0f))
         if (!dark) return
         (style.getLayer("background") as? BackgroundLayer)?.setProperties(
             PropertyFactory.backgroundColor("#05101E"),
@@ -315,9 +322,6 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
         (style.getLayer("park") as? FillLayer)?.setProperties(
             PropertyFactory.fillColor("#0C2B2C"),
             PropertyFactory.fillOpacity(0.72f),
-        )
-        (style.getLayer("park_outline") as? LineLayer)?.setProperties(
-            PropertyFactory.lineColor("#1A4A4D"),
         )
         (style.getLayer("building") as? FillLayer)?.setProperties(
             PropertyFactory.fillColor("#1F3A57"),
@@ -602,6 +606,7 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
                 PropertyFactory.iconSize(0.78f),
                 PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                 PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+                PropertyFactory.iconKeepUpright(false),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true),
             )
@@ -634,8 +639,8 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
             SymbolLayer(LAYER_ORIGIN_ARROW, SOURCE_ORIGIN).withProperties(
                 PropertyFactory.iconImage(ORIGIN_ARROW_IMAGE),
                 PropertyFactory.iconSize(0.78f),
-                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_VIEWPORT),
-                PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true),
             )
@@ -748,6 +753,12 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
     }
 
     private fun updateOverlays(style: Style, value: ProjectionMapRequest) {
+        val arrowHeading = if (value.route.size > 1) bearing(value.origin, value.route.getOrNull(1)) else value.headingDegrees ?: 0.0
+        style.getLayerAs<SymbolLayer>(LAYER_ORIGIN_ARROW)?.setProperties(
+            PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+            PropertyFactory.iconRotate(arrowHeading.toFloat()),
+            PropertyFactory.iconSize(if (value.cameraAction == ProjectionMapCameraAction.Overview) 0.48f else 0.78f),
+        )
         val route = if (value.route.size > 1) {
             val line = LineString.fromLngLats(value.route.map(::pointFrom))
             FeatureCollection.fromFeatures(listOf(Feature.fromGeometry(line)))

@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehowebnext
 
+import io.github.lswlc33.zeehocoui.ui.ProjectionHudState
 import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
@@ -387,13 +388,25 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         }
     }
 
+    @Composable
+    override fun ProjectionNavigationPreview(identity: AppFeatureIdentity?, modifier: Modifier) {
+        val status by snapshot.collectAsState()
+        val held = projection
+        val active = identity != null && current(identity) && carLifeOwner == identity &&
+            status.carLife["navigationRunning"]?.jsonPrimitive?.booleanOrNull == true
+        key(identity, held, active) {
+            if (active && held != null) ProjectionFramePreview(held, { foreground && current(requireNotNull(identity)) }, modifier, navigation = true)
+            else Box(modifier)
+        }
+    }
+
     /**
      * Read-only mirror frame preview. Polls the engine's latest frame into one reusable
      * buffer (no per-poll screen copy) and only takes a new Compose bitmap when the engine
      * serial changed. It never forwards touches: the preview card is view-only.
      */
     @Composable
-    private fun ProjectionFramePreview(service: ProjectionService, current: () -> Boolean, modifier: Modifier) {
+    private fun ProjectionFramePreview(service: ProjectionService, current: () -> Boolean, modifier: Modifier, navigation: Boolean = false) {
         var frame by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
         LaunchedEffect(service) {
             var serial = -1L
@@ -402,7 +415,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                     // A fresh bitmap only when the engine published a new frame (serial
                     // changed): Compose may still be drawing the previous one, so it is
                     // never reused as the destination buffer.
-                    val (nextSerial, next) = service.copyPreviewForUi(serial, null)
+                    val (nextSerial, next) = if (navigation) service.copyNavigationPreviewForUi(serial, null) else service.copyPreviewForUi(serial, null)
                     if (next != null) {
                         serial = nextSerial
                         frame = next.asImageBitmap()
@@ -622,6 +635,36 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         options.filterKeys { it in setOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection", "mapKind", "followTheme", "targetModel", "protocol") }
             .forEach { (key, value) -> editor.putString("projection_" + key, value) }
         editor.apply()
+    }
+
+    override suspend fun requestNavigationLocation(identity: AppFeatureIdentity): Boolean =
+        foreground && current(identity) && requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)) &&
+            current(identity)
+
+    @Composable
+    override fun navigationSpeedKph(identity: AppFeatureIdentity): Double? {
+        val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+        val active = lifecycle.isAtLeast(Lifecycle.State.RESUMED) && current(identity) &&
+            app.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        // This listener only requests GPS_PROVIDER; no vehicle session or gauge preferences.
+        val fix = rememberCouiGaugeGps(active, listOf(identity)) ?: return null
+        if (!fix.metersPerSecond.isFinite() || fix.metersPerSecond < 0.0) return null
+        val age = SystemClock.elapsedRealtime() - fix.elapsedMs
+        if (age !in 0L until 5_000L) return null
+        return key(fix) {
+            var speed by remember { mutableStateOf<Double?>(fix.metersPerSecond * 3.6) }
+            LaunchedEffect(Unit) {
+                delay(5_000L - age)
+                speed = null
+            }
+            speed
+        }
+    }
+
+    override fun updateNavigationHud(identity: AppFeatureIdentity, view: ProjectionHudState) {
+        if (carLifeOwner == identity && current(identity)) {
+            projection?.updateNavigationHud(view)
+        }
     }
 
     /**

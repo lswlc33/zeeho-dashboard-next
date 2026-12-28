@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehocoui.platform
 
+import io.github.lswlc33.zeehocoui.ui.ProjectionHudState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -82,6 +83,16 @@ interface MediaHostPort {
         content: ProjectionContent? = null,
         args: JsonObject = JsonObject(emptyMap()),
     ): Boolean = false
+
+    suspend fun requestNavigationLocation(identity: AppFeatureIdentity): Boolean = false
+
+    /** Foreground GPS speed only. Missing or expired fixes are not a stopped vehicle. */
+    @Composable
+    fun navigationSpeedKph(identity: AppFeatureIdentity): Double? = null
+    fun updateNavigationHud(identity: AppFeatureIdentity, view: ProjectionHudState) {}
+
+    @Composable
+    fun ProjectionNavigationPreview(identity: AppFeatureIdentity?, modifier: Modifier) { Box(modifier) }
 
     /** Joins (manual = only verifies) the vehicle network. Starts no content. */
     suspend fun connectProjection(identity: AppFeatureIdentity, manual: Boolean = false): Boolean = false

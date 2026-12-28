@@ -20,7 +20,7 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
 }
 
 /** The decoder owns its input bitmap. Copy once only for an active instrument output. */
-internal class VideoPreview {
+internal class VideoPreview(private val onConfigured: ((StreamProfile, DisplayArea) -> Unit)? = null) {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var bitmap: Bitmap? = null
     private var serial = 0L
@@ -66,7 +66,11 @@ internal class VideoPreview {
 
     fun source(profile: StreamProfile, margins: DisplayArea, preserveSourceAspect: Boolean = false): MirrorSession.FrameSource = object : MirrorSession.FrameSource {
         private var outputProfile = profile
-        override fun configure(profile: StreamProfile) { outputProfile = profile; drawn = -1L }
+        override fun configure(profile: StreamProfile) {
+            outputProfile = profile
+            drawn = -1L
+            onConfigured?.invoke(profile, margins)
+        }
         private var drawn = -1L
         private var fresh = false
         private var updates = 0L

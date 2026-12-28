@@ -265,7 +265,7 @@ public class MediaProjectionHostAdapter(
             request == null && castLive -> media.CarLifePreview(currentIdentity, modifier)
             request == null -> Box(modifier)
             request.mode == ProjectionMode.CarLink && useCarPlay(request) -> carPlay.Preview(modifier)
-            request.mode == ProjectionMode.Navigation -> Box(modifier)
+            request.mode == ProjectionMode.Navigation -> media.ProjectionNavigationPreview(request.identity, modifier)
             else -> media.CarLifePreview(request.identity, modifier)
         }
     }

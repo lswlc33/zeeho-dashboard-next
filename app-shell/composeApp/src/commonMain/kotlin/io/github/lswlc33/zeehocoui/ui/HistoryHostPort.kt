@@ -153,7 +153,7 @@ interface HistoryHostPort {
     @Composable fun mapProvider(): String = "amap"
     suspend fun saveMapProvider(provider: String): Boolean = false
     fun openLocationSettings(): Boolean = false
-    // 一次性获取本机定位（GCJ-02）；地图隐藏或平台不支持时返回 null。
+    // 用户进入投屏导航后获取本机定位（GCJ-02），不读取停车位置或更改首页隐私开关。
     suspend fun locateDevice(): HistoryMapPoint? = null
     suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double): String? = null
     suspend fun projectionCity(identity: AppFeatureIdentity, point: HistoryMapPoint): ProjectionNavCity? = null
@@ -165,6 +165,7 @@ interface HistoryHostPort {
     fun projectionNavigationPreferences(): ProjectionNavigationPreferences = ProjectionNavigationPreferences()
     fun saveProjectionNavigationPreferences(value: ProjectionNavigationPreferences) {}
     fun setProjectionFullscreen(enabled: Boolean, orientation: String = "landscape") {}
+    fun projectionCutoutInGap(top: Float, bottom: Float): Boolean = false
 
     /** Device heading in degrees, or null when no rotation sensor is available. */
     @Composable fun rememberDeviceHeading(): State<Double?> = remember { mutableStateOf(null) }
