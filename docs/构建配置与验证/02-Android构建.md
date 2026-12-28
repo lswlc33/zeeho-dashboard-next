@@ -70,5 +70,6 @@ node tools/release-inspect.mjs <apk>
 
 - 改共享代码后只编 `:webnext` 不够：`composeApp` 的 JVM 与 `native-shared` 的单测是独立门，见[04 验证](04-验证.md)。
 - 资源侧有两处刻意的裁剪：`ignoreAssetsPattern` 从 APK 剔除审计原始附件与冗余解码器（`poms`、`texts`、`inventory.json`、`draco_decoder.js`、`basis_transcoder.*`），仓库源文件保持完整；语言只保留 `zh`、`b+zh+Hant`、`en`。
+- 安装包只打包 `arm64-v8a`（32 位与 x86 模拟器不再支持），并把 `.so` 改为压缩存放（`jniLibs.useLegacyPackaging = true`，安装时解压）：MapLibre 原生库按 ABI 各占约 10–13 MB，裁剪后正式包约 10 MB，低于产物仓库 Cloudflare 静态资源 25 MiB 的单文件上限，安卓新版因此保留 Cloudflare 下载线路。
 - `debug` 源集被重定向，任何放在 `app-shell/webnext/src/debug/` 的验证代码都不会进包；探针/验收包请用既有隔离 init 脚本与独立身份，不要改标准变体。
 - 构建成功不等于真机可装：签名、包名、目标设备架构与系统版本都要另核。

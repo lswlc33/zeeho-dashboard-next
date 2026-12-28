@@ -102,6 +102,10 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        ndk {
+            // MapLibre 原生库每个 ABI 约 10-13 MB；只保留 64 位 ARM，包体才能压到 25 MiB 以内（Cloudflare 单文件上限）。
+            abiFilters += listOf("arm64-v8a")
+        }
         buildConfigField("String", "UPDATE_CHANNEL", javaString(if (ciUpdates) "ci" else "repository"))
         buildConfigField("long", "CI_RUN_ID", "${if (ciUpdates) ciRunId else 0L}L")
         buildConfigField("int", "CI_RUN_ATTEMPT", "${if (ciUpdates) ciRunAttempt else 0}")
@@ -172,6 +176,10 @@ android {
             ":!draco_decoder.js:!basis_transcoder.js:!basis_transcoder.wasm"
     }
     packaging.resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1")
+    packaging {
+        // 原生库改为压缩存放（安装时解压），下载体积再降一半左右，运行行为不变。
+        jniLibs.useLegacyPackaging = true
+    }
 }
 
 // 标准 Debug 始终禁用本地调试源集；测试包名后缀不构成启用探针或演示数据的条件。
