@@ -83,8 +83,30 @@ private class AndroidDeviceHostPort(val context: Context, val repository: AppRep
     @Volatile var foreground = false
         private set
     private val sessions = mutableSetOf<AndroidDeviceHostSession>()
+    private val screenAwakeLock = Any()
+    private val screenAwakeOwners = mutableSetOf<Any>()
+    private var screenAwakePrevious: Boolean? = null
     override fun open(identity: AppFeatureIdentity, route: String): DeviceHostSession =
         AndroidDeviceHostSession(this, identity, route).also { sessions.add(it) }
+
+    fun acquireScreenAwake(owner: Any) {
+        synchronized(screenAwakeLock) {
+            if (screenAwakeOwners.add(owner) && screenAwakeOwners.size == 1) {
+                screenAwakePrevious = view.keepScreenOn
+                view.keepScreenOn = true
+            }
+        }
+    }
+
+    fun releaseScreenAwake(owner: Any) {
+        synchronized(screenAwakeLock) {
+            if (screenAwakeOwners.remove(owner) && screenAwakeOwners.isEmpty()) {
+                screenAwakePrevious?.let { view.keepScreenOn = it }
+                screenAwakePrevious = null
+            }
+        }
+    }
+
     private var externalLink: ExternalDeviceLink? = null
     private var discoveryOwner: AndroidDeviceHostSession? = null
 
@@ -161,6 +183,8 @@ private class AndroidDeviceHostSession(
     private val repository = host.repository
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val closed = AtomicBoolean()
+    private var screenAwakeRequested = false
+    private var screenAwakeHeld = false
     private val generation = AtomicLong()
     private val main = Handler(Looper.getMainLooper())
     private val capturedAccount = repository.state.value.account
@@ -283,6 +307,22 @@ private class AndroidDeviceHostSession(
             if (!enabled) { if (prompt) host.activity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)); return "LOCATION_REQUIRED" }
         }
         return null
+    }
+
+    override fun setScreenAwake(enabled: Boolean) {
+        screenAwakeRequested = enabled
+        applyScreenAwake()
+    }
+
+    private fun applyScreenAwake() {
+        val shouldHold = route == "gauge" && screenAwakeRequested && host.foreground && !closed.get()
+        if (shouldHold && !screenAwakeHeld) {
+            host.acquireScreenAwake(this)
+            screenAwakeHeld = true
+        } else if (!shouldHold && screenAwakeHeld) {
+            host.releaseScreenAwake(this)
+            screenAwakeHeld = false
+        }
     }
 
     override suspend fun perform(command: DeviceHostCommand): DeviceHostResult {
@@ -549,6 +589,7 @@ private class AndroidDeviceHostSession(
     fun foreground(value: Boolean) {
         if (closed.get()) return
         mutable.update { it.copy(foreground = value) }
+        applyScreenAwake()
         if (!value) {
             generation.incrementAndGet(); controller?.close(); controller = null; gauge?.close(); gauge = null
             pairing?.close(); pairing = null; rawGauge = null; stopGps(); meterTask?.cancel()
@@ -562,6 +603,7 @@ private class AndroidDeviceHostSession(
     }
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        applyScreenAwake()
         generation.incrementAndGet(); controller?.close(); gauge?.close(); pairing?.close(); externalJob?.cancel()
         stopGps(); meterTask?.cancel(); p2p?.close()
         synchronized(sockets) { sockets.toList().forEach { runCatching { it.close() } } }; sockets.clear()
@@ -612,9 +654,9 @@ private class AndroidDeviceHostSession(
             DeviceHostAction.MeterBluetoothPeers -> return listPairedMeters()
             DeviceHostAction.MeterFlash, DeviceHostAction.MeterBluetoothPush -> {
                 meterOperation {
-                    val previous = host.view.keepScreenOn
-                    host.view.keepScreenOn = true
-                    try { pushPackage(command) } finally { host.view.keepScreenOn = previous }
+                    val screenAwakeOwner = Any()
+                    host.acquireScreenAwake(screenAwakeOwner)
+                    try { pushPackage(command) } finally { host.releaseScreenAwake(screenAwakeOwner) }
                 }
                 return DeviceHostResult(acknowledged = false)
             }

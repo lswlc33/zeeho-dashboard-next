@@ -46,6 +46,8 @@ private fun electronicSeatValues(legacy: Int, electronic: Int? = null): JSONObje
 
 private fun catalogContract() {
     val catalog = CouiVehicleSettingCatalog
+    val lowBeam = catalog.settings.single { it.rowKey == "lightEffectSetting.lowBeamLight" }
+    expect(!lowBeam.modelAe7, "automatic low beam is not AE7-only")
     eq(catalog.settings.size, 55, "exact protocol setting count")
     eq(catalog.entries.size, 68, "exact full entry count")
     eq(catalog.entries.map { it.id }.toSet().size, 68, "unique static entry IDs")

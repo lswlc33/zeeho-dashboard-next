@@ -74,7 +74,7 @@ object CouiVehicleSettingCatalog {
         // 只有一条：之前按 SOUND_EFFECT / SOUND_SIZE 写了两条，靠去重合并，反而能被「被移除的能力码」误判成置灰。
         VehicleSetting(VehicleGroup.Sound, VehicleSettingsText.cv_volume, "soundEffectSetting.soundSize", emptySet(), "", VehicleControl.Slider, range = 0f..100f, steps = 9, endpoint = "set_sound_size", bodyKind = "volume"),
 
-        // ---- 灯效设置（顺序同 SET_ROWS：紧急制动提示 → 伴我回家(含时长) → AE7 灯效各项 → 自动近光灯）----
+        // ---- 灯效设置（顺序同 SET_ROWS：紧急制动提示 → 伴我回家(含时长) → 灯效各项 → 自动近光）----
         VehicleSetting(VehicleGroup.Light, VehicleSettingsText.cv_emergency, "emergencyBrakeFlash", setOf("EMERGENCY_BRAKE_FLASH"), "107", VehicleControl.Switch),
         VehicleSetting(VehicleGroup.Light, VehicleSettingsText.cv_comehome, "comeHomeWithYou", setOf("COME_HOME_WITH_YOU"), "56", VehicleControl.Switch),
         VehicleSetting(VehicleGroup.Light, VehicleSettingsText.cv_comehome_time, "comeHomeWithYouTime", setOf("COME_HOME_WITH_YOU"), "58", VehicleControl.Choice, listOf(3, 10, 30, 60, 120, 180).map { it.toString() to 0 }, supportParents = setOf("COME_HOME_WITH_YOU")),
@@ -84,7 +84,7 @@ object CouiVehicleSettingCatalog {
         VehicleSetting(VehicleGroup.Light, VehicleSettingsText.cv_eco_color, "lightEffectSetting.ecoColor", setOf("LIGHTING_EFFECT"), "152", VehicleControl.Palette, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
         VehicleSetting(VehicleGroup.Light, VehicleSettingsText.cv_street_color, "lightEffectSetting.streetColor", setOf("LIGHTING_EFFECT"), "153", VehicleControl.Palette, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
         VehicleSetting(VehicleGroup.Light, VehicleSettingsText.cv_sport_color, "lightEffectSetting.sportColor", setOf("LIGHTING_EFFECT"), "154", VehicleControl.Palette, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
-        VehicleSetting(VehicleGroup.Light, VehicleSettingsText.cv_lowbeam, "lightEffectSetting.lowBeamLight", setOf("LIGHTING_EFFECT"), "156", VehicleControl.Switch, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
+        VehicleSetting(VehicleGroup.Light, VehicleSettingsText.cv_lowbeam, "lightEffectSetting.lowBeamLight", setOf("LIGHTING_EFFECT"), "156", VehicleControl.Switch, supportParents = setOf("LIGHTING_EFFECT")),
 
         // ---- 快捷方式设置（原版 CUSTOM_KEY_SET 与 AE7 的 CUSTOM_BUTTON_* 同属 `shortcut` 组） ----
         VehicleSetting(VehicleGroup.Shortcut, VehicleSettingsText.cv_custom_single, "customButtonSingle", setOf("CUSTOM_KEY_SET"), "142", VehicleControl.Choice, supportParents = setOf("CUSTOM_KEY_SET")),

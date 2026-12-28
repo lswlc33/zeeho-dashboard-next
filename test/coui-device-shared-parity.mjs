@@ -148,7 +148,7 @@ test('offline OTA sends the confirmed command and separates observations from in
   const host = await readFile(new URL('java/io/github/lswlc33/zeehowebnext/AndroidDeviceHostPort.kt', android), 'utf8');
   assert.match(ota, /"flash" to "true"/);
   assert.match(host, /DeviceHostAction.MeterFlash && !flash/);
-  assert.match(host, /keepScreenOn = true\s*try \{ pushPackage\(command\) } finally \{ host.view.keepScreenOn = previous }/);
+  assert.match(host, /host\.acquireScreenAwake\(screenAwakeOwner\)\s*try \{ pushPackage\(command\) \} finally \{ host\.releaseScreenAwake\(screenAwakeOwner\) \}/);
   assert.match(host, /return DeviceHostResult\(acknowledged = false\)/);
   assert.ok(host.includes('override fun onProgressLog(line: String) = log(line)'));
   assert.ok(ota.includes('scroll.scrollTo(scroll.maxValue)'));

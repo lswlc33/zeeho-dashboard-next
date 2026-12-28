@@ -141,7 +141,7 @@
     <string name="vs_cv_key">解锁与钥匙</string>
     <string name="vs_cv_kinetic">动能回收</string>
     <string name="vs_cv_light">灯效设置</string>
-    <string name="vs_cv_lowbeam">自动近光灯</string>
+    <string name="vs_cv_lowbeam">自动近光</string>
     <string name="vs_cv_lowpower">低电量提醒</string>
     <string name="vs_cv_max_speed">最高车速限制</string>
     <string name="vs_cv_meter">仪表设置</string>

@@ -21,6 +21,8 @@ public interface DeviceHostSession {
     public suspend fun pickMeterAppFile(key: Boolean): ByteArray? = null
     /** Called on a worker thread. Validate the captured route before each write. */
     public fun openMeterApps(revision: String): MeterAppConnection = error("HOST_REQUIRED")
+    /** 仅在孪生仪表页处于前台时阻止自动息屏，不申请唤醒锁。 */
+    public fun setScreenAwake(enabled: Boolean) {}
     public suspend fun perform(command: DeviceHostCommand): DeviceHostResult
     public suspend fun loadFirmware(file: FirmwareFile, localOnly: Boolean = false): Boolean = false
     /** Immediately revoke callbacks and queued writes, then release the platform transport. */

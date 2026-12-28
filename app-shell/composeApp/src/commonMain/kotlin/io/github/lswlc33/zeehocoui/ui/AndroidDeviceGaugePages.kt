@@ -134,6 +134,10 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
     var manualTrigger by remember { mutableStateOf(0) }
     var lastResultCode by remember { mutableStateOf("") }
     val hostSession = LocalDeviceHostSession.current
+    DisposableEffect(hostSession) {
+        hostSession?.setScreenAwake(true)
+        onDispose { hostSession?.setScreenAwake(false) }
+    }
     LaunchedEffect(hostSession, linked, busy, connState, manualTrigger, isGen3Meter) {
         if (isGen3Meter) return@LaunchedEffect
         if (linked) {

@@ -74,6 +74,8 @@ private class IosDeviceHostSession(
     private var locationDelegate: GpsSpeedDelegate? = null
     private var pickerSession: BinaryPickerDelegate? = null
     private var closed = false
+    private var screenAwakeRequested = false
+    private var screenAwakePrevious: Boolean? = null
     private var revisionCounter = 0
     private val gaugeProtocol = SharedProtocol()
     private val gaugeMetrics = LinkedHashMap<String, JsonElement>()
@@ -126,19 +128,23 @@ private class IosDeviceHostSession(
         }
     }
 
-    private val appObservers = if (route != "app_center" || meterApps == null) emptyList() else {
+    private val appObservers = if (route != "gauge" && (route != "app_center" || meterApps == null)) emptyList() else {
         val center = NSNotificationCenter.defaultCenter
-        scope.launch {
-            while (!closed) {
-                val phone = meterApps.wifiAddress().orEmpty()
-                if (state.value.meter.text("wifiPhone") != phone) updateAppNetwork(phone)
-                delay(1_000)
+        if (route == "app_center" && meterApps != null) {
+            scope.launch {
+                while (!closed) {
+                    val phone = meterApps.wifiAddress().orEmpty()
+                    if (state.value.meter.text("wifiPhone") != phone) updateAppNetwork(phone)
+                    delay(1_000)
+                }
             }
         }
         listOf(UIApplicationWillResignActiveNotification, UIApplicationDidBecomeActiveNotification).map { event ->
             center.addObserverForName(event, null, NSOperationQueue.mainQueue) {
-                mutable.update { it.copy(foreground = event == UIApplicationDidBecomeActiveNotification) }
-                updateAppNetwork(meterApps.wifiAddress().orEmpty())
+                val foreground = event == UIApplicationDidBecomeActiveNotification
+                mutable.update { it.copy(foreground = foreground) }
+                if (route == "gauge") applyScreenAwake()
+                if (route == "app_center" && meterApps != null) updateAppNetwork(meterApps.wifiAddress().orEmpty())
             }
         }
     }
@@ -206,8 +212,28 @@ private class IosDeviceHostSession(
                 permissionGranted = ble.isAuthorized(),
                 vehicleAvailable = identity.vin.isNotBlank(),
             ),
-            foreground = true,
+            foreground = route != "gauge" ||
+                UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive,
         )
+    }
+
+    override fun setScreenAwake(enabled: Boolean) {
+        screenAwakeRequested = enabled
+        applyScreenAwake()
+    }
+
+    private fun applyScreenAwake() {
+        val app = UIApplication.sharedApplication
+        val shouldHold = route == "gauge" && screenAwakeRequested && state.value.foreground && !closed
+        if (shouldHold) {
+            if (screenAwakePrevious == null) {
+                screenAwakePrevious = app.idleTimerDisabled
+                app.idleTimerDisabled = true
+            }
+        } else {
+            screenAwakePrevious?.let { app.idleTimerDisabled = it }
+            screenAwakePrevious = null
+        }
     }
 
     override suspend fun perform(command: DeviceHostCommand): DeviceHostResult {
@@ -1584,6 +1610,7 @@ private class IosDeviceHostSession(
 
     override fun close() {
         closed = true
+        applyScreenAwake()
         appObservers.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
         firmwareFile?.discard(); firmwareFile = null
         pickedPackageBytes?.fill(0); pickedPackageBytes = null
