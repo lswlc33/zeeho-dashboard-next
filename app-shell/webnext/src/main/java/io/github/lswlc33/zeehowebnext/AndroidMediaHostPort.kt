@@ -21,10 +21,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.graphics.Outline
+import android.view.View
+import android.view.ViewOutlineProvider
 import com.example.carwithin.CarLifeKeyAction
 import com.example.carwithin.CarLifeKeyBinding
 import io.github.lswlc33.zeehocoui.ui.MediaHomeWallpaperHost
@@ -37,6 +41,7 @@ import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.theme.CouiThemePreferenceKeys
 import io.github.lswlc33.zeehocoui.platform.*
+import io.github.lswlc33.zeehocoui.platform.PREVIEW_CORNER_RADIUS
 import io.github.lswlc33.zeehocoui.projection.ProjectionContent
 import io.github.lswlc33.zeehowebnext.vehiclelink.CastP2pLink
 import io.github.lswlc33.zeehowebnext.vehiclelink.CastProfile
@@ -372,8 +377,12 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 // latest frame comes from the engine preview bitmap.
                 mirroring?.booleanOrNull == true && carLink?.booleanOrNull != true ->
                     ProjectionFramePreview(held, { foreground && current(requireNotNull(identity)) }, modifier)
-                else -> AndroidView(modifier = modifier,
-                    factory = { SharedCarLifePreview(it, held) { foreground && current(requireNotNull(identity)) } })
+                else -> {
+                    // factory 不是组合作用域，圆角像素值要先在这里算好。
+                    val radius = with(LocalDensity.current) { PREVIEW_CORNER_RADIUS.toPx() }
+                    AndroidView(modifier = modifier,
+                        factory = { SharedCarLifePreview(it, held, { foreground && current(requireNotNull(identity)) }, radius) })
+                }
             }
         }
     }
@@ -835,6 +844,7 @@ private class SharedCarLifePreview(
     context: Context,
     private val service: ProjectionService,
     private val current: () -> Boolean,
+    cornerRadius: Float,
 ) : SurfaceView(context), SurfaceHolder.Callback {
     private var surface: android.view.Surface? = null
     private var dragging = false
@@ -844,6 +854,13 @@ private class SharedCarLifePreview(
     init {
         holder.addCallback(this)
         contentDescription = context.getString(R.string.cl_touch)
+        // SurfaceView 不在窗口层绘制，Compose 的 clip 裁不到它；用 outline 裁出与卡片一致的圆角。
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, width, height, cornerRadius)
+            }
+        }
+        clipToOutline = true
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {

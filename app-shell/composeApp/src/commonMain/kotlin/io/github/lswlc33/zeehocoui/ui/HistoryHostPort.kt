@@ -1,6 +1,9 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import io.github.lswlc33.zeehocoui.data.*
@@ -54,7 +57,7 @@ internal fun historyBatterySpec(voltage: String, ampHours: String, series: Strin
 data class HistoryMapPoint(val latitude: Double, val longitude: Double, val gapBefore: Boolean = false, val speedKmh: Double? = null)
 data class ProjectionNavCity(val name: String, val code: String, val adcode: String = code)
 data class ProjectionNavPlace(val id: String, val name: String, val district: String, val address: String, val point: HistoryMapPoint)
-data class ProjectionNavStep(val instruction: String, val distanceMeters: Long)
+data class ProjectionNavStep(val instruction: String, val distanceMeters: Long, val action: String = "", val road: String = "")
 data class ProjectionNavRoute(val points: List<HistoryMapPoint>, val distanceMeters: Long, val durationSeconds: Long, val steps: List<ProjectionNavStep> = emptyList(), val usedMode: ProjectionNavMode = ProjectionNavMode.Driving)
 enum class ProjectionNavMode { Driving, Motorcycle, Bicycle }
 enum class ProjectionFullscreenOrientation { Landscape, Portrait, Auto }
@@ -89,8 +92,17 @@ data class ProjectionMapRequest(
     val cameraActionId: Int = 0,
     /** Phone keeps the current device/map heading, North locks north to the top, and Route follows the next leg. */
     val headingMode: ProjectionMapHeadingMode = ProjectionMapHeadingMode.Route,
+    /** Target point position inside the map viewport, 0 at the start edge and 1 at the end edge. */
+    val targetScreenX: Float = 0.5f,
+    val targetScreenY: Float = 0.5f,
     /** Receives camera gesture results so the shared HUD can show the real map bearing and zoom. */
     val onCameraIdle: (bearing: Double, zoom: Double) -> Unit = { _, _ -> },
+    /** Stops automatic camera updates while the user has moved the map away from the guided view. */
+    val cameraPaused: Boolean = false,
+    /** Fires when the user pans or rotates the map, so the HUD can leave follow mode. */
+    val onUserGesture: (() -> Unit)? = null,
+    /** Reports the origin marker position as viewport fractions so the compass can follow the map. */
+    val onOriginPosition: ((x: Float, y: Float) -> Unit)? = null,
 )
 enum class HistoryMapMode { Vehicle, Me, Both }
 enum class HistoryMapLocationError { Permission, NoService, Timeout, Unsupported, Other }
@@ -141,6 +153,8 @@ interface HistoryHostPort {
     @Composable fun mapProvider(): String = "amap"
     suspend fun saveMapProvider(provider: String): Boolean = false
     fun openLocationSettings(): Boolean = false
+    // 一次性获取本机定位（GCJ-02）；地图隐藏或平台不支持时返回 null。
+    suspend fun locateDevice(): HistoryMapPoint? = null
     suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double): String? = null
     suspend fun projectionCity(identity: AppFeatureIdentity, point: HistoryMapPoint): ProjectionNavCity? = null
     suspend fun searchProjectionPlaces(identity: AppFeatureIdentity, city: ProjectionNavCity, keyword: String): List<ProjectionNavPlace>? = null
@@ -151,6 +165,9 @@ interface HistoryHostPort {
     fun projectionNavigationPreferences(): ProjectionNavigationPreferences = ProjectionNavigationPreferences()
     fun saveProjectionNavigationPreferences(value: ProjectionNavigationPreferences) {}
     fun setProjectionFullscreen(enabled: Boolean, orientation: String = "landscape") {}
+
+    /** Device heading in degrees, or null when no rotation sensor is available. */
+    @Composable fun rememberDeviceHeading(): State<Double?> = remember { mutableStateOf(null) }
     fun logProjectionNavigation(event: String, result: String) {}
     @Composable fun MapSurface(request: HistoryMapRequest, modifier: Modifier = Modifier)
     /** Interactive projection map with perspective tilt; platforms without a 3D renderer fall back to MapSurface. */

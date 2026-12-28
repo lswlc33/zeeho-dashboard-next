@@ -5,10 +5,12 @@
     <string name="profile_shared_service_unknown">Service status unknown</string>
     <string name="profile_shared_service_expiry">%1$d days left · %2$s</string>
     <string name="profile_shared_svip_name">SVIP: %1$s</string>
+    <string name="profile_shared_level_tag">LV%1$s</string>
+    <string name="profile_shared_growth_points">Growth %1$s</string>
     <string name="profile_shared_current_account">Signed-in account</string>
     <string name="profile_shared_tasks">Tasks</string>
-    <string name="profile_shared_points">Points</string>
-    <string name="profile_shared_sign_days">Sign-ins</string>
+    <string name="profile_shared_points">Points mall</string>
+    <string name="profile_shared_sign_days">Sign-in calendar</string>
     <string name="profile_shared_green">CO2 saved</string>
     <string name="profile_shared_posts">Posts</string>
     <string name="profile_shared_follows">Following</string>
@@ -35,8 +37,7 @@
     <string name="profile_shared_logs">App logs</string>
     <string name="profile_shared_battery_health">Health</string>
     <string name="profile_shared_battery_capacity">Estimated capacity</string>
-    <string name="profile_shared_badges">Badges</string>
-    <string name="profile_shared_growth_summary">LV%1$s · Growth %2$s</string>
+    <string name="profile_shared_badges">My badges</string>
     <string name="profile_shared_badge_title">My badges</string>
     <string name="profile_shared_badge_detail_title">Badge details</string>
     <string name="profile_shared_badge_earned">Earned</string>

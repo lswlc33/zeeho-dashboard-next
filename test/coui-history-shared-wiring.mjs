@@ -30,9 +30,9 @@ mainClass: 'io.github.lswlc33.zeehocoui.ui.CouiHistorySharedWiringContractKt', p
 try { process.stdout.write(runner.run()); } finally { runner.dispose(); }
 
 const read = file => readFile(path.join(root, file), 'utf8');
-const [host, adapter, location, trip, page, vehicle, en, zh] = await Promise.all([
+const [host, adapter, location, trip, track, page, vehicle, en, zh] = await Promise.all([
   read(ui + 'AndroidRideHost.kt'), read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/AndroidHistoryHostPort.kt'),
-  read(ui + 'AndroidRideLocation.kt'), read(ui + 'AndroidRideTrip.kt'), read(ui + 'AndroidRidePage.kt'), read(ui + 'VehiclePages.kt'),
+  read(ui + 'AndroidRideLocation.kt'), read(ui + 'AndroidRideTrip.kt'), read(ui + 'AndroidRideTrack.kt'), read(ui + 'AndroidRidePage.kt'), read(ui + 'VehiclePages.kt'),
   read('app-shell/composeApp/src/commonMain/composeResources/values/strings_history_shared.xml'),
   read('app-shell/composeApp/src/commonMain/composeResources/values-zh/strings_history_shared.xml'),
 ]);
@@ -46,7 +46,10 @@ assert.match(vehicle, /BatteryHistoryPage\(port, onBack, overlays =/);
 assert.match(location, /if \(source\.mapVisible\) listOf\(AndroidRideRequest\("vehicle_home"/);
 assert.match(location, /if \(!state\.mapVisible \|\| identity == null \|\| position == null/);
 assert.match(location, /if \(state\.mapVisible && position != null && identity != null && historyHost != null\)/);
-assert.match(trip, /if \(trackExpanded && state\.mapVisible\)/);
+// The rider opens the track explicitly; the home map-visibility preference no longer gates it.
+assert.doesNotMatch(trip, /mapVisible|ride_parity_location_hidden_hint/);
+assert.match(trip, /if \(trackOpen && trackExpanded && record != null\) \{\s*AndroidRideTrackPage\(/);
+assert.doesNotMatch(track, /mapVisible/);
 assert.match(adapter, /if \(!current\(identity\) \|\| !repository\.state\.value\.mapVisible\) return null/);
 assert.match(adapter, /NativeStore\.receiptState\(captured\) == 1/);
 assert.match(adapter, /generation == BatteryHistory\.generation\(\) && panelRevision == PanelStore\.revision\(\)/);

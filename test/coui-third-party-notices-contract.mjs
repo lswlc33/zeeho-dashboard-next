@@ -44,19 +44,20 @@ function python(code, args) {
 try {
   check('冻结资产可离线复核', () => invoke(['check']));
   check('计数及第一方归属准确', () => {
-    assert.equal(inventory.rawRows, 103);
-    assert.equal(inventory.uniqueArtifacts, 102);
-    assert.equal(inventory.duplicateRows, 1);
-    assert.equal(inventory.components.filter(c => c.kind === 'third-party').length, 101);
+    assert.equal(inventory.rawRows, 121);
+    assert.equal(inventory.uniqueArtifacts, 121);
+    assert.equal(inventory.duplicateRows, 0);
+    assert.equal(inventory.components.filter(c => c.kind === 'third-party').length, 120);
     const own = inventory.components.filter(c => c.kind === 'first-party');
     assert.equal(own.length, 1); assert.equal(own[0].coordinate, 'io.github.lswlc33:zeeho-native-shared:1.0.0');
     assert.equal(own[0].review, undefined); assert.deepEqual(own[0].pomChain, []);
-    assert.equal(Object.keys(review.components).length, 101);
+    assert.equal(Object.keys(review.components).length, 120);
     assert.deepEqual(inventory.unresolved, []); assert.equal(inventory.status, 'complete');
   });
   check('复合许可和必要 NOTICE 原文确实留存', () => {
     for (const expression of ['MIT AND Apache-2.0', 'Apache-2.0 AND MPL-2.0', 'Apache-2.0 AND BSD-3-Clause AND BSL-1.0']) assert.ok(report.includes(expression));
     for (const term of ['Boost Software License', 'Stephen Colebourne', 'QOS.ch', 'Mozilla Public License', 'Copyright 2021 Google LLC', 'kotlinx.serialization library.', 'kotlinx-io library.']) assert.ok(report.includes(term), term);
+    for (const id of ['org.maplibre.gl:android-sdk:13.8.0', 'com.google.code.gson:gson:2.10.1', 'com.jakewharton.timber:timber:5.0.1', 'org.bouncycastle:bcprov-jdk18on:1.87']) assert.ok(report.includes(id), id);
     assert.ok(report.startsWith('几何面板 / Third-party notices'));
     assert.ok(!report.includes('\uFFFD'));
     const psl = inventory.documents['okhttp-PSL-SOURCE'];
@@ -128,23 +129,37 @@ try {
     invoke(['check', '--runtime', runtime], { ok: false, contains: /第一方模块来源不在本项目/ });
   });
   const apk = path.join(temp, 'synthetic.apk');
-  const makeZip = 'import sys,pathlib,zipfile\nsources=[(pathlib.Path(sys.argv[1]),"assets/third-party-notices/"),(pathlib.Path(sys.argv[3]),"assets/vehicle-viewer/")]\nwith zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED) as z:\n for p,prefix in sources:\n  for f in p.rglob("*"):\n   if f.is_file():z.write(f,prefix+f.relative_to(p).as_posix())';
+  const makeZip = [
+    'import json,sys,pathlib,zipfile',
+    'sources=[(pathlib.Path(sys.argv[1]),"assets/third-party-notices/"),(pathlib.Path(sys.argv[3]),"assets/vehicle-viewer/")]',
+    'spec=json.loads(sys.argv[4]) if len(sys.argv)>4 else {}',
+    'omitted=set(spec.get("omit",[])); extras=spec.get("extras",{})',
+    'excluded_browser={"draco_decoder.js","basis_transcoder.js","basis_transcoder.wasm"}',
+    'with zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED) as z:',
+    ' for p,prefix in sources:',
+    '  for f in p.rglob("*"):',
+    '   if not f.is_file(): continue',
+    '   rel=f.relative_to(p)',
+    '   if rel.name in excluded_browser or rel.name=="inventory.json" or any(part in ("poms","texts") for part in rel.parts[:-1]): continue',
+    '   if rel.as_posix() in omitted: continue',
+    '   z.write(f,prefix+rel.as_posix())',
+    ' for arc,src in extras.items(): z.write(src,arc)',
+  ].join('\n');
   check('APK 资产逐文件字节一致才通过（合成 ZIP，不是实包验收）', () => {
     python(makeZip, [assets, apk, viewerAssets]); invoke(['check', '--apk', apk]);
   });
-  check('APK 缺少任何一份证据则拒绝', () => {
-    const out = isolated('apk-missing'); unlinkSync(path.join(out, inventory.documents['okhttp-PSL-SOURCE'].file));
-    python(makeZip, [out, apk, viewerAssets]);
+  check('APK 缺少任何一份打包证据则拒绝', () => {
+    python(makeZip, [assets, apk, viewerAssets, JSON.stringify({ omit: ['THIRD-PARTY-NOTICES.txt'] })]);
     invoke(['check', '--apk', apk], { ok: false, contains: /APK notices 资产集合不一致/ });
   });
   check('APK 混入陈旧许可文本则拒绝', () => {
-    const out = isolated('apk-stale'); writeFileSync(path.join(out, 'old-notice.txt'), 'fixture');
-    python(makeZip, [out, apk, viewerAssets]);
+    const stale = path.join(temp, 'stale-notice.txt'); writeFileSync(stale, 'fixture');
+    python(makeZip, [assets, apk, viewerAssets, JSON.stringify({ extras: { 'assets/third-party-notices/old-notice.txt': stale } })]);
     invoke(['check', '--apk', apk], { ok: false, contains: /APK notices 资产集合不一致/ });
   });
   check('APK 同名文件字节不同则拒绝', () => {
-    const out = isolated('apk-byte-mismatch'); writeFileSync(path.join(out, 'THIRD-PARTY-NOTICES.txt'), 'stale fixture');
-    python(makeZip, [out, apk, viewerAssets]);
+    const stale = path.join(temp, 'stale-notice.txt');
+    python(makeZip, [assets, apk, viewerAssets, JSON.stringify({ omit: ['THIRD-PARTY-NOTICES.txt'], extras: { 'assets/third-party-notices/THIRD-PARTY-NOTICES.txt': stale } })]);
     invoke(['check', '--apk', apk], { ok: false, contains: /APK 中许可材料字节不同/ });
   });
   check('浏览器运行时与 Maven 计数分开且许可已进入报告', () => {

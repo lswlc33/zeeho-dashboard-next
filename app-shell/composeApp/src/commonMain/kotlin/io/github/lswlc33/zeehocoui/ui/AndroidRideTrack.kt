@@ -38,12 +38,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
-/** Location is composed only for this rider's expanded trip and released on back/collapse. */
+/** The rider opens this track explicitly, so it is composed regardless of the home map-visibility preference and released on back. */
 @Composable
 internal fun AndroidRideTrackPage(trajectory: String, state: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val repository = LocalAndroidRideRepository.current
     val identity = state.historyIdentity()
-    val mapVisible = state.mapVisible
     val focused = LocalWindowInfo.current.isWindowFocused
     val identityCurrent = rememberUpdatedState(identity != null && (repository == null || repository.featureIdentityCurrent(identity)))
     val active = rememberUpdatedState(focused && identityCurrent.value)
@@ -51,11 +50,9 @@ internal fun AndroidRideTrackPage(trajectory: String, state: AppState, onBack: (
     LaunchedEffect(trajectory, identity) {
         track = null
         if (identity == null) return@LaunchedEffect
-        if (!mapVisible) return@LaunchedEffect
         val parsed = withContext(Dispatchers.Default) { val context = currentCoroutineContext(); RideTrackPolicy.parse(trajectory) { context.ensureActive() } }
         if (identityCurrent.value) track = parsed
     }
-    LaunchedEffect(mapVisible) { if (!mapVisible) track = null }
     val ready = track
     if (ready == null) {
         CouiPageScaffold(stringResource(Res.string.android_ride_track_title), modifier, onBack = onBack, topBarStyle = CouiTopBarStyle.Small) { page ->

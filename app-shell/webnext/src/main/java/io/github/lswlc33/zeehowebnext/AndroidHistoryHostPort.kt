@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.Manifest
+import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -553,6 +554,12 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         return withContext(Dispatchers.IO) { context.getSharedPreferences("coui_ui", 0).edit().putString(CouiMapProvider.KEY, provider).commit() }
     }
 
+    override suspend fun locateDevice(): HistoryMapPoint? {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null
+        return withContext(Dispatchers.IO) { historyMapLocateOnce(context) }
+    }
+
     override fun openLocationSettings(): Boolean = runCatching {
         val manager = context.getSystemService(LocationManager::class.java)
         val enabled = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).any { manager?.isProviderEnabled(it) == true }
@@ -561,6 +568,34 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
     }.getOrDefault(false)
+
+    @Composable
+    override fun rememberDeviceHeading(): State<Double?> {
+        val heading = remember { mutableStateOf<Double?>(null) }
+        DisposableEffect(Unit) {
+            val manager = context.getSystemService(SensorManager::class.java)
+            val sensor = manager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            val listener = if (manager != null && sensor != null) object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    val rotation = FloatArray(9)
+                    val orientation = FloatArray(3)
+                    SensorManager.getRotationMatrixFromVector(rotation, event.values)
+                    SensorManager.getOrientation(rotation, orientation)
+                    val next = (Math.toDegrees(orientation[0].toDouble()) + 360.0) % 360.0
+                    val current = heading.value
+                    if (current == null || Math.abs(current - next) > 1.5) heading.value = next
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
+            } else null
+            if (manager != null && sensor != null && listener != null) manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+            onDispose {
+                if (manager != null && listener != null) manager.unregisterListener(listener)
+                heading.value = null
+            }
+        }
+        return heading
+    }
 
     @Composable
     override fun ProjectionMap3D(request: ProjectionMapRequest, modifier: Modifier) {

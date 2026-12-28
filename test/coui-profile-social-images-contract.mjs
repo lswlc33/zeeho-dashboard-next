@@ -12,14 +12,19 @@ const endpointPath = source(common + 'kotlin/io/github/lswlc33/zeehocoui/data/Ap
 const androidPath = source('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/AndroidProfileHostPort.kt');
 const iosPath = source('app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/IosProfileHostPort.kt');
 const sheet = readFileSync(sheetPath, 'utf8');
+const avatarLoader = readFileSync(source(common + 'kotlin/io/github/lswlc33/zeehocoui/ui/ProfileAvatar.kt'), 'utf8');
 const host = readFileSync(hostPath, 'utf8');
 const endpoints = readFileSync(endpointPath, 'utf8');
 const android = readFileSync(androidPath, 'utf8');
 const ios = readFileSync(iosPath, 'utf8');
 
 assert.match(host, /interface ProfileSocialImageHost/);
-assert.match(sheet, /ProfileSocialImageHost/);
-assert.match(sheet, /loadProfileSocialImage/);
+// CDN pictures carry no file extension, so the sheet loads them through the bounded media decoder used by the profile avatar
+// instead of the extension-checked vehicle asset cache.
+assert.doesNotMatch(sheet, /ProfileSocialImageHost|loadProfileSocialImage/);
+assert.match(avatarLoader, /internal fun profileRemoteImage\([\s\S]*AndroidMediaPublicCloud\(client, ::current\)[\s\S]*cloud\.authorize\(url\)/);
+assert.match(sheet, /profileRemoteImage\(identity, url, displayActive\.value, displayActive\.value, 8 \* 1024 \* 1024\)/);
+assert.match(sheet, /profileRemoteImage\(identity, url, policy\.shouldDisplay, policy\.shouldRequest, 4 \* 1024 \* 1024\)/);
 assert.match(sheet, /itemsIndexed\(pictures/);
 assert.match(sheet, /ProfileSocialImage/);
 assert.match(sheet, /callFeature\(identity, "post_detail", mapOf\("postId" to postId\)\)/);

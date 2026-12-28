@@ -1,5 +1,7 @@
 package io.github.lswlc33.zeehocoui.platform
 
+import androidx.compose.ui.unit.dp
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -135,3 +137,6 @@ public object NoProjectionHostPort : ProjectionHostPort {
 }
 
 public val LocalProjectionHostPort = staticCompositionLocalOf<ProjectionHostPort> { NoProjectionHostPort }
+
+/** 投屏预览卡圆角：页面卡片、占位与 Android 预览 Surface 共用，切换时不跳变。 */
+public val PREVIEW_CORNER_RADIUS: androidx.compose.ui.unit.Dp = 22.dp

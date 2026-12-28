@@ -440,8 +440,18 @@ def verify_no_local_paths(out):
 
 def verify_apk(apk, out):
     prefix = 'assets/third-party-notices/'
-    files = {p.relative_to(out).as_posix(): p for p in out.rglob('*') if p.is_file()}
+    # 与 app-shell/webnext/build.gradle.kts 的 ignoreAssetsPattern 保持一致：
+    # 源目录保留完整审计材料，APK 仅打包其中供用户阅读的许可文本与清单。
+    files = {}
+    for file in out.rglob('*'):
+        if not file.is_file():
+            continue
+        rel = file.relative_to(out)
+        if rel.name == 'inventory.json' or any(part in ('poms', 'texts') for part in rel.parts[:-1]):
+            continue
+        files[rel.as_posix()] = file
     browser = web_assets(out)
+    excluded_browser_names = {'draco_decoder.js', 'basis_transcoder.js', 'basis_transcoder.wasm'}
     with zipfile.ZipFile(apk) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)):
@@ -454,14 +464,19 @@ def verify_apk(apk, out):
                 raise ValueError('APK 中许可材料字节不同：' + name)
         browser_prefix = 'assets/vehicle-viewer/'
         packed_browser = {n for n in names if n.startswith(browser_prefix) and not n.endswith('/')}
-        expected_browser = {'assets/' + r['path'] for r in browser['resources']}
+        expected_browser = {
+            'assets/' + r['path']
+            for r in browser['resources']
+            if Path(r['path']).name not in excluded_browser_names
+        }
         if packed_browser != expected_browser:
             raise ValueError('APK 浏览器运行时资产集合不一致（缺失/陈旧）；需重新构建')
         for ref in browser['resources']:
+            if Path(ref['path']).name in excluded_browser_names:
+                continue
             body = archive.read('assets/' + ref['path'])
             if len(body) != ref['bytes'] or sha(body) != ref['sha256']:
                 raise ValueError('APK 浏览器资源哈希或长度不匹配：' + ref['path'])
-
 
 def main():
     parser = argparse.ArgumentParser(description='第三方许可材料：collect 取证；generate 应用已复核清单；check 离线核对并可验证最终 APK。')

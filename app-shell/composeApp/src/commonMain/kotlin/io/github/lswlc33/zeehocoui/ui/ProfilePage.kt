@@ -153,18 +153,28 @@ private fun ProfileUserCard(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 avatar(Modifier.size(64.dp).clickable(enabled = !readOnly, onClick = onAvatarClick))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val nickname = user.nickname.ifBlank { stringResource(Res.string.profile_shared_current_account) }
                     Text(stringResource(Res.string.profile_shared_svip_name, nickname), style = COUITheme.textStyles.headlineS,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // Level, growth value and signature all open the growth centre, so the target is the whole block.
+                    Column(Modifier.fillMaxWidth().clickable(enabled = !readOnly, onClick = onGrowthClick),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TagView(stringResource(Res.string.profile_shared_level_tag, growth.level), shape = CircleShape,
+                            colors = TagViewDefaults.tagViewColors(containerColor = COUITheme.colorScheme.secondaryContainer,
+                                contentColor = COUITheme.colorScheme.labelPrimary),
+                            textSize = 11.dp, insideMargin = PaddingValues(horizontal = 7.dp, vertical = 2.dp))
+                        Text(
+                            stringResource(Res.string.profile_shared_growth_points, growth.value),
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     if (user.signature.isNotBlank()) Text(user.signature, style = COUITheme.textStyles.bodyS,
-                        color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
-                    Text(
-                        stringResource(Res.string.profile_shared_growth_summary, growth.level, growth.value),
-                        style = COUITheme.textStyles.bodyS,
-                        color = COUITheme.colorScheme.labelSecondary,
-                        modifier = Modifier.clickable(enabled = !readOnly, onClick = onGrowthClick),
-                    )
+                        color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 if (androidFeaturesAvailable) Button(onClick = { onOpen("tasks") }, enabled = !readOnly, minWidth = 0.dp,
                     minHeight = 32.dp, cornerRadius = 16.dp,

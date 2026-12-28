@@ -15,6 +15,9 @@ const mediaPort = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lsw
 const adapter = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/platform/MediaProjectionHostAdapter.kt');
 const engine = read('app-shell/webnext/src/main/java/com/example/carwithin/ProjectionService.kt');
 const renderer = read('app-shell/webnext/src/main/java/com/example/carwithin/ProjectionNavigationRenderer.kt');
+const mapView = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/ProjectionMapLibreView.kt');
+const zhStrings = read('app-shell/composeApp/src/commonMain/composeResources/values-zh/strings_projection_navigation.xml');
+const enStrings = read('app-shell/composeApp/src/commonMain/composeResources/values/strings_projection_navigation.xml');
 
 // Routing: the navigation entry has its own workspace; mirror and car link share the other.
 assert.match(routes, /root == "projection_navigation" -> ProjectionNavigationPage\(repository, state, onBack, onOpen\)/);
@@ -28,17 +31,110 @@ assert.match(page, /SegmentButton\([\s\S]*selectedIndex\s*=\s*navigationTab/);
 assert.match(page, /val destinationMode = navigationTab == 0/);
 assert.match(page, /ProjectionContent\.NavigationMap\(/);
 
-// The map preview comes from the shared 3D map surface and never opens a fullscreen HUD.
+// The map preview comes from the shared 3D map surface and opens an interactive fullscreen map with route HUD cards.
 assert.match(page, /historyHost\.ProjectionMap3D\(/);
 assert.match(page, /ProjectionMapHeadingMode\.Route/);
 assert.match(page, /ProjectionMapCameraAction\.None/);
-assert.doesNotMatch(page, /openFullscreen|setProjectionFullscreen|ProjectionHud/);
+assert.match(page, /ProjectionHudGuidanceCard\(/);
+assert.match(page, /ProjectionHudTripCard\(/);
+assert.match(page, /ProjectionHudSpeedBubble\(/);
+assert.match(page, /ProjectionHudOverviewButton\(/);
+assert.match(page, /ProjectionHudHeadingSwitch\(/);
+assert.match(page, /ProjectionHudOriginCompass\(/);
+assert.match(page, /mapOverview/);
+assert.match(page, /mapDetached/);
+assert.match(page, /cameraPaused = mapDetached/);
+assert.match(page, /onUserGesture = \{ mapDetached = true \}/);
+assert.match(page, /onOriginPosition = \{ x, y ->/);
+assert.match(page, /rememberDeviceHeading\(\)/);
+assert.match(page, /projectionHudTexts\(/);
+assert.match(page, /targetScreenX = 0\.72f/);
+assert.match(page, /targetScreenY = 0\.64f/);
+assert.match(page, /18\.2,\s*mapHeading/);
+assert.match(page, /formatHomeLocalDateTime\(System\.currentTimeMillis\(\) \+ outputRoute\.durationSeconds \* 1000L, "HH:mm"\)/);
+// The current position stays near 72% width / 64% height so the left half is free for route guidance.
+assert.match(mapView, /value\.targetScreenX, value\.targetScreenY/);
+assert.match(mapView, /ready\.setPadding\(anchorPadding\[0\], anchorPadding\[1\], anchorPadding\[2\], anchorPadding\[3\]\)/);
+// Maneuver hints come from the route step action with a text fallback; step speed is not invented.
+assert.match(read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/HistoryHostPort.kt'), /data class ProjectionNavStep\(val instruction: String, val distanceMeters: Long, val action: String = "", val road: String = ""\)/);
+assert.match(read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/HistoryHostPort.kt'), /val targetScreenX: Float = 0\.5f/);
+assert.match(read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiAmapRegeo.kt'), /step\.optString\("action"\)/);
+assert.match(read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiAmapRegeo.kt'), /step\.optString\("assistant_action"\)/);
+assert.match(page, /stringResource\(Res\.string\.proj_nav_speed_unavailable\)/);
+assert.match(page, /put\("overviewLabel", if \(mapOverview \|\| mapDetached\) hudTexts\.recenterLabel else hudTexts\.overviewLabel\)/);
+assert.match(page, /put\("headingMode", headingMode\.name\)/);
+assert.match(page, /put\("headingPhoneLabel", hudTexts\.headingPhoneLabel\)/);
+assert.match(page, /put\("headingRouteLabel", hudTexts\.headingRouteLabel\)/);
+assert.match(page, /put\("headingNorthLabel", hudTexts\.headingNorthLabel\)/);
+assert.doesNotMatch(page, /searchLabel|proj_nav_hud_search_charging|ProjectionHudSearchPill/);
+assert.match(page, /put\("road", step\.road\)/);
+assert.match(page, /put\("action", hudTexts\.maneuver\.name\)/);
+assert.match(page, /put\("guidanceDistance", hudTexts\.guidanceDistance\)/);
+assert.match(page, /put\("guidanceTitle", hudTexts\.guidanceTitle\)/);
+assert.match(page, /put\("tripTitle", hudTexts\.tripTitle\)/);
+assert.match(page, /put\("tripDetail", hudTexts\.tripDetail\)/);
+assert.match(page, /put\("speedUnit", hudTexts\.speedUnit\)/);
+assert.match(page, /stringResource\(Res\.string\.proj_nav_hud_trip_summary, minutes, tripDistance\)/);
+assert.match(page, /stringResource\(Res\.string\.proj_nav_hud_arrival_detail, period\)/);
+assert.match(page, /val previewReady = state\.mapVisible && identity != null && historyHost != null && origin != null/);
+assert.match(page, /Modifier\.matchParentSize\(\)\.clickable \{ fullscreen = true \}/);
+assert.match(page, /setProjectionFullscreen\(true, savedPreferences\.orientation\.name\.lowercase\(\)\)/);
+assert.match(page, /setProjectionFullscreen\(false\)/);
+assert.match(page, /LocalRideBackHandler\.current/);
+assert.match(page, /stringResource\(Res\.string\.proj_nav_preview_fullscreen\)/);
+assert.match(page, /stringResource\(Res\.string\.proj_nav_preview_empty_hint\)/);
+assert.match(page, /COUIIcons\.Close/);
+// The page title is shown once by the CouiPage top bar, not repeated inside the hero.
+assert.doesNotMatch(page, /Text\(stringResource\(Res\.string\.proj_nav_title\)/);
+// Native attribution icon is replaced by an explicit Compose attribution line.
+assert.match(page, /OpenStreetMap contributors/);
+assert.match(mapView, /\.attributionEnabled\(false\)/);
+// Dark style uses the richer fiord palette with runtime restyling; the route is a thick cased line with chevrons.
+assert.match(mapView, /styles\/fiord/);
+assert.match(mapView, /restyleBaseMap\(style, expectedDark\)/);
+assert.match(mapView, /ensureLanduse\(style, expectedDark\)/);
+assert.match(mapView, /ensurePoi\(style, expectedDark\)/);
+assert.match(mapView, /LAYER_LANDUSE/);
+assert.match(mapView, /LAYER_POI/);
+assert.match(mapView, /LAYER_ROUTE_CASING/);
+assert.match(mapView, /LAYER_ROUTE_ARROWS/);
+assert.match(mapView, /routeArrowBitmap\(\)/);
+assert.match(mapView, /originArrowBitmap\(\)/);
+assert.match(mapView, /ORIGIN_ARROW_IMAGE/);
+assert.doesNotMatch(mapView, /LAYER_DESTINATION_LABEL|pn-destination-label/);
+assert.doesNotMatch(mapView, /LAYER_ORIGIN_CORE|LAYER_ORIGIN_RING/);
+assert.match(mapView, /arrayOf\("#FACC15", "#EF4444", "#991B1B"\)/);
+assert.match(mapView, /val status = index \+ 2/);
+assert.match(mapView, /private const val LAYER_POI = "projection-poi"/);
+assert.match(mapView, /poiIconBitmap\(/);
+assert.match(mapView, /iconImage\(icon\)/);
+assert.match(mapView, /render_height/);
+assert.doesNotMatch(page, /ProjectionHudGuidancePill|ProjectionHudTripBar|ProjectionHudSearchPill|ProjectionHudCompassBubble|ProjectionCompass\(/);
+assert.match(mapView, /setAttributionEnabled\(false\)/);
+assert.doesNotMatch(mapView, /setAttributionGravity|android\.view\.Gravity/);
+// Preview full-screen and empty-route hints are translated in both locales.
+for (const strings of [zhStrings, enStrings]) {
+  assert.match(strings, /name="proj_nav_preview_fullscreen"/);
+  assert.match(strings, /name="proj_nav_preview_empty_hint"/);
+  assert.match(strings, /name="proj_nav_hud_trip_summary"/);
+  assert.match(strings, /name="proj_nav_hud_arrival_detail"/);
+  for (const key of ['proj_nav_hud_distance_m', 'proj_nav_hud_distance_km', 'proj_nav_hud_trip_distance_m', 'proj_nav_hud_trip_distance_km', 'proj_nav_hud_arrival_morning', 'proj_nav_hud_arrival_afternoon', 'proj_nav_hud_arrival_evening', 'proj_nav_hud_arrival_night', 'proj_nav_hud_unnamed_road']) assert.ok(strings.includes(`name="${key}"`), `${key} missing`);
+  for (const key of ['proj_nav_overview', 'proj_nav_recenter', 'proj_nav_heading_phone', 'proj_nav_heading_route', 'proj_nav_heading_north']) assert.ok(strings.includes(`name="${key}"`), `${key} missing`);
+  assert.doesNotMatch(strings, /proj_nav_hud_search_charging/);
+  for (const key of [
+    'proj_nav_speed', 'proj_nav_speed_unavailable', 'proj_nav_heading_label',
+    'proj_nav_distance_ahead', 'proj_nav_remaining_summary', 'proj_nav_route_not_ready',
+    'proj_nav_maneuver_straight', 'proj_nav_maneuver_left', 'proj_nav_maneuver_right',
+  ]) assert.ok(strings.includes(`name="${key}"`), `${key} missing`);
+}
 assert.match(page, /searchProjectionPlaces\(/);
 assert.match(page, /planProjectionRoute\(/);
 
-// Search and route controls sit below the preview; selecting a destination starts projection.
+// Search and route controls sit below the preview; selecting a destination only plans a route and must not start projection until the user asks.
 assert.match(page, /SearchBar\(/);
-assert.match(page, /pendingAutoStart/);
+assert.doesNotMatch(page, /pendingAutoStart/);
+// The bottom toolbar must switch its label to Stop while running instead of inviting another tap that stops the cast.
+assert.match(page, /label = stringResource\(if \(navigationRunning\) Res\.string\.proj_nav_cast_stop else Res\.string\.vp_project_now\)/);
 assert.match(page, /ProjectionLogCard\(/);
 
 // Navigation projects through the one engine entry and never claims a frame from a command.
@@ -55,6 +151,28 @@ assert.match(engine, /ProjectionContent\.Navigation/);
 assert.match(engine, /val mapVisible = \(args\["mapVisible"\] as\? JsonPrimitive\)/);
 assert.match(renderer, /MapSnapshotter/);
 assert.match(renderer, /useFallback/);
+assert.match(renderer, /drawOriginCompass\(/);
+assert.match(renderer, /drawHud\(/);
+assert.match(renderer, /guidanceDistance/);
+assert.match(renderer, /overviewLabel/);
+assert.match(renderer, /headingMode/);
+assert.match(renderer, /headingPhoneLabel/);
+assert.match(renderer, /headingRouteLabel/);
+assert.match(renderer, /headingNorthLabel/);
+assert.doesNotMatch(renderer, /searchLabel|drawLightning/);
+assert.match(renderer, /drawGuidanceCard\(/);
+assert.match(renderer, /drawTripCard\(/);
+assert.match(renderer, /drawSpeedBubble\(/);
+assert.match(renderer, /drawOverviewButton\(/);
+assert.match(renderer, /drawHeadingSwitch\(/);
+assert.match(renderer, /withStyleJson\(darkStyleJson\(\)\)/);
+assert.match(renderer, /withPadding\(\(width \* 0\.44f\)\.roundToInt\(\), \(height \* 0\.28f\)\.roundToInt\(\), 0, 0\)/);
+assert.match(renderer, /drawRouteChevrons\(/);
+const darkStyle = read('app-shell/webnext/src/main/assets/projection-dark-style.json');
+assert.match(darkStyle, /"id": "building_3d"/);
+assert.match(darkStyle, /"id": "poi_circles"/);
+assert.match(darkStyle, /"id": "poi_labels"/);
+assert.match(darkStyle, /"id": "landuse_palette"/);
 
 // The mirror workspace must not draw a navigation placeholder for its own preview.
 assert.doesNotMatch(workspace, /ProjectionMapPreview/);
@@ -66,4 +184,35 @@ for (const token of [
   'projection_settings_vehicle_target', 'projection_settings_wifi_name', 'projection_settings_wifi_password',
   'projection_settings_connect_mode', 'projection_settings_dynamic_test', 'projection_settings_nav_map_kind',
 ]) assert.ok(settings.includes(token), token);
+// 起点=本机定位：页面不再读车辆停车位置，宿主提供一次性设备定位。
+const androidHost = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/AndroidHistoryHostPort.kt');
+const iosHost = read('app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/IosHistoryHostPort.kt');
+const historyHost = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/HistoryHostPort.kt');
+assert.match(page, /var deviceOrigin by remember\(identity\) \{ mutableStateOf<HistoryMapPoint\?>\(null\) \}/);
+assert.match(page, /val origin = if \(state\.mapVisible\) deviceOrigin else null/);
+assert.match(page, /LaunchedEffect\(identity, state\.mapVisible, positionRefresh\) \{[\s\S]*?val point = historyHost\?\.locateDevice\(\)[\s\S]*?deviceOrigin = point/);
+assert.match(historyHost, /suspend fun locateDevice\(\): HistoryMapPoint\? = null/);
+assert.match(androidHost, /override suspend fun locateDevice\(\): HistoryMapPoint\?[\s\S]*?historyMapLocateOnce\(context\)/);
+assert.match(iosHost, /override suspend fun locateDevice\(\): HistoryMapPoint\?[\s\S]*?withTimeoutOrNull\(12_000\)/);
+assert.doesNotMatch(page, /vehicle_home|parkingPositionForDisplay|fetchedHome/);
+// 列表按 COUI 规范：PreferenceCategory + RowsCard + BasicComponent，搜索框与 Chip 行左对齐。
+assert.match(page, /PreferenceCategory\(title = stringResource\(Res\.string\.proj_nav_search_results\)\)/);
+assert.match(page, /insideMargin = DpSize\(0\.dp, 0\.dp\)/);
+assert.match(page, /endActions = \{\s*Text\(projectionAwayText\(origin, place\.point\)/);
+assert.match(page, /import io\.github\.suqi8\.coui\.kmp\.preference\.PreferenceCategory/);
+assert.doesNotMatch(page, /ProjectionNavAction|ProjectionNavSection|projection_hero/);
+for (const key of ['proj_nav_location_retry', 'proj_nav_location_missing', 'proj_nav_location_settings', 'proj_nav_cruise_ready', 'proj_nav_cruise_unavailable']) {
+  assert.ok(zhStrings.includes(`name="${key}"`) && enStrings.includes(`name="${key}"`), key);
+}
+assert.doesNotMatch(zhStrings, /车辆位置/);
+// 搜索栏与快捷 Chip 直接放在页面上（不套卡片）；快捷搜索不含加油站；页面不再列出周边地点。
+assert.match(page, /item\(key = "projection_search"\) \{\s*Column\(Modifier\.fillMaxWidth\(\)\.padding\(horizontal = 16\.dp\)\.padding\(bottom = 16\.dp\)/);
+assert.doesNotMatch(page, /projection_nearby|proj_nav_nearby|proj_nav_quick_fuel/);
+assert.doesNotMatch(zhStrings + enStrings, /proj_nav_quick_fuel|proj_nav_nearby/);
+// 设置入口只保留底部悬浮栏；页面右上角不再放设置按钮。
+assert.doesNotMatch(page, /actions = \{/);
+assert.doesNotMatch(workspace, /actions = \{/);
+// 全屏返回处理在退出时必须无条件释放，否则第二次返回会停留在本页。
+assert.match(page, /onDispose \{ registerBack\(null\) \}/);
+assert.doesNotMatch(page, /onDispose \{ if \(fullscreen\) registerBack\(null\) \}/);
 console.log('projection navigation contract: ok');

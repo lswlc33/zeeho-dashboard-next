@@ -29,12 +29,16 @@ assert.doesNotMatch(load, /(?:Data\.makeFromBytes\(bytes\)|Codec\.makeFromData\(
 assert.ok(load.includes('finally { codec.close() }') && load.includes('finally { data.close() }'), 'Native Skia resources close explicitly');
 assert.match(load, /catch \(cancelled: CancellationException\) \{\s*throw cancelled/);
 const avatar = shared.slice(shared.indexOf('private fun ProfileSocialAvatar(state:'), shared.indexOf('private fun ProfileSocialAccountCard'));
-assert.match(avatar, /var bitmap by remember\(identity, url\)/);
-assert.match(avatar, /LaunchedEffect\(identity, url, active, focused, avatarHost, repository\)/);
-assert.match(avatar, /if \(!displayActive.value \|\| avatarHost == null\) \{\s*bitmap = null/);
-assert.match(avatar, /if \(!requestActive.value \|\| bitmap != null\) return@LaunchedEffect/);
-assert.match(avatar, /val visible = bitmap.takeIf \{ displayActive.value \}/);
-assert.doesNotMatch(avatar, /val visible = bitmap.takeIf \{[^}]*requestActive/);
+// The sheet delegates to the shared bounded media loader; focus gates requests only, never the displayed frame.
+const loader = readFileSync(source('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProfileAvatar.kt'), 'utf8').slice(readFileSync(source('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProfileAvatar.kt'), 'utf8').indexOf('internal fun profileRemoteImage('));
+assert.match(avatar, /val policy = profileSocialAvatarPolicy\(active && state\.account != null, focused, identityCurrent\.value, url\)/);
+assert.match(avatar, /profileRemoteImage\(identity, url, policy\.shouldDisplay, policy\.shouldRequest, 4 \* 1024 \* 1024\)/);
+assert.match(loader, /var image by remember\(identity, url\)/);
+assert.match(loader, /LaunchedEffect\(identity, url, shouldDisplay, shouldRequest, focused, client\)/);
+assert.match(loader, /if \(!shouldDisplay\) \{\s*image = null/);
+assert.match(loader, /if \(!requestActive.value \|\| client == null \|\| image != null\) return@LaunchedEffect/);
+assert.match(loader, /return image.takeIf \{ shouldDisplay && identityCurrent.value \}/);
+assert.doesNotMatch(loader, /takeIf \{[^}]*requestActive/);
 const policyStart = shared.indexOf('internal fun profileSocialAvatar(row: JsonObject)');
 const policyEnd = shared.indexOf('// Shared UI:', policyStart);
 const purePolicy = shared.slice(policyStart, policyEnd);

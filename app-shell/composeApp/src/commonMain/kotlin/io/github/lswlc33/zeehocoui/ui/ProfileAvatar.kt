@@ -65,3 +65,45 @@ internal fun ProfileRemoteAvatar(identity: AppFeatureIdentity, hasAccount: Boole
         else Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
 }
+
+/**
+ * Social avatars and post pictures come from the same CDN as the profile avatar and usually carry no file
+ * extension, so the vehicle asset cache rejects them. Reuse the bounded media decoder that already loads
+ * the profile avatar. Display and request policies stay with the caller; [shouldDisplay] false clears the image.
+ */
+@Composable
+internal fun profileRemoteImage(
+    identity: AppFeatureIdentity,
+    url: String,
+    shouldDisplay: Boolean,
+    shouldRequest: Boolean,
+    maxBytes: Int,
+): ImageBitmap? {
+    val repository = LocalProfileHostPort.current.repository
+    val media = LocalMediaHostPort.current
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val identityCurrent = rememberUpdatedState(repository?.featureIdentityCurrent(identity) == true)
+    val requestActive = rememberUpdatedState(shouldRequest && focused && identityCurrent.value)
+    val client = remember(media) { media.createResourceClient() }
+    var image by remember(identity, url) { mutableStateOf<ImageBitmap?>(null) }
+    DisposableEffect(client) { onDispose { client?.close() } }
+    LaunchedEffect(identity, url, shouldDisplay, shouldRequest, focused, client) {
+        if (!shouldDisplay) {
+            image = null
+            return@LaunchedEffect
+        }
+        if (!requestActive.value || client == null || image != null) return@LaunchedEffect
+        fun current() = requestActive.value && repository?.featureIdentityCurrent(identity) == true
+        try {
+            val cloud = AndroidMediaPublicCloud(client, ::current)
+            val safe = cloud.authorize(url) ?: return@LaunchedEffect
+            val bytes = cloud.asset(safe, maxBytes)
+            try {
+                val decoded = media.decodeImage(bytes)
+                if (current()) image = decoded
+            } finally { bytes.fill(0) }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { if (current()) image = null }
+    }
+    return image.takeIf { shouldDisplay && identityCurrent.value }
+}

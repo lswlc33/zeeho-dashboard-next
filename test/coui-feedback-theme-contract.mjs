@@ -36,6 +36,15 @@ test('wallpaper and translucent home cards resolve against COUI grouped-page/car
   // wallpaper-surface entry card was removed with the legacy pages.
 });
 
+test('floating edit toolbar stays opaque so press motion cannot scale page blur', () => {
+  for (const [name, page] of [['shared', sources['CouiPage.kt']], ['native', native]]) {
+    const slot = page.slice(page.indexOf('floatingToolbar = {'), page.indexOf('floatingToolbarPosition ='));
+    assert.ok(slot.length > 0, name + ' floatingToolbar slot missing');
+    assert.match(slot, /LocalMaterialBackdrop provides null/,
+      name + ' floating edit toolbar must not blur the page under press scale');
+  }
+});
+
 test('shared controller retains independent COUI dark and Monet palettes', () => {
   assert.match(theme, /CouiThemeMode\.Light -> ColorSchemeMode\.Light/);
   assert.match(theme, /CouiThemeMode\.Dark -> ColorSchemeMode\.Dark/);

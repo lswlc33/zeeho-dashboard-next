@@ -44,7 +44,6 @@
     <string name="ride_parity_layers">Map layers</string>
     <string name="ride_parity_location">Vehicle location</string>
     <string name="ride_parity_location_hidden">Location hidden</string>
-    <string name="ride_parity_location_hidden_hint">Location privacy is enabled. Coordinates and addresses are not read or displayed.</string>
     <string name="ride_parity_location_shown_hint">Location is visible. Change the privacy setting from the vehicle page.</string>
     <string name="ride_parity_location_visibility">Location visibility</string>
     <string name="ride_parity_map_unavailable">Map service unavailable</string>

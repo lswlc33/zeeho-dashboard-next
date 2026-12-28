@@ -180,9 +180,10 @@ fun CouiPageScaffold(
         },
         floatingActionButtonPosition = floatingActionButtonPosition,
         floatingToolbar = {
+            // 悬浮编辑栏按压时会缩放胶囊；若同时采样页面材质模糊，背后内容会随胶囊一起缩放透出。
             CompositionLocalProvider(
                 LocalPageBackdrop provides backdrop,
-                LocalMaterialBackdrop provides materialBackdrop,
+                LocalMaterialBackdrop provides null,
             ) { floatingToolbar() }
         },
         floatingToolbarPosition = floatingToolbarPosition,

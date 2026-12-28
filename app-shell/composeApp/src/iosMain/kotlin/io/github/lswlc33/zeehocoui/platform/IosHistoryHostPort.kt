@@ -32,6 +32,7 @@ import platform.UIKit.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import platform.darwin.NSObject
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.math.*
 
@@ -636,6 +637,24 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
 
     override suspend fun saveMapProvider(provider: String): Boolean =
         provider.trim().lowercase() == "apple"
+
+    override suspend fun locateDevice(): HistoryMapPoint? {
+        val holder = IosMapHolder()
+        try {
+            return withTimeoutOrNull(12_000) {
+                suspendCancellableCoroutine { cont ->
+                    holder.startLocationUpdates { state ->
+                        if (cont.isActive && (state.point != null || state.error != null)) {
+                            holder.stopLocationUpdates()
+                            cont.resume(state.point)
+                        }
+                    }
+                }
+            }
+        } finally {
+            holder.dispose()
+        }
+    }
 
     override fun openLocationSettings(): Boolean {
         val url = NSURL.URLWithString(UIApplicationOpenSettingsURLString) ?: return false

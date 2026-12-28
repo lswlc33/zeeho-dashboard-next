@@ -26,6 +26,7 @@ import io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.home.*
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
 import io.github.suqi8.coui.kmp.icon.extended.Info
@@ -527,10 +528,11 @@ internal fun HomePage(
                     }
                 }) {
                 if (vehicleKey != null && state.vehicle != null) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(Res.string.home_firmware, vehicleName), style = COUITheme.textStyles.bodyM)
+                    // The mode is remembered per vehicle (wsVehicles), so it is presented as its own settings group.
+                    Column(Modifier.fillMaxWidth()) {
+                        PreferenceCategory(title = stringResource(Res.string.home_firmware_mode))
                         SegmentButton(items = listOf(stringResource(Res.string.home_stock), stringResource(Res.string.home_ws)),
-                            selectedIndex = if (ws) 1 else 0, modifier = Modifier.fillMaxWidth(),
+                            selectedIndex = if (ws) 1 else 0, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                             onSelectedIndexChange = { index ->
                                 if (!selectionTask.busy && (index == 1) != ws && repository.state.value.selectedVin == state.selectedVin) {
                                     val keys = if (index == 1) wsKeys + vehicleKey else wsKeys - vehicleKey
@@ -540,7 +542,8 @@ internal fun HomePage(
                                     vehiclePicker = false
                                 }
                             })
-                        Text(stringResource(Res.string.home_ws_hint), color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyS)
+                        Text(stringResource(Res.string.home_ws_hint), Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                            color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyS)
                     }
                 }
                 VehiclePickerContent(state, selectionTask.busy, onSelect = { vehicle ->

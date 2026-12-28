@@ -51,11 +51,10 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
         val start = record.text("startTime"); val end = record.text("endTime")
         if (androidRideDate(start) == androidRideDate(end)) androidRideClock(start) + " – " + androidRideClock(end) else start + " – " + end
     }
+    // The track map is opened by the rider explicitly, so the home map-visibility preference does not gate it.
     if (trackOpen && trackExpanded && record != null) {
-        if (state.mapVisible) {
-            AndroidRideTrackPage(record.text("trajectory"), state, onBack = { trackOpen = false; trackExpanded = false }, modifier)
-            return
-        }
+        AndroidRideTrackPage(record.text("trajectory"), state, onBack = { trackOpen = false; trackExpanded = false }, modifier)
+        return
     }
     AndroidRideScaffold(title, state, onBack, modifier, feedback, showVehicleSubtitle = false) {
         item("ride_stats") { AndroidRideMetrics(listOf(
@@ -87,15 +86,11 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
                     onClick = { trackOpen = false; trackExpanded = !trackExpanded }) } }
                 ExpandableGroupContent(expanded = trackExpanded) {
                     if (trackExpanded) {
-                        if (trackExpanded && state.mapVisible) {
-                            AndroidRideTripPreview(record.text("trajectory"), state, Modifier.fillMaxWidth().height(220.dp).clickable { trackOpen = true })
-                            CardListGroup {
-                                item { BasicComponent(summary = stringResource(Res.string.android_ride_track_hint), onClick = { trackOpen = true }) }
-                                item { BasicComponent(title = stringResource(Res.string.ride_parity_start), summary = androidRideTripPlaceLabel(record.text("startAddr"))) }
-                                item { BasicComponent(title = stringResource(Res.string.ride_parity_end), summary = androidRideTripPlaceLabel(record.text("endAddr"))) }
-                            }
-                        } else {
-                            AndroidRideNotice(stringResource(Res.string.ride_parity_location_hidden_hint))
+                        AndroidRideTripPreview(record.text("trajectory"), state, Modifier.fillMaxWidth().height(220.dp).clickable { trackOpen = true })
+                        CardListGroup {
+                            item { BasicComponent(summary = stringResource(Res.string.android_ride_track_hint), onClick = { trackOpen = true }) }
+                            item { BasicComponent(title = stringResource(Res.string.ride_parity_start), summary = androidRideTripPlaceLabel(record.text("startAddr"))) }
+                            item { BasicComponent(title = stringResource(Res.string.ride_parity_end), summary = androidRideTripPlaceLabel(record.text("endAddr"))) }
                         }
                     }
                 }

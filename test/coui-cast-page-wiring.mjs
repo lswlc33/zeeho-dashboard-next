@@ -10,6 +10,8 @@ const settings = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswl
 const routes = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/SharedAndroidRoutes.kt');
 const adapter = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/platform/MediaProjectionHostAdapter.kt');
 const host = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/platform/ProjectionHostPort.kt');
+const navPage = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProjectionNavigationPage.kt');
+const androidHost = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/AndroidMediaHostPort.kt');
 const media = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/platform/MediaHostPort.kt');
 const zh = read('app-shell/composeApp/src/commonMain/composeResources/values-zh/strings_projection.xml');
 const en = read('app-shell/composeApp/src/commonMain/composeResources/values/strings_projection.xml');
@@ -39,13 +41,32 @@ assert.doesNotMatch(adapter, /media\.cast\(/);
 assert.doesNotMatch(adapter, /media\.carLife\(/);
 assert.match(adapter, /carPlay\.start\(/);
 assert.match(adapter, /identityCurrent/);
-assert.match(workspace, /takeLast\(20\)/);
+// 投送日志是 COUI 列表卡：正文作标题、时间在行尾，最多 12 行，末行复制。
+// 默认只露最近 4 条，可展开到 12 条；页面事件码翻译成用户能读懂的文案。
+assert.match(workspace, /if \(expanded\) lines\.takeLast\(12\) else lines\.takeLast\(4\)/);
+assert.match(workspace, /title = projectionLogText\(line, time\)/);
+assert.match(workspace, /"cast-connect · ready" -> Res\.string\.proj_log_connect_ready/);
+assert.match(workspace, /Res\.string\.projection_logs_expand, lines\.size/);
+assert.match(workspace, /RowsCard\(modifier\) \{/);
+assert.match(workspace, /endActions = \{\n\s+Text\(time\?\.substring\(5\)/);
+assert.match(workspace, /title = stringResource\(Res\.string\.projection_copy_logs\)/);
+assert.doesNotMatch(workspace, /takeLast\(20\)/);
 
 // The mirror / car link workspace never falls back to a navigation placeholder preview.
 assert.doesNotMatch(workspace, /ProjectionMapPreview/);
 assert.doesNotMatch(workspace, /ProjectionLandscapeViewer/);
 assert.match(workspace, /host\.Preview\(modifier\)/);
 assert.match(workspace, /Res\.string\.projection_preview_empty/);
+// 占位与画面共用同一圆角：未出帧（或未启动）时用占位盖住黑色 Surface，出帧后原位替换。
+assert.match(host, /PREVIEW_CORNER_RADIUS: androidx\.compose\.ui\.unit\.Dp = 22\.dp/);
+assert.match(workspace, /cornerRadius = PREVIEW_CORNER_RADIUS/);
+assert.match(workspace, /clip\(RoundedCornerShape\(PREVIEW_CORNER_RADIUS\)\)/);
+assert.match(workspace, /if \(!previewAvailable \|\| !frameReady\)/);
+assert.match(workspace, /frameReady = snapshot\.firstFrame/);
+assert.match(workspace, /labelPrimary\.copy\(alpha = 0\.05f\)/);
+assert.doesNotMatch(workspace, /backgroundWithCard/);
+assert.match(androidHost, /clipToOutline = true/);
+assert.match(androidHost, /PREVIEW_CORNER_RADIUS\.toPx\(\)/);
 
 // Settings page: COUI preference groups only, no hand-built rows and no dead click handlers.
 for (const component of ['PreferenceCategory', 'CardListGroup', 'OverlayDropdownPreference', 'SwitchPreference', 'BasicComponent']) {
@@ -68,3 +89,6 @@ for (const key of ['projection_settings_vehicle_target', 'projection_settings_wi
   assert.ok(en.includes(key), `en missing ${key}`);
 }
 console.log('PASS unified projection workspace, settings, host and bilingual resource wiring');
+
+// 页面日志必须是一行一条：曾经写成 list + stamp + " " + event，把时间、事件、分隔符、结果拆成了 4 个列表项。
+assert.ok(navPage.includes('pageLogs = (pageLogs + "$stamp ${event.take(40)} · ${result.take(40)}").takeLast(30)'));

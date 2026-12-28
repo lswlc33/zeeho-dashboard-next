@@ -5,10 +5,12 @@
     <string name="profile_shared_service_unknown">智能服务状态未知</string>
     <string name="profile_shared_service_expiry">剩 %1$d 天 · %2$s</string>
     <string name="profile_shared_svip_name">SVIP：%1$s</string>
+    <string name="profile_shared_level_tag">LV%1$s</string>
+    <string name="profile_shared_growth_points">成长值 %1$s</string>
     <string name="profile_shared_current_account">当前登录账号</string>
     <string name="profile_shared_tasks">任务</string>
-    <string name="profile_shared_points">积分</string>
-    <string name="profile_shared_sign_days">签到</string>
+    <string name="profile_shared_points">积分商城</string>
+    <string name="profile_shared_sign_days">签到日历</string>
     <string name="profile_shared_green">碳贡献</string>
     <string name="profile_shared_posts">发帖</string>
     <string name="profile_shared_follows">关注</string>
@@ -35,8 +37,7 @@
     <string name="profile_shared_logs">应用日志</string>
     <string name="profile_shared_battery_health">健康度</string>
     <string name="profile_shared_battery_capacity">预估容量</string>
-    <string name="profile_shared_badges">我的勋章</string>
-    <string name="profile_shared_growth_summary">LV%1$s · 成长值 %2$s</string>
+    <string name="profile_shared_badges">我的徽章</string>
     <string name="profile_shared_badge_title">我的徽章</string>
     <string name="profile_shared_badge_detail_title">徽章详情</string>
     <string name="profile_shared_badge_earned">已获得</string>

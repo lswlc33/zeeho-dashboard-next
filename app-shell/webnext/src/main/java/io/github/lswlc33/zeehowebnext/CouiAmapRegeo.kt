@@ -489,7 +489,9 @@ object CouiAmapRegeo {
                 val step = steps.optJSONObject(index) ?: continue
                 val instruction = step.optString("instruction").trim().take(160)
                 val meters = step.optString("distance").toLongOrNull() ?: step.optString("step_distance").toLongOrNull() ?: 0L
-                if (instruction.isNotBlank()) add(ProjectionNavStep(instruction, meters))
+                val action = step.optString("action").trim().take(40).ifBlank { step.optString("assistant_action").trim().take(40) }
+                val road = step.optString("road").trim().take(120)
+                if (instruction.isNotBlank()) add(ProjectionNavStep(instruction, meters, action, road))
             }
         }
         return ProjectionNavRoute(points, distance, duration, directions, usedMode = mode)

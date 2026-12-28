@@ -10,7 +10,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -478,24 +477,24 @@ private fun ProfileSigninSection(
             }
         }
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            CardListGroup {
-                item { BasicComponent(title = stringResource(Res.string.profile_social_signin_streak),
-                    summary = snapshot.signCount + " " + stringResource(Res.string.profile_social_unit_day)) }
-                item { BasicComponent(title = stringResource(Res.string.profile_social_signin_score),
-                    summary = snapshot.signScore + " " + stringResource(Res.string.profile_social_unit_point)) }
-            }
-        }
-        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Streak and score share the month card: one glance answers "how is this month going".
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_streak), snapshot.signCount,
+                        stringResource(Res.string.profile_social_unit_day), Modifier.weight(1f))
+                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_score), snapshot.signScore,
+                        stringResource(Res.string.profile_social_unit_point), Modifier.weight(1f))
+                    Spacer(Modifier.weight(1f))
+                }
                 Text(stringResource(Res.string.profile_social_signin_month), style = COUITheme.textStyles.bodyS,
                     color = COUITheme.colorScheme.labelSecondary)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_signed_days), snapshot.month?.signed,
+                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_signed_days), snapshot.month?.signed?.toString() ?: "—",
                         stringResource(Res.string.profile_social_unit_day), Modifier.weight(1f))
-                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_gift_days), snapshot.month?.gift,
+                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_gift_days), snapshot.month?.gift?.toString() ?: "—",
                         stringResource(Res.string.profile_social_unit_day), Modifier.weight(1f))
-                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_month_points), snapshot.month?.points,
+                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_month_points), snapshot.month?.points?.toString() ?: "—",
                         stringResource(Res.string.profile_social_unit_point), Modifier.weight(1f))
                 }
                 snapshot.month?.takeIf { it.supplement > 0 || it.missed > 0 }?.let { month ->
@@ -531,9 +530,9 @@ private fun ProfileSigninSection(
 }
 
 @Composable
-private fun ProfileSigninStat(label: String, value: Int?, unit: String, modifier: Modifier = Modifier) {
+private fun ProfileSigninStat(label: String, value: String, unit: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text((value?.toString() ?: "—") + " " + unit, style = COUITheme.textStyles.headlineXS, maxLines = 1)
+        Text(value + " " + unit, style = COUITheme.textStyles.headlineXS, maxLines = 1)
         Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
     }
 }
@@ -565,13 +564,14 @@ private fun profileSigninLabel(status: Int?): String = stringResource(when (stat
 
 @Composable
 private fun ProfileSigninCalendar(days: List<ProfileSigninDay>) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             days.chunked(7).forEach { week ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // The same 6dp gap between cells and around the grid keeps the four margins even.
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     week.forEach { day ->
                         val description = day.date + ": " + profileSigninLabel(day.status)
-                        Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(8.dp))
+                        Box(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(8.dp))
                             .background(profileSigninTone(day.status)).semantics { contentDescription = description },
                             contentAlignment = Alignment.Center) {
                             Text(day.day, style = COUITheme.textStyles.bodyS,
@@ -786,11 +786,13 @@ private fun ProfileSocialPostRow(row: JsonObject, deletable: Boolean, state: App
                 if (text.isNotBlank()) Text(text, style = COUITheme.textStyles.bodyS,
                     color = COUITheme.colorScheme.labelSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 if (pictures.isNotEmpty()) {
-                    LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // A lone picture gets a wide tile; grids stay square so the row never shows a framed blank.
+                    val single = pictures.size == 1
+                    LazyRow(Modifier.fillMaxWidth().height(if (single) 150.dp else 72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         itemsIndexed(pictures, key = { index, url -> "image:" + index + ":" + url }) { index, url ->
                             val description = stringResource(Res.string.profile_social_image_unavailable, index + 1, pictures.size)
-                            Box(Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)).background(COUITheme.colorScheme.container8)
-                                .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.then(if (single) Modifier.fillMaxWidth(0.72f) else Modifier.size(72.dp))
+                                .clip(RoundedCornerShape(12.dp)).semantics { contentDescription = description }) {
                                 ProfileSocialImage(state, url, active, Modifier.fillMaxSize(), ContentScale.Crop)
                             }
                         }
@@ -831,10 +833,9 @@ private fun ProfileSocialPostRow(row: JsonObject, deletable: Boolean, state: App
             }
             detailPictures.forEachIndexed { index, url ->
                 val description = stringResource(Res.string.profile_social_image_unavailable, index + 1, detailPictures.size)
-                Box(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(16.dp))
-                    .background(COUITheme.colorScheme.container8).semantics { contentDescription = description }) {
-                    ProfileSocialImage(state, url, active && detailsShown, Modifier.fillMaxSize(), ContentScale.Fit)
-                }
+                // The picture keeps its own ratio at full width instead of a fixed-height frame with grey bars.
+                ProfileSocialImage(state, url, active && detailsShown, Modifier.fillMaxWidth().semantics { contentDescription = description },
+                    ContentScale.Crop, fitWidth = true)
             }
         }
     }
@@ -847,34 +848,19 @@ private fun ProfileSocialImage(
     active: Boolean,
     modifier: Modifier,
     contentScale: ContentScale,
+    fitWidth: Boolean = false,
 ) {
-    val port = LocalProfileHostPort.current
-    val imageHost = port as? ProfileSocialImageHost
-    val repository = port.repository
+    val repository = LocalProfileHostPort.current.repository
     val identity = state.profileIdentity()
-    val focused = LocalWindowInfo.current.isWindowFocused
     val identityCurrent = rememberUpdatedState(repository?.featureIdentityCurrent(identity) == true)
     val displayActive = rememberUpdatedState(active && identityCurrent.value && profileSocialAvatarUrlAllowed(url))
-    val requestActive = rememberUpdatedState(displayActive.value && focused)
-    var bitmap by remember(identity, url) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(identity, url, active, focused, imageHost, repository) {
-        if (!displayActive.value || imageHost == null) {
-            bitmap = null
-            return@LaunchedEffect
-        }
-        if (!requestActive.value || bitmap != null) return@LaunchedEffect
-        fun current() = requestActive.value && repository?.featureIdentityCurrent(identity) == true
-        try {
-            val loaded = imageHost.loadProfileSocialImage(url)
-            if (current()) bitmap = loaded
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            if (current()) bitmap = null
-        }
-    }
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(COUITheme.colorScheme.container8), contentAlignment = Alignment.Center) {
-        val visible = bitmap.takeIf { displayActive.value }
+    val bitmap = profileRemoteImage(identity, url, displayActive.value, displayActive.value, 8 * 1024 * 1024)
+    val visible = bitmap.takeIf { displayActive.value }
+    // Before the decode finishes a 16:9 placeholder reserves the same slot, so the sheet does not jump.
+    val ratio = visible?.let { it.width.toFloat() / it.height } ?: (16f / 9f)
+    Box(modifier.then(if (fitWidth) Modifier.aspectRatio(ratio) else Modifier)
+        .clip(RoundedCornerShape(if (fitWidth) 16.dp else 12.dp)).background(COUITheme.colorScheme.container8),
+        contentAlignment = Alignment.Center) {
         if (visible != null) Image(visible, null, Modifier.fillMaxSize(), contentScale = contentScale)
         else Icon(COUIIcons.Contacts, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.labelTertiary)
     }
@@ -882,33 +868,12 @@ private fun ProfileSocialImage(
 
 @Composable
 private fun ProfileSocialAvatar(state: AppState, url: String, size: Dp, active: Boolean, modifier: Modifier = Modifier) {
-    val port = LocalProfileHostPort.current
-    val avatarHost = port as? ProfileSocialAvatarHost
-    val repository = port.repository
+    val repository = LocalProfileHostPort.current.repository
     val identity = state.profileIdentity()
     val focused = LocalWindowInfo.current.isWindowFocused
     val identityCurrent = rememberUpdatedState(repository?.featureIdentityCurrent(identity) == true)
     val policy = profileSocialAvatarPolicy(active && state.account != null, focused, identityCurrent.value, url)
-    val displayActive = rememberUpdatedState(policy.shouldDisplay)
-    val requestActive = rememberUpdatedState(policy.shouldRequest)
-    var bitmap by remember(identity, url) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(identity, url, active, focused, avatarHost, repository) {
-        if (!displayActive.value || avatarHost == null) {
-            bitmap = null
-            return@LaunchedEffect
-        }
-        if (!requestActive.value || bitmap != null) return@LaunchedEffect
-        fun current() = requestActive.value && repository?.featureIdentityCurrent(identity) == true
-        try {
-            val loaded = avatarHost.loadProfileSocialAvatar(url)
-            if (current()) bitmap = loaded
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            if (current()) bitmap = null
-        }
-    }
-    val visible = bitmap.takeIf { displayActive.value }
+    val visible = profileRemoteImage(identity, url, policy.shouldDisplay, policy.shouldRequest, 4 * 1024 * 1024)
     val description = if (visible == null) stringResource(Res.string.profile_social_avatar_unavailable) else null
     Box(modifier.size(size).clip(CircleShape).background(COUITheme.colorScheme.container8)
         .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),

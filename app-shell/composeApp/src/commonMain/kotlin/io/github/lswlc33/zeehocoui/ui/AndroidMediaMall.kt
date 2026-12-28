@@ -159,7 +159,7 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                     ChipTabRow(tabs = categories.map { it.name }.ifEmpty { listOf(stringResource(Res.string.media_cmall_categories)) },
                         selectedTabIndex = categories.indexOfFirst { it.id == session.category }.coerceAtLeast(0),
                         onTabSelected = { index -> if (!session.busy) categories.getOrNull(index)?.let { session.category(it.id) } },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp))
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp))
                 }
                 if (current.screen == MallScreen.MyOrders) ChipTabRow(tabs = mallOrderTabs.map { stringResource(it) },
                     selectedTabIndex = session.orderFilter, onTabSelected = { if (!session.busy) session.orders(it) },
@@ -214,7 +214,6 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                         MallScreen.Browse -> {
                             item("balance") { MallCard {
                                 item { BasicComponent(title = stringResource(Res.string.media_cmall_balance), summary = session.totalPoints ?: stringResource(Res.string.media_cmall_unknown), onClick = { push(MallScreen.Ledger) }) }
-                                item { ArrowPreference(title = stringResource(Res.string.media_cmall_cart), summary = session.cartCount?.let { stringResource(Res.string.media_cmall_cart_count, it) }, onClick = { push(MallScreen.Cart) }) }
                             } }
                             if (session.products?.isEmpty() == true) item("products_empty") { MallEmpty(Res.string.media_cmall_no_products) }
                             items(session.products.orEmpty().chunked(2), key = { "products_" + it.first().id }) { row ->

@@ -330,9 +330,8 @@ private fun CouiWallpaperPageContent(
             )
         },
         floatingToolbar = {
-            // CouiPageScaffold 在 floatingToolbar 槽位已 provide LocalMaterialBackdrop（录的是页面内容，
-            // 不含工具栏自己），所以 materialEffect = true 直接吃到页面毛玻璃；backgroundModifier 留默认，
-            // 避免再拿 panelBlur 重复采样页面。
+            // 工具栏按压会缩放胶囊；CouiPageScaffold 的 floatingToolbar 槽不提供页面材质模糊，
+            // materialEffect = true 回退为不透明的 COUI 胶囊填充，避免背后内容随按压一起缩放透出。
             FloatingEditToolbar(
                 visible = true,
                 materialEffect = true,

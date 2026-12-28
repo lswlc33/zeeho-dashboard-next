@@ -87,6 +87,40 @@ import io.github.lswlc33.zeehocoui.resources.projection_step_output
 import io.github.lswlc33.zeehocoui.resources.projection_step_permission
 import io.github.lswlc33.zeehocoui.resources.projection_step_source
 import io.github.lswlc33.zeehocoui.resources.projection_stop
+import io.github.lswlc33.zeehocoui.platform.PREVIEW_CORNER_RADIUS
+import io.github.lswlc33.zeehocoui.resources.projection_logs_collapse
+import io.github.lswlc33.zeehocoui.resources.projection_logs_expand
+import io.github.lswlc33.zeehocoui.resources.proj_log_page_open
+import io.github.lswlc33.zeehocoui.resources.proj_log_position_ready
+import io.github.lswlc33.zeehocoui.resources.proj_log_position_missing
+import io.github.lswlc33.zeehocoui.resources.proj_log_city_ready
+import io.github.lswlc33.zeehocoui.resources.proj_log_city_failed
+import io.github.lswlc33.zeehocoui.resources.proj_log_nearby_ready
+import io.github.lswlc33.zeehocoui.resources.proj_log_nearby_failed
+import io.github.lswlc33.zeehocoui.resources.proj_log_search_hidden
+import io.github.lswlc33.zeehocoui.resources.proj_log_search_data
+import io.github.lswlc33.zeehocoui.resources.proj_log_search_start
+import io.github.lswlc33.zeehocoui.resources.proj_log_search_ready
+import io.github.lswlc33.zeehocoui.resources.proj_log_search_failed
+import io.github.lswlc33.zeehocoui.resources.proj_log_destination_selected
+import io.github.lswlc33.zeehocoui.resources.proj_log_destination_cleared
+import io.github.lswlc33.zeehocoui.resources.proj_log_route_start
+import io.github.lswlc33.zeehocoui.resources.proj_log_route_mode
+import io.github.lswlc33.zeehocoui.resources.proj_log_route_ready
+import io.github.lswlc33.zeehocoui.resources.proj_log_route_failed
+import io.github.lswlc33.zeehocoui.resources.proj_log_traffic_ready
+import io.github.lswlc33.zeehocoui.resources.proj_log_traffic_failed
+import io.github.lswlc33.zeehocoui.resources.proj_log_start_missing
+import io.github.lswlc33.zeehocoui.resources.proj_log_start_blocked
+import io.github.lswlc33.zeehocoui.resources.proj_log_start_requested
+import io.github.lswlc33.zeehocoui.resources.proj_log_start_started
+import io.github.lswlc33.zeehocoui.resources.proj_log_start_rejected
+import io.github.lswlc33.zeehocoui.resources.proj_log_connect_requested
+import io.github.lswlc33.zeehocoui.resources.proj_log_connect_ready
+import io.github.lswlc33.zeehocoui.resources.proj_log_connect_failed
+import io.github.lswlc33.zeehocoui.resources.proj_log_stop_requested
+import io.github.lswlc33.zeehocoui.resources.proj_log_stop_stopped
+import io.github.lswlc33.zeehocoui.resources.proj_log_stop_rejected
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
@@ -97,6 +131,7 @@ import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.ScreenMirroring
 import io.github.suqi8.coui.kmp.icon.extended.Close
 import io.github.suqi8.coui.kmp.icon.extended.Copy
 import io.github.suqi8.coui.kmp.icon.extended.Send
@@ -214,11 +249,6 @@ internal fun ProjectionWorkspacePage(
         wide = isWideWindow(),
         snackbarHostState = snackbar,
         floatingToolbarScrim = true,
-        actions = {
-            IconButton(onClick = onOpenSettings) {
-                Icon(COUIIcons.Settings, stringResource(Res.string.projection_settings))
-            }
-        },
         floatingToolbar = {
             FloatingEditToolbar(visible = true, materialEffect = true, defaultWindowInsetsPadding = false) {
                     FloatingEditToolbarItem(
@@ -248,6 +278,7 @@ internal fun ProjectionWorkspacePage(
                 ProjectionPreviewCard(
                     mode = mode,
                     previewAvailable = snapshot.previewAvailable,
+                    frameReady = snapshot.firstFrame,
                     onOpenViewer = { viewer = true },
                     preview = { modifier -> host.Preview(modifier) },
                 )
@@ -446,32 +477,28 @@ private fun RowScope.ProjectionStepPill(step: ProjectionStep, done: Boolean) {
 private fun ProjectionPreviewCard(
     mode: ProjectionMode,
     previewAvailable: Boolean,
+    frameReady: Boolean,
     onOpenViewer: () -> Unit,
     preview: @Composable (Modifier) -> Unit,
 ) {
     PreferenceCategory(title = stringResource(Res.string.projection_preview_title))
     Card(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).clickable(onClick = onOpenViewer),
-        cornerRadius = 22.dp,
+        cornerRadius = PREVIEW_CORNER_RADIUS,
     ) {
+        // 占位与画面共用同一个圆角容器：未出帧时显示占位，出帧后在原位被画面替换，圆角不变。
         Box(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(22.dp)).background(COUITheme.colorScheme.backgroundWithCard),
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(PREVIEW_CORNER_RADIUS))
+                .background(COUITheme.colorScheme.labelPrimary.copy(alpha = 0.05f)),
             contentAlignment = Alignment.Center,
         ) {
-            if (previewAvailable) {
-                preview(Modifier.fillMaxSize())
-            } else {
-                Text(
-                    stringResource(
-                        when (mode) {
-                            ProjectionMode.Mirror -> Res.string.projection_preview_empty
-                            ProjectionMode.CarLink -> Res.string.projection_preview_empty
-                            ProjectionMode.Navigation -> Res.string.projection_preview_empty
-                        },
-                    ),
-                    style = COUITheme.textStyles.bodyS,
-                    color = COUITheme.colorScheme.labelSecondary,
-                )
+            if (previewAvailable) preview(Modifier.fillMaxSize())
+            // 画面到达前 Surface 还是黑的，用占位盖住，避免出现黑块。
+            if (!previewAvailable || !frameReady) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(COUIIcons.ScreenMirroring, contentDescription = null, modifier = Modifier.size(36.dp), tint = COUITheme.colorScheme.labelTertiary)
+                    Text(stringResource(Res.string.projection_preview_empty), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                }
             }
         }
     }
@@ -479,23 +506,77 @@ private fun ProjectionPreviewCard(
 
 @Composable
 internal fun ProjectionLogCard(lines: List<String>, onCopy: () -> Unit, modifier: Modifier = Modifier) {
+    // 行格式 "yyyy-MM-dd HH:mm:ss.SSS 事件 · 结果"；默认只露出最近几条，避免把页面撑长。
+    var expanded by rememberSaveable(lines.isEmpty()) { mutableStateOf(false) }
+    val shown = if (expanded) lines.takeLast(12) else lines.takeLast(4)
     PreferenceCategory(title = stringResource(Res.string.projection_logs_title))
-    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), cornerRadius = 18.dp) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(Res.string.projection_logs_title), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                IconButton(onClick = onCopy, enabled = lines.isNotEmpty(), modifier = Modifier.size(32.dp)) {
-                    Icon(COUIIcons.Copy, stringResource(Res.string.projection_copy_logs))
-                }
-            }
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(COUITheme.colorScheme.labelTertiary.copy(alpha = .08f)).padding(11.dp)) {
-                if (lines.isEmpty()) Text(stringResource(Res.string.projection_logs_empty), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
-                else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    lines.takeLast(20).forEach { line ->
-                        Text(line, style = COUITheme.textStyles.bodyXS.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp), color = COUITheme.colorScheme.labelPrimary.copy(alpha = .88f))
-                    }
-                }
+    RowsCard(modifier) {
+        if (lines.isEmpty()) item { BasicComponent(title = stringResource(Res.string.projection_logs_empty)) }
+        shown.forEach { line ->
+            item {
+                val time = line.take(23).takeIf { it.length == 23 && it[4] == '-' && it[13] == ':' }
+                BasicComponent(
+                    title = projectionLogText(line, time),
+                    endActions = {
+                        Text(time?.substring(5) ?: "", style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+                    },
+                )
             }
         }
+        if (lines.size > 4) item {
+            BasicComponent(
+                title = stringResource(if (expanded) Res.string.projection_logs_collapse else Res.string.projection_logs_expand, lines.size),
+                onClick = { expanded = !expanded },
+            )
+        }
+        item {
+            BasicComponent(
+                title = stringResource(Res.string.projection_copy_logs),
+                onClick = onCopy,
+                enabled = lines.isNotEmpty(),
+                endActions = { Icon(COUIIcons.Copy, contentDescription = null, modifier = Modifier.size(20.dp), tint = COUITheme.colorScheme.labelSecondary) },
+            )
+        }
     }
+}
+
+/** 页面自己打的事件码翻成用户能读懂的文案；引擎原生日志本来就是整句，原样显示。 */
+@Composable
+private fun projectionLogText(line: String, time: String?): String {
+    val body = if (time == null) line else line.drop(23).trim()
+    val key = when (body) {
+        "page-open · opened" -> Res.string.proj_log_page_open
+        "device-position · ready" -> Res.string.proj_log_position_ready
+        "device-position · missing" -> Res.string.proj_log_position_missing
+        "city-result · ready" -> Res.string.proj_log_city_ready
+        "city-result · failed" -> Res.string.proj_log_city_failed
+        "nearby-result · ready" -> Res.string.proj_log_nearby_ready
+        "nearby-result · failed" -> Res.string.proj_log_nearby_failed
+        "search-blocked · map-hidden" -> Res.string.proj_log_search_hidden
+        "search-blocked · data-missing" -> Res.string.proj_log_search_data
+        "search-start · requested" -> Res.string.proj_log_search_start
+        "search-result · ready" -> Res.string.proj_log_search_ready
+        "search-result · failed" -> Res.string.proj_log_search_failed
+        "destination · selected" -> Res.string.proj_log_destination_selected
+        "destination · cleared" -> Res.string.proj_log_destination_cleared
+        "route-start · requested" -> Res.string.proj_log_route_start
+        "route-mode · fallback" -> Res.string.proj_log_route_mode
+        "route-result · ready" -> Res.string.proj_log_route_ready
+        "route-result · failed" -> Res.string.proj_log_route_failed
+        "traffic-result · ready" -> Res.string.proj_log_traffic_ready
+        "traffic-result · failed" -> Res.string.proj_log_traffic_failed
+        "cast-start · route-missing" -> Res.string.proj_log_start_missing
+        "cast-start · blocked" -> Res.string.proj_log_start_blocked
+        "cast-start · requested" -> Res.string.proj_log_start_requested
+        "cast-start · started" -> Res.string.proj_log_start_started
+        "cast-start · rejected" -> Res.string.proj_log_start_rejected
+        "cast-connect · requested" -> Res.string.proj_log_connect_requested
+        "cast-connect · ready" -> Res.string.proj_log_connect_ready
+        "cast-connect · failed" -> Res.string.proj_log_connect_failed
+        "cast-stop · requested" -> Res.string.proj_log_stop_requested
+        "cast-stop · stopped" -> Res.string.proj_log_stop_stopped
+        "cast-stop · rejected" -> Res.string.proj_log_stop_rejected
+        else -> return body
+    }
+    return stringResource(key)
 }

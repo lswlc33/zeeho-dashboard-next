@@ -44,7 +44,6 @@
     <string name="ride_parity_layers">地图图层</string>
     <string name="ride_parity_location">车辆位置</string>
     <string name="ride_parity_location_hidden">位置已隐藏</string>
-    <string name="ride_parity_location_hidden_hint">位置隐私保护已启用，不读取或显示坐标及地址。</string>
     <string name="ride_parity_location_shown_hint">位置当前可见，请从车辆页调整位置隐私设置。</string>
     <string name="ride_parity_location_visibility">位置可见性</string>
     <string name="ride_parity_map_unavailable">地图服务暂不可用</string>
