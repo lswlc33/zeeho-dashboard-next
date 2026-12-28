@@ -31,9 +31,12 @@ public final class ScreenCastBridge: NSObject {
     public weak var delegate: ScreenCastBridgeDelegate?
     public let pickerView: RPSystemBroadcastPickerView
     private var pickerViewHost: UIView?
+    private var previewViewHost: ScreenCastPreviewView?
 
     private let stateKey = "zeehocoui.screen-cast.state.v1"
     private let commandKey = "zeehocoui.screen-cast.command.v1"
+    private let previewSeqKey = "zeehocoui.screen-cast.preview-seq.v1"
+    private let previewFileName = "screen-cast-preview.jpg"
     private let extensionIdentifierKey = "ZeehoScreenCastExtensionBundleIdentifier"
     private let targetOverride: String?
 
@@ -73,6 +76,32 @@ public final class ScreenCastBridge: NSObject {
         let host = ScreenCastPickerControl(picker: pickerView)
         pickerViewHost = host
         return host
+    }
+
+    /// Live preview view reading the latest throttled JPEG frame written by BroadcastUpload.
+    @objc public func makePreviewView() -> UIView {
+        if let host = previewViewHost { return host }
+        let host = ScreenCastPreviewView(bridge: self)
+        previewViewHost = host
+        return host
+    }
+
+    @objc public func hasPreviewFrame() -> Bool {
+        let current = status()
+        guard current == .active || current == .paused else { return false }
+        guard let url = previewFileURL(), FileManager.default.fileExists(atPath: url.path) else { return false }
+        return (sharedDefaults?.object(forKey: previewSeqKey) as? NSNumber)?.int64Value ?? 0 > 0
+    }
+
+    fileprivate func previewFileURL() -> URL? {
+        let resolution = AppGroup.resolve()
+        guard resolution.available,
+              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: resolution.identifier) else { return nil }
+        return container.appendingPathComponent(previewFileName)
+    }
+
+    fileprivate func previewSequence() -> Int64 {
+        (sharedDefaults?.object(forKey: previewSeqKey) as? NSNumber)?.int64Value ?? 0
     }
 
     /// Prepare the picker for the user gesture. This method deliberately does not tap it.
@@ -151,10 +180,12 @@ final class NativeScreenCastDelegate: IosScreenCastDelegate {
     private let bridge = ScreenCastBridge.shared
 
     override var pickerView: UIView { bridge.makePickerView() }
+    override var previewView: UIView { bridge.makePreviewView() }
     override var targetAvailable: Bool { bridge.targetAvailable }
     override func start() -> Bool { bridge.start() }
     override func stop() -> Bool { bridge.stop() }
     override func status() -> Int32 { Int32(bridge.status().rawValue) }
+    override func hasPreviewFrame() -> Bool { bridge.hasPreviewFrame() }
 }
 
 
@@ -235,5 +266,76 @@ private final class ScreenCastPickerControl: UIControl {
             if let found = systemControl(in: child) { return found }
         }
         return nil
+    }
+}
+
+/// Native preview surface that displays the throttled ReplayKit JPEG frames from the App Group.
+private final class ScreenCastPreviewView: UIView {
+    private weak var bridge: ScreenCastBridge?
+    private let imageView = UIImageView()
+    private var timer: Timer?
+    private var lastSeq: Int64 = -1
+
+    init(bridge: ScreenCastBridge) {
+        self.bridge = bridge
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        clipsToBounds = true
+        imageView.contentMode = .scaleAspectFit
+        imageView.backgroundColor = .clear
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(imageView)
+        NSLayoutConstraint.activate([
+            imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            imageView.topAnchor.constraint(equalTo: topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            startPolling()
+            refreshFrame()
+        } else {
+            stopPolling()
+        }
+    }
+
+    private func startPolling() {
+        guard timer == nil else { return }
+        let next = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            self?.refreshFrame()
+        }
+        RunLoop.main.add(next, forMode: .common)
+        timer = next
+    }
+
+    private func stopPolling() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func refreshFrame() {
+        guard let bridge else { return }
+        let state = bridge.status()
+        guard state == .active || state == .paused else {
+            if imageView.image != nil { imageView.image = nil }
+            lastSeq = -1
+            return
+        }
+        let seq = bridge.previewSequence()
+        guard seq > 0 else { return }
+        if seq == lastSeq && imageView.image != nil { return }
+        guard let url = bridge.previewFileURL(), let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return }
+        lastSeq = seq
+        imageView.image = image
+    }
+
+    deinit {
+        stopPolling()
     }
 }

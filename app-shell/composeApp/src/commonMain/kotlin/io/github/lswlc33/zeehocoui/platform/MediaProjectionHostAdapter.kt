@@ -256,10 +256,13 @@ public class MediaProjectionHostAdapter(
     @Composable
     override fun Preview(modifier: Modifier) {
         val state by snapshot.collectAsState()
+        val mediaState by media.snapshot.collectAsState()
         val request = state.request
+        val castLive = mediaState.cast.text("sessionActive") == "true" || mediaState.cast.text("previewReady") == "true"
         when {
             // Mirroring and car link show the live engine surface. Navigation has no surface
             // here: the page draws the real map, so a mirror preview can never fall back to a map.
+            request == null && castLive -> media.CarLifePreview(currentIdentity, modifier)
             request == null -> Box(modifier)
             request.mode == ProjectionMode.CarLink && useCarPlay(request) -> carPlay.Preview(modifier)
             request.mode == ProjectionMode.Navigation -> Box(modifier)
@@ -402,14 +405,15 @@ public class MediaProjectionHostAdapter(
         val outputRunning = engine.text("outputRunning") == "true"
         val testPattern = engine.text("testPattern") == "true"
         val castSession = cast.text("sessionActive") == "true"
+        val castPreviewReady = cast.text("previewReady") == "true"
         return NativeState(
             accepted = true,
             permissionGranted = engine.text("permissionGranted") == "true" ||
                 engine.text("localScreenRunning") == "true" || castSession,
             sourceReady = sourceReady(engine) || (navigation && castSession),
             connected = engine.text("connected") == "true" || cast.text("wifiVerified") == "true",
-            firstFrame = engine.text("firstFrame") == "true" || cast.text("phase") == "active",
-            previewAvailable = engine.text("previewAvailable") == "true" || castSession,
+            firstFrame = engine.text("firstFrame") == "true" || castPreviewReady,
+            previewAvailable = engine.text("previewAvailable") == "true" || castSession || castPreviewReady,
             outputStarted = outputRunning || castSession,
             message = engine.text("error", "connection", "output", fallback = engine.text("source"))
                 .ifBlank { cast.text("reason", fallback = cast.text("phase")) },

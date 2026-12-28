@@ -51,7 +51,7 @@ assert.match(page, /projectionHudTexts\(/);
 assert.match(page, /targetScreenX = 0\.72f/);
 assert.match(page, /targetScreenY = 0\.64f/);
 assert.match(page, /18\.2,\s*mapHeading/);
-assert.match(page, /formatHomeLocalDateTime\(System\.currentTimeMillis\(\) \+ outputRoute\.durationSeconds \* 1000L, "HH:mm"\)/);
+assert.match(page, /formatHomeLocalDateTime\(kotlin\.time\.Clock\.System\.now\(\)\.toEpochMilliseconds\(\) \+ outputRoute\.durationSeconds \* 1000L, "HH:mm"\)/);
 // The current position stays near 72% width / 64% height so the left half is free for route guidance.
 assert.match(mapView, /value\.targetScreenX, value\.targetScreenY/);
 assert.match(mapView, /ready\.setPadding\(anchorPadding\[0\], anchorPadding\[1\], anchorPadding\[2\], anchorPadding\[3\]\)/);

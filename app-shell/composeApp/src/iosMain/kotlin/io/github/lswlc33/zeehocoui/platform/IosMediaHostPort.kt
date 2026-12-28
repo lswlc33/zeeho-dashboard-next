@@ -102,6 +102,7 @@ public class IosMediaHostPort(
     private var castNetwork = IosCastNetwork("192.168.0.1", "", "", "ZEEHO")
     private var castWifiVerified = false
     private var castBroadcastProbed = false
+    private var castLastProbeAtMs = 0L
     private val castLogs = mutableListOf<String>()
 
     private data class IosCastNetwork(
@@ -796,8 +797,9 @@ public class IosMediaHostPort(
             is ProjectionContent.LocalCarLink -> carPlayProject(identity, action, args)
             is ProjectionContent.NavigationMap -> false
             null -> when (action) {
-                "status" -> { updateCarWithin(); true }
-                "stop" -> { screenCast?.stop(); carPlay?.stop(); true }
+                "status" -> { updateCarWithin(); refreshCastStatus(args); true }
+                "request-permission" -> screenProject(identity, "request-permission", args)
+                "stop" -> { screenCast?.stop(); carPlay?.stop(); refreshCastStatus(args); true }
                 "wifi-settings" -> openCastWifiSettings()
                 else -> false
             }
@@ -863,7 +865,9 @@ public class IosMediaHostPort(
     private suspend fun screenProject(identity: AppFeatureIdentity, action: String, args: JsonObject): Boolean {
         val delegate = screenCast ?: return false
         if (!repository.featureIdentityCurrent(identity)) return false
-        val network = parseCastNetwork(args)
+        val home = repository.state.value.responses["vehicle_home"]?.data as? JsonObject
+        val source = if (args.containsKey("wifiAddress") || args.containsKey("wifiSsid") || args.containsKey("ssid")) args else (home ?: args)
+        val network = parseCastNetwork(source)
         if (network != castNetwork) {
             castNetwork = network
             castWifiVerified = false
@@ -896,6 +900,31 @@ public class IosMediaHostPort(
         return ok
     }
 
+    private suspend fun refreshCastStatus(args: JsonObject) {
+        val delegate = screenCast ?: return
+        val home = repository.state.value.responses["vehicle_home"]?.data as? JsonObject
+        val source = if (args.containsKey("wifiAddress") || args.containsKey("wifiSsid") || args.containsKey("ssid")) args else home
+        val network = if (source != null) parseCastNetwork(source) else castNetwork
+        if (network != castNetwork && network.host.isNotBlank()) {
+            castNetwork = network
+            castWifiVerified = false
+            castBroadcastProbed = false
+        }
+        val state = delegate.status()
+        val nowMs = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
+        if (state == 3 && (!castWifiVerified && (!castBroadcastProbed || nowMs - castLastProbeAtMs >= 4_000L))) {
+            castBroadcastProbed = true
+            castLastProbeAtMs = nowMs
+            castWifiVerified = probeCast(castNetwork, "original")
+            addCastLog(if (castWifiVerified) "Broadcast is live; vehicle cast probe succeeded" else "Broadcast is live; vehicle cast probe did not answer")
+        }
+        if (state !in setOf(3, 4, 5)) {
+            castBroadcastProbed = false
+            castLastProbeAtMs = 0L
+        }
+        updateCastSnapshot(castNetwork, state)
+    }
+
     private fun updateCastSnapshot(network: IosCastNetwork, state: Int = screenCast?.status() ?: 0) {
         val delegate = screenCast
         val phase = when (state) {
@@ -910,6 +939,7 @@ public class IosMediaHostPort(
         mutable.update { it.copy(cast = buildJsonObject {
             put("phase", phase)
             put("sessionActive", state in setOf(2, 3, 4, 5))
+            put("previewReady", delegate?.hasPreviewFrame() == true)
             put("targetAvailable", delegate?.targetAvailable == true)
             put("wifiVerified", castWifiVerified)
             put("profileAvailable", delegate?.targetAvailable == true && network.profileReady)
@@ -960,8 +990,12 @@ public class IosMediaHostPort(
 
     @Composable
     override fun CarLifePreview(identity: AppFeatureIdentity?, modifier: Modifier) {
-        // iOS has no verified CarLife decoder or ReplayKit-to-CarLife encoder in this host.
-        Box(modifier)
+        val delegate = screenCast
+        if (delegate == null) {
+            Box(modifier)
+            return
+        }
+        UIKitView(modifier = modifier, factory = { delegate.previewView }, update = {})
     }
 
     override suspend fun wallpaper(

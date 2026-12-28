@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort
 import io.github.lswlc33.zeehocoui.platform.LocalProjectionHostPort
 import io.github.lswlc33.zeehocoui.platform.ProjectionCapability
@@ -139,6 +140,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -200,8 +202,15 @@ internal fun ProjectionWorkspacePage(
         },
     )
 
-    LaunchedEffect(identity) {
-        if (identity != null) runCatching { media.project(identity, "status") }
+    LaunchedEffect(identity, mode, media.usesSystemScreenCastPicker) {
+        if (identity == null) return@LaunchedEffect
+        runCatching { media.project(identity, "status") }
+        if (mode == ProjectionMode.Mirror && media.usesSystemScreenCastPicker) {
+            while (true) {
+                delay(500)
+                runCatching { media.project(identity, "status") }
+            }
+        }
     }
 
     fun runAction(block: suspend () -> Boolean) {
@@ -275,10 +284,13 @@ internal fun ProjectionWorkspacePage(
                 ProjectionHeroCard(mode, snapshot.phase, snapshot.message, snapshot.completedSteps)
             }
             item("projection-preview") {
+                val castMirror = mode == ProjectionMode.Mirror
+                val castPreviewReady = castMirror && mediaSnapshot.cast.text("previewReady") == "true"
+                val castSessionActive = castMirror && mediaSnapshot.cast.text("sessionActive") == "true"
                 ProjectionPreviewCard(
                     mode = mode,
-                    previewAvailable = snapshot.previewAvailable,
-                    frameReady = snapshot.firstFrame,
+                    previewAvailable = snapshot.previewAvailable || castSessionActive || castPreviewReady,
+                    frameReady = snapshot.firstFrame || castPreviewReady,
                     onOpenViewer = { viewer = true },
                     preview = { modifier -> host.Preview(modifier) },
                 )
