@@ -132,6 +132,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
     var reconnectAttempts by remember { mutableStateOf(0) }
     var showReconnect by remember { mutableStateOf(false) }
     var manualTrigger by remember { mutableStateOf(0) }
+    var lastResultCode by remember { mutableStateOf("") }
     val hostSession = LocalDeviceHostSession.current
     LaunchedEffect(hostSession, linked, busy, connState, manualTrigger, isGen3Meter) {
         if (isGen3Meter) return@LaunchedEffect
@@ -152,6 +153,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         val result = runCatching {
             hostSession.perform(DeviceHostCommand(DeviceHostAction.GaugeConnect, if (silent) mapOf("silent" to "true") else emptyMap()))
         }.getOrNull()
+        lastResultCode = result?.code.orEmpty()
         reconnectAttempts += 1
         val needsManual = result?.code in setOf("PERMISSION_REQUIRED", "BLUETOOTH_REQUIRED", "LOCATION_REQUIRED") ||
             connReason in setOf("PERMISSION_REQUIRED", "BLUETOOTH_REQUIRED", "authorization_expired")
@@ -325,6 +327,35 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                                 color = COUITheme.colorScheme.labelTertiary,
                             )
                         }
+                    }
+                    if (!linked) {
+                        val effectiveReason = connReason.ifBlank { lastResultCode }
+                        val inProgress = busy || connState in setOf("connecting", "reconnecting", "authenticating", "subscribing")
+                        val statusText = when {
+                            inProgress -> when {
+                                connState == "reconnecting" -> stringResource(Res.string.device_wiring_gauge_reconnecting)
+                                effectiveReason == "scanning" -> stringResource(Res.string.device_wiring_gauge_scanning)
+                                connState == "authenticating" || effectiveReason == "authenticating" -> stringResource(Res.string.device_wiring_gauge_authenticating)
+                                connState == "subscribing" || effectiveReason == "subscribing" -> stringResource(Res.string.device_wiring_gauge_subscribing)
+                                else -> stringResource(Res.string.device_wiring_gauge_connecting)
+                            }
+                            effectiveReason in setOf("PERMISSION_REQUIRED", "permission_denied") -> stringResource(Res.string.device_wiring_gauge_permission)
+                            effectiveReason in setOf("BLUETOOTH_REQUIRED", "bluetooth_disabled") -> stringResource(Res.string.device_wiring_gauge_bluetooth)
+                            effectiveReason == "no_devices" -> stringResource(Res.string.device_wiring_gauge_no_devices)
+                            effectiveReason in setOf("missing_bluetooth_material", "missing_bluetooth_address", "material_encoding") -> stringResource(Res.string.device_wiring_gauge_material_missing)
+                            effectiveReason == "owner_not_verified" -> stringResource(Res.string.device_wiring_gauge_owner_required)
+                            effectiveReason in setOf("auth_failed", "auth_timeout", "challenge_invalid") || effectiveReason.startsWith("ble_auth_rejected") -> stringResource(Res.string.device_wiring_gauge_auth_failed)
+                            effectiveReason in setOf("connect_failed", "connect_timeout", "gatt_error", "service_missing", "notify_failed") -> stringResource(Res.string.device_wiring_gauge_connect_failed)
+                            else -> stringResource(Res.string.device_wiring_gauge_disconnected)
+                        }
+                        Text(
+                            text = statusText,
+                            style = COUITheme.textStyles.bodyXS,
+                            color = if (inProgress) COUITheme.colorScheme.labelSecondary else COUITheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        )
                     }
                     DeviceGaugeSpeedDial(
                         value = metric("speedKph")?.let { androidDeviceNumber(it, 0) } ?: unknown,

@@ -233,7 +233,6 @@ private final class ReplayCastServer {
     private var keepaliveTimers: [DispatchSourceTimer] = []
     private var config: CastWire.CaptureConfig?
     private var encoder: VTCompressionSession?
-    private var transferSession: VTPixelTransferSession?
     private var pixelPool: CVPixelBufferPool?
     private var poolWidth = 0
     private var poolHeight = 0
@@ -344,13 +343,6 @@ private final class ReplayCastServer {
     }
 
     private func prepareScaler(width: Int, height: Int) {
-        if transferSession == nil {
-            var session: VTPixelTransferSession?
-            if VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &session) == noErr, let session {
-                VTSessionSetProperty(session, key: kVTPixelTransferPropertyKey_ScalingMode, value: kVTScalingMode_Letterbox)
-                transferSession = session
-            }
-        }
         if pixelPool == nil || poolWidth != width || poolHeight != height {
             pixelPool = nil
             let attrs: [CFString: Any] = [
@@ -376,12 +368,9 @@ private final class ReplayCastServer {
         guard let pool = pixelPool else { return nil }
         var dest: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &dest) == kCVReturnSuccess, let dest else { return nil }
-        if orientation == .up, let session = transferSession {
-            guard VTPixelTransferSessionTransferImage(session, from: source, to: dest) == noErr else { return nil }
-            return dest
-        }
         autoreleasepool {
-            let oriented = CIImage(cvPixelBuffer: source).oriented(orientation)
+            let raw = CIImage(cvPixelBuffer: source)
+            let oriented = orientation == .up ? raw : raw.oriented(orientation)
             let srcExtent = oriented.extent
             let targetRect = CGRect(x: 0, y: 0, width: width, height: height)
             let scale = min(targetRect.width / max(1, srcExtent.width), targetRect.height / max(1, srcExtent.height))
@@ -715,7 +704,6 @@ private final class ReplayCastServer {
         connections.forEach { $0.cancel() }
         connections.removeAll()
         if let encoder { VTCompressionSessionInvalidate(encoder); self.encoder = nil }
-        if let transferSession { VTPixelTransferSessionInvalidate(transferSession); self.transferSession = nil }
         pixelPool = nil
         poolWidth = 0
         poolHeight = 0

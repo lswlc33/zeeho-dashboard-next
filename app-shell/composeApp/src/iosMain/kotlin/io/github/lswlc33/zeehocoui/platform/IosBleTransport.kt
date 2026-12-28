@@ -13,6 +13,7 @@ import platform.CoreBluetooth.*
 import platform.Foundation.NSData
 import platform.Foundation.NSError
 import platform.Foundation.NSNumber
+import platform.Foundation.NSUUID
 import platform.Foundation.dataWithBytes
 import platform.darwin.NSObject
 import platform.darwin.dispatch_get_main_queue
@@ -35,6 +36,7 @@ internal data class IosBleScannedDevice(
     val rssi: Int,
     val serviceUuids: List<String>,
     val peripheral: CBPeripheral,
+    val manufacturerData: ByteArray = ByteArray(0),
 )
 
 internal data class IosBleCharacteristicInfo(
@@ -64,10 +66,12 @@ internal class IosBleTransport {
     private var pendingConnect: CancellableContinuation<Boolean>? = null
     private var pendingDiscover: CancellableContinuation<List<IosBleCharacteristicInfo>>? = null
     private var pendingWrite: CancellableContinuation<Boolean>? = null
+    private var pendingNotify: CancellableContinuation<Boolean>? = null
     private var pendingServicesCount = 0
     private var pendingConnectPeripheral: CBPeripheral? = null
     private var pendingDiscoverPeripheral: CBPeripheral? = null
     private var pendingWriteCharacteristic: CBCharacteristic? = null
+    private var pendingNotifyCharacteristic: CBCharacteristic? = null
     private var discoverGeneration = 0
 
     fun ensureCentral(): CBCentralManager {
@@ -132,6 +136,20 @@ internal class IosBleTransport {
 
     fun findPeripheral(id: String): CBPeripheral? = discoveredPeripherals[id]?.peripheral
 
+    fun retrieveConnectedPeripherals(serviceUuids: List<String>): List<CBPeripheral> {
+        val mgr = ensureCentral()
+        if (mgr.state != CBManagerStatePoweredOn || serviceUuids.isEmpty()) return emptyList()
+        val uuids = serviceUuids.map { CBUUID.UUIDWithString(it) }
+        return mgr.retrieveConnectedPeripheralsWithServices(uuids).mapNotNull { it as? CBPeripheral }
+    }
+
+    fun retrievePeripheral(id: String): CBPeripheral? {
+        val mgr = ensureCentral()
+        if (mgr.state != CBManagerStatePoweredOn || id.isBlank()) return null
+        val nsuuid = runCatching { NSUUID(uUIDString = id) }.getOrNull() ?: return null
+        return mgr.retrievePeripheralsWithIdentifiers(listOf(nsuuid)).firstOrNull() as? CBPeripheral
+    }
+
     suspend fun connect(
         peripheral: CBPeripheral,
         timeoutMs: Long = 10_000L,
@@ -188,6 +206,25 @@ internal class IosBleTransport {
         return true
     }
 
+    suspend fun enableNotifyAndWait(characteristicUuid: String, timeoutMs: Long = 3_000L): Boolean {
+        val peripheral = connectedPeripheral ?: return false
+        val target = characteristics.values.firstOrNull {
+            it.uuid.equals(characteristicUuid, ignoreCase = true) ||
+                it.uuid.endsWith(characteristicUuid, ignoreCase = true)
+        } ?: return false
+        if (target.characteristic.isNotifying) return true
+        return withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                pendingNotify = cont
+                pendingNotifyCharacteristic = target.characteristic
+                cont.invokeOnCancellation {
+                    if (pendingNotify === cont) { pendingNotify = null; pendingNotifyCharacteristic = null }
+                }
+                peripheral.setNotifyValue(true, forCharacteristic = target.characteristic)
+            }
+        } ?: target.characteristic.isNotifying
+    }
+
     suspend fun write(
         characteristicUuid: String,
         payload: ByteArray,
@@ -199,26 +236,33 @@ internal class IosBleTransport {
             it.uuid.equals(characteristicUuid, ignoreCase = true) ||
                 it.uuid.endsWith(characteristicUuid, ignoreCase = true)
         } ?: return false
-        val nsData = payload.toNSData()
-        val writeType = if (withResponse && (target.characteristic.properties and CBCharacteristicPropertyWrite) != 0uL) {
-            CBCharacteristicWriteWithResponse
-        } else {
-            CBCharacteristicWriteWithoutResponse
-        }
-        if (writeType == CBCharacteristicWriteWithoutResponse) {
-            peripheral.writeValue(nsData, forCharacteristic = target.characteristic, type = writeType)
-            return true
-        }
-        return withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine { cont ->
-                pendingWrite = cont
-                pendingWriteCharacteristic = target.characteristic
-                cont.invokeOnCancellation {
-                    if (pendingWrite === cont) { pendingWrite = null; pendingWriteCharacteristic = null }
-                }
+        val useWithResponse = withResponse && (target.characteristic.properties and CBCharacteristicPropertyWrite) != 0uL
+        val writeType = if (useWithResponse) CBCharacteristicWriteWithResponse else CBCharacteristicWriteWithoutResponse
+        val chunkLimit = peripheral.maximumWriteValueLengthForType(writeType).toInt().coerceAtLeast(20)
+        var offset = 0
+        while (offset < payload.size || (payload.isEmpty() && offset == 0)) {
+            val end = (offset + chunkLimit).coerceAtMost(payload.size)
+            val chunk = if (offset == 0 && end == payload.size) payload else payload.copyOfRange(offset, end)
+            val nsData = chunk.toNSData()
+            if (!useWithResponse) {
                 peripheral.writeValue(nsData, forCharacteristic = target.characteristic, type = writeType)
+            } else {
+                val ok = withTimeoutOrNull(timeoutMs) {
+                    suspendCancellableCoroutine { cont ->
+                        pendingWrite = cont
+                        pendingWriteCharacteristic = target.characteristic
+                        cont.invokeOnCancellation {
+                            if (pendingWrite === cont) { pendingWrite = null; pendingWriteCharacteristic = null }
+                        }
+                        peripheral.writeValue(nsData, forCharacteristic = target.characteristic, type = writeType)
+                    }
+                } ?: false
+                if (!ok) return false
             }
-        } ?: false
+            if (payload.isEmpty()) break
+            offset = end
+        }
+        return true
     }
 
     fun maxWriteLength(withResponse: Boolean = false): Int {
@@ -244,9 +288,11 @@ internal class IosBleTransport {
         pendingConnect?.let { if (it.isActive) it.resume(false) }; pendingConnect = null
         pendingDiscover?.let { if (it.isActive) it.resume(emptyList()) }; pendingDiscover = null
         pendingWrite?.let { if (it.isActive) it.resume(false) }; pendingWrite = null
+        pendingNotify?.let { if (it.isActive) it.resume(false) }; pendingNotify = null
         pendingConnectPeripheral = null
         pendingDiscoverPeripheral = null
         pendingWriteCharacteristic = null
+        pendingNotifyCharacteristic = null
         discoverGeneration++
         onNotifyData = null
         onDisconnected = null
@@ -274,12 +320,14 @@ internal class IosBleTransport {
             val services = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? List<*>)
                 ?.mapNotNull { (it as? CBUUID)?.UUIDString }
                 .orEmpty()
+            val mfgData = (advertisementData[CBAdvertisementDataManufacturerDataKey] as? NSData)?.toByteArray() ?: ByteArray(0)
             val device = IosBleScannedDevice(
                 id = id,
                 name = name,
                 rssi = RSSI.intValue,
                 serviceUuids = services,
                 peripheral = didDiscoverPeripheral,
+                manufacturerData = mfgData,
             )
             discoveredPeripherals[id] = device
             onScanDevice?.invoke(device)
@@ -378,6 +426,19 @@ internal class IosBleTransport {
             if (bytes.isNotEmpty()) {
                 onNotifyData?.invoke(didUpdateValueForCharacteristic.UUID.UUIDString, bytes)
             }
+        }
+
+        @ObjCSignatureOverride
+        override fun peripheral(
+            peripheral: CBPeripheral,
+            didUpdateNotificationStateForCharacteristic: CBCharacteristic,
+            error: NSError?,
+        ) {
+            if (pendingNotifyCharacteristic?.UUID?.UUIDString != didUpdateNotificationStateForCharacteristic.UUID.UUIDString) return
+            val cont = pendingNotify ?: return
+            pendingNotify = null
+            pendingNotifyCharacteristic = null
+            if (cont.isActive) cont.resume(error == null && didUpdateNotificationStateForCharacteristic.isNotifying)
         }
 
         @ObjCSignatureOverride

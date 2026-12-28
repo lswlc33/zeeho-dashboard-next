@@ -127,4 +127,17 @@
     <string name="ota_spp_install">正在等待仪表接受刷写请求</string>
     <string name="ota_spp_installing">仪表已接受刷写请求。请保持供电，重启后核对版本。\nSHA-256\n%1$s</string>
     <string name="ota_spp_unknown">仪表可能已开始刷写，结果未知。请保持供电，查看仪表状态并在重启后核对版本。核实前请勿重复发送。</string>
+    <string name="device_wiring_gauge_connecting">正在连接车辆蓝牙…</string>
+    <string name="device_wiring_gauge_scanning">正在搜索车辆蓝牙…</string>
+    <string name="device_wiring_gauge_authenticating">正在认证车辆蓝牙…</string>
+    <string name="device_wiring_gauge_subscribing">正在订阅仪表数据…</string>
+    <string name="device_wiring_gauge_reconnecting">连接中断，正在重连…</string>
+    <string name="device_wiring_gauge_no_devices">未搜索到车辆蓝牙，请靠近车辆并确保已通电</string>
+    <string name="device_wiring_gauge_material_missing">未获取到车辆蓝牙密钥，请返回首页刷新车辆数据</string>
+    <string name="device_wiring_gauge_auth_failed">车辆蓝牙认证失败，请靠近车辆后点击重连</string>
+    <string name="device_wiring_gauge_connect_failed">车辆蓝牙连接失败，请点击右上角重连</string>
+    <string name="device_wiring_gauge_permission">缺少蓝牙权限，请点击右上角重连以授权</string>
+    <string name="device_wiring_gauge_bluetooth">请先开启系统蓝牙，再点击重连</string>
+    <string name="device_wiring_gauge_owner_required">仅车主账号可连接孪生仪表</string>
+    <string name="device_wiring_gauge_disconnected">未连接车辆蓝牙</string>
 </resources>

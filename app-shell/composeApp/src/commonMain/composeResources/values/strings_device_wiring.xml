@@ -127,4 +127,17 @@
     <string name="ota_spp_install">Waiting for the instrument to accept the installation request</string>
     <string name="ota_spp_installing">The instrument accepted the installation request. Keep it powered on and check the version after restart.\nSHA-256\n%1$s</string>
     <string name="ota_spp_unknown">Installation may have started. The outcome is unknown. Keep the instrument powered on and check its status and version after restart. Do not send again until verified.</string>
+    <string name="device_wiring_gauge_connecting">Connecting to vehicle Bluetooth…</string>
+    <string name="device_wiring_gauge_scanning">Searching for vehicle Bluetooth…</string>
+    <string name="device_wiring_gauge_authenticating">Authenticating vehicle Bluetooth…</string>
+    <string name="device_wiring_gauge_subscribing">Subscribing to gauge telemetry…</string>
+    <string name="device_wiring_gauge_reconnecting">Connection lost, reconnecting…</string>
+    <string name="device_wiring_gauge_no_devices">Vehicle Bluetooth not found. Move closer with vehicle powered on.</string>
+    <string name="device_wiring_gauge_material_missing">Vehicle Bluetooth key unavailable. Refresh vehicle data on Home.</string>
+    <string name="device_wiring_gauge_auth_failed">Vehicle Bluetooth authentication failed. Move closer and reconnect.</string>
+    <string name="device_wiring_gauge_connect_failed">Vehicle Bluetooth connection failed. Tap Reconnect.</string>
+    <string name="device_wiring_gauge_permission">Bluetooth permission required. Tap Reconnect to authorize.</string>
+    <string name="device_wiring_gauge_bluetooth">Turn on system Bluetooth, then tap Reconnect.</string>
+    <string name="device_wiring_gauge_owner_required">Only the vehicle owner account can connect the twin gauge.</string>
+    <string name="device_wiring_gauge_disconnected">Vehicle Bluetooth not connected</string>
 </resources>

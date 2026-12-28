@@ -8,6 +8,10 @@ import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.ui.AndroidDeviceGaugeFormula
+import io.github.lswlc33.zeehoshared.SharedProtocol
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
+import platform.CoreBluetooth.CBPeripheral
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
@@ -70,6 +74,13 @@ private class IosDeviceHostSession(
     private var pickerSession: BinaryPickerDelegate? = null
     private var closed = false
     private var revisionCounter = 0
+    private val gaugeProtocol = SharedProtocol()
+    private val gaugeMetrics = LinkedHashMap<String, JsonElement>()
+    private var gaugeWaitCommand: Int? = null
+    private var gaugeWaitDeferred: CompletableDeferred<JsonObject>? = null
+    private var gaugeConnected = false
+    private var gaugeDeviceName = ""
+    private var gaugeGpsSpeedKph: Double? = null
 
     private var selectedControllerCharUuid: String? = null
     private var controllerChars: List<IosBleCharacteristicInfo> = emptyList()
@@ -190,8 +201,7 @@ private class IosDeviceHostSession(
 
             DeviceHostAction.GaugeConnect -> handleGaugeConnect(command.params)
             DeviceHostAction.GaugeDisconnect -> {
-                ble.disconnect()
-                mutable.update { it.copy(gauge = buildJsonObject { put("state", "disconnected"); put("connected", false) }) }
+                resetGaugeSession("disconnected", "")
                 DeviceHostResult("DEVICE_SAVED", true)
             }
 
@@ -295,12 +305,8 @@ private class IosDeviceHostSession(
         val status = mgr.authorizationStatus
         if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) return false
         val delegate = GpsSpeedDelegate { speedKph ->
-            mutable.update { snap ->
-                val cur = snap.gauge.toMutableMap()
-                cur["speedKph"] = JsonPrimitive(speedKph)
-                cur["gps"] = JsonPrimitive(true)
-                snap.copy(gauge = JsonObject(cur))
-            }
+            gaugeGpsSpeedKph = speedKph
+            if (gaugeConnected || mutable.value.gpsMode == "always") publishGaugeTelemetry()
         }
         locationDelegate = delegate
         mgr.delegate = delegate
@@ -314,57 +320,271 @@ private class IosDeviceHostSession(
         locationDelegate = null
     }
 
+    private fun resetGaugeSession(state: String, reason: String) {
+        gaugeConnected = false
+        gaugeDeviceName = ""
+        gaugeMetrics.clear()
+        gaugeProtocol.clearStream()
+        gaugeWaitCommand = null
+        gaugeWaitDeferred?.cancel()
+        gaugeWaitDeferred = null
+        ble.disconnect()
+        mutable.update {
+            it.copy(gauge = buildJsonObject {
+                put("state", state)
+                put("connected", false)
+                put("busy", false)
+                if (reason.isNotEmpty()) put("reason", reason)
+            })
+        }
+    }
+
+    private fun updateGaugeProgress(state: String, reason: String = "") {
+        mutable.update {
+            it.copy(gauge = buildJsonObject {
+                put("state", state)
+                put("connected", false)
+                put("busy", true)
+                if (reason.isNotEmpty()) put("reason", reason)
+            })
+        }
+    }
+
+    private fun publishGaugeTelemetry() {
+        val vehicleSpeed = (gaugeMetrics["speedKph"] as? JsonPrimitive)?.doubleOrNull?.takeIf(Double::isFinite)
+        val gpsSpeed = when (mutable.value.gpsMode) {
+            "always" -> gaugeGpsSpeedKph
+            "above_45" -> gaugeGpsSpeedKph?.takeIf { vehicleSpeed != null && vehicleSpeed >= 45.0 }
+            else -> null
+        }
+        val output = buildJsonObject {
+            put("state", if (gaugeConnected) "connected" else "disconnected")
+            put("connected", gaugeConnected)
+            put("busy", false)
+            if (gaugeDeviceName.isNotEmpty()) put("deviceName", gaugeDeviceName)
+            gaugeMetrics.forEach { (k, v) -> put(k, v) }
+            (gpsSpeed ?: vehicleSpeed)?.let { put("speedKph", it) }
+            put("gps", gpsSpeed != null)
+        }
+        mutable.update { it.copy(gauge = output) }
+    }
+
+    private suspend fun loadGaugeBleMaterial(): Triple<String, String, String>? {
+        fun extract(obj: JsonObject?): Triple<String, String, String>? {
+            if (obj == null) return null
+            val mac = obj.text("bluetoothAddress").trim().uppercase()
+            val enc = obj["encryptInfo"] as? JsonObject ?: return null
+            val key = enc.text("key").trim()
+            val encryptValue = enc.text("encryptValue").trim()
+            if (key.isEmpty() || encryptValue.length != 128) return null
+            return Triple(mac, key, encryptValue)
+        }
+        extract(repository.state.value.responses["vehicle_home"]?.takeIf { it.ok }?.obj())?.let { return it }
+        val fetched = runCatching { repository.callFeature(identity, "vehicle_home") }.getOrNull()?.takeIf { it.ok }?.obj()
+        extract(fetched)?.let { return it }
+        val setInfo = repository.state.value.responses["vehicle_set_info"]?.takeIf { it.ok }?.obj()
+        return extract(setInfo)
+    }
+
+    private fun macToBytes(mac: String): ByteArray? {
+        val clean = mac.replace(":", "").replace("-", "").trim()
+        if (clean.length != 12) return null
+        return hexToBytes(clean)
+    }
+
+    private fun containsSubarray(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty() || haystack.size < needle.size) return false
+        for (i in 0..(haystack.size - needle.size)) {
+            var ok = true
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) { ok = false; break }
+            }
+            if (ok) return true
+        }
+        return false
+    }
+
+    private fun matchesGaugeDevice(dev: IosBleScannedDevice, mac: String): Boolean {
+        if (dev.serviceUuids.any { it.contains("B354", ignoreCase = true) }) return true
+        val macBytes = macToBytes(mac)
+        if (macBytes != null && dev.manufacturerData.isNotEmpty()) {
+            if (containsSubarray(dev.manufacturerData, macBytes)) return true
+            if (containsSubarray(dev.manufacturerData, macBytes.reversedArray())) return true
+        }
+        val upperName = dev.name.uppercase().replace(":", "").replace("-", "")
+        val cleanMac = mac.replace(":", "").replace("-", "").uppercase()
+        if (cleanMac.length == 12 && (upperName.contains(cleanMac.takeLast(6)) || upperName.contains(cleanMac.takeLast(4)))) return true
+        return upperName.contains("ZEEHO") || upperName.contains("CFMOTO") || upperName.contains("TBOX")
+    }
+
+    private suspend fun discoverGaugePeripheral(mac: String): CBPeripheral? {
+        // 1. Already connected to iOS (e.g. via system Bluetooth / official app) — scanning never returns these.
+        ble.retrieveConnectedPeripherals(listOf(ZeehoBleUuids.BLE1_SERVICE)).firstOrNull()?.let { return it }
+        // 2. Previously matched CoreBluetooth peripheral UUID for this VIN.
+        val savedUuid = defaults.stringForKey(KEY_GAUGE_PERIPHERAL_PREFIX + identity.vin).orEmpty()
+        if (savedUuid.isNotBlank()) {
+            ble.retrievePeripheral(savedUuid)?.let { return it }
+        }
+        // 3. Filtered scan for BLE1 service UUID.
+        val filteredHit = CompletableDeferred<CBPeripheral>()
+        ble.startScan(listOf(ZeehoBleUuids.BLE1_SERVICE)) { dev ->
+            if (!filteredHit.isCompleted) filteredHit.complete(dev.peripheral)
+        }
+        val byService = withTimeoutOrNull(2_500L) { filteredHit.await() }
+        ble.stopScan()
+        if (byService != null) return byService
+        // 4. Unfiltered scan matching MAC in manufacturer data or device name.
+        val broadHit = CompletableDeferred<CBPeripheral>()
+        ble.startScan(emptyList()) { dev ->
+            if (!broadHit.isCompleted && matchesGaugeDevice(dev, mac)) broadHit.complete(dev.peripheral)
+        }
+        val byBroad = withTimeoutOrNull(3_500L) { broadHit.await() }
+        ble.stopScan()
+        return byBroad
+    }
+
+    private fun handleGaugeNotify(bytes: ByteArray) {
+        if (bytes.isEmpty() || closed) return
+        val nowMs = (NSDate().timeIntervalSince1970 * 1000.0).toLong().coerceAtLeast(0L)
+        val decodedText = gaugeProtocol.feedFramesJSON(bytes.toHex(), nowMs)
+        val parsed = runCatching { Json.parseToJsonElement(decodedText).jsonObject }.getOrNull() ?: return
+        val frames = parsed["frames"] as? JsonArray ?: return
+        var telemetryUpdated = false
+        for (element in frames) {
+            val frame = element as? JsonObject ?: continue
+            val cmd = frame["command"]?.jsonPrimitive?.intOrNull ?: continue
+            val waiterCmd = gaugeWaitCommand
+            val waiter = gaugeWaitDeferred
+            if (waiter != null && waiterCmd != null && (cmd == waiterCmd || (waiterCmd == BLE1_DEFAULT_RESULT && cmd == BLE1_DASH_RESULT))) {
+                gaugeWaitCommand = null
+                gaugeWaitDeferred = null
+                waiter.complete(frame)
+            }
+            if (cmd == BLE1_DASH_RESULT || cmd == BLE1_PERIOD_RESULT) {
+                val telemetry = frame["telemetry"] as? JsonObject
+                if (telemetry != null) {
+                    telemetry.forEach { (k, v) -> gaugeMetrics[k] = v }
+                    if (cmd == BLE1_DASH_RESULT) {
+                        val rawFields = (frame["rawFields"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+                        val present = rawFields.mapNotNull { it["field"]?.jsonPrimitive?.intOrNull }.toSet()
+                        if (present.size == rawFields.size && (2..4).all { it in present }) {
+                            if (5 !in present) gaugeMetrics["modeRaw"] = JsonPrimitive(0)
+                            if (6 !in present) gaugeMetrics["lightRaw"] = JsonPrimitive(0)
+                        }
+                    }
+                    telemetryUpdated = true
+                }
+            }
+        }
+        if (telemetryUpdated && gaugeConnected) publishGaugeTelemetry()
+    }
+
+    private suspend fun sendGaugeCommand(command: Int, payloadHex: String, expectCommand: Int, timeoutMs: Long): JsonObject? {
+        val frameHex = gaugeProtocol.encodeFrameHex(command, payloadHex)
+        if (frameHex.startsWith("error:")) return null
+        val frameBytes = hexToBytes(frameHex) ?: return null
+        val deferred = CompletableDeferred<JsonObject>()
+        gaugeWaitCommand = expectCommand
+        gaugeWaitDeferred = deferred
+        val written = ble.write(ZeehoBleUuids.WRITE_CHAR, frameBytes, withResponse = true)
+        if (!written) {
+            if (gaugeWaitDeferred === deferred) { gaugeWaitCommand = null; gaugeWaitDeferred = null }
+            return null
+        }
+        val reply = withTimeoutOrNull(timeoutMs) { deferred.await() }
+        if (gaugeWaitDeferred === deferred) { gaugeWaitCommand = null; gaugeWaitDeferred = null }
+        return reply
+    }
+
     private suspend fun handleGaugeConnect(params: Map<String, String>): DeviceHostResult {
         val silent = params["silent"] == "true"
         if (!ble.isAuthorized()) {
             ble.requestAuthorizationIfNeeded(!silent)
+            resetGaugeSession("error", "PERMISSION_REQUIRED")
             return DeviceHostResult("PERMISSION_REQUIRED", false)
         }
-        if (!ble.waitForPoweredOn()) return DeviceHostResult("BLUETOOTH_REQUIRED", false)
-        mutable.update { it.copy(gauge = buildJsonObject { put("state", "connecting"); put("connected", false); put("busy", true) }) }
-        var matched: IosBleScannedDevice? = null
-        ble.startScan(listOf(ZeehoBleUuids.BLE1_SERVICE, ZeehoBleUuids.OBD_SERVICE)) { dev ->
-            if (matched == null) matched = dev
+        if (!ble.waitForPoweredOn()) {
+            resetGaugeSession("error", "BLUETOOTH_REQUIRED")
+            return DeviceHostResult("BLUETOOTH_REQUIRED", false)
         }
-        delay(2_500L)
-        ble.stopScan()
-        val target = matched ?: run {
-            mutable.update { it.copy(gauge = buildJsonObject { put("state", "disconnected"); put("connected", false); put("reason", "no_devices") }) }
+        updateGaugeProgress("connecting", "loading_material")
+        val material = loadGaugeBleMaterial() ?: run {
+            resetGaugeSession("error", "missing_bluetooth_material")
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
+        val (bleMac, aesKey, encryptValueHex) = material
+        updateGaugeProgress("connecting", "scanning")
+        val target = discoverGaugePeripheral(bleMac) ?: run {
+            resetGaugeSession("error", "no_devices")
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        }
+        updateGaugeProgress("connecting", "connecting")
+        gaugeProtocol.clearStream()
+        gaugeMetrics.clear()
         val chars = ble.connect(
-            peripheral = target.peripheral,
-            onNotify = { _, bytes ->
-                if (bytes.isNotEmpty()) {
-                    mutable.update { snap ->
-                        val cur = snap.gauge.toMutableMap()
-                        cur["state"] = JsonPrimitive("connected")
-                        cur["connected"] = JsonPrimitive(true)
-                        cur["busy"] = JsonPrimitive(false)
-                        cur["lastPacketBytes"] = JsonPrimitive(bytes.size)
-                        snap.copy(gauge = JsonObject(cur))
-                    }
-                }
-            },
+            peripheral = target,
+            onNotify = { _, bytes -> handleGaugeNotify(bytes) },
             onDisconnect = {
-                mutable.update { it.copy(gauge = buildJsonObject { put("state", "disconnected"); put("connected", false) }) }
+                resetGaugeSession("disconnected", "gatt_disconnected")
             },
         )
         if (chars == null) {
-            mutable.update { it.copy(gauge = buildJsonObject { put("state", "disconnected"); put("connected", false); put("reason", "connect_failed") }) }
+            defaults.removeObjectForKey(KEY_GAUGE_PERIPHERAL_PREFIX + identity.vin)
+            resetGaugeSession("error", "connect_failed")
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
-        ble.enableNotify(ZeehoBleUuids.NOTIFY_CHAR)
-        ble.enableNotify(ZeehoBleUuids.OBD_NOTIFY_CHAR)
-        if (mutable.value.gpsMode != "off") startGpsUpdates()
-        mutable.update {
-            it.copy(gauge = buildJsonObject {
-                put("state", "connected"); put("connected", true); put("busy", false); put("deviceName", target.name)
-            })
+        val hasWrite = chars.any { it.uuid.equals(ZeehoBleUuids.WRITE_CHAR, ignoreCase = true) || it.uuid.endsWith(ZeehoBleUuids.WRITE_CHAR, ignoreCase = true) }
+        val hasNotify = chars.any { it.uuid.equals(ZeehoBleUuids.NOTIFY_CHAR, ignoreCase = true) || it.uuid.endsWith(ZeehoBleUuids.NOTIFY_CHAR, ignoreCase = true) }
+        if (!hasWrite || !hasNotify) {
+            defaults.removeObjectForKey(KEY_GAUGE_PERIPHERAL_PREFIX + identity.vin)
+            resetGaugeSession("error", "service_missing")
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
+        defaults.setObject(target.identifier.UUIDString, forKey = KEY_GAUGE_PERIPHERAL_PREFIX + identity.vin)
+        defaults.synchronize()
+        if (!ble.enableNotifyAndWait(ZeehoBleUuids.NOTIFY_CHAR)) {
+            resetGaugeSession("error", "notify_failed")
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        }
+        // BLE1 3-step challenge-response authentication: 90 -> 91 -> 92 -> 93.
+        updateGaugeProgress("authenticating", "authenticating")
+        val authPayloadHex = "0a40" + encryptValueHex.lowercase()
+        val challengeFrame = sendGaugeCommand(BLE1_AUTH, authPayloadHex, BLE1_CHALLENGE, 8_000L) ?: run {
+            resetGaugeSession("error", "auth_timeout")
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        }
+        val challengeRawFields = (challengeFrame["rawFields"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val challengeBytesHex = challengeRawFields.firstOrNull {
+            it["field"]?.jsonPrimitive?.intOrNull == 1 && it["wire"]?.jsonPrimitive?.intOrNull == 2
+        }?.get("bytesHex")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val challengeCipherText = hexToBytes(challengeBytesHex)?.decodeToString().orEmpty()
+        val responsePayloadHex = if (challengeCipherText.isNotEmpty()) gaugeProtocol.challengeResponseHex(challengeCipherText, aesKey) else "error:challenge_invalid"
+        if (responsePayloadHex.startsWith("error:")) {
+            resetGaugeSession("error", "challenge_invalid")
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        }
+        val authResultFrame = sendGaugeCommand(BLE1_RESPONSE, responsePayloadHex, BLE1_AUTH_RESULT, 8_000L) ?: run {
+            resetGaugeSession("error", "auth_timeout")
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        }
+        val resultRawFields = (authResultFrame["rawFields"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val authStatus = resultRawFields.firstOrNull {
+            it["field"]?.jsonPrimitive?.intOrNull == 1 && it["wire"]?.jsonPrimitive?.intOrNull == 0
+        }?.get("numericBits")?.jsonPrimitive?.longOrNull ?: -1L
+        if (authStatus != 0L) {
+            resetGaugeSession("error", "auth_failed")
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        }
+        // Start Dash (114 -> F2/F3) and Periodic (124 -> FC/FD) telemetry streams.
+        updateGaugeProgress("subscribing", "subscribing")
+        sendGaugeCommand(BLE1_VIRTUAL, "0801", BLE1_DEFAULT_RESULT, 4_000L)
+        sendGaugeCommand(BLE1_PERIOD, "0801", BLE1_PERIOD_ACK, 4_000L)
+        gaugeConnected = true
+        gaugeDeviceName = target.name.orEmpty()
+        if (mutable.value.gpsMode != "off") startGpsUpdates()
+        publishGaugeTelemetry()
         return DeviceHostResult("DEVICE_SAVED", true)
     }
-
     private suspend fun handleControllerConnect(params: Map<String, String>): DeviceHostResult {
         val automatic = params["automatic"] == "true"
         if (!ble.isAuthorized()) {
@@ -1064,6 +1284,11 @@ private class IosDeviceHostSession(
         firmwareFile?.discard(); firmwareFile = null
         pickedPackageBytes?.fill(0); pickedPackageBytes = null
         pickedAudioBytes?.fill(0); pickedAudioBytes = null
+        gaugeConnected = false
+        gaugeWaitCommand = null
+        gaugeWaitDeferred?.cancel()
+        gaugeWaitDeferred = null
+        gaugeProtocol.clearStream()
         stopGpsUpdates()
         ble.close()
         scope.cancel()
@@ -1077,6 +1302,17 @@ private class IosDeviceHostSession(
         private const val KEY_BOOST_THRESHOLD = "zeehocoui.gauge.boost_threshold.v1"
         private const val KEY_GPS_MODE = "zeehocoui.gauge.gps_mode.v1"
         private const val KEY_EXTERNAL_REMEMBERED = "zeehocoui.external.remembered.v1"
+        private const val KEY_GAUGE_PERIPHERAL_PREFIX = "zeehocoui.gauge.peripheral.v1."
+        private const val BLE1_AUTH = 90
+        private const val BLE1_CHALLENGE = 91
+        private const val BLE1_RESPONSE = 92
+        private const val BLE1_AUTH_RESULT = 93
+        private const val BLE1_VIRTUAL = 114
+        private const val BLE1_PERIOD = 124
+        private const val BLE1_DEFAULT_RESULT = 0xf2
+        private const val BLE1_DASH_RESULT = 0xf3
+        private const val BLE1_PERIOD_ACK = 0xfc
+        private const val BLE1_PERIOD_RESULT = 0xfd
     }
 }
 
@@ -1105,4 +1341,15 @@ private class BinaryPickerDelegate(
     override fun documentPickerWasCancelled(controller: UIDocumentPickerViewController) {
         onDone(null)
     }
+}private fun ByteArray.toHex(): String = joinToString("") { b -> val v = b.toInt() and 0xff; "0123456789abcdef"[v ushr 4].toString() + "0123456789abcdef"[v and 0x0f] }
+private fun hexToBytes(hex: String): ByteArray? {
+    val clean = hex.trim()
+    if (clean.length % 2 != 0) return null
+    val out = ByteArray(clean.length / 2)
+    for (i in out.indices) {
+        val hi = clean[i * 2].digitToIntOrNull(16) ?: return null
+        val lo = clean[i * 2 + 1].digitToIntOrNull(16) ?: return null
+        out[i] = ((hi shl 4) or lo).toByte()
+    }
+    return out
 }
