@@ -152,7 +152,7 @@ object CouiVehicleSettingResolver {
     fun supported(spec: VehicleSetting, context: VehicleSettingsContext, snapshot: VehicleSettingsSnapshot): Boolean {
         val capabilities = snapshot.capabilities
         if (spec.bodyKind == "tire_band") return !context.demo && snapshot.tireSettingsLoaded
-        if (spec.bodyKind.startsWith("speed:")) return !context.demo && !context.shared &&
+        if (spec.bodyKind.startsWith("speed:")) return !context.demo &&
             CouiVehicleSettingPolicy.modeTopSpeedSupported(context.model, capabilities.any { cap ->
                 cap.optString("functionCode") in spec.capabilities && cap.opt("isSupport") == true &&
                     cap.opt("isSupportSetting") != false

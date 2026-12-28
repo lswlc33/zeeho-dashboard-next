@@ -97,6 +97,8 @@ internal fun androidDeviceMeterModel(state: AppState?): String {
         ?: vehicle.raw.text("vehicleType")).filterNot(Char::isWhitespace).uppercase()
 }
 
-internal fun androidDeviceOwnedMeter(state: AppState?): Boolean = state?.vehicle?.let { vehicle ->
-    !vehicle.shared && vehicle.vin.isNotBlank() && state.accounts.any { it.id == vehicle.ownerAccountId && it.token.isNotBlank() && it.userid.isNotBlank() }
+internal fun androidDeviceVehicleReady(state: AppState?): Boolean = state?.vehicle?.let { vehicle ->
+    vehicle.vin.isNotBlank() && state.accounts.any { it.id == vehicle.ownerAccountId && it.token.isNotBlank() && it.userid.isNotBlank() }
 } == true
+
+internal fun androidDeviceOwnedMeter(state: AppState?): Boolean = state?.vehicle?.shared == false && androidDeviceVehicleReady(state)

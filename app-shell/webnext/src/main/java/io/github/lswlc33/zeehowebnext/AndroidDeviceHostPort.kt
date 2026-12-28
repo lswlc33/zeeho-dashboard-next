@@ -245,10 +245,10 @@ private class AndroidDeviceHostSession(
     private fun nativeMatches(frame: NativeStore.Session): Boolean = current() && frame.vehicleReady() &&
         capturedAccount != null && capturedOwner != null && frame.accountId == capturedAccount.id && frame.token == capturedAccount.token && frame.uid == capturedAccount.userid &&
         frame.vehicleAccountId == capturedOwner.id && frame.vehicleToken == capturedOwner.token && frame.vehicleUid == capturedOwner.userid && frame.vin == identity.vin
-    private suspend fun native(): NativeStore.Session {
-        requireCurrent(owned = true)
+    private suspend fun native(owned: Boolean = true): NativeStore.Session {
+        requireCurrent(owned = owned)
         val frame = withContext(Dispatchers.IO) { NativeStore.snapshot(app) }
-        requireCurrent(owned = true)
+        requireCurrent(owned = owned)
         if (!nativeMatches(frame) || NativeStore.receiptState(frame) != 1 || !NativeStore.sameVehicle(app, frame)) throw AppFailure("STALE_RESULT")
         return frame
     }
@@ -290,7 +290,7 @@ private class AndroidDeviceHostSession(
         val p = command.params
         when (command.action) {
             DeviceHostAction.ControllerConnect -> {
-                requireCurrent(owned = true)
+                requireCurrent()
                 bluetooth(true, prompt = p["automatic"] != "true")?.let { code ->
                     controller?.close(); controller = null
                     val reason = when (code) {
@@ -304,8 +304,8 @@ private class AndroidDeviceHostSession(
                 }
                 if (state.value.controller.text("state") == "stale_session" || state.value.controller.text("reason") in setOf("stale_session", "auth_expired", "identity_unavailable")) { controller?.close(); controller = null }
                 if (controller == null) {
-                    val frame = native(); val serial = generation.get()
-                    controller = CouiControllerSession(app, frame, { guarded(serial, frame) && repository.state.value.vehicle?.shared == false }, { value ->
+                    val frame = native(owned = false); val serial = generation.get()
+                    controller = CouiControllerSession(app, frame, { guarded(serial, frame) }, { value ->
                         main.post { if (guarded(serial, frame)) {
                             val target = listOf(value.optString("address"), value.optString("service"), value.optString("characteristic"), value.optString("writeMode")).joinToString("|")
                             if (controllerTarget != target || value.optString("state") !in setOf("ready", "done")) { controllerRevision++; controllerTarget = target }
@@ -315,9 +315,9 @@ private class AndroidDeviceHostSession(
                 }
                 controller?.connectAutomatically()
             }
-            DeviceHostAction.ControllerSelect -> { requireCurrent(true); controller?.select(p["service"].orEmpty(), p["uuid"].orEmpty()) ?: throw AppFailure("DEVICE_NOT_CONNECTED") }
+            DeviceHostAction.ControllerSelect -> { requireCurrent(); controller?.select(p["service"].orEmpty(), p["uuid"].orEmpty()) ?: throw AppFailure("DEVICE_NOT_CONNECTED") }
             DeviceHostAction.ControllerWrite -> {
-                requireCurrent(true)
+                requireCurrent()
                 val projected = state.value.controller
                 if (p["revision"] != state.value.controllerRevision || projected.text("state") !in setOf("ready", "done") ||
                     projected.text("service").isBlank() || projected.text("characteristic").isBlank()) throw AppFailure("STALE_RESULT")

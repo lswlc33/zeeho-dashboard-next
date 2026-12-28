@@ -37,8 +37,8 @@ import java.util.function.Consumer;
 /**
  * Foreground, user-operated controller transport, separate from the inductive key protocol.
  * identityCurrent must be a thread-safe current UI/lifecycle AND eligibility guard: it must
- * reject demo/shared vehicles, expired accounts, and account/owner/vehicle epoch changes.
- * NativeStore cannot represent demo/shared UI state; its receipt and strong identity checks
+ * reject demo vehicles, expired accounts, and account/owner/vehicle epoch changes.
+ * NativeStore cannot represent demo UI state; its receipt and strong identity checks
  * are additional gates, not substitutes for that supplier. Every send invocation must follow
  * a fresh explicit UI confirmation. Callbacks only report state; they never initiate a write.
  * Listener calls run on this session's actor. No permission, enable, bond, or retry UI is opened.

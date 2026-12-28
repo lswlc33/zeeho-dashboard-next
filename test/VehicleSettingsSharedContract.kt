@@ -75,6 +75,15 @@ fun main() = runBlocking {
     val regularSupported = CouiVehicleSettingResolver.supported(regular, sharedContext, VehicleSettingsSnapshot(values = regularValues))
     verify(regularSupported && CouiVehicleWriteGuard.prepare(regular, "2", regularValues, "1", regularSupported, sharedState, false, false) != null,
         "ordinary shared-vehicle setting retains Android edit permission")
+    // 三档模式极速不在 Catalog 里（由自定义驾驶模式页单独实现），这里按同一协议构造 speed: 设置项。
+    val ecoSpeed = regular.copy(key = "ecoMaxSpeed", dedupeKey = "", bodyKind = "speed:eco",
+        capabilities = setOf("CUSTOMIZE_MAX_SPEED"), command = "63", noWrite = false)
+    val speedValues = json(ecoSpeed.key to 45)
+    val speedCaps = listOf(json("functionCode" to "CUSTOMIZE_MAX_SPEED", "isSupport" to true, "isSupportSetting" to true))
+    val sharedSpeedSupported = CouiVehicleSettingResolver.supported(ecoSpeed, sharedContext,
+        VehicleSettingsSnapshot(values = speedValues, capabilities = speedCaps, speedReadValid = true))
+    verify(sharedSpeedSupported && CouiVehicleWriteGuard.prepare(ecoSpeed, "48", speedValues, "45", sharedSpeedSupported, sharedState, false, false) != null,
+        "shared vehicle retains mode top-speed edit permission")
     verify(CouiVehicleWriteGuard.validIdentity(write, sharedState, true), "shared role retains frozen identity validation")
     // 坐垫感知显隐只是本机显示偏好：共享车辆仍应出现该入口且可点击，仅由 seatEditable 决定。
     val seatContext = VehicleSettingsContext(model = "AE7", shared = true, seatLoaded = true, seatEditable = true)

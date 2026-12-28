@@ -240,7 +240,7 @@ internal fun CustomDriveModePage(
         customFeatureEvidence = true,
     )
 
-    val canEdit = !isPreview && snapshot?.shared == false && !writing
+    val canEdit = !isPreview && snapshot != null && !writing
     val displayModes: List<DrivingModeItem> = remember(snapshot, isPreview) {
         if (isPreview) {
             CustomDriveModePolicy.sampleModes().filter { it.mode.toggleable }
@@ -273,7 +273,7 @@ internal fun CustomDriveModePage(
             }
             onDispose { registerBack?.invoke(null) }
         }
-        val detailReadOnly = isPreview || snapshot?.shared != false || activeEditItem.param == null
+        val detailReadOnly = isPreview || snapshot == null || activeEditItem.param == null
         CdmDetailScreen(
             item = activeEditItem,
             capabilities = capabilities,
@@ -1221,7 +1221,7 @@ internal fun CustomDriveModeDetailRoutePage(
     val reportedItem = remember(snapshot, targetMode) {
         snapshot?.modes?.firstOrNull { it.mode == targetMode }
     }
-    val detailReadOnly = isPreview || snapshot?.shared != false || reportedItem?.param == null
+    val detailReadOnly = isPreview || snapshot == null || reportedItem?.param == null
     val activeItem = remember(reportedItem, isPreview, targetMode) {
         reportedItem
             ?: CustomDriveModePolicy.sampleModes().firstOrNull { it.mode == targetMode }

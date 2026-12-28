@@ -103,7 +103,7 @@ internal fun appFeatureValidateWrite(id: String, body: JsonObject?, state: AppSt
         "car_cmd", "net_unlock", "car_horn", "car_ctrl_v2" -> fail("CONTROL_CONFIRMATION_REQUIRED")
         "auth_captcha", "auth_sms", "auth_login" -> fail("AUTH_FLOW_REQUIRED")
         "set_custom_driving_mode_speed" -> {
-            if (state.vehicle?.shared != false) fail("FEATURE_BODY_INVALID")
+            if (state.vehicle == null) fail("FEATURE_BODY_INVALID")
             val info = state.responses["vehicle_set_info"]?.takeIf { it.live }?.data as? JsonObject
                 ?: fail("SETTING_READ_REQUIRED")
             val items = state.responses["vehicle_set_items"]?.takeIf { it.live }?.data as? JsonArray

@@ -42,7 +42,7 @@ internal fun AndroidDeviceControllerPage(state: AppState?, onBack: () -> Unit, m
     val factory = stringResource(Res.string.device_parity_cvs_ae4_factory)
     val voltageLabels = CouiVehicleSettingPolicy.ae4VoltageOptions.map { "$it V" }
     val currentLabels = CouiVehicleSettingPolicy.ae4CurrentOptions.map { it?.let { value -> "$value A" } ?: factory }
-    val editable = androidDeviceOwnedMeter(state)
+    val editable = androidDeviceVehicleReady(state)
     val session = LocalDeviceHostSession.current
     // Restore only the existing read/connection flow. Permissions and all writes still require a click.
     LaunchedEffect(session, host.foreground, editable) {

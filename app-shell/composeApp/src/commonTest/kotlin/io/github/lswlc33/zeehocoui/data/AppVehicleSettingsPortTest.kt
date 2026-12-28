@@ -104,6 +104,19 @@ class AppVehicleSettingsPortTest {
         assertEquals(1, f.wire.requests.size)
     }
 
+    @Test fun sharedVehicleAllowsCustomDrivingModeSpeedWriteAfterLiveRead() = runTest {
+        val f = verified(shared = true, model = "AE7")
+        val ecoInfo = buildJsonObject { put("ecoMaxSpeed", 45) }
+        val oldHandler = requireNotNull(f.wire.handler)
+        f.wire.handler = { req -> if (req.endpointId == "vehicle_set_info") f.wire.reply(req).copy(data = ecoInfo) else oldHandler(req) }
+        val identity = f.repo.captureFeatureIdentity()
+        assertTrue(f.repo.callFeature(identity, "vehicle_set_info").ok)
+        val body = CustomDriveModePolicy.speedPropertyBody(SYNTHETIC_VEHICLE, CustomDriveModePolicy.DrivingModeCode.ECO, 44)
+        val ticket = f.repo.prepareFeatureWrite(identity, "set_custom_driving_mode_speed", body = body)
+        assertTrue(f.repo.confirmFeatureWrite(ticket.id).ok)
+        assertTrue(f.wire.requests.any { it.endpointId == "set_custom_driving_mode_speed" })
+    }
+
 
     @Test fun trustedHomeModelAndWrongVinUseTheSameWriteGateAsPortState() = runTest {
         val f = verified(twoAccounts = false, model = "", homeModel = "AE7")
