@@ -10,6 +10,7 @@ import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.ui.AndroidDeviceGaugeFormula
 import io.github.lswlc33.zeehoshared.SharedProtocol
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeoutOrNull
 import platform.CoreBluetooth.CBPeripheral
 import kotlinx.cinterop.addressOf
@@ -85,6 +86,18 @@ private class IosDeviceHostSession(
     private var selectedControllerCharUuid: String? = null
     private var controllerChars: List<IosBleCharacteristicInfo> = emptyList()
     private val externalDevices = LinkedHashMap<String, DeviceExternalDevice>()
+    private var externalProtocol: ExternalBmsProtocol? = null
+    private var externalPollJob: Job? = null
+    private var externalSessionId: Long = 0L
+    private var externalConnectedAtMs: Long = 0L
+    private var externalLastDataAtMs: Long = 0L
+    private var externalLastReading: ExternalBmsReading = ExternalBmsReading()
+    private var externalWriteWithResponse: Boolean = true
+    private var externalWriteFlipped: Boolean = false
+    private var externalWriteServiceUuid: String = ""
+    private var externalWriteCharUuid: String = ""
+    private var externalNotifyCharUuid: String = ""
+    private var externalActiveSecret: String? = null
 
     private var discoveredMeters: List<IosMeterEndpoint> = emptyList()
     private var selectedMeterHost: String? = null
@@ -103,6 +116,15 @@ private class IosDeviceHostSession(
 
     private val mutable = MutableStateFlow(initialSnapshot())
     override val state: StateFlow<DeviceHostSnapshot> = mutable.asStateFlow()
+
+    init {
+        if (route == "external_devices" && ble.isAuthorized()) {
+            scope.launch {
+                val on = ble.waitForPoweredOn(1_500L)
+                mutable.update { snap -> snap.copy(external = snap.external.copy(permissionGranted = ble.isAuthorized(), bluetoothEnabled = on)) }
+            }
+        }
+    }
 
     private val appObservers = if (route != "app_center" || meterApps == null) emptyList() else {
         val center = NSNotificationCenter.defaultCenter
@@ -211,9 +233,9 @@ private class IosDeviceHostSession(
 
             DeviceHostAction.ExternalScan -> handleExternalScan()
             DeviceHostAction.ExternalStopScan -> handleExternalStopScan()
-            DeviceHostAction.ExternalConnect -> handleExternalConnect(command.params["id"].orEmpty())
+            DeviceHostAction.ExternalConnect -> handleExternalConnect(command.params)
             DeviceHostAction.ExternalDisconnect -> handleExternalDisconnect()
-            DeviceHostAction.ExternalRetry -> handleExternalConnect(mutable.value.external.remembered?.id.orEmpty())
+            DeviceHostAction.ExternalRetry -> handleExternalRetry()
             DeviceHostAction.ExternalForget -> handleExternalForget()
             DeviceHostAction.ExternalPermissionSettings -> openAppSettings()
 
@@ -380,10 +402,11 @@ private class IosDeviceHostSession(
             return Triple(mac, key, encryptValue)
         }
         extract(repository.state.value.responses["vehicle_home"]?.takeIf { it.ok }?.obj())?.let { return it }
-        val fetched = runCatching { repository.callFeature(identity, "vehicle_home") }.getOrNull()?.takeIf { it.ok }?.obj()
-        extract(fetched)?.let { return it }
-        val setInfo = repository.state.value.responses["vehicle_set_info"]?.takeIf { it.ok }?.obj()
-        return extract(setInfo)
+        extract(repository.state.value.responses["vehicle_set_info"]?.takeIf { it.ok }?.obj())?.let { return it }
+        val fetchedHome = runCatching { repository.callFeature(identity, "vehicle_home") }.getOrNull()?.takeIf { it.ok }?.obj()
+        extract(fetchedHome)?.let { return it }
+        val fetchedSetInfo = runCatching { repository.callFeature(identity, "vehicle_set_info") }.getOrNull()?.takeIf { it.ok }?.obj()
+        return extract(fetchedSetInfo)
     }
 
     private fun macToBytes(mac: String): ByteArray? {
@@ -404,45 +427,113 @@ private class IosDeviceHostSession(
         return false
     }
 
-    private fun matchesGaugeDevice(dev: IosBleScannedDevice, mac: String): Boolean {
-        if (dev.serviceUuids.any { it.contains("B354", ignoreCase = true) }) return true
+    private fun gaugeMatchScore(dev: IosBleScannedDevice, mac: String): Int {
+        var score = 0
+        if (dev.serviceUuids.any { it.contains("B354", ignoreCase = true) }) score += 100
         val macBytes = macToBytes(mac)
         if (macBytes != null && dev.manufacturerData.isNotEmpty()) {
-            if (containsSubarray(dev.manufacturerData, macBytes)) return true
-            if (containsSubarray(dev.manufacturerData, macBytes.reversedArray())) return true
+            if (containsSubarray(dev.manufacturerData, macBytes) || containsSubarray(dev.manufacturerData, macBytes.reversedArray())) {
+                score += 80
+            }
         }
         val upperName = dev.name.uppercase().replace(":", "").replace("-", "")
         val cleanMac = mac.replace(":", "").replace("-", "").uppercase()
-        if (cleanMac.length == 12 && (upperName.contains(cleanMac.takeLast(6)) || upperName.contains(cleanMac.takeLast(4)))) return true
-        return upperName.contains("ZEEHO") || upperName.contains("CFMOTO") || upperName.contains("TBOX")
+        if (cleanMac.length == 12 && (upperName.contains(cleanMac.takeLast(6)) || upperName.contains(cleanMac.takeLast(4)))) {
+            score += 60
+        }
+        if (upperName.contains("ZEEHO") || upperName.contains("CFMOTO") || upperName.contains("TBOX")) {
+            score += 40
+        }
+        return score
     }
 
-    private suspend fun discoverGaugePeripheral(mac: String): CBPeripheral? {
-        // 1. Already connected to iOS (e.g. via system Bluetooth / official app) — scanning never returns these.
-        ble.retrieveConnectedPeripherals(listOf(ZeehoBleUuids.BLE1_SERVICE)).firstOrNull()?.let { return it }
+    private fun discoverKnownGaugeCandidates(mac: String): List<CBPeripheral> {
+        val ordered = LinkedHashMap<String, CBPeripheral>()
+        fun add(p: CBPeripheral) { val key = p.identifier.UUIDString; if (!ordered.containsKey(key)) ordered[key] = p }
+        val cleanMac = mac.replace(":", "").replace("-", "").uppercase()
+        // 1. Already connected to iOS via BLE1 service — scanning never returns these.
+        ble.retrieveConnectedPeripherals(listOf(ZeehoBleUuids.BLE1_SERVICE)).forEach(::add)
         // 2. Previously matched CoreBluetooth peripheral UUID for this VIN.
         val savedUuid = defaults.stringForKey(KEY_GAUGE_PERIPHERAL_PREFIX + identity.vin).orEmpty()
         if (savedUuid.isNotBlank()) {
-            ble.retrievePeripheral(savedUuid)?.let { return it }
+            ble.retrievePeripheral(savedUuid)?.let(::add)
         }
-        // 3. Filtered scan for BLE1 service UUID.
-        val filteredHit = CompletableDeferred<CBPeripheral>()
-        ble.startScan(listOf(ZeehoBleUuids.BLE1_SERVICE)) { dev ->
-            if (!filteredHit.isCompleted) filteredHit.complete(dev.peripheral)
+        // 3. System-bonded HID peripherals whose name explicitly matches this vehicle.
+        ble.retrieveConnectedPeripherals(listOf(ZeehoBleUuids.HID_SERVICE)).forEach { p ->
+            val n = p.name.orEmpty().uppercase().replace(":", "").replace("-", "")
+            val macMatch = cleanMac.length == 12 && (n.contains(cleanMac.takeLast(6)) || n.contains(cleanMac.takeLast(4)))
+            if (macMatch || n.contains("ZEEHO") || n.contains("CFMOTO") || n.contains("TBOX")) add(p)
         }
-        val byService = withTimeoutOrNull(2_500L) { filteredHit.await() }
-        ble.stopScan()
-        if (byService != null) return byService
-        // 4. Unfiltered scan matching MAC in manufacturer data or device name.
-        val broadHit = CompletableDeferred<CBPeripheral>()
-        ble.startScan(emptyList()) { dev ->
-            if (!broadHit.isCompleted && matchesGaugeDevice(dev, mac)) broadHit.complete(dev.peripheral)
-        }
-        val byBroad = withTimeoutOrNull(3_500L) { broadHit.await() }
-        ble.stopScan()
-        return byBroad
+        return ordered.values.toList()
     }
 
+    private suspend fun scanGaugeCandidates(mac: String, excludeIds: Set<String>): List<CBPeripheral> {
+        val ordered = LinkedHashMap<String, CBPeripheral>()
+        fun add(p: CBPeripheral) {
+            val key = p.identifier.UUIDString
+            if (key !in excludeIds && !ordered.containsKey(key)) ordered[key] = p
+        }
+        // 1. Filtered scan for BLE1 service UUID.
+        val serviceHits = LinkedHashMap<String, IosBleScannedDevice>()
+        val firstHit = CompletableDeferred<Unit>()
+        ble.startScan(listOf(ZeehoBleUuids.BLE1_SERVICE)) { dev ->
+            if (dev.id !in excludeIds) {
+                serviceHits[dev.id] = dev
+                if (!firstHit.isCompleted) firstHit.complete(Unit)
+            }
+        }
+        withTimeoutOrNull(2_500L) { firstHit.await() }
+        if (serviceHits.isNotEmpty()) delay(400L)
+        ble.stopScan()
+        serviceHits.values.sortedByDescending { gaugeMatchScore(it, mac) * 1000 + it.rssi }.forEach { add(it.peripheral) }
+        if (ordered.isNotEmpty()) return ordered.values.toList()
+        // 2. Unfiltered scan matching MAC in manufacturer data or vehicle name.
+        val broadHits = LinkedHashMap<String, IosBleScannedDevice>()
+        val broadStrong = CompletableDeferred<Unit>()
+        ble.startScan(emptyList()) { dev ->
+            if (dev.id in excludeIds) return@startScan
+            val score = gaugeMatchScore(dev, mac)
+            if (score > 0) {
+                broadHits[dev.id] = dev
+                if (score >= 80 && !broadStrong.isCompleted) broadStrong.complete(Unit)
+            }
+        }
+        withTimeoutOrNull(4_500L) { broadStrong.await() }
+        ble.stopScan()
+        broadHits.values.sortedByDescending { gaugeMatchScore(it, mac) * 1000 + it.rssi }.forEach { add(it.peripheral) }
+        return ordered.values.toList()
+    }
+
+    private suspend fun tryConnectGaugeCandidates(candidates: List<CBPeripheral>): Pair<CBPeripheral?, String> {
+        var lastError = "connect_failed"
+        for (candidate in candidates.take(4)) {
+            gaugeProtocol.clearStream()
+            gaugeMetrics.clear()
+            val chars = ble.connect(
+                peripheral = candidate,
+                onNotify = { _, bytes -> handleGaugeNotify(bytes) },
+                onDisconnect = {
+                    resetGaugeSession("disconnected", "gatt_disconnected")
+                },
+            )
+            if (chars == null) {
+                lastError = "connect_failed"
+                continue
+            }
+            val hasBle1Write = chars.any {
+                ExternalBmsIdentity.normalizeUuid(it.serviceUuid) == ZeehoBleUuids.BLE1_SERVICE &&
+                    ExternalBmsIdentity.normalizeUuid(it.uuid) == ZeehoBleUuids.WRITE_CHAR
+            }
+            val hasBle1Notify = chars.any {
+                ExternalBmsIdentity.normalizeUuid(it.serviceUuid) == ZeehoBleUuids.BLE1_SERVICE &&
+                    ExternalBmsIdentity.normalizeUuid(it.uuid) == ZeehoBleUuids.NOTIFY_CHAR
+            }
+            if (hasBle1Write && hasBle1Notify) return candidate to ""
+            lastError = "service_missing"
+            ble.disconnect()
+        }
+        return null to lastError
+    }
     private fun handleGaugeNotify(bytes: ByteArray) {
         if (bytes.isEmpty() || closed) return
         val nowMs = (NSDate().timeIntervalSince1970 * 1000.0).toLong().coerceAtLeast(0L)
@@ -479,21 +570,26 @@ private class IosDeviceHostSession(
         if (telemetryUpdated && gaugeConnected) publishGaugeTelemetry()
     }
 
-    private suspend fun sendGaugeCommand(command: Int, payloadHex: String, expectCommand: Int, timeoutMs: Long): JsonObject? {
+    private suspend fun sendGaugeCommand(command: Int, payloadHex: String, expectCommand: Int, timeoutMs: Long): Pair<JsonObject?, String> {
         val frameHex = gaugeProtocol.encodeFrameHex(command, payloadHex)
-        if (frameHex.startsWith("error:")) return null
-        val frameBytes = hexToBytes(frameHex) ?: return null
+        if (frameHex.startsWith("error:")) return null to "encode_failed"
+        val frameBytes = hexToBytes(frameHex) ?: return null to "encode_failed"
         val deferred = CompletableDeferred<JsonObject>()
         gaugeWaitCommand = expectCommand
         gaugeWaitDeferred = deferred
-        val written = ble.write(ZeehoBleUuids.WRITE_CHAR, frameBytes, withResponse = true)
+        val written = ble.write(
+            characteristicUuid = ZeehoBleUuids.WRITE_CHAR,
+            payload = frameBytes,
+            withResponse = true,
+            serviceUuid = ZeehoBleUuids.BLE1_SERVICE,
+        )
         if (!written) {
             if (gaugeWaitDeferred === deferred) { gaugeWaitCommand = null; gaugeWaitDeferred = null }
-            return null
+            return null to "write_failed"
         }
         val reply = withTimeoutOrNull(timeoutMs) { deferred.await() }
         if (gaugeWaitDeferred === deferred) { gaugeWaitCommand = null; gaugeWaitDeferred = null }
-        return reply
+        return if (reply != null) reply to "" else null to "auth_timeout"
     }
 
     private suspend fun handleGaugeConnect(params: Map<String, String>): DeviceHostResult {
@@ -514,43 +610,43 @@ private class IosDeviceHostSession(
         }
         val (bleMac, aesKey, encryptValueHex) = material
         updateGaugeProgress("connecting", "scanning")
-        val target = discoverGaugePeripheral(bleMac) ?: run {
-            resetGaugeSession("error", "no_devices")
-            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        val known = discoverKnownGaugeCandidates(bleMac)
+        var target: CBPeripheral? = null
+        var lastConnectError = "no_devices"
+        if (known.isNotEmpty()) {
+            updateGaugeProgress("connecting", "connecting")
+            val (hit, err) = tryConnectGaugeCandidates(known)
+            target = hit
+            if (hit == null) lastConnectError = err
         }
-        updateGaugeProgress("connecting", "connecting")
-        gaugeProtocol.clearStream()
-        gaugeMetrics.clear()
-        val chars = ble.connect(
-            peripheral = target,
-            onNotify = { _, bytes -> handleGaugeNotify(bytes) },
-            onDisconnect = {
-                resetGaugeSession("disconnected", "gatt_disconnected")
-            },
-        )
-        if (chars == null) {
+        if (target == null) {
+            updateGaugeProgress("connecting", "scanning")
+            val tried = known.map { it.identifier.UUIDString }.toSet()
+            val scanned = scanGaugeCandidates(bleMac, tried)
+            if (scanned.isNotEmpty()) {
+                updateGaugeProgress("connecting", "connecting")
+                val (hit, err) = tryConnectGaugeCandidates(scanned)
+                target = hit
+                if (hit == null) lastConnectError = err
+            }
+        }
+        val matched = target ?: run {
             defaults.removeObjectForKey(KEY_GAUGE_PERIPHERAL_PREFIX + identity.vin)
-            resetGaugeSession("error", "connect_failed")
+            resetGaugeSession("error", lastConnectError)
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
-        val hasWrite = chars.any { it.uuid.equals(ZeehoBleUuids.WRITE_CHAR, ignoreCase = true) || it.uuid.endsWith(ZeehoBleUuids.WRITE_CHAR, ignoreCase = true) }
-        val hasNotify = chars.any { it.uuid.equals(ZeehoBleUuids.NOTIFY_CHAR, ignoreCase = true) || it.uuid.endsWith(ZeehoBleUuids.NOTIFY_CHAR, ignoreCase = true) }
-        if (!hasWrite || !hasNotify) {
-            defaults.removeObjectForKey(KEY_GAUGE_PERIPHERAL_PREFIX + identity.vin)
-            resetGaugeSession("error", "service_missing")
-            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
-        }
-        defaults.setObject(target.identifier.UUIDString, forKey = KEY_GAUGE_PERIPHERAL_PREFIX + identity.vin)
+        defaults.setObject(matched.identifier.UUIDString, forKey = KEY_GAUGE_PERIPHERAL_PREFIX + identity.vin)
         defaults.synchronize()
-        if (!ble.enableNotifyAndWait(ZeehoBleUuids.NOTIFY_CHAR)) {
+        if (!ble.enableNotifyAndWait(ZeehoBleUuids.NOTIFY_CHAR, serviceUuid = ZeehoBleUuids.BLE1_SERVICE)) {
             resetGaugeSession("error", "notify_failed")
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
         // BLE1 3-step challenge-response authentication: 90 -> 91 -> 92 -> 93.
         updateGaugeProgress("authenticating", "authenticating")
         val authPayloadHex = "0a40" + encryptValueHex.lowercase()
-        val challengeFrame = sendGaugeCommand(BLE1_AUTH, authPayloadHex, BLE1_CHALLENGE, 8_000L) ?: run {
-            resetGaugeSession("error", "auth_timeout")
+        val (challengeFrame, challengeErr) = sendGaugeCommand(BLE1_AUTH, authPayloadHex, BLE1_CHALLENGE, 10_000L)
+        if (challengeFrame == null) {
+            resetGaugeSession("error", challengeErr.ifBlank { "auth_timeout" })
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
         val challengeRawFields = (challengeFrame["rawFields"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
@@ -563,8 +659,9 @@ private class IosDeviceHostSession(
             resetGaugeSession("error", "challenge_invalid")
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
-        val authResultFrame = sendGaugeCommand(BLE1_RESPONSE, responsePayloadHex, BLE1_AUTH_RESULT, 8_000L) ?: run {
-            resetGaugeSession("error", "auth_timeout")
+        val (authResultFrame, authErr) = sendGaugeCommand(BLE1_RESPONSE, responsePayloadHex, BLE1_AUTH_RESULT, 10_000L)
+        if (authResultFrame == null) {
+            resetGaugeSession("error", authErr.ifBlank { "auth_timeout" })
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
         val resultRawFields = (authResultFrame["rawFields"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
@@ -572,7 +669,7 @@ private class IosDeviceHostSession(
             it["field"]?.jsonPrimitive?.intOrNull == 1 && it["wire"]?.jsonPrimitive?.intOrNull == 0
         }?.get("numericBits")?.jsonPrimitive?.longOrNull ?: -1L
         if (authStatus != 0L) {
-            resetGaugeSession("error", "auth_failed")
+            resetGaugeSession("error", "ble_auth_rejected_status_$authStatus")
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
         // Start Dash (114 -> F2/F3) and Periodic (124 -> FC/FD) telemetry streams.
@@ -580,7 +677,7 @@ private class IosDeviceHostSession(
         sendGaugeCommand(BLE1_VIRTUAL, "0801", BLE1_DEFAULT_RESULT, 4_000L)
         sendGaugeCommand(BLE1_PERIOD, "0801", BLE1_PERIOD_ACK, 4_000L)
         gaugeConnected = true
-        gaugeDeviceName = target.name.orEmpty()
+        gaugeDeviceName = matched.name.orEmpty()
         if (mutable.value.gpsMode != "off") startGpsUpdates()
         publishGaugeTelemetry()
         return DeviceHostResult("DEVICE_SAVED", true)
@@ -689,20 +786,118 @@ private class IosDeviceHostSession(
         }
     }
 
+    private fun stopExternalPolling() {
+        externalSessionId += 1L
+        externalPollJob?.cancel()
+        externalPollJob = null
+        externalProtocol?.reset()
+        externalProtocol = null
+    }
+
+    private fun parseManufacturerIds(data: ByteArray): List<Int> {
+        if (data.size < 2) return emptyList()
+        val id = (data[0].toInt() and 0xff) or ((data[1].toInt() and 0xff) shl 8)
+        return listOf(id)
+    }
+
+    private fun classifyExternalFamily(name: String, services: List<String>, manufacturerData: ByteArray = ByteArray(0)): DeviceExternalFamily {
+        val byName = ExternalBmsIdentity.matchName(name)
+        if (byName != DeviceExternalFamily.UNKNOWN) return byName
+        val hints = ExternalBmsIdentity.serviceHints(services, parseManufacturerIds(manufacturerData))
+        return hints.singleOrNull() ?: DeviceExternalFamily.UNKNOWN
+    }
+
+    private fun selectExternalChannel(family: DeviceExternalFamily, chars: List<IosBleCharacteristicInfo>): Pair<IosBleCharacteristicInfo, IosBleCharacteristicInfo>? {
+        val profiles = ExternalBmsIdentity.gattProfiles(family)
+        for (profile in profiles) {
+            val inService = chars.filter { ExternalBmsIdentity.normalizeUuid(it.serviceUuid) == profile.serviceUuid }
+            if (inService.isEmpty()) continue
+            if (profile.discoverByProperties) {
+                val writeChar = inService.firstOrNull { it.writable }
+                val notifyChar = inService.firstOrNull { it.notifiable }
+                if (writeChar != null && notifyChar != null) return writeChar to notifyChar
+                continue
+            }
+            val writeChar = inService.firstOrNull { ExternalBmsIdentity.normalizeUuid(it.uuid) == profile.writeUuid && it.writable }
+            val notifyChar = inService.firstOrNull { ExternalBmsIdentity.normalizeUuid(it.uuid) == profile.notifyUuid && it.notifiable }
+            if (writeChar != null && notifyChar != null) return writeChar to notifyChar
+        }
+        return null
+    }
+
+    private suspend fun sendExternalFrames(frames: List<ByteArray>): Boolean {
+        if (frames.isEmpty()) return true
+        for (frame in frames) {
+            if (frame.isEmpty()) continue
+            val ok = ble.write(
+                characteristicUuid = externalWriteCharUuid,
+                payload = frame,
+                withResponse = externalWriteWithResponse,
+                timeoutMs = 3_500L,
+                serviceUuid = externalWriteServiceUuid,
+                maxChunkBytes = 20,
+            )
+            if (!ok) return false
+            if (frames.size > 1) delay(60L)
+        }
+        return true
+    }
+
+    private fun handleExternalNotify(sessionId: Long, characteristicUuid: String, bytes: ByteArray) {
+        if (closed || sessionId != externalSessionId || bytes.isEmpty()) return
+        if (externalNotifyCharUuid.isNotBlank() && ExternalBmsIdentity.normalizeUuid(characteristicUuid) != externalNotifyCharUuid) return
+        val protocol = externalProtocol ?: return
+        val readings = runCatching { protocol.onNotification(bytes) }.getOrDefault(emptyList())
+        if (readings.isEmpty()) return
+        var merged = externalLastReading
+        for (r in readings) {
+            merged = merged.copy(
+                voltage = r.voltage ?: merged.voltage,
+                current = r.current ?: merged.current,
+                power = r.power ?: merged.power,
+                deltaVoltage = r.deltaVoltage ?: merged.deltaVoltage,
+                temperature = r.temperature ?: merged.temperature,
+                chargeState = r.chargeState ?: merged.chargeState,
+            )
+        }
+        externalLastReading = merged
+        val now = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
+        externalLastDataAtMs = now
+        mutable.update { snap ->
+            snap.copy(
+                external = snap.external.copy(
+                    connected = true,
+                    busy = false,
+                    connection = "CONNECTED",
+                    voltage = merged.voltage,
+                    current = merged.current,
+                    power = merged.power,
+                    deltaVoltage = merged.deltaVoltage,
+                    temperature = merged.temperature,
+                    chargeState = merged.chargeState?.name ?: "",
+                    stale = false,
+                    lastDataAtMs = now,
+                    error = "",
+                ),
+            )
+        }
+    }
+
     private suspend fun handleExternalScan(): DeviceHostResult {
         if (!ble.isAuthorized()) {
             ble.requestAuthorizationIfNeeded(true)
-            mutable.update { it.copy(external = it.external.copy(permissionGranted = false, error = "PERMISSION_REQUIRED")) }
+            mutable.update { it.copy(external = it.external.copy(permissionGranted = false, error = "PERMISSION")) }
             return DeviceHostResult("PERMISSION_REQUIRED", false)
         }
         if (!ble.waitForPoweredOn()) {
-            mutable.update { it.copy(external = it.external.copy(bluetoothEnabled = false, error = "BLUETOOTH_REQUIRED")) }
+            mutable.update { it.copy(external = it.external.copy(bluetoothEnabled = false, error = "BLUETOOTH_OFF")) }
             return DeviceHostResult("BLUETOOTH_REQUIRED", false)
         }
         externalDevices.clear()
         mutable.update { it.copy(external = it.external.copy(scanning = true, bluetoothEnabled = true, permissionGranted = true, error = "", devices = emptyList())) }
         ble.startScan(emptyList()) { scanned ->
-            val family = classifyExternalFamily(scanned.name, scanned.serviceUuids)
+            if (ExternalBmsIdentity.excludesController(scanned.name)) return@startScan
+            val family = classifyExternalFamily(scanned.name, scanned.serviceUuids, scanned.manufacturerData)
             externalDevices[scanned.id] = DeviceExternalDevice(scanned.id, scanned.name, family, scanned.rssi)
             mutable.update { snap -> snap.copy(external = snap.external.copy(devices = externalDevices.values.toList())) }
         }
@@ -715,70 +910,180 @@ private class IosDeviceHostSession(
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
-    private suspend fun handleExternalConnect(id: String): DeviceHostResult {
+    private suspend fun handleExternalRetry(): DeviceHostResult {
+        val remembered = mutable.value.external.remembered ?: return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        val params = buildMap {
+            put("id", remembered.id)
+            put("family", remembered.family.name)
+            externalActiveSecret?.let { put("secret", it) }
+        }
+        return handleExternalConnect(params)
+    }
+
+    private suspend fun handleExternalConnect(params: Map<String, String>): DeviceHostResult {
+        val id = params["id"].orEmpty()
         if (id.isBlank()) return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         if (!ble.isAuthorized()) {
             ble.requestAuthorizationIfNeeded(true)
+            mutable.update { it.copy(external = it.external.copy(permissionGranted = false, error = "PERMISSION")) }
             return DeviceHostResult("PERMISSION_REQUIRED", false)
         }
-        if (!ble.waitForPoweredOn()) return DeviceHostResult("BLUETOOTH_REQUIRED", false)
+        if (!ble.waitForPoweredOn()) {
+            mutable.update { it.copy(external = it.external.copy(bluetoothEnabled = false, error = "BLUETOOTH_OFF")) }
+            return DeviceHostResult("BLUETOOTH_REQUIRED", false)
+        }
         ble.stopScan()
-        val device = externalDevices[id] ?: mutable.value.external.remembered?.takeIf { it.id == id }
-        val peripheral = ble.findPeripheral(id)
-        if (device != null) saveRememberedExternal(device)
-        mutable.update { it.copy(external = it.external.copy(scanning = false, busy = true, remembered = device ?: it.external.remembered, connection = "CONNECTING", error = "")) }
-        if (peripheral == null) {
-            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "DEVICE_NOT_CONNECTED")) }
+        stopExternalPolling()
+        val scanned = externalDevices[id]
+        val prevRemembered = mutable.value.external.remembered?.takeIf { it.id == id }
+        val explicitFamily = params["family"]?.let { name -> DeviceExternalFamily.entries.firstOrNull { it.name == name } }
+        val family = explicitFamily ?: scanned?.family ?: prevRemembered?.family ?: DeviceExternalFamily.UNKNOWN
+        if (!family.supportsConnection) {
+            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "UNSUPPORTED_FAMILY")) }
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
+        val secret = params["secret"]?.takeIf { it.isNotBlank() } ?: externalActiveSecret
+        val protocol = ExternalBmsProtocol.forFamily(family, secret) ?: run {
+            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "UNSUPPORTED_FAMILY")) }
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        }
+        val device = DeviceExternalDevice(id, scanned?.name ?: prevRemembered?.name ?: id.take(8), family, scanned?.rssi)
+        externalActiveSecret = secret
+        saveRememberedExternal(device)
+        mutable.update {
+            it.copy(
+                external = it.external.copy(
+                    scanning = false,
+                    busy = true,
+                    permissionGranted = true,
+                    bluetoothEnabled = true,
+                    remembered = device,
+                    connection = "CONNECTING",
+                    voltage = null,
+                    current = null,
+                    power = null,
+                    deltaVoltage = null,
+                    temperature = null,
+                    chargeState = "",
+                    stale = false,
+                    lastDataAtMs = 0L,
+                    error = "",
+                ),
+            )
+        }
+        var peripheral = ble.findPeripheral(id) ?: ble.retrievePeripheral(id)
+        if (peripheral == null) {
+            val hit = CompletableDeferred<CBPeripheral>()
+            ble.startScan(emptyList()) { dev ->
+                if (dev.id == id && !hit.isCompleted) hit.complete(dev.peripheral)
+            }
+            peripheral = withTimeoutOrNull(4_000L) { hit.await() }
+            ble.stopScan()
+        }
+        if (peripheral == null) {
+            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "CONNECT_FAILED")) }
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        }
+        val sessionId = ++externalSessionId
+        externalProtocol = protocol
+        externalLastReading = ExternalBmsReading()
+        externalLastDataAtMs = 0L
         val chars = ble.connect(
             peripheral = peripheral,
-            onNotify = { _, bytes ->
-                if (bytes.isNotEmpty()) {
-                    val now = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
-                    mutable.update { snap -> snap.copy(external = snap.external.copy(connected = true, stale = false, lastDataAtMs = now)) }
+            onNotify = { charUuid, bytes -> handleExternalNotify(sessionId, charUuid, bytes) },
+            onDisconnect = {
+                if (sessionId == externalSessionId) {
+                    stopExternalPolling()
+                    mutable.update { snap -> snap.copy(external = snap.external.copy(connected = false, busy = false, connection = "DISCONNECTED", telemetryDevice = null)) }
                 }
             },
-            onDisconnect = { mutable.update { snap -> snap.copy(external = snap.external.copy(connected = false, busy = false, connection = "DISCONNECTED")) } },
         )
-        if (chars == null) {
-            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "DEVICE_NOT_CONNECTED")) }
+        if (chars == null || sessionId != externalSessionId) {
+            stopExternalPolling()
+            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "CONNECT_FAILED")) }
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
-        chars.filter { it.notifiable }.forEach { ble.enableNotify(it.uuid) }
-        mutable.update { it.copy(external = it.external.copy(busy = false, connected = true, connection = "CONNECTED", telemetryDevice = device ?: it.external.remembered, error = "")) }
+        val channel = selectExternalChannel(family, chars) ?: run {
+            stopExternalPolling()
+            ble.disconnect()
+            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "UNSUPPORTED_GATT")) }
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        }
+        val (writeChar, notifyChar) = channel
+        externalWriteServiceUuid = ExternalBmsIdentity.normalizeUuid(writeChar.serviceUuid)
+        externalWriteCharUuid = ExternalBmsIdentity.normalizeUuid(writeChar.uuid)
+        externalNotifyCharUuid = ExternalBmsIdentity.normalizeUuid(notifyChar.uuid)
+        // Match Android ExternalDeviceController: prefer WriteWithResponse when supported, auto-flip after 4.5s if silent.
+        externalWriteWithResponse = writeChar.supportsWriteWithResponse
+        externalWriteFlipped = false
+        mutable.update { it.copy(external = it.external.copy(connection = "SUBSCRIBING")) }
+        val notifyOk = ble.enableNotifyAndWait(notifyChar.uuid, timeoutMs = 4_000L, serviceUuid = notifyChar.serviceUuid)
+        if ((!notifyOk && family != DeviceExternalFamily.YANYANG) || sessionId != externalSessionId) {
+            stopExternalPolling()
+            ble.disconnect()
+            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "NOTIFY_FAILED")) }
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        }
+        delay(120L)
+        externalConnectedAtMs = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
+        mutable.update {
+            it.copy(
+                external = it.external.copy(
+                    busy = false,
+                    connected = true,
+                    connection = "WAITING_DATA",
+                    telemetryDevice = device,
+                    error = "",
+                ),
+            )
+        }
+        val initOk = sendExternalFrames(protocol.initialFrames())
+        if (!initOk && writeChar.supportsWriteWithResponse && writeChar.supportsWriteWithoutResponse) {
+            externalWriteWithResponse = !externalWriteWithResponse
+            externalWriteFlipped = true
+            sendExternalFrames(protocol.initialFrames())
+        }
+        externalPollJob = scope.launch {
+            val canFlip = writeChar.supportsWriteWithResponse && writeChar.supportsWriteWithoutResponse
+            while (!closed && sessionId == externalSessionId) {
+                delay(1_000L)
+                if (closed || sessionId != externalSessionId) break
+                val now = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
+                if (externalLastDataAtMs == 0L && canFlip && !externalWriteFlipped && now - externalConnectedAtMs >= 4_500L) {
+                    externalWriteWithResponse = !externalWriteWithResponse
+                    externalWriteFlipped = true
+                    val retryFrames = protocol.initialFrames().ifEmpty { protocol.nextPollFrames() }
+                    sendExternalFrames(retryFrames)
+                    continue
+                }
+                if (externalLastDataAtMs == 0L && now - externalConnectedAtMs >= 15_000L) {
+                    mutable.update { snap -> snap.copy(external = snap.external.copy(stale = true, error = "DATA_TIMEOUT")) }
+                } else if (externalLastDataAtMs > 0L && now - externalLastDataAtMs >= 15_000L) {
+                    mutable.update { snap -> snap.copy(external = snap.external.copy(stale = true)) }
+                }
+                val activeProto = externalProtocol ?: break
+                val pollFrames = activeProto.nextPollFrames()
+                if (pollFrames.isNotEmpty()) sendExternalFrames(pollFrames)
+            }
+        }
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
     private fun handleExternalDisconnect(): DeviceHostResult {
+        stopExternalPolling()
         ble.disconnect()
-        mutable.update { it.copy(external = it.external.copy(connected = false, busy = false, connection = "DISCONNECTED")) }
+        mutable.update { it.copy(external = it.external.copy(connected = false, busy = false, connection = "DISCONNECTED", telemetryDevice = null)) }
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
     private fun handleExternalForget(): DeviceHostResult {
+        stopExternalPolling()
         ble.disconnect()
+        externalActiveSecret = null
         defaults.removeObjectForKey(KEY_EXTERNAL_REMEMBERED)
         defaults.synchronize()
-        mutable.update { it.copy(external = it.external.copy(remembered = null, connected = false, telemetryDevice = null, connection = "DISCONNECTED")) }
+        mutable.update { it.copy(external = it.external.copy(remembered = null, connected = false, telemetryDevice = null, connection = "DISCONNECTED", error = "")) }
         return DeviceHostResult("DEVICE_SAVED", true)
-    }
-
-    private fun classifyExternalFamily(name: String, services: List<String>): DeviceExternalFamily {
-        val upper = name.uppercase()
-        return when {
-            upper.contains("ANT") -> DeviceExternalFamily.ANT
-            upper.contains("JBD") || upper.contains("XIAOXIANG") -> DeviceExternalFamily.JBD
-            upper.contains("JK-") || upper.contains("JIKONG") -> DeviceExternalFamily.JIKONG
-            upper.contains("YANYANG") || upper.contains("YY-") -> DeviceExternalFamily.YANYANG
-            upper.contains("GUOXUAN") -> DeviceExternalFamily.GUOXUAN
-            upper.contains("YADI") || upper.contains("YADEA") -> DeviceExternalFamily.YADI
-            upper.contains("MINGTANG") -> DeviceExternalFamily.MINGTANG
-            upper.contains("LANBAO") -> DeviceExternalFamily.LANBAO
-            upper.contains("LUXING") -> DeviceExternalFamily.LUXING
-            services.any { it.contains("FFE0", true) || it.contains("FF00", true) } -> DeviceExternalFamily.JBD
-            else -> DeviceExternalFamily.UNKNOWN
-        }
     }
 
     private fun saveRememberedExternal(device: DeviceExternalDevice) {
@@ -793,7 +1098,6 @@ private class IosDeviceHostSession(
         val family = DeviceExternalFamily.entries.firstOrNull { it.name == parts[2] } ?: DeviceExternalFamily.UNKNOWN
         return DeviceExternalDevice(parts[0], parts[1], family)
     }
-
     private fun openAppSettings(): DeviceHostResult {
         val url = NSURL.URLWithString(UIApplicationOpenSettingsURLString) ?: return DeviceHostResult("FAILED", false)
         UIApplication.sharedApplication.openURL(url, options = emptyMap<Any?, Any?>(), completionHandler = null)
@@ -1289,6 +1593,7 @@ private class IosDeviceHostSession(
         gaugeWaitDeferred?.cancel()
         gaugeWaitDeferred = null
         gaugeProtocol.clearStream()
+        stopExternalPolling()
         stopGpsUpdates()
         ble.close()
         scope.cancel()

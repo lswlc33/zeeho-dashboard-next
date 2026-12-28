@@ -255,6 +255,14 @@ for(const name of ['Debug','Release']) {
   assert.match(host.SWIFT_OBJC_BRIDGING_HEADER,/CarPlay\/CarPlay-Bridging-Header\.h/);
   assert.equal(host.ARCHS,'arm64'); assert.equal(ext.ARCHS,'arm64'); assert.equal(module.ARCHS,'arm64');
   assert.equal(host.MARKETING_VERSION,ext.MARKETING_VERSION); assert.equal(host.CURRENT_PROJECT_VERSION,ext.CURRENT_PROJECT_VERSION);
+  const props=read('app-shell/gradle.properties');
+  const propVer=props.match(/^webnext\.versionName=([^\r\n]+)/m)?.[1];
+  const propCode=props.match(/^webnext\.versionCode=([0-9]+)/m)?.[1];
+  assert.equal(host.MARKETING_VERSION,propVer,'iOS MARKETING_VERSION must match gradle.properties');
+  assert.equal(host.CURRENT_PROJECT_VERSION,propCode,'iOS CURRENT_PROJECT_VERSION must match gradle.properties');
+  const pbxText=read(ios+'ZeehoCouiApp.xcodeproj/project.pbxproj');
+  for(const m of pbxText.matchAll(/MARKETING_VERSION\s*=\s*([^;]+);/g)) assert.equal(m[1].trim(),propVer,'pbxproj MARKETING_VERSION must match gradle.properties');
+  for(const m of pbxText.matchAll(/CURRENT_PROJECT_VERSION\s*=\s*([^;]+);/g)) assert.equal(m[1].trim(),propCode,'pbxproj CURRENT_PROJECT_VERSION must match gradle.properties');
 }
 assert.deepEqual(privacy.NSPrivacyCollectedDataTypes.map(item=>item.NSPrivacyCollectedDataType),['NSPrivacyCollectedDataTypeUserID']);
 for(const item of privacy.NSPrivacyCollectedDataTypes) { assert.equal(item.NSPrivacyCollectedDataTypeTracking,false); assert.deepEqual(item.NSPrivacyCollectedDataTypePurposes,['NSPrivacyCollectedDataTypePurposeAppFunctionality']); }

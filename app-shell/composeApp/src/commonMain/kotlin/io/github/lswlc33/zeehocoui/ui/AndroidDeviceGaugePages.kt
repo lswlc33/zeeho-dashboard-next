@@ -345,11 +345,12 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                             effectiveReason in setOf("missing_bluetooth_material", "missing_bluetooth_address", "material_encoding") -> stringResource(Res.string.device_wiring_gauge_material_missing)
                             effectiveReason == "owner_not_verified" -> stringResource(Res.string.device_wiring_gauge_owner_required)
                             effectiveReason in setOf("auth_failed", "auth_timeout", "challenge_invalid") || effectiveReason.startsWith("ble_auth_rejected") -> stringResource(Res.string.device_wiring_gauge_auth_failed)
-                            effectiveReason in setOf("connect_failed", "connect_timeout", "gatt_error", "service_missing", "notify_failed") -> stringResource(Res.string.device_wiring_gauge_connect_failed)
+                            effectiveReason in setOf("connect_failed", "connect_timeout", "gatt_error", "service_missing", "notify_failed", "write_failed", "encode_failed") -> stringResource(Res.string.device_wiring_gauge_connect_failed)
                             else -> stringResource(Res.string.device_wiring_gauge_disconnected)
                         }
+                        val displayStatus = if (!inProgress && effectiveReason.isNotBlank() && effectiveReason != "disconnected" && effectiveReason != "idle") "$statusText ($effectiveReason)" else statusText
                         Text(
-                            text = statusText,
+                            text = displayStatus,
                             style = COUITheme.textStyles.bodyXS,
                             color = if (inProgress) COUITheme.colorScheme.labelSecondary else COUITheme.colorScheme.error,
                             maxLines = 2,

@@ -581,14 +581,14 @@ public class IosMediaHostPort(
             return false
         }
         try {
-            bleSound.enableNotify(ZeehoBleUuids.NOTIFY_CHAR)
+            bleSound.enableNotify(ZeehoBleUuids.NOTIFY_CHAR, serviceUuid = ZeehoBleUuids.BLE2_SOUND_SERVICE)
             val frame = iosSoundFrame(audioNo, payload)
             val chunkSize = 200
             var offset = 0
             while (offset < frame.size) {
                 if (!repository.featureIdentityCurrent(identity)) return false
                 val end = (offset + chunkSize).coerceAtMost(frame.size)
-                val ok = bleSound.write(ZeehoBleUuids.WRITE_CHAR, frame.copyOfRange(offset, end), withResponse = true)
+                val ok = bleSound.write(ZeehoBleUuids.WRITE_CHAR, frame.copyOfRange(offset, end), withResponse = true, serviceUuid = ZeehoBleUuids.BLE2_SOUND_SERVICE)
                 if (!ok) {
                     mutable.update { it.copy(sound = buildJsonObject { put("state", "error"); put("reason", "write_failed") }) }
                     return false

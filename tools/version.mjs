@@ -56,6 +56,20 @@ export function recordFrom(file) {
   return record;
 }
 
+/** 同步 iOS Xcode 配置与扩展 target 中的版本号，确保 App 本体与发布清单一致。 */
+export function syncIosVersionFiles(version) {
+  const xcconfigFile = path.join(ROOT, 'ios-shell/Configuration/Base.xcconfig');
+  const xcconfig = fs.readFileSync(xcconfigFile, 'utf8');
+  fs.writeFileSync(xcconfigFile, xcconfig
+    .replace(/^(MARKETING_VERSION\s*=\s*)[^\r\n]+/m, '$1' + version.versionName)
+    .replace(/^(CURRENT_PROJECT_VERSION\s*=\s*)[^\r\n]+/m, '$1' + version.versionCode));
+  const pbxFile = path.join(ROOT, 'ios-shell/ZeehoCouiApp.xcodeproj/project.pbxproj');
+  const pbx = fs.readFileSync(pbxFile, 'utf8');
+  fs.writeFileSync(pbxFile, pbx
+    .replace(/(\bMARKETING_VERSION\s*=\s*)[^;]+;/g, '$1' + version.versionName + ';')
+    .replace(/(\bCURRENT_PROJECT_VERSION\s*=\s*)[^;]+;/g, '$1' + version.versionCode + ';'));
+}
+
 function readSource() {
   const text = fs.readFileSync(path.join(ROOT, 'app-shell/gradle.properties'), 'utf8');
   const versionCode = Number(text.match(/^webnext\.versionCode=([0-9]+)/m)?.[1]);
@@ -93,6 +107,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     fs.writeFileSync(file, text
       .replace(/^webnext\.versionCode=[^\r\n]+/m, 'webnext.versionCode=' + next.versionCode)
       .replace(/^webnext\.versionName=[^\r\n]+/m, 'webnext.versionName=' + next.versionName));
+    syncIosVersionFiles(next);
   }
   console.log(JSON.stringify({impact, source, next, inputs: files.map(file => path.relative(ROOT, file)), changed: mode === 'bump'}, null, 2));
 }
