@@ -589,8 +589,9 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         longitude: Double,
         address: String,
         provider: HistoryMapNavigationProvider,
+        visit: ParkingMapVisit?,
     ): Boolean {
-        if (!repository.featureIdentityCurrent(identity) || !repository.state.value.mapVisible) return false
+        if (!repository.featureIdentityCurrent(identity) || !repository.state.value.parkingVisible(identity, visit)) return false
         if (!latitude.isFinite() || !longitude.isFinite() ||
             latitude !in -85.05112878..85.05112878 || longitude !in -180.0..180.0 ||
             (latitude == 0.0 && longitude == 0.0)) return false
@@ -662,8 +663,8 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         return true
     }
 
-    override suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double): String? {
-        if (!repository.featureIdentityCurrent(identity) || !repository.state.value.mapVisible) return null
+    override suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double, visit: ParkingMapVisit?): String? {
+        if (!repository.featureIdentityCurrent(identity) || !repository.state.value.parkingVisible(identity, visit)) return null
         if (!latitude.isFinite() || !longitude.isFinite() ||
             latitude !in -85.05112878..85.05112878 || longitude !in -180.0..180.0 ||
             (latitude == 0.0 && longitude == 0.0)) return null
@@ -674,7 +675,7 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
             val loc = CLLocation(latitude = wgsLat, longitude = wgsLon)
             geocoder.reverseGeocodeLocation(loc) { placemarks, _ ->
                 if (!cont.isActive) return@reverseGeocodeLocation
-                if (!repository.featureIdentityCurrent(identity) || !repository.state.value.mapVisible) {
+                if (!repository.featureIdentityCurrent(identity) || !repository.state.value.parkingVisible(identity, visit)) {
                     cont.resume(null)
                     return@reverseGeocodeLocation
                 }
@@ -701,7 +702,8 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         LaunchedEffect(app.mapVisible) { if (!app.mapVisible) IosMapSnapshotRenderer.clear() }
         if (!request.visible) return
         if (request.track.isNotEmpty() && !request.rideVisible) return
-        if (!(app.mapVisible || (request.rideVisible && request.track.isNotEmpty()))) return
+        val parkingVisible = app.parkingVisible(request.identity, request.parkingVisit)
+        if (!(parkingVisible || (request.rideVisible && request.track.isNotEmpty()))) return
         if (!repository.featureIdentityCurrent(request.identity)) return
         // Only non-interactive cards use snapshots. Both detail maps need MapKit gestures.
         if (!request.interactive) {
@@ -710,7 +712,7 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         }
         val isDark = request.darkMode ?: COUITheme.colorScheme.isDark
         val window = LocalWindowInfo.current
-        val locationActive = request.locationActive && app.mapVisible && window.isWindowFocused
+        val locationActive = request.locationActive && parkingVisible && window.isWindowFocused
         // Recreate the UIKit interop tree with the holder so identity changes cannot leave
         // an old map view bound to a new holder/delegate.
         key(request.identity) {

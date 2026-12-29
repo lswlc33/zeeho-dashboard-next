@@ -23,6 +23,8 @@ public class IosSystemHostPort(
     appGroupIdentifier: String?,
 ) : RepositorySystemHostPort(repository) {
     private val group = appGroupIdentifier?.takeIf { it.startsWith("group.") }?.let { NSUserDefaults(suiteName = it) }
+    override val appVersionLabel = (NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String)
+        ?.let { "iOS $it" }
     // Advertise only what this host really implements: logs use the local ledger and export
     // picker, tasks/services use the shared repository flow, and capture uses manual paste.
     override val capabilities = setOf("tasks", "services", "logs", "capture_manual")

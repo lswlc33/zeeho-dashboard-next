@@ -19,8 +19,29 @@ internal fun androidRideMonthRequests(months: List<String>): List<AndroidRideReq
 
 internal fun androidRideDayRequests(rawDate: String): List<AndroidRideRequest> {
     val date = androidRideDate(rawDate) ?: return emptyList()
-    return androidRideMonthRequests(listOf(date.take(7))) + AndroidRideRequest("ride_track", "ride_track/" + date,
-        mapOf("date_dash" to date, "month" to date.take(7), "startDateTime" to date, "startTime" to date.take(7), "pageSize" to "20"))
+    return androidRideMonthRequests(listOf(date.take(7))) + androidRideTrackRequest(date)
+}
+
+private fun androidRideTrackRequest(date: String) = AndroidRideRequest("ride_track", "ride_track/" + date,
+    mapOf("date_dash" to date, "month" to date.take(7), "startDateTime" to date, "startTime" to date.take(7), "pageSize" to "20"))
+
+/** Only an empty, complete day permits falling back to yesterday. */
+internal suspend fun latestHomeRide(
+    state: AppState,
+    identity: AppFeatureIdentity,
+    today: String,
+    current: () -> Boolean,
+    call: suspend (AppFeatureIdentity, String, Map<String, String>) -> AppReply,
+): Pair<String, String>? {
+    for (date in listOf(today, androidRideShiftDay(today, -1))) {
+        val request = androidRideTrackRequest(date)
+        val replies = loadAndroidRideRequests(identity, listOf(request), current, call)
+        if (!current()) return null
+        if (replies[request.key]?.ok != true) throw AppFailure("READ_FAILED")
+        val trip = androidRideTrips(state.copy(responses = replies), date).firstOrNull() ?: continue
+        return date to androidRideTripKey(trip)
+    }
+    return null
 }
 
 /** Paginate before publishing. A capped/failed page never becomes a complete day or year total. */

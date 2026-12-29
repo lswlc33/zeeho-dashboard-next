@@ -47,19 +47,6 @@ internal fun List<String>.moveHomeTile(id: String, steps: Int): List<String> {
     return toMutableList().apply { removeAt(from); add(to, id) }
 }
 
-internal fun Modifier.homeLongPress(open: () -> Unit): Modifier = pointerInput(Unit) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-        press.consume()
-        open()
-        do {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            event.changes.forEach { it.consume() }
-        } while (event.changes.any { it.pressed })
-    }
-}
-
 @Composable
 internal fun HomeEditor(show: Boolean, order: List<String>, close: () -> Unit, save: (List<String>) -> Unit) {
     var draft by remember(order) { mutableStateOf(order) }

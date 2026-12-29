@@ -138,6 +138,7 @@ data class HistoryMapRequest(
     val rideVisible: Boolean = false,
     /** Interactive parking keeps its viewport across position refreshes; previews still follow. */
     val preserveViewportOnPositionUpdate: Boolean = false,
+    val parkingVisit: ParkingMapVisit? = null,
 )
 
 /** Implementations must revalidate both the shared capture and native storage receipt after IO. */
@@ -148,14 +149,14 @@ interface HistoryHostPort {
     suspend fun saveBatteryRange(identity: AppFeatureIdentity, preferences: BatteryRangePreferences): Boolean = false
     fun navigate(identity: AppFeatureIdentity, latitude: Double, longitude: Double, address: String): Boolean
     fun navigate(identity: AppFeatureIdentity, latitude: Double, longitude: Double, address: String,
-        provider: HistoryMapNavigationProvider): Boolean = navigate(identity, latitude, longitude, address)
+        provider: HistoryMapNavigationProvider, visit: ParkingMapVisit? = null): Boolean = navigate(identity, latitude, longitude, address)
     fun supportedMapProviders(): List<String> = listOf("amap", "amap2", "amap3")
     @Composable fun mapProvider(): String = "amap"
     suspend fun saveMapProvider(provider: String): Boolean = false
     fun openLocationSettings(): Boolean = false
     // 用户进入投屏导航后获取本机定位（GCJ-02），不读取停车位置或更改首页隐私开关。
     suspend fun locateDevice(): HistoryMapPoint? = null
-    suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double): String? = null
+    suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double, visit: ParkingMapVisit? = null): String? = null
     suspend fun projectionCity(identity: AppFeatureIdentity, point: HistoryMapPoint): ProjectionNavCity? = null
     suspend fun searchProjectionPlaces(identity: AppFeatureIdentity, city: ProjectionNavCity, keyword: String): List<ProjectionNavPlace>? = null
     suspend fun nearbyProjectionPlaces(identity: AppFeatureIdentity, point: HistoryMapPoint): List<ProjectionNavPlace>? = null
@@ -181,6 +182,11 @@ interface HistoryHostPort {
 }
 
 val LocalHistoryHostPort = staticCompositionLocalOf<HistoryHostPort?> { null }
+
+internal val LocalParkingMapVisit = staticCompositionLocalOf<ParkingMapVisit?> { null }
+
+fun AppState.parkingVisible(identity: AppFeatureIdentity?, visit: ParkingMapVisit?): Boolean =
+    mapVisible || visit?.allows(identity) == true
 
 internal fun AppState.historyIdentity(): AppFeatureIdentity? =
     if (account == null || vehicle == null) null else AppFeatureIdentity(

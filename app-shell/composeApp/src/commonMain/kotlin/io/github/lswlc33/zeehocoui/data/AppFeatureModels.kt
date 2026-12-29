@@ -6,6 +6,14 @@ public data class AppFeatureIdentity(
     val accountEpoch: Long, val vehicleEpoch: Long,
 ) { override fun toString(): String = "AppFeatureIdentity(redacted)" }
 
+/** The Home long press authorizes only this identity and this in-memory BigMap entry. */
+public class ParkingMapVisit internal constructor(
+    private val identity: AppFeatureIdentity,
+    private val current: (ParkingMapVisit) -> Boolean,
+) {
+    public fun allows(candidate: AppFeatureIdentity?): Boolean = candidate == identity && current(this)
+}
+
 /** A one-use, in-memory authorization. Preparing it never sends a request. */
 public data class AppFeatureWriteTicket(
     val id: String, val identity: AppFeatureIdentity, val endpointId: String, val expiresAt: Long,

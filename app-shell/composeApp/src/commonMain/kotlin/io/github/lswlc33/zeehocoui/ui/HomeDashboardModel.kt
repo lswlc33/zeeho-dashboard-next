@@ -32,14 +32,17 @@ data class HomeDashboardModel(
 /** Optional callbacks keep unavailable entries visible, with the original disabled appearance. */
 class HomeDashboardActions(
     val onPrimaryMetric: (() -> Unit)? = null,
+    val onBatterySettings: (() -> Unit)? = null,
     val onAnomaly: (() -> Unit)? = null,
     val onHorn: (() -> Unit)? = null,
     val onLoudHorn: (() -> Unit)? = null,
     val onLock: (() -> Unit)? = null,
     val onSeat: (() -> Unit)? = null,
     val onLocation: (() -> Unit)? = null,
+    val onParkingDetail: (() -> Unit)? = null,
     val onToggleLocation: (() -> Unit)? = null,
     val onRide: (() -> Unit)? = null,
+    val onLatestRide: (() -> Unit)? = null,
     val onCharging: (() -> Unit)? = null,
     val onTire: (() -> Unit)? = null,
     val onFooter: (() -> Unit)? = null,

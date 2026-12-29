@@ -51,6 +51,7 @@ internal fun DashboardPage(
     surfaceError: String,
     onDismissPending: () -> Unit,
     onOpen: (AppRoute) -> Unit,
+    onOpenHiddenParking: (AppFeatureIdentity) -> Unit,
     widgetsAvailable: Boolean,
     iosDiagnosticsEnabled: Boolean = false,
     androidFeaturesAvailable: Boolean = false,
@@ -217,6 +218,7 @@ internal fun DashboardPage(
                         when {
                             page == 0 -> HomePage(repository, state, initialTask, pendingControl, surfaceError, onDismissPending,
                                 modifier = Modifier.fillMaxSize(), onOpen = onOpen, iosDiagnosticsEnabled = iosDiagnosticsEnabled,
+                                onOpenHiddenParking = onOpenHiddenParking,
                                 pageActive = tab == 0 && pagerState.currentPage == 0 && pagerState.settledPage == 0 && !pagerState.isScrollInProgress,
                                 onFirmwareChanged = { firmwareChange++ }, actions = header, overlays = overlays)
                             page == 1 -> VehicleSettingsPage(settingsPort, modifier = Modifier.fillMaxSize(), actions = header,

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,8 +71,10 @@ fun LazyListScope.HomeDashboardSections(
     for (id in order) when (id) {
         "vehicle_hero" -> {
             item(key = "vehicle_hero") {
-                HomeDashboardHero(model, actions, modifier, heroStageHeight = heroStageHeight, surface = platform.cardSurface,
-                    heroArt = heroArt, tireBackground = platform.tireBackground)
+                key(model.vehicle.identity, model.vehicle.accountEpoch, model.vehicle.vehicleEpoch) {
+                    HomeDashboardHero(model, actions, modifier, heroStageHeight = heroStageHeight, surface = platform.cardSurface,
+                        heroArt = heroArt, tireBackground = platform.tireBackground)
+                }
             }
             platform.afterHero(this)
         }
@@ -80,8 +83,12 @@ fun LazyListScope.HomeDashboardSections(
         "charging" -> model.charging?.let { charging -> item(key = "charging") {
             HomeDashboardChargingCard(charging, onClick = actions.onCharging, surface = platform.cardSurface)
         } }
-        "duo" -> item(key = "duo") { HomeDashboardDuo(model, actions, mapPreview = mapPreview, surface = platform.compactSurface,
-            privacyAction = platform.privacyAction, previewBackground = platform.previewBackground) }
+        "duo" -> item(key = "duo") {
+            key(model.vehicle.identity, model.vehicle.accountEpoch, model.vehicle.vehicleEpoch) {
+                HomeDashboardDuo(model, actions, mapPreview = mapPreview, surface = platform.compactSurface,
+                    privacyAction = platform.privacyAction, previewBackground = platform.previewBackground)
+            }
+        }
         "last_charge" -> platform.afterDuo(this)
         else -> item(key = id) { shortcut(id) }
     }
@@ -124,7 +131,7 @@ fun HomeDashboardHero(
     val stageHeight = maxOf(heroStageHeight, layout.stageHeight.dp + 4.dp)
     HomeVehicleHeroCard(model.vehicle, modifier = modifier, hideSeatStatus = model.hideSeatStatus,
         anomalyLabel = model.anomalyLabel, onAnomalyClick = actions.onAnomaly,
-        onPrimaryMetricClick = actions.onPrimaryMetric, stageHeight = stageHeight,
+        onPrimaryMetricClick = actions.onPrimaryMetric, onBatterySettings = actions.onBatterySettings, stageHeight = stageHeight,
         readoutHeight = layout.readoutHeight.dp, contentGap = layout.contentGap.dp, surface = surface,
         tireStrip = {
             model.frontTire?.let { reading ->
@@ -229,7 +236,7 @@ fun HomeDashboardDuo(
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             HomeDashboardLocationCard(model, actions, Modifier.weight(1f).fillMaxHeight(), mapPreview, surface, privacyAction, previewBackground)
             HomeRideStatisticsCard(model.vehicle, Modifier.weight(1f).fillMaxHeight(), actions.onRide,
-                headingIcon = CouiMaterialSymbols.ConversionPath, surface = surface)
+                headingIcon = CouiMaterialSymbols.ConversionPath, onLongClick = actions.onLatestRide, surface = surface)
         }
     }
 }
@@ -247,7 +254,7 @@ fun HomeDashboardLocationCard(
     privacyAction: (@Composable () -> Unit)? = null,
     previewBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8) },
 ) {
-    surface(modifier.fillMaxHeight(), actions.onLocation) {
+    HomeDuoSurface(surface, modifier.fillMaxHeight(), actions.onLocation, actions.onParkingDetail) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 24.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

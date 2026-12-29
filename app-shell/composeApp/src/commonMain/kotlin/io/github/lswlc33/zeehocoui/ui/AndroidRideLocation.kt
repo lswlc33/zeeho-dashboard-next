@@ -125,8 +125,10 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
     val snackbar = remember { SnackbarHostState() }
     val identity = source.historyIdentity()
     val window = LocalWindowInfo.current
+    val visit = LocalParkingMapVisit.current
+    val mapVisible = source.mapVisible || visit?.allows(identity) == true
     val parkingSession = parkingSessionPolicy(
-        mapVisible = source.mapVisible,
+        mapVisible = mapVisible,
         identityCurrent = identity != null && (repository == null || repository.featureIdentityCurrent(identity)),
         windowFocused = window.isWindowFocused,
     )
@@ -135,16 +137,16 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
     // Parking consumes the current shared reply; a page-local snapshot must not mask future refreshes.
     val position = parkingPositionForDisplay(displaySession, source.responses["vehicle_home"]?.takeIf { it.ok }?.obj())
     val car = position?.let { HistoryMapPoint(it.latitude, it.longitude) }
-    val carAddress = rememberParkingAddress(source, position, host, displaySession, requestActive)
+    val carAddress = rememberParkingAddress(source, position, host, displaySession, requestActive, visit)
     val modes = listOf(HistoryMapMode.Both, HistoryMapMode.Vehicle, HistoryMapMode.Me)
     var modeIndex by rememberSaveable { mutableIntStateOf(0) }
     val mode = modes[modeIndex]
     var device by remember(identity, displaySession) { mutableStateOf(HistoryMapLocationState()) }
     var deviceAt by remember(identity, displaySession) { mutableLongStateOf(0L) }
-    val deviceAddress = rememberParkingPointAddress(source, device.point, host, displaySession, requestActive)
+    val deviceAddress = rememberParkingPointAddress(source, device.point, host, displaySession, requestActive, visit)
     // Request the first device fix when the visible parking session enters the map.
-    var locate by remember(identity, source.mapVisible) { mutableIntStateOf(1) }
-    var recenter by remember(identity, source.mapVisible) { mutableIntStateOf(0) }
+    var locate by remember(identity, mapVisible) { mutableIntStateOf(1) }
+    var recenter by remember(identity, mapVisible) { mutableIntStateOf(0) }
     var viewportAction by remember(identity) { mutableStateOf("") }
     var viewportActionId by remember(identity) { mutableIntStateOf(0) }
     var satellite by rememberSaveable { mutableStateOf(false) }
@@ -157,11 +159,11 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
     fun navigate(point: HistoryMapPoint?, address: String) {
         if (requestActive && identity != null && point != null) navigation = ParkingNavigationTarget(identity, point, address)
     }
-    LaunchedEffect(repository, identity, requestActive) {
+    LaunchedEffect(repository, identity, requestActive, visit) {
         if (!requestActive || repository == null || identity == null) return@LaunchedEffect
         pollParkingPosition(
-            isCurrent = { window.isWindowFocused && repository.state.value.mapVisible && repository.featureIdentityCurrent(identity) },
-            refresh = { repository.refreshParkingPosition(identity) },
+            isCurrent = { window.isWindowFocused && repository.state.value.parkingVisible(identity, visit) && repository.featureIdentityCurrent(identity) },
+            refresh = { repository.refreshParkingPosition(identity, visit) },
         )
     }
     val description = stringResource(Res.string.parking_map_description)
@@ -195,7 +197,7 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).navigationBarsPadding()
             .padding(horizontal = 12.dp).padding(bottom = 8.dp)
             .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
-            if (!source.mapVisible) {
+            if (!mapVisible) {
                 Column(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(COUITheme.colorScheme.card).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
                     Text(stringResource(Res.string.parking_hidden), style = COUITheme.textStyles.headlineS)
@@ -211,10 +213,10 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                                 HistoryMapRequest(identity, visible = true, latitude = car?.latitude, longitude = car?.longitude,
                                     recenter = recenter, locate = locate, locationActive = requestActive && mode != HistoryMapMode.Vehicle,
                                     satellite = satellite, mode = mode, zoom = 19.0,
-                                    preserveViewportOnPositionUpdate = true,
+                                    preserveViewportOnPositionUpdate = true, parkingVisit = visit,
                                     onLocation = { readout ->
                                         val latest = repository?.state?.value ?: source
-                                        val currentSession = displaySession && latest.mapVisible && latest.matchesHistory(identity) &&
+                                        val currentSession = displaySession && latest.parkingVisible(identity, visit) && latest.matchesHistory(identity) &&
                                             (repository == null || repository.featureIdentityCurrent(identity))
                                         if (currentSession && requestActive && window.isWindowFocused) {
                                             device = readout
@@ -296,8 +298,8 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                             HistoryMapNavigationProvider.Google -> Res.string.parking_nav_google
                         }), onClick = {
                             navigation = null
-                            if (target != null && requestActive && source.mapVisible && source.matchesHistory(target.identity) &&
-                                host?.navigate(target.identity, target.point.latitude, target.point.longitude, target.address, provider) != true) unavailable()
+                            if (target != null && requestActive && source.parkingVisible(target.identity, visit) && source.matchesHistory(target.identity) &&
+                                host?.navigate(target.identity, target.point.latitude, target.point.longitude, target.address, provider, visit) != true) unavailable()
                         })
                     } }
                 } }

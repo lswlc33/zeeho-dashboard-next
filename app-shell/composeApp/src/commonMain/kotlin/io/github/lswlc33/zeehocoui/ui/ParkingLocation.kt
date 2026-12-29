@@ -3,6 +3,7 @@ package io.github.lswlc33.zeehocoui.ui
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalWindowInfo
 import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.data.ParkingMapVisit
 import io.github.lswlc33.zeehocoui.data.number
 import kotlinx.coroutines.CancellationException
 import io.github.lswlc33.zeehocoui.data.text
@@ -67,10 +68,11 @@ internal fun rememberParkingAddress(
     host: HistoryHostPort?,
     visibleSession: Boolean = true,
     requestsActive: Boolean? = null,
+    visit: ParkingMapVisit? = null,
 ): String {
     val window = LocalWindowInfo.current
     val identity = state.historyIdentity()
-    val session = parkingSessionPolicy(visibleSession && state.mapVisible, identity != null, requestsActive ?: window.isWindowFocused)
+    val session = parkingSessionPolicy(visibleSession && state.parkingVisible(identity, visit), identity != null, requestsActive ?: window.isWindowFocused)
     val displayActive = session.display
     val requestActive = session.requestsActive
     val currentRequest = rememberUpdatedState(requestActive)
@@ -78,16 +80,16 @@ internal fun rememberParkingAddress(
     var address by remember(identity, displayActive, latitude, longitude, reportedAddress, host) { mutableStateOf("") }
     val current = rememberUpdatedState(state)
     // Focus gates request work, but returning to the foreground retries the same identity/coordinates.
-    LaunchedEffect(identity, displayActive, latitude, longitude, reportedAddress, host) {
+    LaunchedEffect(identity, visit, displayActive, latitude, longitude, reportedAddress, host) {
         snapshotFlow { currentRequest.value }.distinctUntilChanged().collectLatest { activeRequest ->
             if (!activeRequest || identity == null || position == null || host == null) return@collectLatest
-            val result = try { host.address(identity, position.latitude, position.longitude) }
+            val result = try { host.address(identity, position.latitude, position.longitude, visit) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
             val latest = current.value
             val raw = latest.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
-            val latestPosition = parkingPositionForDisplay(latest.mapVisible, raw)
-            if (currentRequest.value && latest.mapVisible && latest.matchesHistory(identity) && latestPosition != null &&
+            val latestPosition = parkingPositionForDisplay(latest.parkingVisible(identity, visit), raw)
+            if (currentRequest.value && latest.matchesHistory(identity) && latestPosition != null &&
                 latestPosition.latitude == latitude && latestPosition.longitude == longitude && latestPosition.address == reportedAddress) {
                 address = result.orEmpty().take(512)
             }
@@ -113,10 +115,11 @@ internal fun rememberParkingPointAddress(
     host: HistoryHostPort?,
     visibleSession: Boolean = true,
     requestsActive: Boolean? = null,
+    visit: ParkingMapVisit? = null,
 ): String {
     val window = LocalWindowInfo.current
     val identity = state.historyIdentity()
-    val session = parkingSessionPolicy(visibleSession && state.mapVisible, identity != null, requestsActive ?: window.isWindowFocused)
+    val session = parkingSessionPolicy(visibleSession && state.parkingVisible(identity, visit), identity != null, requestsActive ?: window.isWindowFocused)
     val displayActive = session.display
     val requestActive = session.requestsActive
     val currentRequest = rememberUpdatedState(requestActive)
@@ -126,7 +129,7 @@ internal fun rememberParkingPointAddress(
     val latest = rememberUpdatedState(state)
     // GPS can move every second; resolve the first visible fix once and reuse it for this session.
     // A failed lookup may retry after the page returns to the foreground, but never per sample.
-    LaunchedEffect(identity, displayActive, host) {
+    LaunchedEffect(identity, visit, displayActive, host) {
         snapshotFlow { currentRequest.value && currentPoint.value != null }.distinctUntilChanged().collectLatest { ready ->
             if (!ready) {
                 if (address.isBlank()) attempted = false
@@ -135,10 +138,10 @@ internal fun rememberParkingPointAddress(
             if (identity == null || host == null || attempted) return@collectLatest
             val target = currentPoint.value ?: return@collectLatest
             attempted = true
-            val result = try { host.address(identity, target.latitude, target.longitude) }
+            val result = try { host.address(identity, target.latitude, target.longitude, visit) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
-            if (currentRequest.value && latest.value.mapVisible && latest.value.matchesHistory(identity)) address = result.orEmpty().take(512)
+            if (currentRequest.value && latest.value.parkingVisible(identity, visit) && latest.value.matchesHistory(identity)) address = result.orEmpty().take(512)
         }
     }
     return if (displayActive) address else ""

@@ -18,16 +18,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.LocalMediaRootWallpaper
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.MapAlbum
+import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
+import io.github.suqi8.coui.kmp.squircle.squircleClip
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
+import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.round
 
@@ -85,7 +92,9 @@ private fun HomeStatusCapsule(text: String, modifier: Modifier = Modifier, safe:
 
 /** The Android hero's split SOC and tap-to-cycle primary reading, above platform vehicle art. */
 @Composable
-fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onPrimaryMetricClick: (() -> Unit)? = null) {
+fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onPrimaryMetricClick: (() -> Unit)? = null,
+    onBatterySettings: (() -> Unit)? = null,
+) {
     val colors = COUITheme.colorScheme
     val soc = model.validSoc
     val batteryTint = when {
@@ -93,11 +102,23 @@ fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onP
         !model.charging && soc < 30.0 -> colors.error
         else -> colors.primary
     }
+    val settingsLabel = stringResource(Res.string.bsh_settings)
+    val latestSettings = rememberUpdatedState(onBatterySettings)
+    val haptic = rememberCouiHaptic()
+    val socPress = if (!model.canInteract || onBatterySettings == null) Modifier else Modifier
+        .semantics { onLongClick(label = settingsLabel) { onBatterySettings(); true } }
+        .pointerInput(Unit) {
+            detectTapGestures(onLongPress = {
+                haptic(CouiHapticEffect.Switch)
+                latestSettings.value?.invoke()
+            })
+        }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val width = (maxWidth / 2 - 4.dp).coerceAtLeast(0.dp)
         // Both readouts occupy the same full-height band and centre their own content, so the
         // battery block and the metric block keep one visual centre line with equal margins.
-        Column(Modifier.align(Alignment.CenterStart).fillMaxHeight().widthIn(max = width),
+        Column(Modifier.align(Alignment.CenterStart).fillMaxHeight().widthIn(max = width)
+            .defaultMinSize(minWidth = 64.dp).then(socPress),
             verticalArrangement = Arrangement.Center) {
             Text(stringResource(Res.string.home_shared_soc), style = COUITheme.textStyles.bodyXS,
                 color = colors.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -112,7 +133,8 @@ fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onP
         }
         Column(Modifier.align(Alignment.CenterEnd).fillMaxHeight().widthIn(max = width)
             .defaultMinSize(minWidth = 64.dp, minHeight = 64.dp).clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = model.canInteract && onPrimaryMetricClick != null, role = Role.Button) { onPrimaryMetricClick?.invoke() }
+            .combinedClickable(enabled = model.canInteract && onPrimaryMetricClick != null, role = Role.Button,
+                onLongClickLabel = settingsLabel, onLongClick = onBatterySettings, onClick = { onPrimaryMetricClick?.invoke() })
             .padding(vertical = 4.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
             if (model.primaryMetricHidden) Text("···", style = COUITheme.textStyles.headlineM, color = colors.labelTertiary)
             else {
@@ -139,6 +161,7 @@ fun HomeVehicleHeroCard(
     anomalyLabel: String? = null,
     onAnomalyClick: (() -> Unit)? = null,
     onPrimaryMetricClick: (() -> Unit)? = null,
+    onBatterySettings: (() -> Unit)? = null,
     stageHeight: Dp = 136.dp,
     readoutHeight: Dp = 108.dp,
     contentGap: Dp = 6.dp,
@@ -156,7 +179,7 @@ fun HomeVehicleHeroCard(
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxWidth().weight(1f)) {
                         HomeVehicleReadouts(model, Modifier.align(Alignment.Center)
-                            .heightIn(max = readoutHeight).fillMaxHeight(), onPrimaryMetricClick)
+                            .heightIn(max = readoutHeight).fillMaxHeight(), onPrimaryMetricClick, onBatterySettings)
                     }
                     // Tire readings live between the readouts and the charge bar, left and right,
                     // instead of sitting on top of the wheels.
@@ -196,7 +219,8 @@ fun HomeControlEntryRow(actions: List<HomeControlAction>, modifier: Modifier = M
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         actions.forEach { action ->
             val colors = COUITheme.colorScheme
-            surface(Modifier.weight(1f).combinedClickable(enabled = action.enabled, onClick = action.onClick, onLongClick = action.onLongClick)) {
+            surface(Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                .combinedClickable(enabled = action.enabled, onClick = action.onClick, onLongClick = action.onLongClick)) {
                 Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Icon(action.icon, null, Modifier.size(24.dp), tint = if (action.enabled) colors.labelPrimary else colors.labelTertiary)
                     Text(action.title, style = COUITheme.textStyles.bodyS, maxLines = 1, color = if (action.enabled) colors.labelPrimary else colors.labelTertiary)
@@ -206,15 +230,33 @@ fun HomeControlEntryRow(actions: List<HomeControlAction>, modifier: Modifier = M
     }
 }
 
+/** A single recognizer owns both gestures; do not install a second click on the inner card. */
+@Composable
+internal fun HomeDuoSurface(
+    surface: @Composable (Modifier, (() -> Unit)?, @Composable () -> Unit) -> Unit,
+    modifier: Modifier,
+    onClick: (() -> Unit)?,
+    onLongClick: (() -> Unit)?,
+    content: @Composable () -> Unit,
+) {
+    if (onClick == null) return surface(modifier, null, content)
+    val clipped = if (!LocalMediaRootWallpaper.current && isSquircleEnabled())
+        modifier.squircleClip(CardDefaults.CornerRadius, COUIRoundCorner.Normal.Weight)
+    else modifier.clip(RoundedCornerShape(CardDefaults.CornerRadius))
+    if (onLongClick == null) return surface(clipped, onClick, content)
+    surface(clipped.combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick), null, content)
+}
+
 /** Android recent-ride card body: 2x2 readings followed by a seven-day proportional trend. */
 @Composable
 fun HomeRideStatisticsCard(model: HomePageModel, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
     headingIcon: ImageVector = COUIIcons.MapAlbum,
+    onLongClick: (() -> Unit)? = null,
     surface: @Composable (Modifier, (() -> Unit)?, @Composable () -> Unit) -> Unit = { m, click, content ->
         Box(m.clip(RoundedCornerShape(CardDefaults.CornerRadius)).background(COUITheme.colorScheme.cardBackground)
-            .clickable(enabled = click != null, role = Role.Button) { click?.invoke() }.padding(14.dp)) { content() }
+            .then(if (click == null) Modifier else Modifier.clickable(role = Role.Button, onClick = click)).padding(14.dp)) { content() }
     }) {
-    surface(modifier, onClick) {
+    HomeDuoSurface(surface, modifier, onClick, onLongClick) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val cardHeight = if (maxHeight == Dp.Infinity) 200.dp else maxHeight
             val labelStyle = COUITheme.textStyles.bodyXS

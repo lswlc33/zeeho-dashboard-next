@@ -36,4 +36,18 @@
     <string name="home_dashboard_data_stale_detail">车辆最近没有上报新数据，页面中的数值可能已经过时。最近一次成功上报：%1$s。</string>
     <string name="home_dashboard_data_stale_refresh">刷新数据</string>
     <string name="home_dashboard_data_time_unknown">未知</string>
+
+    <string name="home_dashboard_tip">tips：%1$s</string>
+    <string name="home_tip_range">点击首页续航，可切换为电压显示。</string>
+    <string name="home_tip_battery">长按首页电量，可打开本地电池设置。</string>
+    <string name="home_tip_history">充电记录和里程推算需要持续在后台记录数据。</string>
+    <string name="home_tip_ride">长按「最近骑行」卡片，可直接查看上次骑行详情。</string>
+    <string name="home_tip_parking">停车位置已隐藏时，长按卡片可查看全屏地图，返回后仍保持隐藏。</string>
+    <string name="home_tip_automation">在「自动任务配置」中，可为每个账号单独开关任务。</string>
+    <string name="home_tip_notifications">保持应用在后台运行，才能收到通知推送。</string>
+    <string name="home_tip_seat">车型不支持坐垫感应？可在「车辆设置 → 解锁与钥匙」中隐藏坐垫状态。</string>
+    <string name="home_tip_controller">AE6 等部分车型支持调节控制器参数。</string>
+    <string name="home_tip_music">播放音乐时，孪生仪表会用模糊的专辑封面作背景。</string>
+    <string name="home_tip_bms">在「车辆设置 → 连接外部设备」中，可连接部分电池保护板。</string>
+    <string name="home_tip_nearby">隐藏停车位置后，车辆在附近时可显示车机蓝牙信号强度。</string>
 </resources>

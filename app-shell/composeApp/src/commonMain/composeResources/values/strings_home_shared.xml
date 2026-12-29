@@ -15,6 +15,7 @@
     <string name="home_shared_soc">Charge</string>
     <string name="home_shared_total_mileage">Total mileage</string>
     <string name="home_shared_signal">Signal</string>
+    <string name="home_shared_no_recent_ride">No rides recorded today or yesterday.</string>
     <string name="home_shared_recent_ride">Recent ride</string>
     <string name="home_shared_today">Today</string>
     <string name="home_shared_this_month">Month</string>

@@ -97,6 +97,42 @@ match(commonHome, /current\.currentAccountId == identity\.accountId[\s\S]*?curre
 match(commonHome, /repository\.confirmControl\(ticket\.id\)/, 'Common/iOS confirmation remains explicit');
 match(commonHome, /LaunchedEffect\(state\.accountEpoch, state\.vehicleEpoch\) \{ prepareTask\.cancel\(\); control = null; vehiclePicker = false \}/, 'Common/iOS clears captured controls and unsent preparation on either epoch');
 match(commonHome, /HomeDashboardSections\(\s*dashboard, dashboardActions,/, 'Common/iOS renders the full shared Home section tree with real platform slots');
+wiringChecks++; assert.doesNotMatch(commonHome, /homeLongPress/, 'No page-wide long press steals card actions');
+match(commonHome, /Button\(onClick = \{ editing = true \}\).*home_edit_cards/, 'Editing remains available by button');
+match(components, /detectTapGestures\(onLongPress =[\s\S]*latestSettings\.value\?\.invoke\(\)/, 'SOC offers battery settings');
+match(components, /onLongClick = onBatterySettings, onClick = \{ onPrimaryMetricClick/, 'Long press opens settings without replacing the voltage/range tap');
+match(commonHome, /HomeBatterySettings\(batterySettings && !readOnlyPreview/, 'Battery preferences use a separate real-account overlay');
+match(sections, /actions\.onLocation, actions\.onParkingDetail/, 'Parking has distinct tap and hold callbacks');
+const tipSource = await read(common + 'HomeDashboardTips.kt');
+const tips = [...tipSource.matchAll(/add\(Res\.string\.(home_tip_\w+)\)/g)].map(m => m[1]);
+wiringChecks++; assert.equal(new Set(tips).size, 12, 'All twelve Home tips are selectable');
+for (const locale of ['values', 'values-zh']) {
+  const xml = await read('app-shell/composeApp/src/commonMain/composeResources/' + locale + '/strings_home_dashboard.xml');
+  const translations = [...xml.matchAll(/<string name="(home_tip_\w+)">[^<]+<\/string>/g)].map(m => m[1]);
+  wiringChecks++; assert.deepEqual(translations.sort(), [...tips].sort(), 'Each tip needs a translation in ' + locale);
+  match(xml, /<string name="home_dashboard_tip">[^<]*%1\$s/, 'The tip line includes the selected tip');
+}
+match(tipSource, /^private val launchTipSeed = Random\.nextInt\(\)$/m, 'The tip seed belongs to the process, not to a page or account');
+match(tipSource, /\.random\(Random\(launchTipSeed\)\)/, 'Recreating the page repeats the launch draw within the eligible tips');
+match(commonHome, /remember\(capabilities\) \{ homeDashboardTip\(capabilities\) \}/, 'Visibility and data refreshes do not rotate the tip');
+const duoSurface = between(components, 'fun HomeDuoSurface(', 'fun HomeRideStatisticsCard(');
+match(duoSurface, /!LocalMediaRootWallpaper\.current && isSquircleEnabled\(\)[\s\S]*squircleClip\(CardDefaults\.CornerRadius, COUIRoundCorner\.Normal\.Weight\)[\s\S]*clip\(RoundedCornerShape\(CardDefaults\.CornerRadius\)\)/, 'Duo highlights follow the material and standard card contours');
+match(duoSurface, /surface\(clipped, onClick, content\)[\s\S]*surface\(clipped\.combinedClickable\(.*\), null, content\)/, 'Clip outside both the tap-only and combined gesture indicators');
+match(components, /weight\(1f\)\.clip\(RoundedCornerShape\(18\.dp\)\)\s*\.combinedClickable\(enabled = action\.enabled/, 'Control highlights stay inside their rounded boxes');
+match(commonHome, /appVersionLabel,[\s\S]*home_dashboard_updated_at[\s\S]*joinToString\(" · "\)/, 'Platform version precedes the clock');
+match(commonHome, /footer = footerTitle \+ "\\n" \+ stringResource\(Res\.string\.home_dashboard_tip, stringResource\(tip\)\)/, 'The tip starts on its own line');
+const parkingShortcut = between(commonHome, 'onParkingDetail =', 'onToggleLocation =');
+match(parkingShortcut, /shortcut \{ capture ->[\s\S]*onOpen\(AppRoute\.BigMap\)\s+onOpenHiddenParking\(capture\)/, 'Only a hidden hold needs a temporary map visit');
+wiringChecks++; assert.doesNotMatch(commonHome, /parkingPeek|CouiBottomSheet\([^)]*parking_title/, 'Holding the card must not show a coordinate sheet');
+const appShell = await read(common + 'ZeehoCouiApp.kt');
+const hiddenParking = between(appShell, 'fun openHiddenParking(', 'fun openPath(');
+match(hiddenParking, /AppRoute\.Home[\s\S]*featureIdentityCurrent\(identity\)[\s\S]*open\(AppRoute\.BigMap\)[\s\S]*repository\.parkingMapVisit\(identity\)/, 'A current Home gesture opens the same full-screen map');
+match(appShell, /LocalParkingMapVisit provides parkingVisit\.takeIf \{ actual == AppRoute\.BigMap \}/, 'Other routes cannot use this visit');
+match(appShell, /fun popRoute\(\) \{\s*parkingVisit = null/, 'Back revokes temporary visibility');
+wiringChecks++; assert.doesNotMatch(hiddenParking, /setMapVisible/, 'The temporary visit never writes a preference');
+wiringChecks++; assert.doesNotMatch(parkingShortcut, /setMapVisible/, 'Holding parking never changes Home visibility');
+match(commonHome, /latestHomeRide\([\s\S]*if \(!shortcutCurrent\(capture\)\) return@run[\s\S]*AppRoute\.RideTrip\(/, 'A late ride cannot navigate another vehicle');
+match(sections, /onLongClick = actions\.onLatestRide/, 'Rides retain a separate latest-trip callback');
 match(sections, /HomeRideStatisticsCard\(model\.vehicle/, 'Shared section tree renders its ride snapshot with the original shared card');
 for (const name of ['HomeDashboardChargingCard(', 'HomeDashboardLocationCard(', 'HomeDashboardFooter(']) {
   wiringChecks++; assert.ok(sections.includes(name), 'Actual shared section tree renders: ' + name);

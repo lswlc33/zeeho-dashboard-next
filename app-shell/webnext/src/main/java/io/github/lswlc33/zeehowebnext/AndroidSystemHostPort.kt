@@ -92,6 +92,7 @@ public class AndroidSystemHostPort(
         val next = (messagePreferences.getStringSet(key, emptySet()).orEmpty() + accepted).toList().takeLast(1024).toSet()
         messagePreferences.edit().putStringSet(key, next).apply()
     }
+    override val appVersionLabel = "Android ${BuildConfig.VERSION_NAME}"
     override val capabilities: Set<String> = setOf(
         "background", "notifications", "notification_history", "widgets", "logs", "logs.detail", "cache", "automation",
         "tasks", "tasks_native", "capture", "capture_manual", "messages", "services", "recovery",

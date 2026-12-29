@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
 import io.github.lswlc33.zeehocoui.platform.DeviceExternalSnapshot
+import io.github.lswlc33.zeehocoui.platform.LocalAppHostCapabilities
 import io.github.lswlc33.zeehocoui.platform.LocalDeviceHostPort
 import io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort
 import io.github.lswlc33.zeehocoui.resources.*
@@ -122,6 +123,7 @@ internal fun HomePage(
     modifier: Modifier = Modifier,
     bottomBar: @Composable () -> Unit = {},
     onOpen: (AppRoute) -> Unit,
+    onOpenHiddenParking: (AppFeatureIdentity) -> Unit,
     iosDiagnosticsEnabled: Boolean = false,
     pageActive: Boolean = true,
     onFirmwareChanged: () -> Unit,
@@ -177,9 +179,11 @@ internal fun HomePage(
     val showExternal by remember(external) { derivedStateOf { external?.value?.hasHomeTelemetry == true } }
     val currentHomeWindowFocused = rememberUpdatedState(homeWindowFocused)
     val latestHomeState = rememberUpdatedState(state)
+    var batterySettings by remember(parkingIdentity) { mutableStateOf(false) }
+    var batteryRevision by remember(parkingIdentity) { mutableIntStateOf(0) }
     var heroRangeReadout by remember(parkingIdentity) { mutableStateOf<BatteryRangeReadout?>(null) }
     // Window focus gates the read, but does not define the retained range snapshot's identity.
-    LaunchedEffect(repository, historyHost, parkingIdentity, state.updatedAt, primaryMetric, readOnlyPreview) {
+    LaunchedEffect(repository, historyHost, parkingIdentity, state.updatedAt, primaryMetric, readOnlyPreview, batteryRevision) {
         snapshotFlow { currentHomeWindowFocused.value }.distinctUntilChanged().collectLatest { focused ->
             val capture = parkingIdentity ?: return@collectLatest
             if (primaryMetric != "range" || readOnlyPreview || !focused || historyHost == null ||
@@ -329,6 +333,12 @@ internal fun HomePage(
         (state.status?.stale == true || retainedCloudData ||
             (lastVehicleDataAt != null && nowMs - lastVehicleDataAt >= HOME_DATA_STALE_AFTER_MS))
     val staleDataLabel = if (staleData) stringResource(Res.string.home_dashboard_data_stale_label) else null
+    val capabilities = LocalAppHostCapabilities.current
+    val tip = remember(capabilities) { homeDashboardTip(capabilities) }
+    val footerTitle = listOfNotNull(
+        LocalSystemHostPort.current.appVersionLabel,
+        updatedClock?.let { stringResource(Res.string.home_dashboard_updated_at, it) },
+    ).joinToString(" · ")
     val dashboard = HomeDashboardModel(
         vehicle = vehicleModel, vehicleName = vehicleName,
         hideSeatStatus = seatVisibility.hidesStatus,
@@ -337,7 +347,7 @@ internal fun HomePage(
         anomalyLabel = staleDataLabel,
         frontTire = tire(1), rearTire = tire(2), charging = charging,
         locationTitle = stringResource(Res.string.home_dashboard_location),
-        footer = updatedClock?.let { stringResource(Res.string.home_dashboard_updated_at, it) },
+        footer = footerTitle + "\n" + stringResource(Res.string.home_dashboard_tip, stringResource(tip)),
         locationText = nearbyText ?: locationText, locationMeta = locationMeta,
         nearbyPresent = nearbyText != null,
     )
@@ -358,15 +368,48 @@ internal fun HomePage(
         }
     }
     val lockAction = if (display.headLock?.lowercase() in listOf("1", "true")) "unlock" else "lock"
+    val shortcutIdentity = parkingIdentity?.takeIf {
+        pageActive && homeWindowFocused && vehicleModel.canInteract && !selectionTask.busy && !vehiclePicker &&
+            !batterySettings && !chargeSheet && currentTicket == null && repository.featureIdentityCurrent(it)
+    }
+    val latestShortcut = rememberUpdatedState(shortcutIdentity)
+    val recentRide = key(shortcutIdentity) { rememberUiTask() }
+    val feedback = LocalCouiAppFeedback.current
+    val noRecentRide = stringResource(Res.string.home_shared_no_recent_ride)
+    fun shortcutCurrent(capture: AppFeatureIdentity) =
+        latestShortcut.value == capture && repository.featureIdentityCurrent(capture)
+    fun shortcut(action: (AppFeatureIdentity) -> Unit): (() -> Unit)? {
+        val capture = shortcutIdentity ?: return null
+        return { if (shortcutCurrent(capture)) action(capture) }
+    }
     val dashboardActions = HomeDashboardActions(
         onPrimaryMetric = if (readOnlyPreview) null else ({ primaryMetric = when (primaryMetric) { "voltage" -> "range"; "range" -> "hidden"; else -> "voltage" } }),
+        onBatterySettings = if (historyHost == null) null else shortcut { batterySettings = true },
         onHorn = if (readOnlyPreview) null else ({ request("horn") }),
         onLoudHorn = if (readOnlyPreview) null else ({ request("loud") }),
         onLock = if (readOnlyPreview) null else ({ request(lockAction) }),
         onSeat = if (readOnlyPreview) null else ({ request("seat") }),
         onLocation = if (readOnlyPreview) null else ({ if (state.mapVisible) onOpen(AppRoute.BigMap) else task.run { repository.setMapVisible(true) } }),
+        onParkingDetail = shortcut { capture ->
+            recentRide.cancel()
+            if (state.mapVisible) return@shortcut onOpen(AppRoute.BigMap)
+            onOpenHiddenParking(capture)
+        },
         onToggleLocation = if (readOnlyPreview) null else ({ task.run { repository.setMapVisible(!state.mapVisible) } }),
-        onRide = if (readOnlyPreview) null else ({ onOpen(AppRoute.Ride) }),
+        onRide = if (readOnlyPreview) null else ({ recentRide.cancel(); onOpen(AppRoute.Ride) }),
+        onLatestRide = shortcut { capture ->
+            recentRide.run {
+                val trip = latestHomeRide(state, capture, androidRideToday(state), { shortcutCurrent(capture) }) { owner, endpoint, params ->
+                    repository.callFeature(owner, endpoint, params)
+                }
+                if (!shortcutCurrent(capture)) return@run
+                if (trip == null) {
+                    feedback?.showSnackbar(noRecentRide)
+                    return@run
+                }
+                onOpen(AppRoute.RideTrip(trip.first, androidRideEncode(trip.second)))
+            }
+        },
         onCharging = if (readOnlyPreview) null else ({ chargeRecords = false; chargeSheet = true }),
         onTire = if (readOnlyPreview) null else ({ onOpen(AppRoute.Tire) }),
         onAnomaly = if (staleData) ({ staleDataSheet = true }) else null,
@@ -420,13 +463,8 @@ internal fun HomePage(
     val ws = vehicleKey in wsKeys
     var editing by remember(state.accountEpoch, state.vehicleEpoch) { mutableStateOf(false) }
     var modeChanged by remember(vehicleKey) { mutableStateOf(false) }
-    val editable = !readOnlyPreview && state.vehicle != null && pageActive
-    val pageModifier = if (!editable || vehiclePicker) homeModifier else homeModifier.homeLongPress {
-        haptic(CouiHapticEffect.Switch)
-        editing = true
-    }
     HomeSharedPage(
-        title = "", modifier = pageModifier, topBarStyle = CouiTopBarStyle.Small,
+        title = "", modifier = homeModifier, topBarStyle = CouiTopBarStyle.Small,
         topBarContainer = { topBar -> BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { coordinates ->
             val origin = coordinates.positionInRoot()
             topBarLeftPx = origin.x.roundToInt()
@@ -499,6 +537,8 @@ internal fun HomePage(
                 )
             }
             HomeChargePanels(repository, state, chargeSheet && !readOnlyPreview, initialRecords = chargeRecords) { chargeSheet = false }
+            HomeBatterySettings(batterySettings && !readOnlyPreview, state, repository, historyHost,
+                onDismiss = { batterySettings = false }, onSaved = { batteryRevision++ })
             HomeEditor(editing, order, { editing = false }) {
                 updatePreferences(preferences.copy(homeLayout = it.joinToString(",")))
             }

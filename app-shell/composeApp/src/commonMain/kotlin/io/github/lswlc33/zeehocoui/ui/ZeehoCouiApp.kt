@@ -65,7 +65,12 @@ public fun ZeehoCouiApp(
     LaunchedEffect(activeRoute) { if (activeRoute != AppRoute.OtaPush) firmwareCenter.clear() }
     var firmwareBackHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
     val registerFirmwareBackHandler = remember { { handler: (() -> Unit)? -> firmwareBackHandler = handler } }
-    fun popRoute() { if (stack.size > 1) stack.removeLastOrNull() }
+    // Never save the visit with the navigation stack or the Home visibility preference.
+    var parkingVisit by remember(repository, state.historyIdentity(), state.mapVisible) { mutableStateOf<ParkingMapVisit?>(null) }
+    fun popRoute() {
+        parkingVisit = null
+        if (stack.size > 1) stack.removeLastOrNull()
+    }
     SideEffect { onActiveRouteChanged((stack.lastOrNull() as? AppRoute)?.path.orEmpty()) }
     val themeStore = rememberCouiThemePreferenceStore()
     val preferences by themeStore.preferences.collectAsState()
@@ -91,11 +96,17 @@ public fun ZeehoCouiApp(
         val current = stack.map { it as AppRoute }
         val next = openCouiRoute(current, route)
         if (next == current) return
+        parkingVisit = null
         // Preserve the common prefix so NavDisplay can animate one destination.
         var common = 0
         while (common < current.size && common < next.size && current[common] == next[common]) common++
         while (stack.size > common) stack.removeLastOrNull()
         next.drop(common).forEach(stack::add)
+    }
+    fun openHiddenParking(identity: AppFeatureIdentity) {
+        if (stack.lastOrNull() != AppRoute.Home || !repository.featureIdentityCurrent(identity)) return
+        open(AppRoute.BigMap)
+        if (stack.lastOrNull() == AppRoute.BigMap) parkingVisit = repository.parkingMapVisit(identity) { it === parkingVisit }
     }
     fun openPath(path: String) = open(parseCouiRoute(path))
     var hostBusy by remember { mutableStateOf(false) }
@@ -161,7 +172,7 @@ public fun ZeehoCouiApp(
     // Surface sync errors are displayed inside the Widgets & Live Activities page instead of
     // popping an anonymous generic error snackbar on the Home screen during cold start.
     LaunchedEffect(surfaceTicket?.id) {
-        if (surfaceTicket != null) while (stack.size > 1) stack.removeLastOrNull()
+        if (surfaceTicket != null) while (stack.size > 1) popRoute()
     }
     COUITheme(controller = theme) {
         val dark = COUITheme.colorScheme.isDark
@@ -204,14 +215,17 @@ public fun ZeehoCouiApp(
                         io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort.current.HomeWallpaper(Modifier.fillMaxSize()) {
                             DashboardPage(repository, state, initialTask, surfaceTicket, surfaceError,
                                 onDismissPending = { surfaces?.dismissPendingControl() }, onOpen = ::open,
+                                onOpenHiddenParking = ::openHiddenParking,
                                 widgetsAvailable = capabilities.widgets,
                                 iosDiagnosticsEnabled = capabilities.diagnostics, androidFeaturesAvailable = capabilities.androidSystem, tasksAvailable = capabilities.tasks, preferences = preferences, onThemeChange = themeStore::update)
                         }
                     }
                     for (route in sharedAndroidDestinations) {
                         appRouteEntry(route) { actual ->
-                            SharedAndroidRoutePage(actual, repository, state, files, preferences, themeStore::update,
-                                surfaces, capabilities.diagnostics, if (actual == AppRoute.OtaPush) ::popRoute else ::back, ::openPath, unsupported)
+                            CompositionLocalProvider(LocalParkingMapVisit provides parkingVisit.takeIf { actual == AppRoute.BigMap }) {
+                                SharedAndroidRoutePage(actual, repository, state, files, preferences, themeStore::update,
+                                    surfaces, capabilities.diagnostics, if (actual == AppRoute.OtaPush) ::popRoute else ::back, ::openPath, unsupported)
+                            }
                         }
                     }
                     }

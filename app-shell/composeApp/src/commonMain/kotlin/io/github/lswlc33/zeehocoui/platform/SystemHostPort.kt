@@ -29,6 +29,7 @@ public data class SystemHostIdentity(
  */
 public interface SystemHostPort {
     public val repository: AppRepository? get() = null
+    public val appVersionLabel: String? get() = null
     public val capabilities: Set<String>
     @Composable public fun aggregateVehicles(): Boolean = false
     @Composable public fun nearbyVehicleRssi(identity: AppFeatureIdentity?, hidden: Boolean): Int? = null

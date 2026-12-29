@@ -39,6 +39,52 @@ class AppParkingRefreshTest {
         repo.refreshParkingPosition(id.copy(vehicleEpoch = id.vehicleEpoch + 1))
         assertTrue(wire.requests.isEmpty())
     }
+    @Test fun longPressAllowsOnlyTheCurrentVisitWithoutChangingHomeVisibility() = runTest {
+        val clock = SyntheticPlatform(); val wire = SyntheticTransport(clock)
+        val store = SyntheticStore(AppSnapshotCodec.encode(syntheticState()))
+        val repo = AppRepository(store, clock, wire)
+        repo.load()
+        val id = repo.captureFeatureIdentity()
+        var active: ParkingMapVisit? = null
+        val visit = repo.parkingMapVisit(id) { it === active }
+        active = visit
+        assertTrue(visit.allows(id))
+        assertFalse(visit.allows(id.copy(ownerAccountId = syntheticB.id)))
+        assertFalse(visit.allows(id.copy(vehicleEpoch = id.vehicleEpoch + 1)))
+        repo.refreshParkingPosition(id, visit)
+        assertEquals(listOf("vehicle_home"), wire.requests.map { it.endpointId })
+        assertFalse(repo.state.value.mapVisible)
+        val restored = AppRepository(store, clock, wire)
+        restored.load()
+        assertFalse(restored.state.value.mapVisible)
+        active = null
+        assertFalse(visit.allows(id))
+        repo.refreshParkingPosition(id, visit)
+        assertEquals(1, wire.requests.size)
+        val nextVisit = repo.parkingMapVisit(id) { it === active }
+        active = nextVisit
+        assertFalse(visit.allows(id))
+        repo.selectVehicle(syntheticB.id, SYNTHETIC_VEHICLE)
+        assertFalse(nextVisit.allows(id))
+    }
+
+    @Test fun leavingHiddenMapDiscardsLateRefresh() = runTest {
+        val clock = SyntheticPlatform(); val wire = SyntheticTransport(clock)
+        val repo = AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState(false))), clock, wire)
+        repo.load()
+        val id = repo.captureFeatureIdentity()
+        var active = true
+        val visit = repo.parkingMapVisit(id) { active }
+        val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        wire.handler = { request -> entered.complete(Unit); release.await(); wire.reply(request) }
+        val before = repo.state.value
+        val work = launch { repo.refreshParkingPosition(id, visit) }
+        entered.await()
+        active = false
+        release.complete(Unit); work.join()
+        assertEquals(before, repo.state.value)
+    }
+
     @Test fun hiddenDuringRequestCannotPublishLatePosition() = runTest {
         val clock = SyntheticPlatform(); val wire = SyntheticTransport(clock)
         val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()

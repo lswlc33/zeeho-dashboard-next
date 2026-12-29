@@ -36,4 +36,18 @@
     <string name="home_dashboard_data_stale_detail">The vehicle has not reported fresh data recently. Values shown may be old. Last successful report: %1$s.</string>
     <string name="home_dashboard_data_stale_refresh">Refresh data</string>
     <string name="home_dashboard_data_time_unknown">Unknown</string>
+
+    <string name="home_dashboard_tip">Tip: %1$s</string>
+    <string name="home_tip_range">Tap the range on Home to switch to voltage.</string>
+    <string name="home_tip_battery">Press and hold the battery level on Home to open local battery settings.</string>
+    <string name="home_tip_history">Keep background recording on for charging history and range estimates.</string>
+    <string name="home_tip_ride">Press and hold Recent ride to view your last trip.</string>
+    <string name="home_tip_parking">When parking is hidden, press and hold the card to see the full map. It stays hidden on Home.</string>
+    <string name="home_tip_automation">In Automation settings, turn tasks on or off for each account.</string>
+    <string name="home_tip_notifications">Keep the app running in the background to receive notifications.</string>
+    <string name="home_tip_seat">No seat sensor? Hide the seat status under Vehicle settings → Unlock and keys.</string>
+    <string name="home_tip_controller">Some models, including the AE6, support controller tuning.</string>
+    <string name="home_tip_music">When music plays, the twin gauge uses blurred album art as its background.</string>
+    <string name="home_tip_bms">Connect supported battery management boards under Vehicle settings → Connect external device.</string>
+    <string name="home_tip_nearby">When parking is hidden, the card can show Bluetooth signal strength if your vehicle is nearby.</string>
 </resources>

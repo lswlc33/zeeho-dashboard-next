@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppHistorySample
 import io.github.lswlc33.zeehocoui.data.AppRepository
+import io.github.lswlc33.zeehocoui.data.ParkingMapVisit
 import io.github.lswlc33.zeehocoui.data.AppState as SharedAppState
 import io.github.lswlc33.zeehocoui.ui.*
 import io.github.lswlc33.zeehoshared.BatteryAnalysis
@@ -509,9 +510,9 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
     }
     private val parkingAddresses = CouiParkingAddressResolver()
 
-    override suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double): String? {
+    override suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double, visit: ParkingMapVisit?): String? {
         val caller = currentCoroutineContext()
-        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.parkingVisible(identity, visit)
         caller.ensureActive()
         if (!allowed()) return null
         return parkingAddresses.resolve(identity, latitude, longitude, ::allowed,
@@ -529,8 +530,8 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
     }
 
     override fun navigate(identity: AppFeatureIdentity, latitude: Double, longitude: Double, address: String,
-        provider: HistoryMapNavigationProvider): Boolean {
-        fun allowed() = current(identity) && repository.state.value.mapVisible && latitude.isFinite() && longitude.isFinite() &&
+        provider: HistoryMapNavigationProvider, visit: ParkingMapVisit?): Boolean {
+        fun allowed() = current(identity) && repository.state.value.parkingVisible(identity, visit) && latitude.isFinite() && longitude.isFinite() &&
             latitude in -85.05112878..85.05112878 && longitude in -180.0..180.0 && !(latitude == 0.0 && longitude == 0.0)
         if (!allowed()) return false
         val label = address.trim().take(512).ifBlank { "$latitude, $longitude" }
@@ -621,14 +622,15 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         val window = LocalWindowInfo.current
         // Ride callers already own their explicit focus gate. Parking also pauses for OS windows.
         val focusedSession = rideConsent || window.isWindowFocused
-        if (!request.visible || !(app.mapVisible || rideConsent) || !current(request.identity)) return
+        if (!request.visible || !(app.parkingVisible(request.identity, request.parkingVisit) || rideConsent) || !current(request.identity)) return
         // The key belongs to the visible identity, so car refreshes never discard a real device fix.
         key(request.identity) {
             var active by remember { mutableStateOf(true) }
             DisposableEffect(Unit) { onDispose { active = false } }
             val latestRequest = rememberUpdatedState(request)
             val identityCurrent = { active && latestRequest.value.visible &&
-                (repository.state.value.mapVisible || latestRequest.value.rideVisible && latestRequest.value.track.isNotEmpty()) && current(request.identity) }
+                (repository.state.value.parkingVisible(request.identity, latestRequest.value.parkingVisit) ||
+                    latestRequest.value.rideVisible && latestRequest.value.track.isNotEmpty()) && current(request.identity) }
             val isCurrent = { identityCurrent() &&
                 (latestRequest.value.rideVisible && latestRequest.value.track.isNotEmpty() || window.isWindowFocused) }
             var size by remember { mutableStateOf(IntSize.Zero) }
