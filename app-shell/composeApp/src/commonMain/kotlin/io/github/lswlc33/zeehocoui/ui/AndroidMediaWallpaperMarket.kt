@@ -23,6 +23,7 @@ import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.overlay.OverlayInputDialog
 import io.github.suqi8.coui.kmp.preference.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -78,7 +79,8 @@ private fun AndroidMediaMarketCount(row:JsonObject,key:String,label:StringResour
     val count=androidMediaMarketCount(row,key);val description=stringResource(label,count)
     Row(modifier.semantics(mergeDescendants=true) { contentDescription=description },verticalAlignment=Alignment.CenterVertically) {
         Icon(icon,null,Modifier.size(12.dp),tint=COUITheme.colorScheme.labelTertiary)
-        Text(count,Modifier.padding(start=4.dp),style=COUITheme.textStyles.bodyXS,maxLines=1,softWrap=false,overflow=TextOverflow.Clip)
+        RollingMetric(count, modifier = Modifier.padding(start = 4.dp), style = COUITheme.textStyles.bodyXS,
+            color = LocalContentColor.current, overflow = TextOverflow.Clip)
     }
 }
 

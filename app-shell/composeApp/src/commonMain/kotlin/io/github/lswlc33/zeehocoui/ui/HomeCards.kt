@@ -48,9 +48,8 @@ internal fun HomeVehicleHero(display: HomeVehicleDisplay, modifier: Modifier = M
 internal fun HomeReading(label: String, value: String, modifier: Modifier = Modifier, prominent: Boolean = false) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
-        Text(value, style = if (prominent) COUITheme.textStyles.displayS else COUITheme.textStyles.headlineXS,
-            color = if (prominent) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        RollingMetric(value, style = if (prominent) COUITheme.textStyles.displayS else COUITheme.textStyles.headlineXS,
+            color = if (prominent) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary)
     }
 }
 

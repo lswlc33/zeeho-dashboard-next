@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehocoui.platform
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
+import io.github.lswlc33.zeehocoui.ui.AndroidDeviceGaugeFormula
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonObject
 
@@ -35,7 +36,7 @@ public val LocalDeviceHostSession = staticCompositionLocalOf<DeviceHostSession?>
 public enum class DeviceHostAction {
     ControllerConnect, ControllerSelect, ControllerWrite,
     ExternalScan, ExternalStopScan, ExternalConnect, ExternalDisconnect, ExternalRetry, ExternalForget, ExternalPermissionSettings,
-    GaugeConnect, GaugeDisconnect, GaugeFormula, GaugeMaxPower, GaugeBoostStyle, GaugeBoostThreshold, GaugeGps, GaugeMaxInputPower,
+    GaugeConnect, GaugeDisconnect, GaugeFormula, GaugeMaxOutputCurrent, GaugeBoostStyle, GaugeBoostThreshold, GaugeNitroCooldown, GaugeNitroTimer, GaugeGps, GaugeMaxRegenCurrent,
     InductiveRefresh, InductivePair,
     MeterDetect, MeterPickPackage, MeterScan, MeterStop, MeterConnect, MeterFlash, MeterPhoneOta,
     MeterBluetoothPeers, MeterBluetoothPush,
@@ -68,6 +69,13 @@ public data class DeviceHostSnapshot(
     val gauge: JsonObject = JsonObject(emptyMap()), val inductive: JsonObject = JsonObject(emptyMap()),
     val external: DeviceExternalSnapshot = DeviceExternalSnapshot(),
     val meter: JsonObject = JsonObject(emptyMap()),
-    val powerFormula: String = "", val maxPowerW: Int = 8000, val maxInputPowerW: Int = 4000, val boostStyle: String = "warp", val boostThresholdW: Int = 5000, val useGpsAbove45: Boolean = false, val gpsMode: String = "off",
+    val powerFormula: String = AndroidDeviceGaugeFormula.DEFAULT_POWER_FORMULA,
+    val maxOutputCurrentA: Int = AndroidDeviceGaugeFormula.DEFAULT_MAX_OUTPUT_CURRENT_A,
+    val maxRegenCurrentA: Int = AndroidDeviceGaugeFormula.DEFAULT_MAX_REGEN_CURRENT_A,
+    val boostStyle: String = AndroidDeviceGaugeFormula.BOOST_STYLE_SUSTAINED,
+    val boostThresholdA: Int = AndroidDeviceGaugeFormula.DEFAULT_BOOST_THRESHOLD_A,
+    val nitroTimerEnabled: Boolean = false,
+    val nitroCooldownSeconds: Int = AndroidDeviceGaugeFormula.DEFAULT_NITRO_COOLDOWN_SECONDS,
+    val useGpsAbove45: Boolean = false, val gpsMode: String = "off",
     val foreground: Boolean = true, val gpsPermissionDenied: Boolean = false,
 )

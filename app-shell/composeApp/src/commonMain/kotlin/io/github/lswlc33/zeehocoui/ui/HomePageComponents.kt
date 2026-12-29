@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.RollingMetric
 import io.github.lswlc33.zeehocoui.ui.LocalMediaRootWallpaper
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -125,8 +126,7 @@ fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onP
             Row(verticalAlignment = Alignment.Bottom) {
                 if (soc != null) {
                     val style = if (soc % 1.0 == 0.0) COUITheme.textStyles.displayM else COUITheme.textStyles.displayS
-                    if (soc % 1.0 == 0.0) RollingNumber(value = soc.toInt(), rollOnesDigit = true, style = style, color = batteryTint)
-                    else Text(homeSharedNumber(soc), style = style, color = batteryTint, maxLines = 1)
+                    RollingMetric(homeSharedNumber(soc), style = style, color = batteryTint)
                     Text("%", style = COUITheme.textStyles.bodyS, modifier = Modifier.padding(bottom = 4.dp), color = batteryTint)
                 } else Text("—", style = COUITheme.textStyles.displayM, color = colors.labelTertiary)
             }
@@ -141,9 +141,9 @@ fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onP
                 Text(model.primaryMetricTitle, style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text(model.primaryMetricValue,
+                    RollingMetric(model.primaryMetricValue, rollOnesDigit = model.primaryMetricUnit != "V",
                         style = if (model.primaryMetricValue.length > 5) COUITheme.textStyles.headlineS else COUITheme.textStyles.displayS,
-                        color = if (model.primaryMetricKnown) colors.labelPrimary else colors.labelTertiary, maxLines = 1)
+                        color = if (model.primaryMetricKnown) colors.labelPrimary else colors.labelTertiary)
                     if (model.primaryMetricUnit.isNotEmpty()) Text(model.primaryMetricUnit, style = COUITheme.textStyles.bodyS,
                         color = colors.labelSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 3.dp))
                 }
@@ -311,9 +311,9 @@ private fun HomeRideTile(label: String, value: String, modifier: Modifier = Modi
         Text(labelText, style = labelStyle.copy(fontSize = labelStyle.fontSize * textScale,
             lineHeight = (labelStyle.lineHeight.takeIf { it.isSp } ?: labelStyle.fontSize * 1.2f) * textScale),
             color = COUITheme.colorScheme.labelSecondary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-        Text(value, style = valueStyle.copy(fontSize = valueStyle.fontSize * textScale,
+        RollingMetric(value, style = valueStyle.copy(fontSize = valueStyle.fontSize * textScale,
             lineHeight = (valueStyle.lineHeight.takeIf { it.isSp } ?: valueStyle.fontSize * 1.2f) * textScale),
-            color = COUITheme.colorScheme.labelPrimary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            color = COUITheme.colorScheme.labelPrimary)
     }
 }
 

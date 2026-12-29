@@ -37,19 +37,21 @@ internal fun readGaugePreferences(preferences: SharedPreferences): GaugePreferen
     val storedMode = preferences.getString(CouiGaugePowerPolicy.KEY_GPS_MODE, null)
     val mode = if (storedMode != null) CouiGaugePowerPolicy.normalizeGpsMode(storedMode)
         else if (legacyBool) CouiGaugePowerPolicy.GPS_MODE_ABOVE_45 else CouiGaugePowerPolicy.GPS_MODE_OFF
-    val savedMaxPower = preferences.getInt(CouiGaugePowerPolicy.KEY_MAX_POWER_W, CouiGaugePowerPolicy.DEFAULT_MAX_POWER_W)
-    val savedMaxInputPower = preferences.getInt(CouiGaugePowerPolicy.KEY_MAX_INPUT_POWER_W, CouiGaugePowerPolicy.DEFAULT_MAX_INPUT_POWER_W)
+    fun current(key: String, default: Int) = preferences.getInt(key, default)
+        .takeIf { it in CouiGaugePowerPolicy.CURRENT_RANGE_A } ?: default
     val savedBoostStyle = CouiGaugePowerPolicy.normalizeBoostStyle(preferences.getString(CouiGaugePowerPolicy.KEY_BOOST_STYLE, null))
-    val savedBoostThreshold = preferences.getInt(CouiGaugePowerPolicy.KEY_BOOST_THRESHOLD_W, CouiGaugePowerPolicy.DEFAULT_BOOST_THRESHOLD_W)
     return GaugePreferences(
         powerFormula = preferences.getString(CouiGaugePowerPolicy.KEY_POWER_FORMULA, null)
             ?: CouiGaugePowerPolicy.DEFAULT_POWER_FORMULA,
         useGpsAbove45 = mode != CouiGaugePowerPolicy.GPS_MODE_OFF,
         gpsMode = mode,
-        maxPowerW = CouiGaugePowerPolicy.clampMaxPowerW(savedMaxPower),
-        maxInputPowerW = CouiGaugePowerPolicy.clampMaxPowerW(savedMaxInputPower),
+        maxOutputCurrentA = current(CouiGaugePowerPolicy.KEY_MAX_OUTPUT_CURRENT_A, CouiGaugePowerPolicy.DEFAULT_MAX_OUTPUT_CURRENT_A),
+        maxRegenCurrentA = current(CouiGaugePowerPolicy.KEY_MAX_REGEN_CURRENT_A, CouiGaugePowerPolicy.DEFAULT_MAX_REGEN_CURRENT_A),
         boostStyle = savedBoostStyle,
-        boostThresholdW = CouiGaugePowerPolicy.clampMaxPowerW(savedBoostThreshold),
+        boostThresholdA = current(CouiGaugePowerPolicy.KEY_BOOST_THRESHOLD_A, CouiGaugePowerPolicy.DEFAULT_BOOST_THRESHOLD_A),
+        nitroTimerEnabled = preferences.getBoolean(CouiGaugePowerPolicy.KEY_NITRO_TIMER_ENABLED, false),
+        nitroCooldownSeconds = preferences.getInt(CouiGaugePowerPolicy.KEY_NITRO_COOLDOWN_SECONDS, CouiGaugePowerPolicy.DEFAULT_NITRO_COOLDOWN_SECONDS)
+            .takeIf { it in CouiGaugePowerPolicy.NITRO_COOLDOWN_RANGE_SECONDS } ?: CouiGaugePowerPolicy.DEFAULT_NITRO_COOLDOWN_SECONDS,
     )
 }
 
@@ -77,7 +79,8 @@ fun rememberGaugePreferences(): State<GaugePreferences> {
     val state = remember(preferences) { mutableStateOf(readGaugePreferences(preferences)) }
     val listener = remember(preferences) {
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == CouiGaugePowerPolicy.KEY_POWER_FORMULA || key == CouiGaugePowerPolicy.KEY_MAX_POWER_W || key == CouiGaugePowerPolicy.KEY_MAX_INPUT_POWER_W || key == CouiGaugePowerPolicy.KEY_BOOST_STYLE || key == CouiGaugePowerPolicy.KEY_BOOST_THRESHOLD_W || key == CouiGaugePowerPolicy.KEY_GPS_ABOVE_45 || key == CouiGaugePowerPolicy.KEY_GPS_MODE) {
+            if (key == null || key == CouiGaugePowerPolicy.KEY_POWER_FORMULA || key == CouiGaugePowerPolicy.KEY_MAX_OUTPUT_CURRENT_A || key == CouiGaugePowerPolicy.KEY_MAX_REGEN_CURRENT_A || key == CouiGaugePowerPolicy.KEY_BOOST_STYLE || key == CouiGaugePowerPolicy.KEY_BOOST_THRESHOLD_A ||
+                key == CouiGaugePowerPolicy.KEY_NITRO_TIMER_ENABLED || key == CouiGaugePowerPolicy.KEY_NITRO_COOLDOWN_SECONDS || key == CouiGaugePowerPolicy.KEY_GPS_ABOVE_45 || key == CouiGaugePowerPolicy.KEY_GPS_MODE) {
                 state.value = readGaugePreferences(preferences)
             }
         }

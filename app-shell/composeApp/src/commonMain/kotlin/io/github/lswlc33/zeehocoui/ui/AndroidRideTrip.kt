@@ -11,6 +11,7 @@ import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -72,11 +73,13 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(Res.string.feedback_ride_records_carbon), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                        Text(record.number("greenContribution")?.takeIf { it >= 0.0 }?.let { androidRideNumber(it) + " kg" } ?: "—", style = COUITheme.textStyles.headlineS)
+                        RollingMetric(record.number("greenContribution")?.takeIf { it >= 0.0 }?.let { androidRideNumber(it) + " kg" } ?: "—",
+                            style = COUITheme.textStyles.headlineS, color = LocalContentColor.current)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(Res.string.ride_parity_trip_energy), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                        Text(if (used == null) "—" else androidRideNumber(used, 0) + "%", style = COUITheme.textStyles.headlineS)
+                        RollingMetric(if (used == null) "—" else androidRideNumber(used, 0) + "%",
+                            style = COUITheme.textStyles.headlineS, color = LocalContentColor.current)
                     }
                 }
             } }

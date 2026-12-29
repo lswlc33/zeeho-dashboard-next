@@ -234,7 +234,11 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
                             if (snapshot.remembered?.id == row.id) add(stringResource(Res.string.device_acceptance_cext_remembered_tag))
                         }
                         BasicComponent(title = row.name.ifBlank { stringResource(Res.string.device_parity_cext_unnamed_device) }, summary = labels.joinToString(" · ") + "\n" + row.id,
-                            endActions = { row.rssi?.let { Text(stringResource(Res.string.device_parity_cext_rssi, it), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary) } },
+                            endActions = { row.rssi?.let {
+                                RollingMetric(stringResource(Res.string.device_parity_cext_rssi, it),
+                                    style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                                    rollOnesDigit = false, overflow = TextOverflow.Clip)
+                            } },
                             onClick = { candidate = row; family = row.family; secret = if (row.family == AndroidDeviceExternalFamily.LANBAO) "666666" else "" })
                     } }
                 } }
@@ -281,7 +285,13 @@ internal fun AndroidDeviceExternalTelemetry(snapshot: DeviceExternalSnapshot, on
                 values.chunked(3).forEach { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { (label, value) -> Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(stringResource(label), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
-                        Text(value, style = COUITheme.textStyles.headlineXS, color = if (snapshot.stale) COUITheme.colorScheme.labelTertiary else COUITheme.colorScheme.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val color = if (snapshot.stale) COUITheme.colorScheme.labelTertiary else COUITheme.colorScheme.labelPrimary
+                        if (label == Res.string.device_acceptance_cext_charge_state) {
+                            Text(value, style = COUITheme.textStyles.headlineXS, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        } else {
+                            RollingMetric(value, style = COUITheme.textStyles.headlineXS, color = color,
+                                rollOnesDigit = label == Res.string.device_acceptance_cext_temperature)
+                        }
                     } }
                 } }
             }

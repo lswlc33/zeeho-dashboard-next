@@ -1499,7 +1499,8 @@ internal fun AndroidMediaVehicleModelPage(state:AppState,onBack:()->Unit,onOpen:
                                             val pct = downloadProgress?.let { (it * 100f).roundToInt().coerceIn(0, 100) }
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 if (pct != null) {
-                                                    Text(pct.toString() + "%", style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.primary)
+                                                    RollingMetric("$pct%", style = COUITheme.textStyles.bodyS,
+                                                        color = COUITheme.colorScheme.primary, rollOnesDigit = false)
                                                 }
                                                 CircularProgressIndicator(size = 18.dp)
                                             }

@@ -14,11 +14,13 @@ import io.github.lswlc33.zeehocoui.ui.batteryChargeEnergySummary
 import io.github.lswlc33.zeehocoui.ui.CouiPage
 import io.github.lswlc33.zeehocoui.ui.LoadingPlaceholder
 import io.github.lswlc33.zeehocoui.ui.rememberCouiPullRefresh
+import io.github.lswlc33.zeehocoui.ui.RollingMetric
 import io.github.lswlc33.zeehoshared.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.compose.resources.StringResource
@@ -209,7 +211,11 @@ fun BatteryChargeRecordsSection(state: BatteryHistoryState, onOpen: (String) -> 
                                 soc.takeIf { it.isNotBlank() }, batteryChargeEnergySummary(energy)).joinToString(" · "),
                                 style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                         }
-                        if (duration != null) Text(batteryDuration(duration), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        if (duration != null) {
+                            val time = batteryDuration(duration)
+                            if (session.ended) Text(time, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                            else RollingMetric(time, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        }
                     }
                 } }
             }
@@ -251,8 +257,8 @@ internal fun BatteryStat(label: String, value: String, unit: String = "", modifi
                 textStyle = COUITheme.textStyles.headlineS,
             )
         } else Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = COUITheme.textStyles.headlineS, maxLines = 1, softWrap = false,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+            RollingMetric(value, style = COUITheme.textStyles.headlineS, color = LocalContentColor.current,
+                modifier = Modifier.weight(1f, false))
             if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelSecondary, maxLines = 1, softWrap = false,
                 modifier = Modifier.padding(start = 3.dp, bottom = 2.dp))

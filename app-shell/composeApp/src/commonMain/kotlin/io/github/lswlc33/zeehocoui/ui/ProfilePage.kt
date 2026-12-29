@@ -18,6 +18,7 @@ import io.github.lswlc33.zeehocoui.platform.LocalAppHostCapabilities
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.CouiPage
 import io.github.lswlc33.zeehocoui.ui.MediaHomeSurfaceCard
+import io.github.lswlc33.zeehocoui.ui.RollingMetric
 import io.github.lswlc33.zeehocoui.ui.rememberCouiPullRefresh
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -26,6 +27,7 @@ import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Contacts
 import io.github.suqi8.coui.kmp.icon.extended.Lock
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -321,8 +323,8 @@ private fun ProfileReading(cell: ProfileCell, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(cell.label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(cell.value, style = COUITheme.textStyles.headlineM, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            RollingMetric(cell.value, style = COUITheme.textStyles.headlineM, color = LocalContentColor.current,
+                modifier = Modifier.weight(1f, fill = false))
             if (cell.unit.isNotBlank()) Text(cell.unit, style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 1.dp, bottom = 3.dp))
         }

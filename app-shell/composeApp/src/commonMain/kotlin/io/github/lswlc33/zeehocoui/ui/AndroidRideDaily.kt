@@ -7,6 +7,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.number
@@ -16,6 +17,7 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.round
 
@@ -117,7 +119,8 @@ private fun AndroidRideHourGrid(values: List<Double>) {
                 Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(color).padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Text((row * 6 + column).toString().padStart(2, '0'), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-                    Text(if (km > 0) androidRideNumber(km) else "—", style = COUITheme.textStyles.bodyXS, maxLines = 1)
+                    RollingMetric(if (km > 0) androidRideNumber(km) else "—", style = COUITheme.textStyles.bodyXS,
+                        color = LocalContentColor.current, overflow = TextOverflow.Clip)
                 }
             }
             repeat(6 - hours.size) { Spacer(Modifier.weight(1f)) }

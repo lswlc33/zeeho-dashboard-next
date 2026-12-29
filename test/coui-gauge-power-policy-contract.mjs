@@ -27,15 +27,20 @@ for (const [token, label] of [
   ['PREFERENCES_NAME = "coui-gauge"', 'canonical preference store'],
   ['KEY_POWER_FORMULA = "power_formula"', 'formula preference key'],
   ['KEY_GPS_ABOVE_45 = "gps_above_45"', 'GPS preference key'],
+  ['DEFAULT_MAX_OUTPUT_CURRENT_A = 80', 'output bus full scale'],
+  ['DEFAULT_BOOST_THRESHOLD_A = 65', 'Boost entry current'],
+  ['DEFAULT_MAX_REGEN_CURRENT_A = 15', 'regeneration full scale'],
   ['MAX_FORMULA_LENGTH = 256', 'formula length limit'],
   ['fun isValidFormula(formula: String): Boolean', 'formula validation'],
   ['fun evaluate(formula: String, x: Double): Double?', 'formula evaluation'],
   ['fun currentAmps(powerW: Double?, voltageV: Double?): Double?', 'current derivation'],
 ]) assert.ok(formula.includes(token), label);
-for (const token of ['DeviceHostAction.GaugeFormula', 'DeviceHostAction.GaugeMaxPower', 'DeviceHostAction.GaugeBoostThreshold', 'DeviceHostAction.GaugeGps', 'DeviceHostAction.GaugeBoostStyle', 'validFormula']) assert.ok(page.includes(token), token + ' is wired from shared settings');
+for (const token of ['DeviceHostAction.GaugeFormula', 'DeviceHostAction.GaugeGps', 'DeviceHostAction.GaugeBoostStyle', 'validFormula']) assert.ok(page.includes(token), token + ' is wired from shared settings');
 assert.match(page, /feedback\.host\(DeviceHostAction\.GaugeFormula, mapOf\("formula" to formula\)\)/);
-assert.match(page, /feedback\.host\(DeviceHostAction\.GaugeMaxPower/);
-assert.match(page, /feedback\.host\(DeviceHostAction\.GaugeBoostThreshold/);
+for (const action of ['GaugeMaxOutputCurrent', 'GaugeBoostThreshold', 'GaugeMaxRegenCurrent']) {
+  assert.ok(page.includes(`feedback.host(DeviceHostAction.${action}, mapOf("amps" to `), action + " writes amps");
+}
+assert.doesNotMatch(page, /boostThresholdW|maxInputPowerW|maxPowerW/, 'no watt-based thresholds on the shared dial');
 assert.match(page, /feedback\.host\(DeviceHostAction\.GaugeGps/);
 assert.match(page, /feedback\.host\(DeviceHostAction\.GaugeBoostStyle/);
 assert.match(page, /AndroidDeviceGaugeFormula\.isValidFormula\(formula\)/);

@@ -63,7 +63,7 @@ try {
  assert.match(page,/val live = host\.gauge/,'gauge page reads host gauge feed');
  assert.match(page,/live\["gps"\] == JsonPrimitive\(true\)/,'speed source reflects host GPS state');
  assert.match(page,/feedback\.host\(DeviceHostAction\.GaugeGps/,'settings sends GPS mode to Android host');
- assert.match(host,/GaugeConnect, GaugeDisconnect, GaugeFormula, GaugeMaxPower, GaugeBoostStyle, GaugeBoostThreshold, GaugeGps/,'host exposes gauge actions');
+ assert.match(host,/GaugeConnect, GaugeDisconnect, GaugeFormula, GaugeMaxOutputCurrent, GaugeBoostStyle, GaugeBoostThreshold,[^\n]*GaugeGps/,'host exposes gauge actions');
  assert.match(host,/val gpsMode: String = "off"/,'host snapshot has explicit GPS mode');
  assert.match(page,/metric\("speedKph"\)/,'speed card uses live gauge metric');
  const preferenceMutations=[

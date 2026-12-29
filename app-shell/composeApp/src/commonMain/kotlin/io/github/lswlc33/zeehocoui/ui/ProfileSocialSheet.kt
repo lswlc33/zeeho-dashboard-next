@@ -30,6 +30,7 @@ import io.github.lswlc33.zeehocoui.data.profileSignDays
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
 import io.github.lswlc33.zeehocoui.ui.CouiBottomSheet
+import io.github.lswlc33.zeehocoui.ui.RollingMetric
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Contacts
@@ -532,7 +533,8 @@ private fun ProfileSigninSection(
 @Composable
 private fun ProfileSigninStat(label: String, value: String, unit: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(value + " " + unit, style = COUITheme.textStyles.headlineXS, maxLines = 1)
+        RollingMetric(value + " " + unit, style = COUITheme.textStyles.headlineXS, color = LocalContentColor.current,
+            overflow = TextOverflow.Clip)
         Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
     }
 }
@@ -607,7 +609,8 @@ private fun ProfileGreenSection(snapshot: ProfileSocialSnapshot) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(snapshot.green, style = COUITheme.textStyles.displayS, maxLines = 1)
+                    RollingMetric(snapshot.green, style = COUITheme.textStyles.displayS, color = LocalContentColor.current,
+                        overflow = TextOverflow.Clip)
                     Text(stringResource(Res.string.profile_social_unit_kg), Modifier.padding(bottom = 6.dp),
                         style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                 }

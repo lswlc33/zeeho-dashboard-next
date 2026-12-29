@@ -400,10 +400,10 @@ internal fun CustomDriveModePage(
                                     BasicComponent(
                                         title = stringResource(Res.string.cdm_top_speed),
                                         endActions = {
-                                            Text(
+                                            RollingMetric(
                                                 text = valueLabel,
-                                                style = COUITheme.textStyles.headlineS,
-                                                fontWeight = FontWeight.SemiBold,
+                                                rollOnesDigit = false,
+                                                style = COUITheme.textStyles.headlineS.copy(fontWeight = FontWeight.SemiBold),
                                                 color = COUITheme.colorScheme.primary,
                                             )
                                         },
@@ -832,10 +832,10 @@ private fun CdmDetailScreen(
                                     title = stringResource(Res.string.cdm_param_speed_title),
                                     summary = stringResource(Res.string.cdm_param_speed_subtitle),
                                     endActions = {
-                                        Text(
+                                        RollingMetric(
                                             text = stringResource(Res.string.cdm_speed_value, maxSpeed),
-                                            style = COUITheme.textStyles.headlineS,
-                                            fontWeight = FontWeight.SemiBold,
+                                            rollOnesDigit = false,
+                                            style = COUITheme.textStyles.headlineS.copy(fontWeight = FontWeight.SemiBold),
                                             color = COUITheme.colorScheme.primary,
                                         )
                                     },

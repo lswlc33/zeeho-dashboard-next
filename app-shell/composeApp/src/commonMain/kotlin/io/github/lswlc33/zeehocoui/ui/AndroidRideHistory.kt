@@ -25,6 +25,7 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.ceil
 
@@ -69,7 +70,7 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(stringResource(Res.string.android_ride_month_total), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                             Row(verticalAlignment = Alignment.Bottom) {
-                                Text(androidRideNumber(mileage), style = COUITheme.textStyles.displayM)
+                                RollingMetric(androidRideNumber(mileage), style = COUITheme.textStyles.displayM, color = LocalContentColor.current)
                                 Text("km", style = COUITheme.textStyles.bodyS, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
                             }
                             RideSummaryLine(stringResource(Res.string.ride_parity_riding_days), if (known) shown.count { (it.mileage ?: 0.0) > 0 }.toString() else "—")
@@ -106,7 +107,7 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
                 val active = shown.count { (it.mileage ?: 0.0) > 0.0 }
                 AndroidRideCard { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(stringResource(Res.string.android_ride_year_total), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    Text(androidRideNumber(mileage) + " km", style = COUITheme.textStyles.displayM)
+                    RollingMetric(androidRideNumber(mileage) + " km", style = COUITheme.textStyles.displayM, color = LocalContentColor.current)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         AndroidRideMetricValue(stringResource(Res.string.ride_parity_riding_days), if (known) active.toString() else "—", stringResource(Res.string.android_ride_days), Modifier.weight(1f), true)
                         AndroidRideMetricValue(stringResource(Res.string.android_ride_year_average), androidRideNumber(mileage?.takeIf { active > 0 }?.div(active)), "km", Modifier.weight(1f), true)
@@ -129,7 +130,7 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
 private fun RideSummaryLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.weight(1f))
-        Text(value, style = COUITheme.textStyles.bodyXS)
+        RollingMetric(value, style = COUITheme.textStyles.bodyXS, color = LocalContentColor.current)
     }
 }
 
@@ -138,7 +139,8 @@ internal fun AndroidRideMetricValue(label: String, value: String, unit: String, 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = COUITheme.textStyles.headlineS, color = if (accent) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary)
+            RollingMetric(value, style = COUITheme.textStyles.headlineS,
+                color = if (accent) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary)
             if (unit.isNotBlank()) Text(" " + unit, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(bottom = 2.dp))
         }
     }

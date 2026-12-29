@@ -181,7 +181,7 @@ test('tooltip help stays explanatory while live values, errors, and authorizatio
   assert.match(battery, /BatteryStat\(stringResource\(Res\.string\.bsh_health\),[\s\S]*?tooltip = explanation\)/);
   assert.match(battery, /BatteryStat\(stringResource\(Res\.string\.bsh_capacity\),[\s\S]*?tooltip = capacityHint\)/);
   assert.match(battery, /Text\(label,[\s\S]*?if \(tooltip != null && value\.isNotBlank\(\) && value != "—"\)/);
-  assert.match(battery, /else Row\(verticalAlignment = Alignment\.Bottom\) \{\s*Text\(value,/);
+  assert.match(battery, /else Row\(verticalAlignment = Alignment\.Bottom\) \{\s*RollingMetric\(value,/);
   assert.match(battery, /if \(value\.isBlank\(\) \|\| value == "—"\) \{\s*io\.github\.lswlc33\.zeehocoui\.ui\.MissingValueTooltip\(/);
   assert.match(battery, /if \(state\.error\) BatteryNotice\(stringResource\(Res\.string\.bsh_read_error\)\)/);
 

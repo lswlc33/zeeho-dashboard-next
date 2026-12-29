@@ -79,6 +79,7 @@ private class IosDeviceHostSession(
     private var revisionCounter = 0
     private val gaugeProtocol = SharedProtocol()
     private val gaugeMetrics = LinkedHashMap<String, JsonElement>()
+    private val gaugeExpiry = mutableMapOf<String, Job>()
     private var gaugeWaitCommand: Int? = null
     private var gaugeWaitDeferred: CompletableDeferred<JsonObject>? = null
     private var gaugeConnected = false
@@ -190,19 +191,20 @@ private class IosDeviceHostSession(
     }
 
     private fun initialSnapshot(): DeviceHostSnapshot {
-        val formula = defaults.stringForKey(KEY_POWER_FORMULA).orEmpty()
-        val maxPower = defaults.integerForKey(KEY_MAX_POWER).toInt().takeIf { it in 1000..30000 } ?: 8000
-        val maxInputPower = defaults.integerForKey(KEY_MAX_INPUT_POWER).toInt().takeIf { it in 500..50000 } ?: 4000
-        val boostStyle = defaults.stringForKey(KEY_BOOST_STYLE).orEmpty().ifBlank { "warp" }
-        val boostThreshold = defaults.integerForKey(KEY_BOOST_THRESHOLD).toInt().takeIf { it in 1000..30000 } ?: 5000
+        val policy = AndroidDeviceGaugeFormula
+        fun current(key: String, default: Int) = defaults.integerForKey(key).toInt()
+            .takeIf { it in policy.CURRENT_RANGE_A } ?: default
         val gpsMode = defaults.stringForKey(KEY_GPS_MODE).orEmpty().ifBlank { "off" }
         val remembered = loadRememberedExternal()
         return DeviceHostSnapshot(
-            powerFormula = formula,
-            maxPowerW = maxPower,
-            maxInputPowerW = maxInputPower,
-            boostStyle = boostStyle,
-            boostThresholdW = boostThreshold,
+            powerFormula = defaults.stringForKey(KEY_POWER_FORMULA) ?: policy.DEFAULT_POWER_FORMULA,
+            maxOutputCurrentA = current(KEY_MAX_OUTPUT_CURRENT_A, policy.DEFAULT_MAX_OUTPUT_CURRENT_A),
+            maxRegenCurrentA = current(KEY_MAX_REGEN_CURRENT_A, policy.DEFAULT_MAX_REGEN_CURRENT_A),
+            boostStyle = policy.normalizeBoostStyle(defaults.stringForKey(KEY_BOOST_STYLE)),
+            boostThresholdA = current(KEY_BOOST_THRESHOLD_A, policy.DEFAULT_BOOST_THRESHOLD_A),
+            nitroTimerEnabled = defaults.boolForKey(KEY_NITRO_TIMER_ENABLED),
+            nitroCooldownSeconds = defaults.integerForKey(KEY_NITRO_COOLDOWN_SECONDS).toInt()
+                .takeIf { it in policy.NITRO_COOLDOWN_RANGE_SECONDS } ?: policy.DEFAULT_NITRO_COOLDOWN_SECONDS,
             useGpsAbove45 = gpsMode != "off",
             gpsMode = gpsMode,
             external = DeviceExternalSnapshot(
@@ -241,10 +243,23 @@ private class IosDeviceHostSession(
         if (!repository.featureIdentityCurrent(identity)) return DeviceHostResult("STALE_RESULT", false)
         return when (command.action) {
             DeviceHostAction.GaugeFormula -> handleGaugeFormula(command.params["formula"].orEmpty())
-            DeviceHostAction.GaugeMaxPower -> handleGaugeMaxPower(command.params["watts"].orEmpty())
-            DeviceHostAction.GaugeMaxInputPower -> handleGaugeMaxInputPower(command.params["watts"].orEmpty())
+            DeviceHostAction.GaugeMaxOutputCurrent -> handleGaugeMaxOutputCurrent(command.params["amps"].orEmpty())
+            DeviceHostAction.GaugeMaxRegenCurrent -> handleGaugeMaxRegenCurrent(command.params["amps"].orEmpty())
             DeviceHostAction.GaugeBoostStyle -> handleGaugeBoostStyle(command.params["style"].orEmpty())
-            DeviceHostAction.GaugeBoostThreshold -> handleGaugeBoostThreshold(command.params["watts"].orEmpty())
+            DeviceHostAction.GaugeBoostThreshold -> handleGaugeBoostThreshold(command.params["amps"].orEmpty())
+            DeviceHostAction.GaugeNitroTimer -> {
+                val enabled = command.params["enabled"]?.toBooleanStrictOrNull() ?: return DeviceHostResult("FAILED", false)
+                defaults.setBool(enabled, forKey = KEY_NITRO_TIMER_ENABLED)
+                mutable.update { it.copy(nitroTimerEnabled = enabled) }
+                DeviceHostResult("DEVICE_SAVED", true)
+            }
+            DeviceHostAction.GaugeNitroCooldown -> {
+                val seconds = command.params["seconds"]?.toIntOrNull()
+                    ?.takeIf { it in AndroidDeviceGaugeFormula.NITRO_COOLDOWN_RANGE_SECONDS } ?: return DeviceHostResult("FAILED", false)
+                defaults.setInteger(seconds.toLong(), forKey = KEY_NITRO_COOLDOWN_SECONDS)
+                mutable.update { it.copy(nitroCooldownSeconds = seconds) }
+                DeviceHostResult("DEVICE_SAVED", true)
+            }
             DeviceHostAction.GaugeGps -> handleGaugeGps(command.params["mode"].orEmpty())
 
             DeviceHostAction.GaugeConnect -> handleGaugeConnect(command.params)
@@ -295,38 +310,38 @@ private class IosDeviceHostSession(
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
-    private fun handleGaugeMaxPower(wattsStr: String): DeviceHostResult {
-        val watts = wattsStr.trim().toIntOrNull()?.takeIf { it in 1000..30000 }
+    private fun handleGaugeMaxOutputCurrent(ampsStr: String): DeviceHostResult {
+        val amps = ampsStr.trim().toIntOrNull()?.takeIf { it in AndroidDeviceGaugeFormula.CURRENT_RANGE_A }
             ?: return DeviceHostResult("FAILED", false)
-        defaults.setInteger(watts.toLong(), forKey = KEY_MAX_POWER)
+        defaults.setInteger(amps.toLong(), forKey = KEY_MAX_OUTPUT_CURRENT_A)
         defaults.synchronize()
-        mutable.update { it.copy(maxPowerW = watts) }
+        mutable.update { it.copy(maxOutputCurrentA = amps) }
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
-    private fun handleGaugeMaxInputPower(wattsStr: String): DeviceHostResult {
-        val watts = wattsStr.trim().toIntOrNull()?.takeIf { it in 500..50000 }
+    private fun handleGaugeMaxRegenCurrent(ampsStr: String): DeviceHostResult {
+        val amps = ampsStr.trim().toIntOrNull()?.takeIf { it in AndroidDeviceGaugeFormula.CURRENT_RANGE_A }
             ?: return DeviceHostResult("FAILED", false)
-        defaults.setInteger(watts.toLong(), forKey = KEY_MAX_INPUT_POWER)
+        defaults.setInteger(amps.toLong(), forKey = KEY_MAX_REGEN_CURRENT_A)
         defaults.synchronize()
-        mutable.update { it.copy(maxInputPowerW = watts) }
+        mutable.update { it.copy(maxRegenCurrentA = amps) }
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
     private fun handleGaugeBoostStyle(style: String): DeviceHostResult {
-        val normalized = if (style in setOf("warp", "aurora", "sustained", "off")) style else "warp"
+        val normalized = AndroidDeviceGaugeFormula.normalizeBoostStyle(style)
         defaults.setObject(normalized, forKey = KEY_BOOST_STYLE)
         defaults.synchronize()
         mutable.update { it.copy(boostStyle = normalized) }
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
-    private fun handleGaugeBoostThreshold(wattsStr: String): DeviceHostResult {
-        val watts = wattsStr.trim().toIntOrNull()?.takeIf { it in 1000..30000 }
+    private fun handleGaugeBoostThreshold(ampsStr: String): DeviceHostResult {
+        val amps = ampsStr.trim().toIntOrNull()?.takeIf { it in AndroidDeviceGaugeFormula.CURRENT_RANGE_A }
             ?: return DeviceHostResult("FAILED", false)
-        defaults.setInteger(watts.toLong(), forKey = KEY_BOOST_THRESHOLD)
+        defaults.setInteger(amps.toLong(), forKey = KEY_BOOST_THRESHOLD_A)
         defaults.synchronize()
-        mutable.update { it.copy(boostThresholdW = watts) }
+        mutable.update { it.copy(boostThresholdA = amps) }
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
@@ -371,7 +386,7 @@ private class IosDeviceHostSession(
     private fun resetGaugeSession(state: String, reason: String) {
         gaugeConnected = false
         gaugeDeviceName = ""
-        gaugeMetrics.clear()
+        clearGaugeMetrics()
         gaugeProtocol.clearStream()
         gaugeWaitCommand = null
         gaugeWaitDeferred?.cancel()
@@ -395,6 +410,24 @@ private class IosDeviceHostSession(
                 put("busy", true)
                 if (reason.isNotEmpty()) put("reason", reason)
             })
+        }
+    }
+
+    private fun clearGaugeMetrics() {
+        gaugeExpiry.values.forEach { it.cancel() }
+        gaugeExpiry.clear()
+        gaugeMetrics.clear()
+    }
+
+    private fun updateGaugeMetric(key: String, value: JsonElement) {
+        gaugeMetrics[key] = value
+        // Match Android: a fresh voltage frame must not keep old output or a parking letter alive.
+        if (key != "powerDeltaRaw" && key != "voltageV" && key != "modeRaw") return
+        gaugeExpiry[key]?.cancel()
+        gaugeExpiry[key] = scope.launch {
+            delay(5_000L)
+            gaugeMetrics.remove(key)
+            if (gaugeConnected) publishGaugeTelemetry()
         }
     }
 
@@ -534,7 +567,7 @@ private class IosDeviceHostSession(
         var lastError = "connect_failed"
         for (candidate in candidates.take(4)) {
             gaugeProtocol.clearStream()
-            gaugeMetrics.clear()
+            clearGaugeMetrics()
             val chars = ble.connect(
                 peripheral = candidate,
                 onNotify = { _, bytes -> handleGaugeNotify(bytes) },
@@ -580,12 +613,12 @@ private class IosDeviceHostSession(
             if (cmd == BLE1_DASH_RESULT || cmd == BLE1_PERIOD_RESULT) {
                 val telemetry = frame["telemetry"] as? JsonObject
                 if (telemetry != null) {
-                    telemetry.forEach { (k, v) -> gaugeMetrics[k] = v }
+                    telemetry.forEach { (k, v) -> updateGaugeMetric(k, v) }
                     if (cmd == BLE1_DASH_RESULT) {
                         val rawFields = (frame["rawFields"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
                         val present = rawFields.mapNotNull { it["field"]?.jsonPrimitive?.intOrNull }.toSet()
                         if (present.size == rawFields.size && (2..4).all { it in present }) {
-                            if (5 !in present) gaugeMetrics["modeRaw"] = JsonPrimitive(0)
+                            if (5 !in present) updateGaugeMetric("modeRaw", JsonPrimitive(0))
                             if (6 !in present) gaugeMetrics["lightRaw"] = JsonPrimitive(0)
                         }
                     }
@@ -1628,10 +1661,12 @@ private class IosDeviceHostSession(
 
     private companion object {
         private const val KEY_POWER_FORMULA = "zeehocoui.gauge.formula.v1"
-        private const val KEY_MAX_POWER = "zeehocoui.gauge.max_power.v1"
-        private const val KEY_MAX_INPUT_POWER = "zeehocoui.gauge.max_input_power.v1"
+        private const val KEY_MAX_OUTPUT_CURRENT_A = "zeehocoui.gauge.max_output_current_a.v1"
+        private const val KEY_MAX_REGEN_CURRENT_A = "zeehocoui.gauge.max_regen_current_a.v1"
         private const val KEY_BOOST_STYLE = "zeehocoui.gauge.boost_style.v1"
-        private const val KEY_BOOST_THRESHOLD = "zeehocoui.gauge.boost_threshold.v1"
+        private const val KEY_BOOST_THRESHOLD_A = "zeehocoui.gauge.boost_threshold_a.v1"
+        private const val KEY_NITRO_TIMER_ENABLED = "zeehocoui.gauge.nitro_timer_enabled.v1"
+        private const val KEY_NITRO_COOLDOWN_SECONDS = "zeehocoui.gauge.nitro_cooldown_seconds.v1"
         private const val KEY_GPS_MODE = "zeehocoui.gauge.gps_mode.v1"
         private const val KEY_EXTERNAL_REMEMBERED = "zeehocoui.external.remembered.v1"
         private const val KEY_GAUGE_PERIPHERAL_PREFIX = "zeehocoui.gauge.peripheral.v1."

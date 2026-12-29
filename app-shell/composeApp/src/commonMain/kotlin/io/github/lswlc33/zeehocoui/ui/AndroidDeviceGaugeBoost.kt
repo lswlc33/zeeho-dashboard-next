@@ -11,14 +11,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -36,15 +39,25 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+// Slant the complete reading, not the glyphs inside COUI’s fixed-width rolling cells.
+private val nitroReadoutSlant = Modifier.drawWithCache {
+    val slope = 0.22f
+    val shear = Matrix()
+    shear[1, 0] = -slope
+    shear[3, 0] = size.height * slope / 2f
+    onDrawWithContent {
+        withTransform({ transform(shear) }) { this@onDrawWithContent.drawContent() }
+    }
+}
+
 internal data class BoostHudMetrics(
+    val currentA: Double?,
+    val maxOutputCurrentA: Int,
+    val voltageV: Double?,
+    val powerW: Double? = null,
     val speedKph: Double? = null,
     val isGps: Boolean = false,
-    val powerW: Double? = null,
-    val maxPowerW: Double = 8000.0,
     val socText: String = "",
-    val voltageText: String = "",
-    val currentText: String = "",
-    val preview: Boolean = false,
 )
 
 /**
@@ -60,23 +73,19 @@ internal data class BoostHudMetrics(
 @Composable
 internal fun DeviceGaugeBoostOverlay(
     style: String,
-    triggerId: Int,
     metrics: BoostHudMetrics,
-    holding: Boolean = false,
-    onFinished: () -> Unit,
+    onPreviewFinished: (() -> Unit)? = null,
 ) {
-    val latestHolding by rememberUpdatedState(holding)
+    val preview = onPreviewFinished != null
     val cornerRadiusPx = rememberScreenCornerRadiusPx()
-    val progress = remember(triggerId, style) { Animatable(0f) }
-    val sustainedAlpha = remember(triggerId, style) { Animatable(1f) }
+    val progress = remember(style) { Animatable(0f) }
+    val previewAlpha = remember(style) { Animatable(1f) }
     val infiniteTransition = rememberInfiniteTransition(label = "boost_loop")
-    val spinAngle by infiniteTransition.animateFloat(
+    // Twenty turns keep the fractional speeds of all particles seamless at the loop boundary.
+    val turns by infiniteTransition.animateFloat(
         initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
+        targetValue = 20f,
+        animationSpec = infiniteRepeatable(tween(32_000, easing = LinearEasing)),
         label = "boost_bezel_spin",
     )
     val sustainWave by infiniteTransition.animateFloat(
@@ -89,73 +98,37 @@ internal fun DeviceGaugeBoostOverlay(
         label = "boost_sustain_wave",
     )
 
-    LaunchedEffect(triggerId, style) {
-        progress.snapTo(0f)
-        sustainedAlpha.snapTo(1f)
-        if (style == "sustained") {
-            progress.animateTo(1f, animationSpec = tween(durationMillis = 1_300, easing = LinearEasing))
-            var waited = 0
-            val minHold = if (metrics.preview) 1_900 else 1_100
-            while ((latestHolding && waited < 25_000) || waited < minHold) {
-                kotlinx.coroutines.delay(80L)
-                waited += 80
-            }
-            sustainedAlpha.animateTo(0f, animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing))
-            onFinished()
-        } else {
-            progress.animateTo(1f, animationSpec = tween(durationMillis = 3_400, easing = LinearEasing))
-            onFinished()
-        }
+    // Only the settings preview ends on a timer. Live playback belongs to the current gate.
+    LaunchedEffect(style, preview) {
+        progress.animateTo(1f, tween(1_300, easing = LinearEasing))
+        if (onPreviewFinished == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(1_900L)
+        previewAlpha.animateTo(0f, tween(200))
+        onPreviewFinished()
     }
 
     val p = progress.value
-    val masterAlpha = if (style == "sustained") {
-        (p / 0.08f).coerceIn(0f, 1f) * sustainedAlpha.value
-    } else {
-        when {
-            p < 0.07f -> (p / 0.07f)
-            p > 0.84f -> ((1f - p) / 0.16f).coerceIn(0f, 1f)
-            else -> 1f
-        }
-    }
-    val burstIntensity = if (style == "sustained") {
-        if (p < 0.12f) p / 0.12f else ((1f - p) / 0.88f).coerceIn(0f, 1f)
-    } else {
-        when {
-            p < 0.08f -> p / 0.08f
-            p > 0.82f -> ((1f - p) / 0.18f).coerceIn(0f, 1f)
-            else -> 1f
-        }
+    val masterAlpha = (p / 0.08f).coerceAtMost(1f) * previewAlpha.value
+    val burstIntensity = when {
+        p < 0.12f -> p / 0.12f
+        style == "sustained" -> (1f - p) / 0.88f
+        else -> 1f
     }
     val launchFlash = if (p < 0.14f) sin((p / 0.14f) * PI).toFloat().coerceIn(0f, 1f) else 0f
-    val pulse = if (style == "sustained" && p >= 0.99f) {
-        0.72f + 0.28f * sustainWave
-    } else {
-        0.78f + 0.22f * sin(p * 16.0 * PI).toFloat()
-    }
+    val pulse = 0.72f + 0.28f * sustainWave
 
-    // Dynamic preview telemetry simulation so previewing in settings shows a real surge (42 -> 94 km/h)
-    val effectiveSpeedKph = if (metrics.preview) {
-        val accelCurve = if (style == "sustained") {
-            (p * 0.7f + sustainWave * 0.3f).coerceIn(0f, 1f)
-        } else {
-            (1f - (1f - p.coerceIn(0f, 1f)).pow(2.2f))
-        }
-        42.0 + 52.0 * accelCurve
+    val effectiveSpeedKph = if (preview) {
+        42.0 + 52.0 * (1f - (1f - p).pow(2.2f))
     } else metrics.speedKph
-
-    val effectivePowerW = if (metrics.preview) {
-        val base = metrics.powerW?.takeIf { it > 0 } ?: 5_000.0
-        val peak = maxOf(base * 1.45, metrics.maxPowerW * 0.92)
-        base * 0.85 + (peak - base * 0.85) * sin((p.coerceIn(0f, 1f) * 0.85f + 0.15f) * PI * 0.65).toFloat()
-    } else metrics.powerW
-
-    val speedDisplay = effectiveSpeedKph?.takeIf { it.isFinite() }?.roundToInt()?.toString() ?: "--"
-    val powerFraction = effectivePowerW?.takeIf { it.isFinite() }
-        ?.let { (it / metrics.maxPowerW.coerceAtLeast(500.0)).coerceIn(0.0, 1.0).toFloat() }
-        ?: 0.85f
-    val powerKwText = effectivePowerW?.takeIf { it.isFinite() }
-        ?.let { androidDeviceNumber(it / 1000.0, 1, "kW") } ?: "-- kW"
+    val speedDisplay = effectiveSpeedKph?.roundToInt()?.toString() ?: "--"
+    val currentA = metrics.currentA?.let { amps ->
+        if (!preview) return@let amps
+        val peak = maxOf(amps, metrics.maxOutputCurrentA * 0.95)
+        amps + (peak - amps) * p * (0.8 + 0.2 * sustainWave)
+    }
+    val powerW = if (preview) metrics.voltageV?.let { v -> currentA?.times(v) } else metrics.powerW
+    val currentFraction = currentA?.let { (it / metrics.maxOutputCurrentA).coerceIn(0.0, 1.0).toFloat() } ?: 0f
+    val powerKwText = powerW?.let { androidDeviceNumber(it / 1000.0, 1, "kW") } ?: "-- kW"
 
     val bgBaseColor = when (style) {
         "aurora" -> Color(0xFF020714)
@@ -173,20 +146,11 @@ internal fun DeviceGaugeBoostOverlay(
         else -> Color(0xFFFF2D55)
     }
 
-    val clickModifier = if (metrics.preview) {
-        Modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClick = onFinished,
-        )
-    } else {
-        // Consume touches while fullscreen Boost HUD is active so underlying dashboard never gets accidentally tapped.
-        Modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClick = {},
-        )
-    }
+    val clickModifier = Modifier.clickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        onClick = onPreviewFinished ?: {},
+    )
 
     Box(
         modifier = Modifier
@@ -234,14 +198,14 @@ internal fun DeviceGaugeBoostOverlay(
                                 Color(0xFF00B8FF).copy(alpha = 0.14f),
                                 Color(0xFF6B38FF).copy(alpha = 0.26f * pulse),
                             ),
-                            start = Offset(0f, h * (0.2f + 0.15f * sin(p * 4.0 * PI).toFloat())),
-                            end = Offset(w, h * (0.8f - 0.15f * cos(p * 4.0 * PI).toFloat())),
+                            start = Offset(0f, h * (0.2f + 0.15f * sin(turns * 2.0 * PI).toFloat())),
+                            end = Offset(w, h * (0.8f - 0.15f * cos(turns * 2.0 * PI).toFloat())),
                         ),
                     )
                     // 3 high-contrast white-core expanding energy shockwave rings
                     for (ring in 0 until 3) {
-                        val rp = ((p * 1.65f - ring * 0.28f) % 1f).coerceIn(0f, 1f)
-                        if (p * 1.65f >= ring * 0.28f) {
+                        val rp = ((turns * 0.8f - ring * 0.28f) % 1f).coerceIn(0f, 1f)
+                        if (turns * 0.8f >= ring * 0.28f) {
                             val eased = rp.pow(1.45f)
                             val radius = maxR * (0.10f + eased * 0.98f)
                             val rAlpha = (sin(rp * PI).toFloat() * 0.92f).coerceIn(0f, 0.95f)
@@ -309,12 +273,11 @@ internal fun DeviceGaugeBoostOverlay(
                     }
                     // Continuous high-speed rising molten ember streaks along left & right sides
                     val emberCount = 28
-                    val tLoop = (spinAngle / 360f)
                     for (i in 0 until emberCount) {
                         val side = if (i % 2 == 0) 0 else 1
                         val lane = ((i / 2) % 7) / 7f
                         val x = if (side == 0) w * (0.04f + lane * 0.16f) else w * (0.96f - lane * 0.16f)
-                        val phase = ((tLoop * (1.2f + (i % 3) * 0.45f) + i * 0.19f) % 1f)
+                        val phase = ((turns * (1.2f + (i % 3) * 0.45f) + i * 0.19f) % 1f)
                         val yEnd = h * (1.05f - phase * 1.15f)
                         val len = (36f + phase * 70f).dp.toPx()
                         val a = (sin(phase * PI).toFloat() * 0.85f * pulse).coerceIn(0f, 0.95f)
@@ -336,8 +299,8 @@ internal fun DeviceGaugeBoostOverlay(
                     val rayCount = 84
                     for (i in 0 until rayCount) {
                         val angle = (i.toDouble() / rayCount.toDouble()) * 2.0 * PI + (i % 5) * 0.015
-                        val speedMul = 2.0f + (i % 6) * 0.42f
-                        val phase = ((p * speedMul + i * 0.113f) % 1f)
+                        val speedMul = 1f + (i % 6) * 0.2f
+                        val phase = ((turns * speedMul + i * 0.113f) % 1f)
                         val expPhase = phase.pow(2.15f)
                         val innerR = maxR * (0.14f + expPhase * 0.58f)
                         val streakLen = maxR * (0.09f + expPhase * 0.34f)
@@ -389,7 +352,7 @@ internal fun DeviceGaugeBoostOverlay(
 
             // 3. Hardware-rounded tri-layer plasma bezel strictly fixed to physical screen corners
             // (animates gradient direction only — never rotates the rounded rectangle itself).
-            val phaseRad = spinAngle * (PI / 180.0)
+            val phaseRad = turns * 2.0 * PI
             val gradDx = cos(phaseRad).toFloat() * w * 0.6f
             val gradDy = sin(phaseRad).toFloat() * h * 0.6f
             val bezelColors = when (style) {
@@ -455,16 +418,14 @@ internal fun DeviceGaugeBoostOverlay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 28.dp, vertical = 28.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets(40.dp, 40.dp, 40.dp, 40.dp))),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top BOOST badge
+            // Nitro badge
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "BOOST",
+                    text = stringResource(Res.string.device_parity_cgs_nitro_category),
                     style = COUITheme.textStyles.headlineL.copy(
                         fontSize = 34.sp,
                         fontWeight = FontWeight.Black,
@@ -485,13 +446,15 @@ internal fun DeviceGaugeBoostOverlay(
 
             // Center giant glowing speed + live power output
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
+                RollingMetric(
                     text = speedDisplay,
+                    rollOnesDigit = false,
+                    modifier = nitroReadoutSlant,
                     style = COUITheme.textStyles.headlineL.copy(
                         fontSize = 116.sp,
                         lineHeight = 116.sp,
                         fontWeight = FontWeight.Black,
-                        fontStyle = FontStyle.Italic,
+                        fontStyle = FontStyle.Normal,
                         shadow = Shadow(color = accentPrimary.copy(alpha = 0.85f), blurRadius = 36f),
                     ),
                     color = Color.White,
@@ -530,12 +493,14 @@ internal fun DeviceGaugeBoostOverlay(
                 Spacer(Modifier.height(28.dp))
 
                 // Live power readout + full-width energy bar
-                Text(
+                RollingMetric(
                     text = powerKwText,
+                    modifier = nitroReadoutSlant,
+                    rollOnesDigit = false,
                     style = COUITheme.textStyles.headlineM.copy(
                         fontSize = 30.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        fontStyle = FontStyle.Italic,
+                        fontStyle = FontStyle.Normal,
                         shadow = Shadow(color = accentSecondary.copy(alpha = 0.85f), blurRadius = 20f),
                     ),
                     color = accentSecondary,
@@ -551,7 +516,7 @@ internal fun DeviceGaugeBoostOverlay(
                     Box(
                         Modifier
                             .fillMaxHeight()
-                            .fillMaxWidth(powerFraction.coerceIn(0.05f, 1f))
+                            .fillMaxWidth(currentFraction)
                             .clip(RoundedCornerShape(5.dp))
                             .background(Brush.horizontalGradient(listOf(accentPrimary, accentSecondary, Color.White))),
                     )
@@ -564,21 +529,22 @@ internal fun DeviceGaugeBoostOverlay(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color.White.copy(alpha = 0.08f))
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(horizontal = 6.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BoostHudStat(
                     label = stringResource(Res.string.device_parity_cg_soc),
-                    value = metrics.socText.ifBlank { if (metrics.preview) "92 %" else "--" },
+                    value = if (preview) "92 %" else metrics.socText,
+                    rollOnesDigit = true,
                 )
                 BoostHudStat(
                     label = stringResource(Res.string.device_parity_cg_voltage),
-                    value = metrics.voltageText.ifBlank { if (metrics.preview) "82.4 V" else "--" },
+                    value = androidDeviceNumber(metrics.voltageV, 1, "V"),
                 )
                 BoostHudStat(
                     label = stringResource(Res.string.device_parity_cg_current_calculated),
-                    value = metrics.currentText.ifBlank { if (metrics.preview) "86.5 A" else "--" },
+                    value = androidDeviceNumber(currentA, 1, "A"),
                 )
             }
         }
@@ -586,19 +552,21 @@ internal fun DeviceGaugeBoostOverlay(
 }
 
 @Composable
-private fun BoostHudStat(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+private fun RowScope.BoostHudStat(label: String, value: String, rollOnesDigit: Boolean = false) {
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = label,
             style = COUITheme.textStyles.bodyXS,
             color = Color.White.copy(alpha = 0.58f),
         )
-        Text(
+        RollingMetric(
             text = value,
+            rollOnesDigit = rollOnesDigit,
+            modifier = nitroReadoutSlant,
             style = COUITheme.textStyles.bodyL.copy(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                fontStyle = FontStyle.Italic,
+                fontStyle = FontStyle.Normal,
             ),
             color = Color.White,
         )

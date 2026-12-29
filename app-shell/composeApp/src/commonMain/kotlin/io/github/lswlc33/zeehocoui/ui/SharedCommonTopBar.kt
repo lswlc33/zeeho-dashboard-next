@@ -110,8 +110,8 @@ private fun SharedCommonTopBarActionButtons(
                     .clip(CircleShape).background(COUITheme.colorScheme.primary).padding(horizontal = 3.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(text = if (unread > 99) "99+" else unread.toString(), style = COUITheme.textStyles.bodyXS,
-                    color = COUITheme.colorScheme.onPrimary, maxLines = 1)
+                RollingMetric(if (unread > 99) "99+" else unread.toString(), style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.onPrimary)
             }
         }
         IconButton(onClick = onTheme, material = true) { Icon(COUIIcons.Theme, stringResource(Res.string.secondary_home_topbar_theme)) }

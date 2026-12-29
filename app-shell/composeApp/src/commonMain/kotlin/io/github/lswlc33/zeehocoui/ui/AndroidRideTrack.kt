@@ -176,7 +176,8 @@ internal fun androidRideTrackPanelMaxHeight(maxHeight: Dp, sideBySide: Boolean):
 private fun AndroidRideTrackMetric(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-        Text(value, style = COUITheme.textStyles.bodyL, color = COUITheme.colorScheme.labelPrimary)
+        if (':' in value) Text(value, style = COUITheme.textStyles.bodyL, color = COUITheme.colorScheme.labelPrimary)
+        else RollingMetric(value, style = COUITheme.textStyles.bodyL, color = COUITheme.colorScheme.labelPrimary, rollOnesDigit = false)
     }
 }
 

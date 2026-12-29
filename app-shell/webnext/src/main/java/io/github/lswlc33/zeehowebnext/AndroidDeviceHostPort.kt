@@ -190,9 +190,15 @@ private class AndroidDeviceHostSession(
     private val capturedAccount = repository.state.value.account
     private val capturedOwner = repository.state.value.accounts.firstOrNull { it.id == identity.ownerAccountId }
     private val prefs = app.getSharedPreferences(CouiGaugePowerPolicy.PREFERENCES_NAME, Context.MODE_PRIVATE)
-    private val mutable = MutableStateFlow(DeviceHostSnapshot(
-        powerFormula = readGaugePreferences(prefs).powerFormula, maxPowerW = readGaugePreferences(prefs).maxPowerW, maxInputPowerW = readGaugePreferences(prefs).maxInputPowerW, boostStyle = readGaugePreferences(prefs).boostStyle, boostThresholdW = readGaugePreferences(prefs).boostThresholdW, useGpsAbove45 = readGaugePreferences(prefs).useGpsAbove45, gpsMode = readGaugePreferences(prefs).gpsMode,
-        foreground = host.foreground))
+    private val mutable = MutableStateFlow(readGaugePreferences(prefs).let { settings ->
+        DeviceHostSnapshot(
+            powerFormula = settings.powerFormula, maxOutputCurrentA = settings.maxOutputCurrentA,
+            maxRegenCurrentA = settings.maxRegenCurrentA, boostStyle = settings.boostStyle,
+            boostThresholdA = settings.boostThresholdA,
+            nitroTimerEnabled = settings.nitroTimerEnabled, nitroCooldownSeconds = settings.nitroCooldownSeconds, useGpsAbove45 = settings.useGpsAbove45,
+            gpsMode = settings.gpsMode, foreground = host.foreground,
+        )
+    })
     override val state: StateFlow<DeviceHostSnapshot> = mutable.asStateFlow()
     private var controller: CouiControllerSession? = null
     private var controllerRevision = 0L
@@ -234,7 +240,18 @@ private class AndroidDeviceHostSession(
     private val sockets = java.util.Collections.synchronizedSet(mutableSetOf<java.io.Closeable>())
     private var meterTask: Job? = null
     private val preferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        main.post { if (identityCurrent()) { val value = readGaugePreferences(prefs); mutable.update { it.copy(powerFormula = value.powerFormula, maxPowerW = value.maxPowerW, maxInputPowerW = value.maxInputPowerW, boostStyle = value.boostStyle, boostThresholdW = value.boostThresholdW, useGpsAbove45 = value.useGpsAbove45, gpsMode = value.gpsMode) }; updateGps() } }
+        main.post {
+            if (!identityCurrent()) return@post
+            val value = readGaugePreferences(prefs)
+            mutable.update { it.copy(
+                powerFormula = value.powerFormula, maxOutputCurrentA = value.maxOutputCurrentA,
+                maxRegenCurrentA = value.maxRegenCurrentA, boostStyle = value.boostStyle,
+                boostThresholdA = value.boostThresholdA, nitroTimerEnabled = value.nitroTimerEnabled,
+                nitroCooldownSeconds = value.nitroCooldownSeconds, useGpsAbove45 = value.useGpsAbove45,
+                gpsMode = value.gpsMode,
+            ) }
+            updateGps()
+        }
     }
 
     init {
@@ -405,34 +422,44 @@ private class AndroidDeviceHostSession(
                 if (!prefs.edit().putString(CouiGaugePowerPolicy.KEY_POWER_FORMULA, formula).commit()) throw AppFailure("STORAGE_WRITE")
                 mutable.update { it.copy(powerFormula = readGaugePreferences(prefs).powerFormula) }
             }
-            DeviceHostAction.GaugeMaxPower -> {
-                val watts = p["watts"]?.toIntOrNull()
-                if (watts == null || watts !in CouiGaugePowerPolicy.MIN_MAX_POWER_W..CouiGaugePowerPolicy.MAX_MAX_POWER_W) {
+            DeviceHostAction.GaugeMaxOutputCurrent -> {
+                val amps = p["amps"]?.toIntOrNull()
+                if (amps == null || amps !in CouiGaugePowerPolicy.CURRENT_RANGE_A) {
                     throw AppFailure("DEVICE_INVALID_DATA")
                 }
-                if (!prefs.edit().putInt(CouiGaugePowerPolicy.KEY_MAX_POWER_W, watts).commit()) throw AppFailure("STORAGE_WRITE")
-                mutable.update { it.copy(maxPowerW = readGaugePreferences(prefs).maxPowerW) }
+                if (!prefs.edit().putInt(CouiGaugePowerPolicy.KEY_MAX_OUTPUT_CURRENT_A, amps).commit()) throw AppFailure("STORAGE_WRITE")
+                mutable.update { it.copy(maxOutputCurrentA = readGaugePreferences(prefs).maxOutputCurrentA) }
             }
-            DeviceHostAction.GaugeMaxInputPower -> {
-                val watts = p["watts"]?.toIntOrNull()
-                if (watts == null || watts !in CouiGaugePowerPolicy.MIN_MAX_POWER_W..CouiGaugePowerPolicy.MAX_MAX_POWER_W) {
+            DeviceHostAction.GaugeMaxRegenCurrent -> {
+                val amps = p["amps"]?.toIntOrNull()
+                if (amps == null || amps !in CouiGaugePowerPolicy.CURRENT_RANGE_A) {
                     throw AppFailure("DEVICE_INVALID_DATA")
                 }
-                if (!prefs.edit().putInt(CouiGaugePowerPolicy.KEY_MAX_INPUT_POWER_W, watts).commit()) throw AppFailure("STORAGE_WRITE")
-                mutable.update { it.copy(maxInputPowerW = readGaugePreferences(prefs).maxInputPowerW) }
+                if (!prefs.edit().putInt(CouiGaugePowerPolicy.KEY_MAX_REGEN_CURRENT_A, amps).commit()) throw AppFailure("STORAGE_WRITE")
+                mutable.update { it.copy(maxRegenCurrentA = readGaugePreferences(prefs).maxRegenCurrentA) }
             }
             DeviceHostAction.GaugeBoostStyle -> {
                 val style = CouiGaugePowerPolicy.normalizeBoostStyle(p["style"])
                 if (!prefs.edit().putString(CouiGaugePowerPolicy.KEY_BOOST_STYLE, style).commit()) throw AppFailure("STORAGE_WRITE")
                 mutable.update { it.copy(boostStyle = readGaugePreferences(prefs).boostStyle) }
             }
+            DeviceHostAction.GaugeNitroTimer -> {
+                val enabled = p["enabled"]?.toBooleanStrictOrNull() ?: throw AppFailure("DEVICE_INVALID_DATA")
+                if (!prefs.edit().putBoolean(CouiGaugePowerPolicy.KEY_NITRO_TIMER_ENABLED, enabled).commit()) throw AppFailure("STORAGE_WRITE")
+                mutable.update { it.copy(nitroTimerEnabled = enabled) }
+            }
+            DeviceHostAction.GaugeNitroCooldown -> {
+                val seconds = p["seconds"]?.toIntOrNull()?.takeIf { it in CouiGaugePowerPolicy.NITRO_COOLDOWN_RANGE_SECONDS } ?: throw AppFailure("DEVICE_INVALID_DATA")
+                if (!prefs.edit().putInt(CouiGaugePowerPolicy.KEY_NITRO_COOLDOWN_SECONDS, seconds).commit()) throw AppFailure("STORAGE_WRITE")
+                mutable.update { it.copy(nitroCooldownSeconds = seconds) }
+            }
             DeviceHostAction.GaugeBoostThreshold -> {
-                val watts = p["watts"]?.toIntOrNull()
-                if (watts == null || watts !in CouiGaugePowerPolicy.MIN_MAX_POWER_W..CouiGaugePowerPolicy.MAX_MAX_POWER_W) {
+                val amps = p["amps"]?.toIntOrNull()
+                if (amps == null || amps !in CouiGaugePowerPolicy.CURRENT_RANGE_A) {
                     throw AppFailure("DEVICE_INVALID_DATA")
                 }
-                if (!prefs.edit().putInt(CouiGaugePowerPolicy.KEY_BOOST_THRESHOLD_W, watts).commit()) throw AppFailure("STORAGE_WRITE")
-                mutable.update { it.copy(boostThresholdW = readGaugePreferences(prefs).boostThresholdW) }
+                if (!prefs.edit().putInt(CouiGaugePowerPolicy.KEY_BOOST_THRESHOLD_A, amps).commit()) throw AppFailure("STORAGE_WRITE")
+                mutable.update { it.copy(boostThresholdA = readGaugePreferences(prefs).boostThresholdA) }
             }
             DeviceHostAction.GaugeGps -> {
                 val mode = p["mode"]?.let(CouiGaugePowerPolicy::normalizeGpsMode)

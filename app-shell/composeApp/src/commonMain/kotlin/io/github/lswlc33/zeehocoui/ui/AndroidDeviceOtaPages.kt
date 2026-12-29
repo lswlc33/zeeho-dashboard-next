@@ -18,6 +18,7 @@ import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
@@ -785,8 +786,9 @@ private fun OtaProgress(label: String, percent: Int?) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, Modifier.weight(1f), style = COUITheme.textStyles.bodyM)
             // COUI 进度条已提供读屏进度，数字仅用于视觉展示。
-            if (percent != null) Text("$percent%", Modifier.clearAndSetSemantics { },
-                style = COUITheme.textStyles.headlineS, color = COUITheme.colorScheme.primary)
+            if (percent != null) RollingMetric("$percent%", style = COUITheme.textStyles.headlineS,
+                color = COUITheme.colorScheme.primary, modifier = Modifier.clearAndSetSemantics { },
+                rollOnesDigit = false, overflow = TextOverflow.Clip)
         }
         LinearProgressIndicator(Modifier.fillMaxWidth(), progress = percent?.div(100f), height = 8.dp)
     }

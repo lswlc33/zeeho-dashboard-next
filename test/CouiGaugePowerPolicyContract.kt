@@ -17,6 +17,13 @@ object CouiGaugePowerPolicyContract {
             check(CouiGaugePowerPolicy.isValidFormula(formula) == expected) { "syntax: $formula" }
         }
         val p = CouiGaugePowerPolicy
+        for (style in listOf(null, "unknown", "off", "warp", "aurora", "sustained")) {
+            checks++
+            val expected = if (style == null || style == "unknown") "sustained" else style
+            check(p.normalizeBoostStyle(style) == expected) { "nitro style: $style" }
+        }
+        checks++
+        check(p.DEFAULT_NITRO_COOLDOWN_SECONDS == 20 && p.NITRO_COOLDOWN_RANGE_SECONDS == 1..120)
         equal(0.0, p.evaluate(p.DEFAULT_POWER_FORMULA, 1500.0), "default zero")
         equal(1000.0, p.evaluate(p.DEFAULT_POWER_FORMULA, 1550.0), "default positive")
         equal(-1000.0, p.evaluate(p.DEFAULT_POWER_FORMULA, 1450.0), "default regeneration")

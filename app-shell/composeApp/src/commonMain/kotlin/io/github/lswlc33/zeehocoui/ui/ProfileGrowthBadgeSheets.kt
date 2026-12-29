@@ -24,10 +24,12 @@ import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.CouiBottomSheet
+import io.github.lswlc33.zeehocoui.ui.RollingMetric
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.stringResource
@@ -151,7 +153,8 @@ private fun ProfileBadgeGrid(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(title, style = COUITheme.textStyles.headlineXS, modifier = Modifier.weight(1f))
-            Text(badges.size.toString(), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+            RollingMetric(badges.size.toString(), style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary, overflow = TextOverflow.Clip)
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             badges.chunked(3).forEach { row ->
@@ -427,7 +430,8 @@ private fun ProfileGrowthOverview(state: AppState, growth: ProfileGrowthModel) {
                             style = COUITheme.textStyles.bodyS,
                             color = COUITheme.colorScheme.labelSecondary,
                         )
-                        Text(value.ifBlank { "—" }, style = COUITheme.textStyles.displayM)
+                        RollingMetric(value.ifBlank { "—" }, style = COUITheme.textStyles.displayM,
+                            color = LocalContentColor.current, overflow = TextOverflow.Clip)
                         Text(
                             stringResource(Res.string.profile_shared_growth_level, currentLevel.ifBlank { "—" }),
                             style = COUITheme.textStyles.bodyM,
@@ -497,7 +501,8 @@ private fun ProfileGrowthMetric(label: String, value: String, modifier: Modifier
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(value, style = COUITheme.textStyles.headlineS, maxLines = 1)
+            RollingMetric(value, style = COUITheme.textStyles.headlineS, color = LocalContentColor.current,
+                overflow = TextOverflow.Clip)
         }
     }
 }

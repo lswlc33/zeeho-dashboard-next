@@ -809,7 +809,11 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                                 item {
                                     BasicComponent(
                                         title = routeNotice ?: stringResource(Res.string.proj_nav_route_ready),
-                                        endActions = { Text(stringResource(Res.string.proj_nav_route_distance, currentRoute.distanceMeters.toInt(), (currentRoute.durationSeconds / 60).toInt()), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelTertiary) },
+                                        endActions = {
+                                            RollingMetric(stringResource(Res.string.proj_nav_route_distance, currentRoute.distanceMeters.toInt(),
+                                                (currentRoute.durationSeconds / 60).toInt()), style = COUITheme.textStyles.bodyS,
+                                                color = COUITheme.colorScheme.labelTertiary)
+                                        },
                                     )
                                 }
                                 item {

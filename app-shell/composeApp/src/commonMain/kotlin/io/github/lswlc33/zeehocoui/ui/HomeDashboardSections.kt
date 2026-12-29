@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.RollingMetric
 import io.github.lswlc33.zeehocoui.ui.CouiMaterialSymbols
 import io.github.lswlc33.zeehocoui.ui.ParkingAddressLine
 import io.github.lswlc33.zeehocoui.ui.MediaHomeSurfaceCard as Card
@@ -206,7 +207,8 @@ fun HomeDashboardChargingCard(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            RollingMetric(value, style = COUITheme.textStyles.headlineM,
+                                color = COUITheme.colorScheme.labelPrimary, rollOnesDigit = unit == "℃",
                                 modifier = Modifier.weight(1f, fill = false))
                             Text(unit, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
                                 modifier = Modifier.padding(start = 1.dp, bottom = 3.dp))
@@ -315,14 +317,14 @@ fun HomeDashboardTireBubble(reading: HomeTireReading, modifier: Modifier = Modif
         .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp)) {
-            Text(homeDashboardNumber(reading.pressure, fixedOneDecimal = true),
+            RollingMetric(homeDashboardNumber(reading.pressure, fixedOneDecimal = true),
                 style = if (compact) COUITheme.textStyles.bodyXS else COUITheme.textStyles.bodyM,
-                color = if (reading.warning) colors.error else colors.primary, maxLines = 1, softWrap = false)
+                color = if (reading.warning) colors.error else colors.primary)
             Text("bar", style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary, maxLines = 1, softWrap = false)
             reading.temperature?.let { temperature ->
                 Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
-                Text(homeDashboardNumber(temperature, 0) + "°", style = COUITheme.textStyles.bodyXS,
-                    color = colors.labelTertiary, maxLines = 1, softWrap = false)
+                RollingMetric(homeDashboardNumber(temperature, 0) + "°", style = COUITheme.textStyles.bodyXS,
+                    color = colors.labelTertiary)
             }
         }
     }

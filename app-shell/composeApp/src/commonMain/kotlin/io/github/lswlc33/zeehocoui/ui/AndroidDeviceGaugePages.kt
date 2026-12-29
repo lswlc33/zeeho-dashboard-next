@@ -1,6 +1,14 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,6 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlin.time.Clock
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -24,10 +34,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
@@ -35,6 +48,7 @@ import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,30 +75,27 @@ private val GAUGE_LAMP_BLUE_DARK = Color(0xFF79B8FF)
 private val GAUGE_LAMP_RED_LIGHT = Color(0xFFC62828)
 private val GAUGE_LAMP_RED_DARK = Color(0xFFFF8585)
 
-/**
- * 极核 BLE1 驾驶模式原始值解析（单字节位域：原始值 = 模式基数 + 驻车/行车状态）：
- * - 高 4 位 (raw ushr 4)：0=经济(0)、1=运动(16)、2=街道(32)、3=助力(48)
- * - 低 2 位 (raw and 0x03)：0=H 坡道驻车(+0)、2=P 驻车(+2)、3=正常行车(+3)
- * - 特例：部分车型街道行车码为 15 (0x0F)；低 2 位为 1 暂未采到实车样本，保持未知
- */
+private data class GaugeRideMode(val name: String, val gear: String? = null)
+
 @Composable
-private fun formatGaugeRideMode(raw: Int?): String {
-    if (raw == null || raw !in 0..0xFF) return stringResource(Res.string.device_wiring_unknown)
-    if (raw == 15) return stringResource(Res.string.device_wiring_mode_street)
-    if ((raw and 0x0C) != 0) return stringResource(Res.string.device_wiring_unknown)
-    val modeName = when (raw ushr 4) {
-        0 -> stringResource(Res.string.device_wiring_mode_eco)
-        1 -> stringResource(Res.string.device_wiring_mode_sport)
-        2 -> stringResource(Res.string.device_wiring_mode_street)
-        3 -> stringResource(Res.string.device_wiring_mode_assist)
-        else -> return stringResource(Res.string.device_wiring_unknown)
+private fun decodeGaugeRideMode(raw: Int?): GaugeRideMode {
+    val unknown = GaugeRideMode(stringResource(Res.string.device_wiring_unknown))
+    if (raw == 15) return GaugeRideMode(stringResource(Res.string.device_wiring_mode_street))
+    if (raw == null || raw !in 0..0x33 || (raw and 0x0C) != 0) return unknown
+    // BLE1: the upper nibble describes ride mode, the two low bits describe vehicle state.
+    val gear = when (raw and 3) {
+        0 -> "H"
+        2 -> "P"
+        3 -> null
+        else -> return unknown // No confirmed sample for state 01.
     }
-    return when (raw and 0x03) {
-        0 -> "H $modeName"
-        2 -> "P $modeName"
-        3 -> modeName
-        else -> stringResource(Res.string.device_wiring_unknown)
+    val mode = when (raw ushr 4) {
+        0 -> Res.string.device_wiring_mode_eco
+        1 -> Res.string.device_wiring_mode_sport
+        2 -> Res.string.device_wiring_mode_street
+        else -> Res.string.device_wiring_mode_assist
     }
+    return GaugeRideMode(stringResource(mode), gear)
 }
 
 private fun decodeGaugeLightMask(raw: Double?): Set<Int> {
@@ -183,17 +194,32 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         kotlinx.coroutines.delay(18_000L)
         if (!linked) showReconnect = true
     }
-    val power = metric("powerDeltaRaw")?.plus(1500)?.let { AndroidDeviceGaugeFormula.evaluate(host.powerFormula, it) }
-    val current = AndroidDeviceGaugeFormula.currentAmps(power, metric("voltageV"))
-    val maxPowerW = host.maxPowerW.coerceIn(500, 50_000).toDouble()
-    val maxInputPowerW = host.maxInputPowerW.coerceIn(500, 50_000).toDouble()
-    val boostThresholdW = host.boostThresholdW.coerceIn(500, 50_000).toDouble()
-    val boostStyle = host.boostStyle
-    // Effective discharge power for the power arc & Boost detector (vehicle formula preferred; fallback external BMS positive discharge).
-    val effectivePowerW = power ?: host.external.power?.takeIf { it.isFinite() }
-    val boostState = rememberDeviceGaugeBoostState(effectivePowerW, boostThresholdW, boostStyle)
+    val rideMode = decodeGaugeRideMode(metric("modeRaw")?.toInt())
+    val vehiclePower = metric("powerDeltaRaw")?.plus(1500)?.let { AndroidDeviceGaugeFormula.evaluate(host.powerFormula, it) }
+    val vehicleVoltage = metric("voltageV")
+    val vehicleCurrent = AndroidDeviceGaugeFormula.currentAmps(vehiclePower, vehicleVoltage)
+    val bms = host.external.takeIf { vehicleCurrent == null && it.connected && !it.stale && it.current != null }
+    val current = vehicleCurrent ?: bms?.current
+    val voltage = if (bms != null) bms.voltage else vehicleVoltage
+    val power = if (bms != null) bms.power else vehiclePower
+    val showEffect = host.boostStyle != AndroidDeviceGaugeFormula.BOOST_STYLE_OFF
+    val nitroActive = host.foreground && rideMode.gear == null && (showEffect || host.nitroTimerEnabled) &&
+        rememberDeviceGaugeBoostActive(current, host.boostThresholdA)
+    val boosting = nitroActive && showEffect
+    val haptic = rememberCouiHaptic()
+    LaunchedEffect(boosting) { if (boosting) haptic(CouiHapticEffect.Switch) }
+    var cooldownUntilMs by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(nitroActive, host.nitroTimerEnabled) {
+        if (!host.nitroTimerEnabled) {
+            cooldownUntilMs = 0L
+            return@LaunchedEffect
+        }
+        if (!nitroActive) return@LaunchedEffect
+        val now = Clock.System.now().toEpochMilliseconds()
+        if (now >= cooldownUntilMs) cooldownUntilMs = now + host.nitroCooldownSeconds * 1000L
+    }
     val values = listOf(androidDeviceNumber(metric("socPercent"), 0, "%"), androidDeviceNumber(metric("tempC"), 1, "°C"),
-        formatGaugeRideMode(metric("modeRaw")?.toInt()), androidDeviceNumber(metric("voltageV"), 1, "V"), androidDeviceNumber(current, 1, "A"), androidDeviceNumber(power, 0, "W"))
+        rideMode.name, androidDeviceNumber(voltage, 1, "V"), androidDeviceNumber(current, 1, "A"), androidDeviceNumber(power, 0, "W"))
     val currentMediaHost = LocalCurrentMediaHostPort.current
     val currentMediaSnapshot by currentMediaHost.snapshot.collectAsState()
     val themePreferences = LocalCouiThemePreferences.current
@@ -346,14 +372,22 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                             )
                         }
                     }
-                    DeviceGaugeSpeedDial(
-                        value = metric("speedKph")?.let { androidDeviceNumber(it, 0) } ?: unknown,
-                        hasSpeed = metric("speedKph") != null,
-                        powerW = effectivePowerW,
-                        maxPowerW = maxPowerW,
-                        maxInputPowerW = maxInputPowerW,
-                        boosting = boostState.active,
-                    )
+                    Box(Modifier.fillMaxWidth()) {
+                        DeviceGaugeSpeedDial(
+                            value = metric("speedKph")?.let { androidDeviceNumber(it, 0) } ?: unknown,
+                            hasSpeed = metric("speedKph") != null,
+                            gear = rideMode.gear,
+                            currentA = current,
+                            voltageV = voltage,
+                            powerW = power,
+                            maxOutputCurrentA = host.maxOutputCurrentA,
+                            maxRegenCurrentA = host.maxRegenCurrentA,
+                            boosting = boosting,
+                        )
+                        if (host.nitroTimerEnabled && host.foreground && !boosting) {
+                            GaugeNitroTimer(cooldownUntilMs, Modifier.align(Alignment.BottomEnd))
+                        }
+                    }
                 }
             }
         }
@@ -384,7 +418,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                     rows.forEachIndexed { idx, row ->
                         Row(Modifier.fillMaxWidth()) {
                             row.forEach { (label, value, raw) ->
-                                DeviceGaugeTile(label, value, Modifier.weight(1f), rawValue = raw)
+                                DeviceGaugeTile(label, value, Modifier.weight(1f), rollOnesDigit = idx == 0, rawValue = raw)
                             }
                         }
                         if (idx < rows.lastIndex) {
@@ -424,22 +458,18 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         }
         if (host.external.telemetryDevice != null) item("external") { AndroidDeviceExternalTelemetry(host.external) }
     }
-    if (boostState.active && boostStyle != "off") {
+    if (boosting) {
         DeviceGaugeBoostOverlay(
-            style = boostStyle,
-            triggerId = boostState.triggerId,
+            style = host.boostStyle,
             metrics = BoostHudMetrics(
                 speedKph = metric("speedKph"),
                 isGps = live["gps"] == JsonPrimitive(true),
-                powerW = effectivePowerW ?: boostState.peakPowerW,
-                maxPowerW = maxPowerW,
+                powerW = power,
+                currentA = current,
+                maxOutputCurrentA = host.maxOutputCurrentA,
+                voltageV = voltage,
                 socText = values[0],
-                voltageText = values[3],
-                currentText = values[4],
-                preview = false,
             ),
-            holding = boostState.holding,
-            onFinished = boostState.onFinished,
         )
     }
     }
@@ -779,102 +809,55 @@ private fun DeviceGaugeLightBar(
     }
 }
 
-private class BoostState(
-    val active: Boolean,
-    val holding: Boolean,
-    val triggerId: Int,
-    val peakPowerW: Double,
-    val onFinished: () -> Unit,
-)
-
-/**
- * Detects rapid power ramp-up sustained above boostThresholdW (default 5000 W / 5 kW)
- * and triggers the selected fullscreen Boost animation with cooldown to avoid flicker.
- */
 @Composable
-private fun rememberDeviceGaugeBoostState(
-    powerW: Double?,
-    boostThresholdW: Double,
-    boostStyle: String,
-): BoostState {
-    val haptic = rememberCouiHaptic()
-    var active by remember { mutableStateOf(false) }
-    var holding by remember { mutableStateOf(false) }
-    var triggerId by remember { mutableStateOf(0) }
-    var peakPowerW by remember { mutableStateOf(0.0) }
-    val history = remember { ArrayDeque<Pair<Long, Double>>() }
-    var highSinceMs by remember { mutableStateOf(0L) }
-    var lastTriggeredMs by remember { mutableStateOf(0L) }
-    var sampleClock by remember { mutableStateOf(0L) }
-
-    LaunchedEffect(powerW, boostThresholdW, boostStyle) {
-        if (boostStyle == "off") {
-            active = false
-            holding = false
-            highSinceMs = 0L
-            return@LaunchedEffect
-        }
-        val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
-        sampleClock = now
-        val p = powerW?.takeIf { it.isFinite() } ?: run {
-            highSinceMs = 0L
-            holding = false
-            return@LaunchedEffect
-        }
-        history.addLast(now to p)
-        while (history.isNotEmpty() && now - history.first().first > 1_400L) {
-            history.removeFirst()
-        }
-        if (active && p > peakPowerW) peakPowerW = p
-
-        val releaseThreshold = boostThresholdW * 0.85
-        val minRampW = maxOf(800.0, boostThresholdW * 0.20)
-        if (p >= boostThresholdW) {
-            if (highSinceMs == 0L) highSinceMs = now
-            val sustainedMs = now - highSinceMs
-            val minRecent = history.minOfOrNull { it.second } ?: p
-            val rampW = p - minRecent
-            val cooledDown = now - lastTriggeredMs >= 6_000L
-            if (!active && cooledDown && sustainedMs >= 450L && rampW >= minRampW) {
-                active = true
-                holding = boostStyle == "sustained"
-                triggerId += 1
-                peakPowerW = p
-                lastTriggeredMs = now
-                haptic(CouiHapticEffect.Switch)
-            } else if (active && boostStyle == "sustained") {
-                holding = true
-            }
-        } else if (p < releaseThreshold) {
-            highSinceMs = 0L
-            holding = false
-        }
+private fun rememberDeviceGaugeBoostActive(currentA: Double?, thresholdA: Int): Boolean {
+    if (currentA == null || currentA <= 0.0) return false
+    var active by remember(thresholdA) { mutableStateOf(false) }
+    val target = currentA >= if (active) (thresholdA - 3).coerceAtLeast(1) else thresholdA
+    // Key the timer by the threshold crossing, not by individual samples.
+    LaunchedEffect(target, thresholdA) {
+        if (target == active) return@LaunchedEffect
+        kotlinx.coroutines.delay(if (target) 150L else 120L)
+        active = target
     }
-    @Suppress("UNUSED_VARIABLE") val ignored = sampleClock
-    return BoostState(active, holding, triggerId, peakPowerW) {
-        active = false
-        holding = false
+    return active
+}
+
+@Composable
+private fun GaugeNitroTimer(untilMs: Long, modifier: Modifier = Modifier) {
+    fun remaining() = (untilMs - Clock.System.now().toEpochMilliseconds()).coerceAtLeast(0L)
+    var remainingMs by remember(untilMs) { mutableLongStateOf(remaining()) }
+    LaunchedEffect(untilMs) {
+        while (remainingMs > 0L) withFrameMillis { remainingMs = remaining() }
     }
+    val hundredths = (remainingMs + 9) / 10
+    val label = if (hundredths == 0L) stringResource(Res.string.device_parity_cgs_nitro_ready)
+        else stringResource(Res.string.device_parity_cgs_nitro_cooling,
+            (hundredths / 100).toString(), (hundredths % 100).toString().padStart(2, '0'))
+    val tint = if (hundredths == 0L) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary
+    Text(label, style = COUITheme.textStyles.bodyS.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+        color = tint, maxLines = 1, modifier = modifier.clip(RoundedCornerShape(10.dp))
+            .background(tint.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 3.dp))
 }
 
 @Composable
 private fun DeviceGaugeSpeedDial(
     value: String,
     hasSpeed: Boolean,
+    gear: String?,
+    currentA: Double?,
+    voltageV: Double?,
     powerW: Double?,
-    maxPowerW: Double,
-    maxInputPowerW: Double,
+    maxOutputCurrentA: Int,
+    maxRegenCurrentA: Int,
     boosting: Boolean,
 ) {
     val track = COUITheme.colorScheme.labelTertiary.copy(alpha = 0.18f)
     val primary = COUITheme.colorScheme.primary
     val regenColor = if (COUITheme.colorScheme.isDark) GAUGE_LAMP_GREEN_DARK else GAUGE_LAMP_GREEN_LIGHT
-    val isRegen = powerW != null && powerW < -50.0
-    val targetFraction = when {
-        powerW == null || !powerW.isFinite() -> 0f
-        isRegen -> (abs(powerW) / maxInputPowerW).coerceIn(0.0, 1.0).toFloat()
-        else -> (powerW / maxPowerW).coerceIn(0.0, 1.0).toFloat()
-    }
+    val isRegen = currentA != null && currentA < 0.0
+    val limitA = if (isRegen) maxRegenCurrentA else maxOutputCurrentA
+    val targetFraction = currentA?.let { (abs(it) / limitA).coerceAtMost(1.0).toFloat() } ?: 0f
     val animatedFraction by animateFloatAsState(
         targetValue = targetFraction,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
@@ -886,10 +869,12 @@ private fun DeviceGaugeSpeedDial(
         animatedFraction >= 0.60f -> Color(0xFFFF9500)
         else -> primary
     }
-    val powerLabel = powerW?.takeIf { it.isFinite() }?.let {
+    val powerLabel = powerW?.let {
         val kw = androidDeviceNumber(it / 1000.0, 1)
-        val maxKw = androidDeviceNumber((if (isRegen) maxInputPowerW else maxPowerW) / 1000.0, 1)
-        "$kw / $maxKw kW"
+        if (voltageV != null && voltageV > 0.0) {
+            val maxKw = androidDeviceNumber(voltageV * limitA / 1000.0, 1)
+            "$kw / $maxKw kW"
+        } else "$kw kW"
     }
     // 240-deg power arc spanning 150..390 deg drawn inside a strict square so it stays a true circle.
     Box(Modifier.fillMaxWidth().height(178.dp), contentAlignment = Alignment.Center) {
@@ -915,15 +900,61 @@ private fun DeviceGaugeSpeedDial(
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.offset(y = 14.dp)) {
-            Text(
-                text = value,
-                style = COUITheme.textStyles.bodyM.copy(
-                    fontSize = if (hasSpeed) 58.sp else 34.sp,
-                    lineHeight = if (hasSpeed) 64.sp else 40.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = if (boosting) Color(0xFFFF5E3A) else if (hasSpeed) primary else COUITheme.colorScheme.labelSecondary,
+            val dialStyle = COUITheme.textStyles.bodyM.copy(
+                fontSize = 58.sp, lineHeight = 64.sp, fontWeight = FontWeight.SemiBold,
             )
+            val gearState = remember { MutableTransitionState<String?>(null) }
+            gearState.targetState = gear
+            val gearTransition = rememberTransition(gearState, label = "gauge_gear")
+            val parked by gearTransition.animateFloat(transitionSpec = { tween(280) }, label = "parked") {
+                if (it == null) 0f else 1f
+            }
+            val speedColor = when {
+                !hasSpeed -> COUITheme.colorScheme.labelSecondary
+                boosting -> Color(0xFFFF5E3A)
+                else -> primary
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RollingMetric(
+                    text = value,
+                    rollOnesDigit = false,
+                    style = dialStyle,
+                    color = lerp(speedColor, COUITheme.colorScheme.labelTertiary, parked),
+                    modifier = Modifier.layout { measurable, constraints ->
+                        val speed = measurable.measure(constraints)
+                        val normalSize = if (hasSpeed) 58f else 34f
+                        val scale = (normalSize + (24f - normalSize) * parked) / 58f
+                        // Anchor near the glyph baseline while the gear slides into place.
+                        layout((speed.width * scale).roundToInt(), speed.height) {
+                            speed.placeWithLayer(0, 0) {
+                                transformOrigin = TransformOrigin(0f, 0.8f)
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                        }
+                    },
+                )
+                gearTransition.AnimatedContent(
+                    contentAlignment = Alignment.CenterStart,
+                    transitionSpec = {
+                        val enter = fadeIn(tween(190, delayMillis = 60)) +
+                            scaleIn(tween(240, delayMillis = 40), initialScale = 0.78f) +
+                            slideInHorizontally(tween(240, delayMillis = 40)) { it / 4 }
+                        val exit = fadeOut(tween(140)) + scaleOut(tween(180), targetScale = 0.78f)
+                        (enter togetherWith exit).using(SizeTransform(clip = false) { _, _ -> tween(280) })
+                    },
+                ) { letter ->
+                    if (letter != null) {
+                        Text(
+                            text = letter,
+                            style = dialStyle,
+                            color = primary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
+            }
             Text(
                 text = stringResource(Res.string.device_parity_cg_speed_unit),
                 style = COUITheme.textStyles.bodyS,
@@ -931,8 +962,9 @@ private fun DeviceGaugeSpeedDial(
                 modifier = Modifier.padding(top = 1.dp),
             )
             if (powerLabel != null) {
-                Text(
+                RollingMetric(
                     text = powerLabel,
+                    rollOnesDigit = false,
                     style = COUITheme.textStyles.bodyXS.copy(fontWeight = FontWeight.Medium),
                     color = if (isRegen) regenColor else COUITheme.colorScheme.labelTertiary,
                     modifier = Modifier.padding(top = 4.dp),
@@ -942,20 +974,12 @@ private fun DeviceGaugeSpeedDial(
     }
 }
 
-/**
- * Fullscreen EV Boost overlay (inspired by Xiaomi SU7 Boost / Zeekr FR launch mode):
- * - Radial warp speed lines accelerating outward from center
- * - Four-edge pulsing plasma glow border
- * - Initial anamorphic horizontal lens flare burst
- * - Floating translucent BOOST energy badge + live peak kW
- * Non-interactive (pass-through) so the rider is never blocked.
- */
 @Composable
-
 private fun DeviceGaugeTile(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
+    rollOnesDigit: Boolean,
     rawValue: String? = null,
 ) {
     var rawHeld by remember(label) { mutableStateOf(false) }
@@ -980,14 +1004,14 @@ private fun DeviceGaugeTile(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text = if (rawHeld) rawValue ?: value else value,
-            style = COUITheme.textStyles.bodyM.copy(fontSize = 19.sp, fontWeight = FontWeight.SemiBold),
-            color = COUITheme.colorScheme.labelPrimary,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        val style = COUITheme.textStyles.bodyM.copy(fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        if (rawValue != null) {
+            Text(if (rawHeld) rawValue else value, style = style, color = COUITheme.colorScheme.labelPrimary,
+                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            RollingMetric(value, style = style, color = COUITheme.colorScheme.labelPrimary,
+                textAlign = TextAlign.Center, rollOnesDigit = rollOnesDigit)
+        }
     }
 }
 
@@ -1009,18 +1033,16 @@ private fun DeviceGaugeTireSlot(
                 style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelSecondary,
             )
-            Text(
+            RollingMetric(
                 text = temperature,
                 style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelTertiary,
             )
         }
-        Text(
+        RollingMetric(
             text = pressure,
             style = COUITheme.textStyles.bodyM.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
             color = COUITheme.colorScheme.labelPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1034,17 +1056,19 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
     var formulaShown by remember { mutableStateOf(false) }
     var formula by remember { mutableStateOf(AndroidDeviceGaugeFormula.DEFAULT_POWER_FORMULA) }
     val validFormula = remember(formula) { AndroidDeviceGaugeFormula.isValidFormula(formula) }
-    var maxPowerShown by remember { mutableStateOf(false) }
-    var maxPowerInput by remember { mutableStateOf(host.maxPowerW.toString()) }
-    val validMaxPower = remember(maxPowerInput) { maxPowerInput.trim().toIntOrNull()?.let { it in 500..50_000 } == true }
-    var maxInputPowerShown by remember { mutableStateOf(false) }
-    var maxInputPowerInput by remember { mutableStateOf(host.maxInputPowerW.toString()) }
-    val validMaxInputPower = remember(maxInputPowerInput) { maxInputPowerInput.trim().toIntOrNull()?.let { it in 500..50_000 } == true }
+    var maxOutputCurrentShown by remember { mutableStateOf(false) }
+    var maxOutputCurrentInput by remember { mutableStateOf(host.maxOutputCurrentA.toString()) }
+    val validMaxOutputCurrent = remember(maxOutputCurrentInput) { maxOutputCurrentInput.trim().toIntOrNull()?.let { it in AndroidDeviceGaugeFormula.CURRENT_RANGE_A } == true }
+    var maxRegenCurrentShown by remember { mutableStateOf(false) }
+    var maxRegenCurrentInput by remember { mutableStateOf(host.maxRegenCurrentA.toString()) }
+    val validMaxRegenCurrent = remember(maxRegenCurrentInput) { maxRegenCurrentInput.trim().toIntOrNull()?.let { it in AndroidDeviceGaugeFormula.CURRENT_RANGE_A } == true }
     var boostThresholdShown by remember { mutableStateOf(false) }
-    var boostThresholdInput by remember { mutableStateOf(host.boostThresholdW.toString()) }
-    val validBoostThreshold = remember(boostThresholdInput) { boostThresholdInput.trim().toIntOrNull()?.let { it in 500..50_000 } == true }
+    var boostThresholdInput by remember { mutableStateOf(host.boostThresholdA.toString()) }
+    val validBoostThreshold = remember(boostThresholdInput) { boostThresholdInput.trim().toIntOrNull()?.let { it in AndroidDeviceGaugeFormula.CURRENT_RANGE_A } == true }
+    var nitroCooldownShown by remember { mutableStateOf(false) }
+    var nitroCooldownInput by remember { mutableStateOf(host.nitroCooldownSeconds.toString()) }
+    val validNitroCooldown = remember(nitroCooldownInput) { nitroCooldownInput.trim().toIntOrNull()?.let { it in AndroidDeviceGaugeFormula.NITRO_COOLDOWN_RANGE_SECONDS } == true }
     var previewBoostActive by remember { mutableStateOf(false) }
-    var previewBoostId by remember { mutableStateOf(0) }
     Box(modifier.fillMaxSize()) {
     CouiPage(title = stringResource(Res.string.device_parity_cgs_title), onBack = onBack, modifier = Modifier.fillMaxSize(),
         wide = isWideWindow(), snackbarHostState = feedback.snackbar,
@@ -1064,50 +1088,68 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
                         formulaShown = false; feedback.host(DeviceHostAction.GaugeFormula, mapOf("formula" to formula))
                     })
             }
-            CouiOverlayDialog(show = maxPowerShown, title = stringResource(Res.string.device_parity_cgs_max_power),
-                summary = (if (validMaxPower) "" else stringResource(Res.string.device_parity_cgs_max_power_error) + "\n") +
-                    stringResource(Res.string.device_parity_cgs_max_power_summary),
-                onDismissRequest = { maxPowerShown = false }, customContent = {
+            CouiOverlayDialog(show = maxOutputCurrentShown, title = stringResource(Res.string.device_parity_cgs_max_current),
+                summary = (if (validMaxOutputCurrent) "" else stringResource(Res.string.device_parity_cgs_max_current_error) + "\n") +
+                    stringResource(Res.string.device_parity_cgs_max_current_summary),
+                onDismissRequest = { maxOutputCurrentShown = false }, customContent = {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
                         InputPreference(
-                            value = maxPowerInput,
-                            onValueChange = { maxPowerInput = it.filter(Char::isDigit).take(5) },
-                            title = stringResource(Res.string.device_parity_cgs_max_power),
-                            hint = "8000",
+                            value = maxOutputCurrentInput,
+                            onValueChange = { maxOutputCurrentInput = it.filter(Char::isDigit).take(5) },
+                            title = stringResource(Res.string.device_parity_cgs_max_current),
+                            hint = AndroidDeviceGaugeFormula.DEFAULT_MAX_OUTPUT_CURRENT_A.toString(),
                             maxCount = 5,
                         )
                     }
                 }) {
                 DialogButtonBar(
-                    negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_cancel)) { maxPowerShown = false },
-                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_save), enabled = validMaxPower, recommended = true) {
-                        maxPowerShown = false
-                        feedback.host(DeviceHostAction.GaugeMaxPower, mapOf("watts" to maxPowerInput.trim()))
+                    negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_cancel)) { maxOutputCurrentShown = false },
+                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_save), enabled = validMaxOutputCurrent, recommended = true) {
+                        maxOutputCurrentShown = false
+                        feedback.host(DeviceHostAction.GaugeMaxOutputCurrent, mapOf("amps" to maxOutputCurrentInput.trim()))
                     })
             }
-            CouiOverlayDialog(show = maxInputPowerShown, title = stringResource(Res.string.device_parity_cgs_input_power),
-                summary = (if (validMaxInputPower) "" else stringResource(Res.string.device_parity_cgs_max_power_error) + "\n") +
-                    stringResource(Res.string.device_parity_cgs_input_power_summary),
-                onDismissRequest = { maxInputPowerShown = false }, customContent = {
+            CouiOverlayDialog(show = maxRegenCurrentShown, title = stringResource(Res.string.device_parity_cgs_regen_current),
+                summary = (if (validMaxRegenCurrent) "" else stringResource(Res.string.device_parity_cgs_max_current_error) + "\n") +
+                    stringResource(Res.string.device_parity_cgs_regen_current_summary),
+                onDismissRequest = { maxRegenCurrentShown = false }, customContent = {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
                         InputPreference(
-                            value = maxInputPowerInput,
-                            onValueChange = { maxInputPowerInput = it.filter(Char::isDigit).take(5) },
-                            title = stringResource(Res.string.device_parity_cgs_input_power),
-                            hint = "4000",
+                            value = maxRegenCurrentInput,
+                            onValueChange = { maxRegenCurrentInput = it.filter(Char::isDigit).take(5) },
+                            title = stringResource(Res.string.device_parity_cgs_regen_current),
+                            hint = AndroidDeviceGaugeFormula.DEFAULT_MAX_REGEN_CURRENT_A.toString(),
                             maxCount = 5,
                         )
                     }
                 }) {
                 DialogButtonBar(
-                    negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_cancel)) { maxInputPowerShown = false },
-                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_save), enabled = validMaxInputPower, recommended = true) {
-                        maxInputPowerShown = false
-                        feedback.host(DeviceHostAction.GaugeMaxInputPower, mapOf("watts" to maxInputPowerInput.trim()))
+                    negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_cancel)) { maxRegenCurrentShown = false },
+                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_save), enabled = validMaxRegenCurrent, recommended = true) {
+                        maxRegenCurrentShown = false
+                        feedback.host(DeviceHostAction.GaugeMaxRegenCurrent, mapOf("amps" to maxRegenCurrentInput.trim()))
+                    })
+            }
+            CouiOverlayDialog(show = nitroCooldownShown, title = stringResource(Res.string.device_parity_cgs_nitro_cooldown),
+                summary = (if (validNitroCooldown) "" else stringResource(Res.string.device_parity_cgs_nitro_cooldown_error) + "\n") +
+                    stringResource(Res.string.device_parity_cgs_nitro_cooldown_summary),
+                onDismissRequest = { nitroCooldownShown = false }, customContent = {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
+                        InputPreference(value = nitroCooldownInput,
+                            onValueChange = { nitroCooldownInput = it.filter(Char::isDigit).take(3) },
+                            title = stringResource(Res.string.device_parity_cgs_nitro_cooldown),
+                            hint = AndroidDeviceGaugeFormula.DEFAULT_NITRO_COOLDOWN_SECONDS.toString(), maxCount = 3)
+                    }
+                }) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_cancel)) { nitroCooldownShown = false },
+                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_save), enabled = validNitroCooldown, recommended = true) {
+                        nitroCooldownShown = false
+                        feedback.host(DeviceHostAction.GaugeNitroCooldown, mapOf("seconds" to nitroCooldownInput.trim()))
                     })
             }
             CouiOverlayDialog(show = boostThresholdShown, title = stringResource(Res.string.device_parity_cgs_boost_threshold),
-                summary = (if (validBoostThreshold) "" else stringResource(Res.string.device_parity_cgs_max_power_error) + "\n") +
+                summary = (if (validBoostThreshold) "" else stringResource(Res.string.device_parity_cgs_max_current_error) + "\n") +
                     stringResource(Res.string.device_parity_cgs_boost_threshold_summary),
                 onDismissRequest = { boostThresholdShown = false }, customContent = {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
@@ -1115,7 +1157,7 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
                             value = boostThresholdInput,
                             onValueChange = { boostThresholdInput = it.filter(Char::isDigit).take(5) },
                             title = stringResource(Res.string.device_parity_cgs_boost_threshold),
-                            hint = "5000",
+                            hint = AndroidDeviceGaugeFormula.DEFAULT_BOOST_THRESHOLD_A.toString(),
                             maxCount = 5,
                         )
                     }
@@ -1124,7 +1166,7 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
                     negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_cancel)) { boostThresholdShown = false },
                     positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_save), enabled = validBoostThreshold, recommended = true) {
                         boostThresholdShown = false
-                        feedback.host(DeviceHostAction.GaugeBoostThreshold, mapOf("watts" to boostThresholdInput.trim()))
+                        feedback.host(DeviceHostAction.GaugeBoostThreshold, mapOf("amps" to boostThresholdInput.trim()))
                     })
             }
         }) {
@@ -1161,24 +1203,61 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
                 CardListGroup {
                     item {
                         ArrowPreference(
-                            title = stringResource(Res.string.device_parity_cgs_max_power),
-                            summary = host.maxPowerW.toString() + " W",
-                            onClick = { maxPowerInput = host.maxPowerW.toString(); maxPowerShown = true },
+                            title = stringResource(Res.string.device_parity_cgs_max_current),
+                            summary = host.maxOutputCurrentA.toString() + " A",
+                            onClick = { maxOutputCurrentInput = host.maxOutputCurrentA.toString(); maxOutputCurrentShown = true },
                         )
                     }
                     item {
                         ArrowPreference(
-                            title = stringResource(Res.string.device_parity_cgs_input_power),
-                            summary = host.maxInputPowerW.toString() + " W",
-                            onClick = { maxInputPowerInput = host.maxInputPowerW.toString(); maxInputPowerShown = true },
+                            title = stringResource(Res.string.device_parity_cgs_regen_current),
+                            summary = host.maxRegenCurrentA.toString() + " A",
+                            onClick = { maxRegenCurrentInput = host.maxRegenCurrentA.toString(); maxRegenCurrentShown = true },
                         )
                     }
                     item {
-                        val boostStyles = listOf("warp", "aurora", "sustained", "off")
+                        ArrowPreference(
+                            title = stringResource(Res.string.device_parity_cgs_power_formula),
+                            onClick = { formula = host.powerFormula.ifBlank { AndroidDeviceGaugeFormula.DEFAULT_POWER_FORMULA }; formulaShown = true },
+                        )
+                    }
+                }
+            }
+        }
+        item("nitro") {
+            PreferenceCategory(title = stringResource(Res.string.device_parity_cgs_nitro_category))
+            Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item {
+                        ArrowPreference(
+                            title = stringResource(Res.string.device_parity_cgs_boost_threshold),
+                            summary = host.boostThresholdA.toString() + " A",
+                            onClick = { boostThresholdInput = host.boostThresholdA.toString(); boostThresholdShown = true },
+                        )
+                    }
+                    item {
+                        SwitchPreference(
+                            title = stringResource(Res.string.device_parity_cgs_nitro_timer),
+                            summary = stringResource(Res.string.device_parity_cgs_nitro_timer_summary),
+                            checked = host.nitroTimerEnabled,
+                            onCheckedChange = { enabled ->
+                                feedback.host(DeviceHostAction.GaugeNitroTimer, mapOf("enabled" to enabled.toString()))
+                            },
+                        )
+                    }
+                    item {
+                        ArrowPreference(
+                            title = stringResource(Res.string.device_parity_cgs_nitro_cooldown),
+                            summary = host.nitroCooldownSeconds.toString() + " s",
+                            onClick = { nitroCooldownInput = host.nitroCooldownSeconds.toString(); nitroCooldownShown = true },
+                        )
+                    }
+                    item {
+                        val boostStyles = listOf("sustained", "aurora", "warp", "off")
                         val boostLabels = listOf(
-                            stringResource(Res.string.device_parity_cgs_boost_warp),
-                            stringResource(Res.string.device_parity_cgs_boost_aurora),
                             stringResource(Res.string.device_parity_cgs_boost_sustained),
+                            stringResource(Res.string.device_parity_cgs_boost_aurora),
+                            stringResource(Res.string.device_parity_cgs_boost_warp),
                             stringResource(Res.string.device_parity_cgs_boost_off),
                         )
                         val selectedStyle = boostStyles.indexOf(host.boostStyle).takeIf { it >= 0 } ?: 0
@@ -1188,34 +1267,17 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
                             items = boostLabels,
                             selectedIndex = selectedStyle,
                             onSelectedIndexChange = { idx ->
-                                feedback.host(DeviceHostAction.GaugeBoostStyle, mapOf("style" to boostStyles.getOrElse(idx) { "warp" }))
+                                feedback.host(DeviceHostAction.GaugeBoostStyle, mapOf("style" to boostStyles[idx]))
                             },
-                        )
-                    }
-                    item {
-                        val kwText = androidDeviceNumber(host.boostThresholdW / 1000.0, 1, "kW")
-                        ArrowPreference(
-                            title = stringResource(Res.string.device_parity_cgs_boost_threshold),
-                            summary = host.boostThresholdW.toString() + " W (" + kwText + ")",
-                            onClick = { boostThresholdInput = host.boostThresholdW.toString(); boostThresholdShown = true },
                         )
                     }
                     if (host.boostStyle != "off") {
                         item {
                             ArrowPreference(
                                 title = stringResource(Res.string.device_parity_cgs_boost_preview),
-                                onClick = {
-                                    previewBoostId += 1
-                                    previewBoostActive = true
-                                },
+                                onClick = { previewBoostActive = true },
                             )
                         }
-                    }
-                    item {
-                        ArrowPreference(
-                            title = stringResource(Res.string.device_parity_cgs_power_formula),
-                            onClick = { formula = host.powerFormula.ifBlank { AndroidDeviceGaugeFormula.DEFAULT_POWER_FORMULA }; formulaShown = true },
-                        )
                     }
                 }
             }
@@ -1257,14 +1319,12 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
     if (previewBoostActive && host.boostStyle != "off") {
         DeviceGaugeBoostOverlay(
             style = host.boostStyle,
-            triggerId = previewBoostId,
             metrics = BoostHudMetrics(
-                powerW = host.boostThresholdW.toDouble(),
-                maxPowerW = host.maxPowerW.coerceIn(500, 50_000).toDouble(),
-                preview = true,
+                currentA = host.boostThresholdA.toDouble(),
+                maxOutputCurrentA = host.maxOutputCurrentA,
+                voltageV = 82.4,
             ),
-            holding = false,
-            onFinished = { previewBoostActive = false },
+            onPreviewFinished = { previewBoostActive = false },
         )
     }
     }

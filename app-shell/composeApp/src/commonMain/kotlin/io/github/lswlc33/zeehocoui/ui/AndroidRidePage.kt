@@ -24,6 +24,7 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -110,8 +111,13 @@ internal fun AndroidRideMetrics(cells: List<Triple<String, String, String>>) {
                     pair.forEach { (label, value, unit) ->
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                            if (value == "—") MissingValueTooltip(stringResource(Res.string.ride_parity_data_unavailable), textStyle = COUITheme.textStyles.headlineS)
-                            else Text(if (unit.isBlank()) value else "$value $unit", style = COUITheme.textStyles.headlineS)
+                            val display = if (unit.isBlank()) value else "$value $unit"
+                            when {
+                                value == "—" -> MissingValueTooltip(stringResource(Res.string.ride_parity_data_unavailable), textStyle = COUITheme.textStyles.headlineS)
+                                ':' in value -> Text(display, style = COUITheme.textStyles.headlineS)
+                                else -> RollingMetric(display, style = COUITheme.textStyles.headlineS, color = LocalContentColor.current,
+                                    rollOnesDigit = unit != "W" && unit != "A")
+                            }
                         }
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))

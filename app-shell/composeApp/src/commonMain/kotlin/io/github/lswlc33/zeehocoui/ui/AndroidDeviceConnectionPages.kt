@@ -111,12 +111,12 @@ internal fun AndroidDeviceControllerPage(state: AppState?, onBack: () -> Unit, m
                         onValueChange = { voltage = it.roundToInt().coerceIn(0, 2); review = null },
                         title = stringResource(Res.string.device_parity_cvs_ae4_voltage), summary = stringResource(Res.string.device_parity_cc_voltage_steps),
                         valueRange = 0f..2f, steps = 1,
-                        endActions = { Text(voltageLabels[voltage], style = COUITheme.textStyles.headlineXS, color = COUITheme.colorScheme.primary) }) } }
+                        endActions = { RollingMetric(voltageLabels[voltage], style = COUITheme.textStyles.headlineXS, color = COUITheme.colorScheme.primary) }) } }
                     item { Box(Modifier.fillMaxWidth().searchFocusFlashOverlay(if (searchFocus == "controller-current") flashAlpha else 0f, highlightColor, 12.dp)) { SliderPreference(value = current.toFloat(), enabled = !busy && review == null,
                         onValueChange = { current = it.roundToInt().coerceIn(0, 8); review = null },
                         title = stringResource(Res.string.device_parity_cvs_ae4_current), summary = stringResource(Res.string.device_parity_cc_current_steps),
                         valueRange = 0f..8f, steps = 7,
-                        endActions = { Text(currentLabels[current], style = COUITheme.textStyles.headlineXS, color = COUITheme.colorScheme.primary) }) } }
+                        endActions = { RollingMetric(currentLabels[current], style = COUITheme.textStyles.headlineXS, color = COUITheme.colorScheme.primary) }) } }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

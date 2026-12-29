@@ -25,6 +25,7 @@ import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.max
 import kotlin.math.min
@@ -81,7 +82,9 @@ internal fun BatteryChargePlot(series: List<BatteryChargeSeries>, modifier: Modi
                         stringResource(Res.string.feedback_battery_range_value, androidRideNumber(readout.minimum), androidRideNumber(readout.maximum), item.unit)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(item.label, style = COUITheme.textStyles.bodyS, color = palette[(rowIndex * 2 + column) % palette.size])
-                        Text(text, style = COUITheme.textStyles.bodyM)
+                        if (selected == null) Text(text, style = COUITheme.textStyles.bodyM)
+                        else RollingMetric(text, style = COUITheme.textStyles.bodyM, color = LocalContentColor.current,
+                            rollOnesDigit = !charge || item.unit == "%")
                     }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
