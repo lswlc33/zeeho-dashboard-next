@@ -17,7 +17,7 @@ private fun fixture() = CouiState(
 )
 private fun changedAccount(state:CouiState, id:String, change:(CouiAccount)->CouiAccount)=
     state.copy(accounts=state.accounts.map{if(it.id==id)change(it) else it})
-private fun released(guard:CouiWidgetProjectionGuard):Boolean = guard.javaClass.getDeclaredField("stateProvider").let {
+private fun released(guard:CouiWidgetProjectionGuard):Boolean = guard.javaClass.getDeclaredField("identityCurrent").let {
     it.isAccessible=true;it.get(guard)==null
 }
 
@@ -93,8 +93,9 @@ fun main() = runBlocking {
     CouiVehicleStyle.choice=CouiVehicleStyle.Choice()
 
     // 直接执行生产guard，覆盖原生身份与仓库两层变化。
-    val guard=CouiWidgetProjectionGuard(activity,native,original.accountEpoch,original.vehicleEpoch,
-        CouiVehicleStyle.choice,null,null){current}
+    val guard=CouiWidgetProjectionGuard(activity,native,CouiVehicleStyle.choice,null,null) {
+        current.vehicleEpoch == original.vehicleEpoch
+    }
     verify(guard.getAsBoolean(),"实时guard有效")
     NativeStore.active=native.copy(vehicleToken="replacement")
     verify(!guard.getAsBoolean(),"原生凭据变化失效")

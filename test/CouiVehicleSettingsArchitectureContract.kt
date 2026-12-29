@@ -412,15 +412,24 @@ private fun resolverContract() {
                 CouiVehicleSettingCatalog.rows(group, CouiVehicleSettingPolicy.isJoystick(model), combo, false).map { it.id }
             } + CouiVehicleSettingCatalog.visibleEntries.filter { it.slot == VehicleEntrySlot.Independent }.map { it.id }
             eq(rows.map { it.definition.id }.toSet(), catalogIds.toSet() - "local-meter-battery" - "action-app-center", "eye-on page lists every layout row " + model)
-            val customMode = rows.single { it.definition.id == "custom-drive-mode" }
-            eq(customMode.enabled, io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy.customDriveModeSupported(model), "custom-drive-mode greyed, not removed, on unsupported model " + model)
         }
+        val customMode = rows.single { it.definition.id == "custom-drive-mode" }
+        eq(customMode.enabled, io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy.customDriveModeSupported(model), "custom-mode model support " + model)
+        eq(customMode.canOpen, !demo, "only a real vehicle can open the custom-mode entry " + model)
+        expect(!customMode.canEdit, "opening the custom-mode page does not grant write permission")
         expect(rows.all { it.setting?.visible != false || (!it.enabled && !it.canOpen) },
             "inapplicable rows are grey instead of removed")
     }
     // 默认只过滤实际灰显行；开关只影响展示，不能改变权限或既有协议目录。
     fun pageRows(context: VehicleSettingsContext, evidence: VehicleSettingsSnapshot = snapshot) =
         CouiVehicleSettingResolver.resolvePage(context, evidence, text).let { it.groups.values.flatten() + it.independent }
+    for (model in listOf("AE5I", "unknown")) {
+        val context = ae7.copy(model = model, demo = false)
+        val entry = pageRows(context.copy(showUnavailable = true)).single { it.definition.id == "custom-drive-mode" }
+        expect(!entry.enabled && entry.canOpen && !entry.canEdit, "unsupported model can only browse custom modes " + model)
+        expect(pageRows(context.copy(showUnavailable = false)).none { it.definition.id == "custom-drive-mode" },
+            "custom-drive-mode hidden with eye off on unsupported model " + model)
+    }
     val ae5 = VehicleSettingsContext(model = " ae5 ", showUnavailable = true)
     val ae5i = ae5.copy(model = "AE5i Pro")
     val assistValues = field(field(json("radarRcw" to 1, "radarBsd" to 0), "driverAssistSetting.laneAssist", 0),

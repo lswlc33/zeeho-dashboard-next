@@ -577,7 +577,7 @@ public class AppRepository(
     }
 
     /** Prepare, re-check the captured identity, then confirm. Cancellation only blocks an unsent request. */
-    private suspend fun featureWriteOnce(
+    internal suspend fun featureWriteOnce(
         identity: AppFeatureIdentity, endpointId: String,
         params: Map<String, String> = emptyMap(), body: JsonObject? = null,
     ): AppReply {

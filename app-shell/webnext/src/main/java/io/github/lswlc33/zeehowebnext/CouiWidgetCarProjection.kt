@@ -29,24 +29,19 @@ internal fun couiWidgetIdentityMatches(state: CouiState, session: NativeStore.Se
 internal class CouiWidgetProjectionGuard(
     context: Context,
     private val session: NativeStore.Session,
-    private val accountEpoch: Long,
-    private val vehicleEpoch: Long,
     private val choice: CouiVehicleStyle.Choice,
     private val local: java.io.File?,
     private val stamp: Pair<Long, Long>?,
-    @Volatile private var stateProvider: (() -> CouiState)?,
+    @Volatile private var identityCurrent: (() -> Boolean)?,
 ) : java.util.function.BooleanSupplier {
     private val app = context.applicationContext
     private val alive = AtomicBoolean(true)
     override fun getAsBoolean(): Boolean {
-        if (!alive.get()) return false
-        val now = stateProvider?.invoke() ?: return false
-        return now.accountEpoch == accountEpoch && now.vehicleEpoch == vehicleEpoch &&
-            couiWidgetIdentityMatches(now, session) && NativeStore.sameVehicle(app, session) &&
+        return alive.get() && identityCurrent?.invoke() == true && NativeStore.sameVehicle(app, session) &&
             CouiVehicleStyle.read(app, session.vin) == choice &&
             local?.let { it.lastModified() to it.length() } == stamp
     }
-    fun close() { alive.set(false); stateProvider = null }
+    fun close() { alive.set(false); identityCurrent = null }
 }
 
 /** 将当前立绘（含 3D 的官方静态回退）投影成小组件缩略图；身份、仓库代次或选择变化立即废弃。 */
@@ -59,15 +54,32 @@ internal suspend fun syncCouiWidgetCar(
     val app = context.applicationContext
     val session = withContext(Dispatchers.IO) { NativeStore.snapshot(app) }
     if (!couiWidgetIdentityMatches(state, session)) return
-    val choice = CouiVehicleStyle.read(app, session.vin)
+    projectWidgetCar(app, session, CouiVehicleStyle.read(app, session.vin), state.obj("vehicle_home")) {
+        val now = stateProvider()
+        now.accountEpoch == state.accountEpoch && now.vehicleEpoch == state.vehicleEpoch &&
+            couiWidgetIdentityMatches(now, session)
+    }
+}
+
+internal suspend fun projectWidgetCar(
+    app: Context,
+    session: NativeStore.Session,
+    choice: CouiVehicleStyle.Choice,
+    home: JSONObject,
+    presetPictureSaved: Boolean = false,
+    identityCurrent: () -> Boolean,
+) {
     val local = CouiVehicleArtStore.stream(app, session.vin, false)
     val stamp = local?.let { it.lastModified() to it.length() }
-    val guard = CouiWidgetProjectionGuard(app, session, state.accountEpoch, state.vehicleEpoch, choice, local, stamp, stateProvider)
+    val guard = CouiWidgetProjectionGuard(app, session, choice, local, stamp, identityCurrent)
     if (!guard.getAsBoolean()) { guard.close(); return }
     try {
         // 取到新图才写投影；取不到保留旧图。协程取消仍必须原样上抛，禁止写入。
         val data = try {
-            val style = withContext(Dispatchers.IO) { CouiVehicleStyle.resolve(app, session.vin, state.obj("vehicle_home")) }
+            val resolved = withContext(Dispatchers.IO) { CouiVehicleStyle.resolve(app, session.vin, home) }
+            // 仅本次保存的 2D 预设有对应的本地副本，不能借用上一次自定义图片。
+            val style = if (presetPictureSaved && !resolved.use3d && resolved.source == CouiVehicleStyle.Source.Repo)
+                resolved.copy(localPicFile = local) else resolved
             // 3D 选择不能把用户的 2D 通道投进小组件：RemoteViews 只能承载 Bitmap，
             // 因此读取同一 Style 的官方静态回退图。自定义 2D 仍只读 picture 通道。
             // 用户要求「无论如何都要有图片显示」：取图失败时**保留上一张投影**，不再写空 dataUrl
@@ -98,7 +110,7 @@ internal suspend fun syncCouiWidgetCar(
                         } finally { if (resized !== image) resized.recycle() }
                     } finally { if (!style.use3d && style.localPicFile != null) image.recycle() }
                 }
-            } else ""
+            } else null
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
         currentCoroutineContext().ensureActive()

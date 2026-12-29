@@ -21,6 +21,8 @@ test('shared scaffold, bars and backdrop use COUI grouped-page surface like nati
   assert.match(sources['CouiBlur.kt'], /progressiveTextureBlur\([\s\S]*colors = PureProgressiveBlurColors/,
     'Shared bottom bars use the colorless progressive blur over the wallpaper/artwork backdrop');
   assert.match(sources['CouiBlur.kt'], /backgroundColor = if \(underlay != null\) Color\.Transparent else COUITheme\.colorScheme\.backgroundWithCard/);
+  assert.match(sources['CouiBlur.kt'], /\.height\(68\.dp \+ navBottom\)/,
+    'Bottom progressive blur ends near the floating navigation bar instead of towering above it');
   assert.match(sources['MediaHomeSurface.kt'], /layerBackdrop\(artworkBackdrop\)[\s\S]*Color\.Black\.copy\(alpha = 0\.45f\)/,
     'Artwork readability scrim stays inside the recorded backdrop sampled by top and bottom bars');
   assert.match(native, /else colors\.backgroundWithCard/);
@@ -34,6 +36,25 @@ test('wallpaper and translucent home cards resolve against COUI grouped-page/car
   assert.doesNotMatch(media, /Color\(0x[0-9A-Fa-f]{6,8}\)/);
   // The three projection entries are catalog rows in the Meter group now; the old
   // wallpaper-surface entry card was removed with the legacy pages.
+});
+
+test('album artwork background crossfades between covers and back to the wallpaper', () => {
+  const media = sources['MediaHomeSurface.kt'];
+  assert.match(media, /private const val MEDIA_ARTWORK_FADE_MS = 450/);
+  assert.match(media, /val artworkPresence = remember \{ Animatable\(0f\) \}/,
+    'Artwork layer fades instead of appearing or disappearing in one frame');
+  assert.match(media, /graphicsLayer \{ alpha = artworkPresence\.value \}/,
+    'The whole artwork layer including its scrim fades so the wallpaper shows through');
+  assert.match(media, /fadingArtwork\?\.let[\s\S]*shownArtwork\?\.let[\s\S]*Color\.Black\.copy\(alpha = 0\.45f\)/,
+    'Outgoing and incoming covers stay layered under the same readability scrim while crossfading');
+  assert.match(media, /1f - artworkSwap\.value/);
+  assert.match(media, /artworkSwap\.value else 1f/);
+  assert.match(media, /artworkPresence\.animateTo\(if \(next == null\) 0f else 1f, tween\(MEDIA_ARTWORK_FADE_MS\)\)/,
+    'Restoring the original wallpaper fades the artwork layer out instead of cutting');
+  assert.match(media, /val active = shownArtwork != null \|\| fadingArtwork != null/,
+    'Root wallpaper locals stay active until the fade-out finishes');
+  assert.match(media, /if \(shownArtwork == null && next != null\) \{\n\s+shownArtwork = next\n\s+artworkPresence\.snapTo\(1f\)/,
+    'Entering a page shows the current cover at once; only cover changes crossfade');
 });
 
 test('floating edit toolbar stays opaque so press motion cannot scale page blur', () => {

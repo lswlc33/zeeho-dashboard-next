@@ -1,6 +1,5 @@
 package io.github.lswlc33.zeehocoui.ui
 
-import io.github.lswlc33.zeehocoui.data.AppFailure
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppReply
@@ -20,13 +19,6 @@ internal class RepositoryTaskActionHost(
     override suspend fun read(endpointId: String, params: Map<String, String>): AppReply =
         repository.callFeature(identity, endpointId, params)
 
-    override suspend fun write(endpointId: String, params: Map<String, String>, body: JsonObject?): AppReply {
-        if (!current()) throw AppFailure("STALE_RESULT")
-        val ticket = repository.prepareFeatureWrite(identity, endpointId, params, body)
-        if (!current()) {
-            repository.cancelFeatureWrite(ticket.id)
-            throw AppFailure("STALE_RESULT")
-        }
-        return repository.confirmFeatureWrite(ticket.id)
-    }
+    override suspend fun write(endpointId: String, params: Map<String, String>, body: JsonObject?): AppReply =
+        repository.featureWriteOnce(identity, endpointId, params, body)
 }

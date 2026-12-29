@@ -43,7 +43,7 @@ internal suspend fun historyMapLocateOnce(context: Context): HistoryMapPoint? {
             }
         }
     }
-    return fresh ?: previous?.let { historyMapGcj(it.longitude, it.latitude) }
+    return fresh
 }
 
 /** A visible-map subscription; its listener is removed as soon as the map loses its session. */

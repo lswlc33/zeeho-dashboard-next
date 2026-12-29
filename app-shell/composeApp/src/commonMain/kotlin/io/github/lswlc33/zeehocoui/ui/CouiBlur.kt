@@ -141,7 +141,7 @@ internal fun CouiNavigationMaterialHost(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(112.dp + navBottom)
+                        .height(68.dp + navBottom)
                         .progressiveTextureBlur(
                             backdrop = sampleBackdrop,
                             shape = RectangleShape,

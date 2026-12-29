@@ -473,27 +473,29 @@ object CouiAmapRegeo {
         val route = json.optJSONObject("route") ?: json.optJSONObject("data") ?: return null
         val path = route.optJSONArray("paths")?.optJSONObject(0) ?: return null
         val steps = path.optJSONArray("steps") ?: return null
-        val points = buildList {
-            for (index in 0 until steps.length()) {
-                val step = steps.optJSONObject(index) ?: continue
-                val line = step.optString("polyline").ifBlank { step.optJSONObject("cost")?.optJSONObject("navi")?.optString("polyline").orEmpty() }
-                for (pair in line.split(";")) projectionPoint(pair)?.let(::add)
-            }
-        }.distinct()
-        if (points.size < 2) return null
         val cost = path.optJSONObject("cost")
         val distance = path.optString("distance").toLongOrNull() ?: return null
         val duration = cost?.optString("duration")?.toLongOrNull() ?: path.optString("duration").toLongOrNull() ?: return null
-        val directions = buildList {
-            for (index in 0 until steps.length()) {
-                val step = steps.optJSONObject(index) ?: continue
-                val instruction = step.optString("instruction").trim().take(160)
-                val meters = step.optString("distance").toLongOrNull() ?: step.optString("step_distance").toLongOrNull() ?: 0L
-                val action = step.optString("action").trim().take(40).ifBlank { step.optString("assistant_action").trim().take(40) }
-                val road = step.optString("road").trim().take(120)
-                if (instruction.isNotBlank()) add(ProjectionNavStep(instruction, meters, action, road))
+        val points = mutableListOf<HistoryMapPoint>()
+        val directions = mutableListOf<ProjectionNavStep>()
+        for (index in 0 until steps.length()) {
+            val step = steps.optJSONObject(index) ?: continue
+            val line = step.optString("polyline").ifBlank { step.optJSONObject("cost")?.optJSONObject("navi")?.optString("polyline").orEmpty() }
+            // Only merge adjacent joints: a later visit to the same intersection is a different leg.
+            for (pair in line.split(";")) {
+                val point = projectionPoint(pair) ?: continue
+                if (point != points.lastOrNull()) points.add(point)
             }
+            if (points.lastIndex <= (directions.lastOrNull()?.endPointIndex ?: 0)) continue
+            val instruction = step.optString("instruction").trim().take(160)
+            val meters = step.optString("step_distance").toDoubleOrNull() ?: step.optDouble("distance", 0.0)
+            val action = step.optJSONObject("navi")?.optString("action").orEmpty().ifBlank {
+                step.optString("action").ifBlank { step.optString("assistant_action") }
+            }.trim().take(40)
+            val road = step.optString("road_name").ifBlank { step.optString("road") }.trim().take(120)
+            directions.add(ProjectionNavStep(instruction, meters.toLong(), action, road, points.lastIndex))
         }
+        if (points.size < 2) return null
         return ProjectionNavRoute(points, distance, duration, directions, usedMode = mode)
     }
 

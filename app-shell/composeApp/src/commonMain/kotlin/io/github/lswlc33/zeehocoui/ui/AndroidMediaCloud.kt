@@ -151,7 +151,8 @@ internal class AndroidMediaSession(
     suspend fun send(ticket: AppFeatureWriteTicket): AppReply {
         requireCurrent()
         check(sent.add(ticket.id)) { "MEDIA_ALREADY_SENT" }
-        return checkNotNull(repository).confirmFeatureWrite(ticket.id).also { requireCurrent() }
+        val repo = checkNotNull(repository)
+        return try { repo.confirmFeatureWrite(ticket.id).also { requireCurrent() } } finally { repo.cancelFeatureWrite(ticket.id) }
     }
     fun offer(title: String, summary: String, tickets: List<AppFeatureWriteTicket> = emptyList(), action: suspend () -> Boolean) {
         if (!current()) return

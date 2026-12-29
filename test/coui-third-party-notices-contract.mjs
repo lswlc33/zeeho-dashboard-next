@@ -44,20 +44,21 @@ function python(code, args) {
 try {
   check('冻结资产可离线复核', () => invoke(['check']));
   check('计数及第一方归属准确', () => {
-    assert.equal(inventory.rawRows, 121);
-    assert.equal(inventory.uniqueArtifacts, 121);
+    assert.equal(inventory.rawRows, 112);
+    assert.equal(inventory.uniqueArtifacts, 112);
     assert.equal(inventory.duplicateRows, 0);
-    assert.equal(inventory.components.filter(c => c.kind === 'third-party').length, 120);
+    assert.equal(inventory.components.filter(c => c.kind === 'third-party').length, 111);
     const own = inventory.components.filter(c => c.kind === 'first-party');
     assert.equal(own.length, 1); assert.equal(own[0].coordinate, 'io.github.lswlc33:zeeho-native-shared:1.0.0');
     assert.equal(own[0].review, undefined); assert.deepEqual(own[0].pomChain, []);
-    assert.equal(Object.keys(review.components).length, 120);
+    assert.equal(Object.keys(review.components).length, 111);
     assert.deepEqual(inventory.unresolved, []); assert.equal(inventory.status, 'complete');
   });
   check('复合许可和必要 NOTICE 原文确实留存', () => {
     for (const expression of ['MIT AND Apache-2.0', 'Apache-2.0 AND MPL-2.0', 'Apache-2.0 AND BSD-3-Clause AND BSL-1.0']) assert.ok(report.includes(expression));
     for (const term of ['Boost Software License', 'Stephen Colebourne', 'QOS.ch', 'Mozilla Public License', 'Copyright 2021 Google LLC', 'kotlinx.serialization library.', 'kotlinx-io library.']) assert.ok(report.includes(term), term);
-    for (const id of ['org.maplibre.gl:android-sdk:13.8.0', 'com.google.code.gson:gson:2.10.1', 'com.jakewharton.timber:timber:5.0.1', 'org.bouncycastle:bcprov-jdk18on:1.87']) assert.ok(report.includes(id), id);
+    assert.ok(report.includes('org.bouncycastle:bcprov-jdk18on:1.87'));
+    assert.doesNotMatch(report, /org\.maplibre\.gl:|com\.google\.code\.gson:gson:|com\.jakewharton\.timber:timber:/);
     assert.ok(report.startsWith('几何面板 / Third-party notices'));
     assert.ok(!report.includes('\uFFFD'));
     const psl = inventory.documents['okhttp-PSL-SOURCE'];

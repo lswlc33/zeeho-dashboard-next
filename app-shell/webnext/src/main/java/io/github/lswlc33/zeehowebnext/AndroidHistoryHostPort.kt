@@ -40,7 +40,6 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.geometry.Offset
@@ -360,14 +359,14 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         if (!Geocoder.isPresent() || !allowed()) return null
         return withContext(Dispatchers.IO) {
             runCatching {
+                val (longitude, latitude) = historyMapWgs(point.longitude, point.latitude)
                 val address = Geocoder(context, Locale.CHINA)
-                    .getFromLocation(point.latitude, point.longitude, 1).orEmpty().firstOrNull()
+                    .getFromLocation(latitude, longitude, 1).orEmpty().firstOrNull()
                     ?: return@runCatching null
                 if (!allowed()) return@runCatching null
                 val name = listOf(address.locality, address.subAdminArea, address.adminArea)
                     .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }.firstOrNull() ?: return@runCatching null
-                val code = address.postalCode?.trim().orEmpty()
-                ProjectionNavCity(name, code, code)
+                ProjectionNavCity(name, "", "")
             }.getOrNull()
         }
     }
@@ -607,11 +606,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
     override fun ProjectionMap3D(request: ProjectionMapRequest, modifier: Modifier) {
         if (!request.visible || !navigationAllowed(request.identity)) return
         key(request.identity) {
-            AndroidView(modifier = modifier, factory = { ProjectionMapLibreView(it) }, update = { view ->
-                if (navigationAllowed(request.identity)) {
-                    view.setRequest(request)
-                }
-            })
+            ProjectionTileSurface(request, modifier)
         }
     }
 
@@ -929,7 +924,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
     private fun historyMapValid(latitude: Double, longitude: Double): Boolean = latitude.isFinite() && longitude.isFinite() &&
         latitude in -85.05112878..85.05112878 && longitude in -180.0..180.0 && !(latitude == 0.0 && longitude == 0.0)
 
-    private fun nativeMatches(session: NativeStore.Session, state: SharedAppState): Boolean {
+    internal fun nativeMatches(session: NativeStore.Session, state: SharedAppState): Boolean {
         val account = state.account ?: return false
         val owner = state.accounts.firstOrNull { it.id == state.selectedVehicleAccountId } ?: return false
         return state.vehicle != null && session.vehicleReady() && session.accountId == account.id && session.token == account.token &&

@@ -57,7 +57,7 @@ internal fun historyBatterySpec(voltage: String, ampHours: String, series: Strin
 data class HistoryMapPoint(val latitude: Double, val longitude: Double, val gapBefore: Boolean = false, val speedKmh: Double? = null)
 data class ProjectionNavCity(val name: String, val code: String, val adcode: String = code)
 data class ProjectionNavPlace(val id: String, val name: String, val district: String, val address: String, val point: HistoryMapPoint)
-data class ProjectionNavStep(val instruction: String, val distanceMeters: Long, val action: String = "", val road: String = "")
+data class ProjectionNavStep(val instruction: String, val distanceMeters: Long, val action: String, val road: String, val endPointIndex: Int)
 data class ProjectionNavRoute(val points: List<HistoryMapPoint>, val distanceMeters: Long, val durationSeconds: Long, val steps: List<ProjectionNavStep> = emptyList(), val usedMode: ProjectionNavMode = ProjectionNavMode.Driving)
 enum class ProjectionNavMode { Driving, Motorcycle, Bicycle }
 enum class ProjectionFullscreenOrientation { Landscape, Portrait, Auto }
@@ -74,7 +74,7 @@ enum class ProjectionMapHeadingMode { Phone, North, Route }
 data class ProjectionNavWeather(val weather: String, val temperature: String, val wind: String, val humidity: String, val reportTime: String)
 data class ProjectionNavTrafficRoad(val status: Int, val points: List<HistoryMapPoint>)
 data class ProjectionNavTraffic(val summary: String, val roads: List<ProjectionNavTrafficRoad>)
-/** Complete local map state for the projection navigation 3D surface. All coordinates are GCJ-02. */
+/** Complete local map state for the projection navigation surface. All coordinates are GCJ-02. */
 data class ProjectionMapRequest(
     val identity: AppFeatureIdentity,
     val visible: Boolean,
@@ -172,7 +172,7 @@ interface HistoryHostPort {
     @Composable fun rememberDeviceHeading(): State<Double?> = remember { mutableStateOf(null) }
     fun logProjectionNavigation(event: String, result: String) {}
     @Composable fun MapSurface(request: HistoryMapRequest, modifier: Modifier = Modifier)
-    /** Interactive projection map with perspective tilt; platforms without a 3D renderer fall back to MapSurface. */
+    /** Interactive projection map. Android renders raster tiles; other hosts retain their map surface. */
     @Composable fun ProjectionMap3D(request: ProjectionMapRequest, modifier: Modifier = Modifier) {
         val origin = request.origin ?: request.destination?.point ?: request.route.firstOrNull() ?: return
         MapSurface(HistoryMapRequest(identity = request.identity, visible = request.visible, latitude = origin.latitude,

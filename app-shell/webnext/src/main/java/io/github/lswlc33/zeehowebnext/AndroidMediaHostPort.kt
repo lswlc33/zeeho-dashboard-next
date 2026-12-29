@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehowebnext
 
 import io.github.lswlc33.zeehocoui.ui.ProjectionHudState
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavFix
 import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
@@ -40,6 +41,7 @@ import com.example.carwithin.ProjectionService
 import com.example.carwithin.DisplayArea
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
+import io.github.lswlc33.zeehocoui.data.AppState as SharedAppState
 import io.github.lswlc33.zeehocoui.theme.CouiThemePreferenceKeys
 import io.github.lswlc33.zeehocoui.platform.*
 import io.github.lswlc33.zeehocoui.platform.PREVIEW_CORNER_RADIUS
@@ -59,6 +61,12 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import java.util.function.Consumer
+
+private fun SharedAppState.artworkHome(identity: AppFeatureIdentity?): JsonObject =
+    (responses["vehicle_home"]?.data as? JsonObject)?.takeIf {
+        val vin = (it["vinNo"] as? JsonPrimitive)?.content ?: (it["vin"] as? JsonPrimitive)?.content
+        vin == identity?.vin
+    } ?: vehicle?.raw ?: JsonObject(emptyMap())
 
 /** Engine/SAF/codec/native adapter; cloud and the media UI stay in commonMain. */
 @Composable
@@ -115,6 +123,14 @@ fun rememberAndroidMediaHostPort(repository: AppRepository): MediaHostPort {
         onDispose { lifecycle.removeObserver(observer); host.dispose() }
     }
     return host
+}
+
+internal fun nativeMatches(session: NativeStore.Session, state: SharedAppState): Boolean {
+    val account = state.account ?: return false
+    val owner = state.accounts.firstOrNull { it.id == state.selectedVehicleAccountId } ?: return false
+    return state.vehicle != null && session.vehicleReady() && session.accountId == account.id && session.token == account.token &&
+        session.uid == account.userid && session.vin == state.selectedVin && session.vehicleAccountId == owner.id &&
+        session.vehicleToken == owner.token && session.vehicleUid == owner.userid && NativeStore.receiptState(session) == 1
 }
 
 private val sharedMediaConnectionPool: okhttp3.ConnectionPool by lazy {
@@ -334,10 +350,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         val state by repository.state.collectAsState()
         val appearance by snapshot.collectAsState()
         val live = identity != null && current(identity)
-        val home = (state.responses["vehicle_home"]?.data as? JsonObject)?.takeIf {
-            val vin = (it["vinNo"] as? JsonPrimitive)?.content ?: (it["vin"] as? JsonPrimitive)?.content
-            vin == identity?.vin
-        } ?: state.vehicle?.raw ?: JsonObject(emptyMap())
+        val home = state.artworkHome(identity)
         LaunchedEffect(identity) { loadAppearance(identity) }
         val baseStyle = remember(identity, home, appearance.artworkRevision, live) {
             if (live) CouiVehicleStyle.resolve(app, requireNotNull(identity).vin, JSONObject(home.toString())) else null
@@ -488,10 +501,27 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         check(current(identity) && serial==generation.get())
         val channel=if(value.channel3d) CouiVehicleStyle.Channel.Model3d else CouiVehicleStyle.Channel.Pic
         val kind=when(value.source) { "custom" -> CouiVehicleStyle.Kind.Custom; "preset" -> CouiVehicleStyle.Kind.Preset; else -> CouiVehicleStyle.Kind.Default }
-        var written=false
-        NativeStore.withVehicle(app,frame) { if(current(identity)) written=CouiVehicleStyle.write(app,identity.vin,CouiVehicleStyle.Choice(channel,kind,value.id,value.name,value.file,value.url,asset?.name ?: value.name,value.paintColor,value.paintFinish.ifBlank { "gloss" })) }
-        if(written) loadAppearance(identity)
-        return written
+        val choice = CouiVehicleStyle.Choice(channel, kind, value.id, value.name, value.file, value.url,
+            asset?.name ?: value.name, value.paintColor, value.paintFinish.ifBlank { "gloss" })
+        var written = false
+        NativeStore.withVehicle(app, frame) {
+            if (current(identity)) written = CouiVehicleStyle.write(app, identity.vin, choice)
+        }
+        if (!written) return false
+
+        // 宿主负责已保存图片的同步；从立绘页返回不会取消缩略图生成。
+        val states = repository.state
+        val presetPictureSaved = asset != null && !value.channel3d && kind == CouiVehicleStyle.Kind.Preset
+        scope.launch(Dispatchers.IO) {
+            val home = states.value.artworkHome(identity)
+            projectWidgetCar(app, frame, choice, JSONObject(home.toString()), presetPictureSaved) {
+                val now = states.value
+                now.accountsLoaded && now.accountEpoch == identity.accountEpoch &&
+                    now.vehicleEpoch == identity.vehicleEpoch && nativeMatches(frame, now)
+            }
+        }
+        loadAppearance(identity)
+        return true
     }
     override suspend fun copyText(value:String):Boolean { (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(ClipData.newPlainText("",value)) ?: return false; return true }
     override suspend fun openArtworkFeedback():Boolean = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(CouiVehicleStyle.QUESTION_URL))); true }.getOrDefault(false)
@@ -659,22 +689,27 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
             current(identity)
 
     @Composable
-    override fun navigationSpeedKph(identity: AppFeatureIdentity): Double? {
+    override fun navigationFix(identity: AppFeatureIdentity): ProjectionNavFix? {
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
         val active = lifecycle.isAtLeast(Lifecycle.State.RESUMED) && current(identity) &&
             app.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
         // This listener only requests GPS_PROVIDER; no vehicle session or gauge preferences.
         val fix = rememberCouiGaugeGps(active, listOf(identity)) ?: return null
-        if (!fix.metersPerSecond.isFinite() || fix.metersPerSecond < 0.0) return null
-        val age = SystemClock.elapsedRealtime() - fix.elapsedMs
+        val elapsedMs = fix.elapsedRealtimeNanos / 1_000_000L
+        val age = SystemClock.elapsedRealtime() - elapsedMs
         if (age !in 0L until 5_000L) return null
         return key(fix) {
-            var speed by remember { mutableStateOf<Double?>(fix.metersPerSecond * 3.6) }
+            var current by remember { mutableStateOf<ProjectionNavFix?>(ProjectionNavFix(
+                point = historyMapGcj(fix.longitude, fix.latitude),
+                accuracyMeters = fix.accuracy.toDouble().takeIf { fix.hasAccuracy() },
+                elapsedMs = elapsedMs,
+                speedKph = fix.speed.takeIf { fix.hasSpeed() && it.isFinite() && it >= 0f }?.times(3.6),
+            )) }
             LaunchedEffect(Unit) {
                 delay(5_000L - age)
-                speed = null
+                current = null
             }
-            speed
+            current
         }
     }
 

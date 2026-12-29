@@ -34,12 +34,14 @@ const fakeStyle = /internal object CouiVehicleStyle \{[\s\S]*?\n\}\n(?=internal 
 assert.match(boundaries['WidgetNearbyBoundary.kt'], fakeStyle);
 boundaries['WidgetNearbyBoundary.kt'] = boundaries['WidgetNearbyBoundary.kt'].replace(fakeStyle, '')
   .replace('fun stream(c:Context,vin:String,b:Boolean):File?=null',
-    'fun stream(c:Context,vin:String,channel3d:Boolean):File?=null; fun localUrlFor(vin:String,channel3d:Boolean)="https://fixture.invalid/local.glb"')
+    'var picture:File?=null; fun stream(c:Context,vin:String,channel3d:Boolean):File?=if(channel3d) null else picture; fun localUrlFor(vin:String,channel3d:Boolean)="https://fixture.invalid/local.glb"')
   .replace('var fail=false', 'var lastUrl=""; var fail=false')
   .replace('beforeLoad?.invoke();error?.let', 'lastUrl=url; Bitmap.pixel=url; beforeLoad?.invoke();error?.let');
 boundaries['android/graphics/Bitmap.java'] = boundaries['android/graphics/Bitmap.java']
   .replace('public static boolean failCompress=false;', 'public static String pixel=""; public static boolean failCompress=false;')
   .replace('out.write(1);', 'out.write(pixel.getBytes(java.nio.charset.StandardCharsets.UTF_8));');
+boundaries['android/graphics/BitmapFactory.java'] = boundaries['android/graphics/BitmapFactory.java']
+  .replace('Options opts){return', 'Options opts) throws java.io.IOException {Bitmap.pixel=java.nio.file.Files.readString(java.nio.file.Path.of(name));return');
 boundaries['android/content/Context.java'] = [
   'package android.content; import java.util.*;',
   'public class Context { public static final int MODE_PRIVATE=0;',
@@ -84,5 +86,5 @@ try {
     '-classpath',[classes,gson,std,annotations,coroutine].join(path.delimiter),'-d',classes,
     ...files.filter(f=>f.endsWith('.kt')),path.join(source,'CouiModels.kt'),path.join(source,'CouiRangePolicy.kt'),path.join(source,'CouiVehicleModelPageStyle.kt'),
     path.join(source,'CouiWidgetCarProjection.kt'),path.join(root,'test/CouiWidgetOfficialArtContract.kt')]);
-  run(binary('java'),['-cp',[classes,gson,std,coroutine].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiWidgetOfficialArtContractKt']);
+  run(binary('java'),['-Djava.io.tmpdir='+temp,'-cp',[classes,gson,std,coroutine].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiWidgetOfficialArtContractKt']);
 } finally { rmSync(temp,{recursive:true,force:true}); }

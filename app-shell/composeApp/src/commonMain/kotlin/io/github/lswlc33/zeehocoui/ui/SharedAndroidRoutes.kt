@@ -1,9 +1,9 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.runtime.*
-import io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy
 import io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsPage
 import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.data.CustomDriveModePolicy.DrivingModeCode
 import io.github.lswlc33.zeehocoui.projection.ProjectionMode
 import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
 import io.github.lswlc33.zeehocoui.platform.PlatformFileExchange
@@ -110,11 +110,6 @@ internal fun SharedAndroidRoutePage(
         SharedUnregisteredRoutePage(onBack)
         return
     }
-    if ((route is AppRoute.CustomDriveMode || route is AppRoute.CustomDriveModeDetail) &&
-        !CouiVehicleSettingPolicy.customDriveModeSupported(appVehicleSettingsModel(state))) {
-        SharedUnregisteredRoutePage(onBack)
-        return
-    }
     when {
         root in setOf("accounts", "add_token", "login", "token", "manual_token") ->
             AddTokenPage(repository, onBack, onCapture = { onOpen("capture") }, onUnsupported = onUnsupported)
@@ -123,7 +118,10 @@ internal fun SharedAndroidRoutePage(
         root == "vehicle_bind" -> BindVehiclePage(repository, state, onBack)
         root == "vehicles" -> VehiclesPage(repository, state, onBack, onOpen)
         root == "settings" -> VehicleSettingsPage(settingsPort, onBack = onBack, onOpen = onOpen, wsFirmware = usesWsFirmware(state, repository), initialSearchFocus = (route as? AppRoute.VehicleSettingsFocus)?.focus)
-        route is AppRoute.CustomDriveModeDetail -> CustomDriveModeDetailRoutePage(route.mode, repository, state, onBack)
+        route is AppRoute.CustomDriveModeDetail -> CustomDriveModePage(
+            repository, state, onBack,
+            initialDetailMode = DrivingModeCode.valueOf(route.mode),
+        )
         root == "custom_drive_mode" -> CustomDriveModePage(repository, state, onBack, onOpenMode = { onOpen("custom_drive_mode/" + it.wire) }, searchFocus = path.substringAfter("?focus=", "").takeIf(String::isNotBlank))
         root == "app_settings" ->
             AndroidSecondaryAppSettingsPage(repository, state, onBack, onOpen, onUnsupported = onUnsupported,

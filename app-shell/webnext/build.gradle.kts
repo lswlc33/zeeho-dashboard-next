@@ -103,7 +103,6 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         ndk {
-            // MapLibre 原生库每个 ABI 约 10-13 MB；只保留 64 位 ARM，包体才能压到 25 MiB 以内（Cloudflare 单文件上限）。
             abiFilters += listOf("arm64-v8a")
         }
         buildConfigField("String", "UPDATE_CHANNEL", javaString(if (ciUpdates) "ci" else "repository"))
@@ -277,7 +276,6 @@ dependencies {
     implementation("org.jetbrains.compose.components:components-resources:1.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("io.ktor:ktor-client-okhttp:3.6.1")
-    implementation("org.maplibre.gl:android-sdk:13.8.0")
     testImplementation(kotlin("test-junit"))
 }
 

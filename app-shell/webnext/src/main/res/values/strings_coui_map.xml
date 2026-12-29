@@ -46,4 +46,6 @@
     <string name="map_recenter_vehicle">回到车辆位置</string>
     <string name="map_recenter_me">回到我的位置</string>
     <string name="map_nav_target_changed">位置或车辆已切换，请重新选择导航。</string>
+    <string name="projection_tiles_unavailable">底图暂不可用</string>
+    <string name="projection_tiles_attribution">© 高德地图</string>
 </resources>

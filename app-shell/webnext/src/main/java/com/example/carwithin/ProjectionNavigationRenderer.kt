@@ -1,22 +1,21 @@
 package com.example.carwithin
 
+import io.github.lswlc33.zeehocoui.ui.HistoryMapPoint as Point
 import io.github.lswlc33.zeehocoui.ui.ProjectionHudState
 import io.github.lswlc33.zeehocoui.ui.ProjectionHudIcon
 import io.github.lswlc33.zeehocoui.ui.ProjectionHudLayout
 import io.github.lswlc33.zeehocoui.ui.ProjectionMapHeadingMode
 import androidx.compose.ui.graphics.asAndroidPath
-import org.maplibre.android.geometry.LatLngBounds
 import android.content.Context
+import androidx.compose.ui.geometry.Offset
+import io.github.lswlc33.zeehowebnext.ProjectionTileCamera
+import io.github.lswlc33.zeehowebnext.ProjectionTileMap
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PathMeasure
-import android.graphics.PointF
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Handler
 import kotlinx.serialization.json.JsonArray
@@ -24,19 +23,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import org.maplibre.android.MapLibre
-import org.maplibre.android.camera.CameraPosition
-import org.maplibre.android.geometry.LatLng
-import org.maplibre.android.snapshotter.MapSnapshot
-import org.maplibre.android.snapshotter.MapSnapshotter
 import kotlin.math.PI
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /** Produces navigation content frames independently from the phone window. */
 internal class ProjectionNavigationRenderer(
@@ -45,53 +36,45 @@ internal class ProjectionNavigationRenderer(
     private val args: JsonObject,
     private val onError: (String) -> Unit,
 ) {
-    private data class Point(val latitude: Double, val longitude: Double)
-    private val appContext = context.applicationContext
     private val maxWidth = ((args["width"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 1280).coerceIn(320, 3840)
     private val maxHeight = ((args["height"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 720).coerceIn(240, 2160)
     private val dark = (args["dark"] as? JsonPrimitive)?.contentOrNull == "true"
-    private val routeBearing = (args["heading"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
-    private val distanceMeters = (args["distanceMeters"] as? JsonPrimitive)?.doubleOrNull?.toLong() ?: 0L
-    private val durationSeconds = (args["durationSeconds"] as? JsonPrimitive)?.doubleOrNull?.toLong() ?: 0L
-    private val origin = point(args["origin"] as? JsonObject)
-    private val destination = point(args["destination"] as? JsonObject)
-    private val destinationName = ((args["destination"] as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull.orEmpty()
-    private val instruction = (args["instruction"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-    private val instructionDistance = (args["instructionDistance"] as? JsonPrimitive)?.doubleOrNull?.toLong() ?: 0L
-    private val route = points(args["route"] as? JsonArray)
-    private val action = stringArg("action")
-    private val guidanceDistance = stringArg("guidanceDistance").ifBlank {
-        if (instructionDistance > 0L) "$instructionDistance 米" else ""
-    }
-    private val guidanceTitle = stringArg("guidanceTitle").ifBlank {
-        if (instruction.isNotBlank()) instruction.take(18) else "沿路线行驶"
-    }
-    private val tripTitle = stringArg("tripTitle").ifBlank { "${max(1L, durationSeconds / 60L)} 分钟" }
-    private val tripDetail = stringArg("tripDetail").ifBlank {
-        if (destinationName.isNotBlank()) "前往 ${destinationName.take(16)}" else "导航帧投放中"
-    }
     private val speedUnit = stringArg("speedUnit").ifBlank { "km/h" }
-    private val initialMode = ProjectionMapHeadingMode.entries.firstOrNull { it.name == stringArg("headingMode") } ?: ProjectionMapHeadingMode.Route
-    private var view = ProjectionHudState(initialMode, null, false, null)
+    private var view = ProjectionHudState(
+        headingMode = ProjectionMapHeadingMode.entries.firstOrNull { it.name == stringArg("headingMode") } ?: ProjectionMapHeadingMode.Route,
+        phoneHeading = null, overview = false, speedText = null,
+        origin = point(args["origin"] as? JsonObject),
+        destination = point(args["destination"] as? JsonObject),
+        route = points(args["route"] as? JsonArray),
+        routeBearing = (args["heading"] as? JsonPrimitive)?.doubleOrNull ?: 0.0,
+        action = stringArg("action"),
+        guidanceDistance = stringArg("guidanceDistance"),
+        guidanceTitle = stringArg("guidanceTitle"),
+        tripTitle = stringArg("tripTitle"),
+        tripDetail = stringArg("tripDetail"),
+    )
+    private val origin get() = view.origin
+    private val destination get() = view.destination
+    private val route get() = view.route
+    private val routeBearing get() = view.routeBearing
     private val desiredBearing: Double get() = when {
         view.overview || view.headingMode == ProjectionMapHeadingMode.North -> 0.0
         view.headingMode == ProjectionMapHeadingMode.Phone -> view.phoneHeading ?: routeBearing
         else -> routeBearing
     }
-    private var heading = 0.0
-    private var snapshotter: MapSnapshotter? = null
-    private var base: Bitmap? = null
-    private var routePixels: List<PointF> = emptyList()
-    private var destinationPixel: PointF? = null
-    private var originPixel: PointF? = null
+    private val map = ProjectionTileMap(context) { scheduleFrame() }
+    private var frame: Bitmap? = null
     private var running = false
-    private var fallbackMode = false
-    private var fallbackNotified = false
+    private var offline = false
     private var width = 0
     private var height = 0
     private lateinit var hud: ProjectionHudLayout
-    private var pendingBearing = false
-    private val refreshBearing = Runnable { refreshMap() }
+    private var pending = false
+    private val redraw = Runnable {
+        pending = false
+        drawFrame()
+    }
+
     val preview = VideoPreview { profile, margins ->
         main.post { if (running) configure(profile, margins) }
     }
@@ -115,279 +98,54 @@ internal class ProjectionNavigationRenderer(
         width = w
         height = h
         hud = ProjectionHudLayout(w.toFloat(), h.toFloat())
-        refreshMap()
+        frame?.recycle()
+        frame = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        drawFrame()
     }
 
     fun updateHud(next: ProjectionHudState) {
-        val previous = view
+        if (view == next) return
         view = next
-        if (next.overview != previous.overview || next.headingMode != previous.headingMode) {
-            refreshMap()
-            return
-        }
-        if (next.speedText != previous.speedText) drawFrame()
-        scheduleBearing()
+        scheduleFrame()
     }
 
-    private fun scheduleBearing() {
-        // Coalesce compass chatter without cancelling every in-flight tile request.
-        val delta = kotlin.math.abs((desiredBearing - heading + 540.0) % 360.0 - 180.0)
-        if (delta >= 4.0 && snapshotter == null && !pendingBearing) {
-            pendingBearing = true
-            main.postDelayed(refreshBearing, 600L)
-        }
-    }
-
-    private fun refreshMap() {
-        pendingBearing = false
-        main.removeCallbacks(refreshBearing)
-        val retired = snapshotter
-        snapshotter = null
-        retired?.cancel()
-        heading = if (view.overview) 0.0 else desiredBearing
-        useFallback(null)
-        val home = origin ?: return
-        try {
-            MapLibre.getInstance(appContext)
-            val target = wgs84(home)
-            val fitRoute = view.overview && route.size > 1
-            // Camera-only snapshots center their target. Crop an oversized snapshot at
-            // the top left so target and projected route pixels share the same anchor.
-            val bufferWidth = if (fitRoute) width else (width * 2 * hud.anchorX).roundToInt()
-            val bufferHeight = if (fitRoute) height else (height * 2 * hud.anchorY).roundToInt()
-            val options = MapSnapshotter.Options(bufferWidth, bufferHeight)
-                .withLogo(false).withAttribution(false).withLocalIdeographFontFamily("sans-serif")
-            if (fitRoute) {
-                val bounds = LatLngBounds.Builder().include(target)
-                route.forEach { bounds.include(wgs84(it)) }
-                destination?.let { bounds.include(wgs84(it)) }
-                options.withRegion(bounds.build()).withPadding(hud.overviewArea.left.roundToInt(), hud.overviewArea.top.roundToInt(),
-                    (width - hud.overviewArea.right).roundToInt(), (height - hud.overviewArea.bottom).roundToInt())
-            } else {
-                options.withCameraPosition(CameraPosition.Builder().target(target)
-                    .zoom(if (view.overview) 14.2 else 18.2).tilt(if (view.overview) 0.0 else 58.0)
-                    .bearing(heading).build())
-            }
-            if (dark) options.withStyleJson(darkStyleJson()) else options.withStyle(DAY_STYLE)
-            val next = MapSnapshotter(appContext, options)
-            snapshotter = next
-            next.start(object : MapSnapshotter.SnapshotReadyCallback {
-                override fun onSnapshotReady(snapshot: MapSnapshot) {
-                    if (snapshotter !== next) return
-                    snapshotter = null
-                    fallbackMode = false
-                    Canvas(requireNotNull(base)).drawBitmap(snapshot.bitmap, 0f, 0f, null)
-                    routePixels = route.map { snapshot.pixelForLatLng(wgs84(it)) }
-                    originPixel = snapshot.pixelForLatLng(target)
-                    destinationPixel = destination?.let { snapshot.pixelForLatLng(wgs84(it)) }
-                    drawFrame()
-                    scheduleBearing()
-                }
-            }, object : MapSnapshotter.ErrorHandler {
-                override fun onError(error: String) {
-                    if (snapshotter !== next) return
-                    snapshotter = null
-                    useFallback("导航底图不可用，已切换简化导航图：$error")
-                    scheduleBearing()
-                }
-            })
-        } catch (failure: Exception) {
-            snapshotter = null
-            useFallback("导航底图不可用，已切换简化导航图：" + (failure.message ?: failure.javaClass.simpleName))
-        }
+    // Collapse sensor events and tile arrivals into the next instrument frame.
+    private fun scheduleFrame() {
+        if (!running || pending) return
+        pending = true
+        main.postDelayed(redraw, 100L)
     }
 
     fun stop() {
         running = false
-        main.removeCallbacks(refreshBearing)
-        val retired = snapshotter
-        snapshotter = null
-        retired?.cancel()
-        base?.recycle()
-        base = null
+        main.removeCallbacks(redraw)
+        map.close()
+        frame?.recycle()
+        frame = null
         preview.clear()
     }
 
-    /**
-     * Builds an offline-safe base frame from the route coordinates. This intentionally
-     * contains no labels from an external provider: it is a clear route canvas that keeps
-     * the destination, next turn and distance visible until a real map snapshot arrives.
-     */
-    private fun useFallback(message: String?) {
-        if (!running) return
-        fallbackMode = true
-        if (!message.isNullOrBlank() && !fallbackNotified) {
-            fallbackNotified = true
-            onError(message)
-        }
-        val points = buildList {
-            addAll(route)
-            origin?.let(::add)
-            destination?.let(::add)
-        }
-        val projected = projectFallback(points)
-        routePixels = projected.take(route.size)
-        var cursor = route.size
-        originPixel = origin?.let { projected.getOrNull(cursor++) }
-        destinationPixel = destination?.let { projected.getOrNull(cursor) }
-        base?.recycle()
-        base = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap ->
-            val canvas = Canvas(bitmap)
-            val colors = if (dark) intArrayOf(Color.rgb(6, 16, 30), Color.rgb(9, 27, 46), Color.rgb(5, 13, 24))
-            else intArrayOf(Color.rgb(236, 243, 247), Color.rgb(226, 236, 242), Color.rgb(216, 228, 236))
-            val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(), colors, null, Shader.TileMode.CLAMP)
-            }
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), background)
-            drawFallbackGrid(canvas)
-        }
-        drawFrame()
-    }
-
-    private fun projectFallback(points: List<Point>): List<PointF> {
-        val home = requireNotNull(origin)
-        val radians = -heading * PI / 180.0
-        val longitudeScale = cos(home.latitude * PI / 180.0)
-        val projected = points.map { point ->
-            val east = (point.longitude - home.longitude) * longitudeScale * 111_320.0
-            val south = (home.latitude - point.latitude) * 111_320.0
-            PointF((east * cos(radians) - south * sin(radians)).toFloat(),
-                (east * sin(radians) + south * cos(radians)).toFloat())
-        }
-        if (!view.overview || route.size < 2) {
-            val pixelsPerMeter = hud.scale * (if (view.overview) 0.15f else 2.4f)
-            return projected.map { PointF(width * hud.anchorX + it.x * pixelsPerMeter, height * hud.anchorY + it.y * pixelsPerMeter) }
-        }
-        val minX = projected.minOf { it.x }
-        val minY = projected.minOf { it.y }
-        val spanX = projected.maxOf { it.x } - minX
-        val spanY = projected.maxOf { it.y } - minY
-        val area = hud.overviewArea
-        val factor = min(area.width / spanX.coerceAtLeast(1f), area.height / spanY.coerceAtLeast(1f))
-        val centerX = area.center.x
-        val centerY = area.center.y
-        return projected.map {
-            PointF(centerX + (it.x - minX - spanX / 2f) * factor, centerY + (it.y - minY - spanY / 2f) * factor)
-        }
-    }
-
-    private fun drawFallbackGrid(canvas: Canvas) {
-        val scale = hud.scale * 0.68f
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = (0.8f * scale).coerceAtLeast(1f)
-            color = if (dark) Color.argb(20, 150, 190, 220) else Color.argb(26, 70, 100, 110)
-        }
-        val step = (112f * scale).coerceAtLeast(56f)
-        var x = 0f
-        while (x <= width) { canvas.drawLine(x, 0f, x, height.toFloat(), paint); x += step }
-        var y = 0f
-        while (y <= height) { canvas.drawLine(0f, y, width.toFloat(), y, paint); y += step }
-        val road = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = (30f * scale).coerceAtLeast(12f)
-            color = if (dark) Color.argb(36, 52, 92, 130) else Color.argb(32, 80, 120, 140)
-        }
-        canvas.drawLine(width * .08f, height * .82f, width * .88f, height * .18f, road)
-        canvas.drawLine(width * .05f, height * .24f, width * .84f, height * .78f, road)
-        val minor = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = (10f * scale).coerceAtLeast(4f)
-            color = if (dark) Color.argb(28, 60, 104, 144) else Color.argb(28, 90, 130, 150)
-        }
-        canvas.drawLine(width * .40f, 0f, width * .58f, height.toFloat(), minor)
-        canvas.drawLine(width * .62f, 0f, width * .30f, height.toFloat(), minor)
-    }
-
     private fun drawFrame() {
-        val source = base ?: return
-        if (!running) return
-        val frame = source.copy(Bitmap.Config.ARGB_8888, true)
-        val canvas = Canvas(frame)
+        val target = frame ?: return
+        val home = origin ?: return
+        val canvas = Canvas(target)
         val scale = hud.scale
-        drawRoute(canvas, scale * (if (view.overview) 0.40f else 0.76f))
-        if (!view.overview) drawOriginCompass(canvas, scale)
+        val ratio = maxOf(1f, scale)
+        val camera = if (view.overview) {
+            ProjectionTileCamera.overview(home, route, destination, hud.overviewArea, 18.2, ratio)
+        } else ProjectionTileCamera.follow(home, Offset(width * hud.anchorX, height * hud.anchorY), 18.2, desiredBearing, ratio)
+        val tiles = camera.viewport(width, height, dark)
+        map.move(tiles)
+        val unavailable = map.draw(canvas, camera, tiles, dark, width.toFloat(), height.toFloat(), home,
+            destination, route, routeBearing, scale, view.overview, view.traffic)
+        if (unavailable && !offline) onError(map.unavailable)
+        offline = unavailable
+        if (!view.overview) drawOriginCompass(canvas, scale, camera.pixel(home), camera.heading)
         drawHud(canvas, scale)
-        if (fallbackMode) drawFallbackTag(canvas, scale) else drawAttribution(canvas, scale)
-        preview.update(frame)
-        frame.recycle()
+        preview.update(target)
     }
 
-    private fun drawRoute(canvas: Canvas, scale: Float) {
-        if (routePixels.size > 1) {
-            val path = Path().apply { moveTo(routePixels.first().x, routePixels.first().y) }
-            routePixels.drop(1).forEach { path.lineTo(it.x, it.y) }
-            val glow = strokePaint(64f * scale, Color.argb(48, 43, 140, 255)).apply {
-                setShadowLayer(18f * scale, 0f, 0f, Color.argb(120, 43, 140, 255))
-            }
-            canvas.drawPath(path, glow)
-            canvas.drawPath(path, strokePaint(32f * scale, Color.argb(238, 230, 242, 255)))
-            canvas.drawPath(path, strokePaint(24f * scale, Color.rgb(43, 140, 255)))
-            canvas.drawPath(path, strokePaint(5.5f * scale, Color.argb(238, 143, 203, 255)))
-            drawRouteChevrons(canvas, path, scale)
-        }
-        destinationPixel?.let { drawDestination(canvas, it, scale) }
-        originPixel?.let {
-            canvas.save()
-            canvas.rotate((routeBearing - heading).toFloat(), it.x, it.y)
-            drawOriginArrow(canvas, it, scale)
-            canvas.restore()
-        }
-    }
-
-    private fun drawRouteChevrons(canvas: Canvas, path: Path, scale: Float) {
-        val measure = PathMeasure(path, false)
-        val spacing = 150f * scale
-        val chevron = Path()
-        val paint = strokePaint(6.5f * scale, Color.WHITE)
-        var distance = spacing * 0.5f
-        while (distance < measure.length) {
-            val position = FloatArray(2)
-            val tangent = FloatArray(2)
-            if (!measure.getPosTan(distance, position, tangent)) break
-            val angle = atan2(tangent[1], tangent[0]) * 180f / PI.toFloat() + 90f
-            canvas.save()
-            canvas.translate(position[0], position[1])
-            canvas.rotate(angle)
-            chevron.reset()
-            chevron.moveTo(-11f * scale, 9f * scale)
-            chevron.lineTo(0f, -9f * scale)
-            chevron.lineTo(11f * scale, 9f * scale)
-            canvas.drawPath(chevron, paint)
-            canvas.restore()
-            distance += spacing
-        }
-    }
-
-    private fun drawOriginArrow(canvas: Canvas, point: PointF, scale: Float) {
-        canvas.drawCircle(point.x, point.y, 40f * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(48, 43, 140, 255) })
-        val arrow = Path().apply {
-            moveTo(point.x, point.y - 44f * scale)
-            lineTo(point.x + 28f * scale, point.y + 27f * scale)
-            lineTo(point.x, point.y + 12f * scale)
-            lineTo(point.x - 28f * scale, point.y + 27f * scale)
-            close()
-        }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.rgb(43, 140, 255)
-            setShadowLayer(14f * scale, 0f, 6f * scale, Color.argb(120, 0, 0, 0))
-        }
-        canvas.drawPath(arrow, fill)
-        canvas.drawPath(arrow, strokePaint(8f * scale, Color.WHITE))
-    }
-
-    private fun drawDestination(canvas: Canvas, point: PointF, scale: Float) {
-        canvas.drawCircle(point.x, point.y, 18f * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(255, 77, 79)
-            setShadowLayer(10f * scale, 0f, 4f * scale, Color.argb(100, 0, 0, 0))
-        })
-        canvas.drawCircle(point.x, point.y, 18f * scale, strokePaint(5f * scale, Color.WHITE))
-        canvas.drawCircle(point.x, point.y, 5f * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-    }
-
-    private fun drawOriginCompass(canvas: Canvas, scale: Float) {
-        val point = originPixel ?: return
+    private fun drawOriginCompass(canvas: Canvas, scale: Float, point: Offset, heading: Double) {
         val radius = 70f * scale
         val ring = strokePaint(2f * scale, Color.argb(90, 255, 255, 255))
         canvas.drawCircle(point.x, point.y, radius, ring)
@@ -429,23 +187,24 @@ internal class ProjectionNavigationRenderer(
         val left = rect.left + hud.inset
         val end = rect.right - hud.inset
         val iconSize = hud.leadingSize
-        val cy = if (guidanceDistance.isEmpty()) rect.centerY() else rect.top + 61f * scale
-        drawManeuverIcon(canvas, left + iconSize / 2f, cy, iconSize, accent, action)
-        val textLeft = left + iconSize + hud.inset
-        if (guidanceDistance.isEmpty()) {
-            drawLineText(canvas, guidanceTitle, textLeft, cy, end - textLeft, 45f * scale, foreground)
+        val cy = if (view.guidanceDistance.isEmpty()) rect.centerY() else rect.top + 61f * scale
+        val showTurn = view.action != "Unknown"
+        if (showTurn) drawManeuverIcon(canvas, left + iconSize / 2f, cy, iconSize, accent, view.action)
+        val textLeft = if (showTurn) left + iconSize + hud.inset else left
+        if (view.guidanceDistance.isEmpty()) {
+            drawLineText(canvas, view.guidanceTitle, textLeft, cy, end - textLeft, 45f * scale, foreground)
             return
         }
-        drawLineText(canvas, guidanceDistance, textLeft, cy, end - textLeft, 92f * scale, foreground, 0.40f)
-        drawLineText(canvas, guidanceTitle, left, rect.bottom - 39f * scale, end - left, 44f * scale, foreground, 0.76f)
+        drawLineText(canvas, view.guidanceDistance, textLeft, cy, end - textLeft, 92f * scale, foreground, 0.40f)
+        drawLineText(canvas, view.guidanceTitle, left, rect.bottom - 39f * scale, end - left, 44f * scale, foreground, 0.76f)
     }
 
     private fun drawTripCard(canvas: Canvas, rect: RectF, scale: Float, surface: Int, foreground: Int, muted: Int) {
         drawRoundedSurface(canvas, rect, hud.corner, surface, scale)
         val left = rect.left + hud.inset
         val space = rect.width() - 2f * hud.inset
-        drawLineText(canvas, tripTitle, left, rect.top + 43f * scale, space, 46f * scale, foreground, 0.54f)
-        drawLineText(canvas, tripDetail, left, rect.bottom - 36f * scale, space, 34f * scale, muted)
+        drawLineText(canvas, view.tripTitle, left, rect.top + 43f * scale, space, 46f * scale, foreground, 0.54f)
+        drawLineText(canvas, view.tripDetail, left, rect.bottom - 36f * scale, space, 34f * scale, muted)
     }
 
     private fun drawLineText(canvas: Canvas, text: String, x: Float, cy: Float, width: Float, size: Float, color: Int, minimum: Float = 0.65f) {
@@ -478,25 +237,6 @@ internal class ProjectionNavigationRenderer(
         canvas.translate(-12f, -12f)
         canvas.drawPath(icon.path.asAndroidPath(), strokePaint(ProjectionHudIcon.STROKE, tint))
         canvas.restore()
-    }
-
-    private fun drawAttribution(canvas: Canvas, scale: Float) {
-        val paint = textPaint(12f * scale, if (dark) Color.argb(180, 255, 255, 255) else Color.argb(180, 20, 30, 40))
-        val text = "© OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors"
-        val left = hud.cardWidth + hud.inset * 2
-        paint.textScaleX = min(1f, (width - left - hud.controlWidth - hud.inset * 2) / paint.measureText(text))
-        canvas.drawText(text, left, height - 8f * scale, paint)
-    }
-
-    private fun drawFallbackTag(canvas: Canvas, scale: Float) {
-        val paint = textPaint(19f * scale, Color.WHITE).apply { textAlign = Paint.Align.CENTER }
-        val label = if (appContext.resources.configuration.locales[0].language == "zh") "离线地图" else "Offline"
-        val half = paint.measureText(label) / 2f + 12f * scale
-        val cx = width - hud.inset - hud.speedSize / 2f
-        val top = hud.inset * 2 + hud.speedSize
-        val rect = RectF(cx - half, top, cx + half, top + 38f * scale)
-        drawRoundedSurface(canvas, rect, 19f * scale, Color.argb(190, 8, 13, 20), scale)
-        canvas.drawText(label, cx, rect.centerY() - (paint.ascent() + paint.descent()) / 2f, paint)
     }
 
     private fun drawRoundedSurface(
@@ -625,23 +365,4 @@ internal class ProjectionNavigationRenderer(
     }
 
     private fun points(value: JsonArray?): List<Point> = value?.mapNotNull { point(it as? JsonObject) }.orEmpty()
-
-    private fun wgs84(point: Point): LatLng {
-        if (point.longitude !in 72.004..137.8347 || point.latitude !in 0.8293..55.8271) return LatLng(point.latitude, point.longitude)
-        val dLat = transformLat(point.longitude - 105.0, point.latitude - 35.0)
-        val dLon = transformLon(point.longitude - 105.0, point.latitude - 35.0)
-        val radLat = point.latitude / 180.0 * Math.PI
-        val magic = 1.0 - 0.00669342162296594323 * sin(radLat) * sin(radLat)
-        val sqrtMagic = sqrt(magic)
-        return LatLng(point.latitude - dLat * 180.0 / ((6378245.0 * (1 - 0.00669342162296594323)) / (magic * sqrtMagic)), point.longitude - dLon * 180.0 / (6378245.0 / sqrtMagic * cos(radLat)))
-    }
-
-    private fun transformLat(x: Double, y: Double): Double = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(kotlin.math.abs(x)) + (20.0 * sin(6.0 * x * Math.PI) + 20.0 * sin(2.0 * x * Math.PI)) * 2.0 / 3.0 + (20.0 * sin(y * Math.PI) + 40.0 * sin(y / 3.0 * Math.PI)) * 2.0 / 3.0 + (160.0 * sin(y / 12.0 * Math.PI) + 320.0 * sin(y * Math.PI / 30.0)) * 2.0 / 3.0
-    private fun transformLon(x: Double, y: Double): Double = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * sqrt(kotlin.math.abs(x)) + (20.0 * sin(6.0 * x * Math.PI) + 20.0 * sin(2.0 * x * Math.PI)) * 2.0 / 3.0 + (20.0 * sin(x * Math.PI) + 40.0 * sin(x / 3.0 * Math.PI)) * 2.0 / 3.0 + (150.0 * sin(x / 12.0 * Math.PI) + 300.0 * sin(x / 30.0 * Math.PI)) * 2.0 / 3.0
-
-    private fun darkStyleJson(): String = appContext.assets.open("projection-dark-style.json").bufferedReader().use { it.readText() }
-
-    private companion object {
-        const val DAY_STYLE = "https://tiles.openfreemap.org/styles/liberty"
-    }
 }

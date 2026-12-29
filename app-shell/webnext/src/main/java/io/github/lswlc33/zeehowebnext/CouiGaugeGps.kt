@@ -8,22 +8,18 @@ import android.os.Looper
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 
-internal data class CouiGaugeGpsSample(val metersPerSecond: Double, val elapsedMs: Long)
-
-/** 仅当前仪表前台会话订阅 GPS；不保存坐标、不读取缓存定位、不启动后台服务。 */
+/** 仅在前台会话内保留最新 GPS 定位，不读取缓存或启动后台服务。 */
 @Composable
-internal fun rememberCouiGaugeGps(active: Boolean, identity: List<Any?>): CouiGaugeGpsSample? {
+internal fun rememberCouiGaugeGps(active: Boolean, identity: List<Any?>): Location? {
     val app = LocalContext.current.applicationContext
-    var sample by remember(app, active, identity) { mutableStateOf<CouiGaugeGpsSample?>(null) }
+    var sample by remember(app, active, identity) { mutableStateOf<Location?>(null) }
     DisposableEffect(app, active, identity) {
         val manager = app.getSystemService(LocationManager::class.java)
         var accepting = active
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 if (!accepting) return
-                sample = if (location.provider == LocationManager.GPS_PROVIDER && location.hasSpeed())
-                    CouiGaugeGpsSample(location.speed.toDouble(), location.elapsedRealtimeNanos / 1_000_000L)
-                else null
+                sample = location.takeIf { it.provider == LocationManager.GPS_PROVIDER }
             }
             override fun onProviderDisabled(provider: String) { if (accepting) sample = null }
             override fun onProviderEnabled(provider: String) = Unit

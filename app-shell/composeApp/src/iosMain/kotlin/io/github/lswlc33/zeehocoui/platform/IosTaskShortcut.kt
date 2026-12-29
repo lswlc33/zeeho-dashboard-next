@@ -43,8 +43,7 @@ public object IosTaskShortcut {
 
             var result = "ALREADY"
             if (status != 1) {
-                val ticket = repository.prepareFeatureWrite(identity, "signin")
-                val reply = repository.confirmFeatureWrite(ticket.id)
+                val reply = repository.featureWriteOnce(identity, "signin")
                 if (!repository.featureIdentityCurrent(identity)) return "NO_ACCOUNT"
                 if (reply.auth) return "AUTH"
                 if (!reply.ok) return reply.code.ifBlank { "SIGN_FAILED" }
@@ -57,10 +56,9 @@ public object IosTaskShortcut {
                 val claimable = (info.obj()["signPrizeDate"] as? JsonPrimitive)?.contentOrNullCompat() == day
                 if (claimable) {
                     try {
-                        val prize = repository.prepareFeatureWrite(
+                        val reply = repository.featureWriteOnce(
                             identity, "signin_prize", params = mapOf("supplementDate" to day),
                         )
-                        val reply = repository.confirmFeatureWrite(prize.id)
                         if (reply.ok && repository.featureIdentityCurrent(identity)) result = result + "+PRIZE"
                     } catch (_: Exception) {
                         // 盲盒是附加收益；失败保留签到结论，不伪造成功。

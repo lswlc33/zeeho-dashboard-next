@@ -36,7 +36,6 @@
     <string name="cp_level_value">Level %1$s</string>
     <string name="cv_ck_mode_save_failed">Could not save the button mode. Try again.</string>
     <string name="cv_custom_drive_mode">Custom mode settings</string>
-    <string name="cdm_section_title">Driving modes</string>
     <string name="cdm_section_subtitle">Instrument modes follow your settings. Keep at least 1 mode enabled and at most 5. Assist mode cannot be disabled.</string>
     <string name="cdm_mode_assist_title">Assist Mode</string>
     <string name="cdm_mode_assist_desc">Low speed with strong torque for overpasses and pushing up ramps.</string>
@@ -90,9 +89,6 @@
     <string name="cdm_confirm_speed_title">Confirm top speed change</string>
     <string name="cdm_confirm_speed_body">Set "%1$s" top speed to %2$s on the vehicle?</string>
     <string name="cdm_readonly_banner">Read-only preview mode. Settings cannot be sent to a vehicle.</string>
-    <string name="cdm_shared_banner">Shared vehicles cannot modify driving modes or top speed settings.</string>
-    <string name="cdm_unsupported_title">Custom driving modes unavailable</string>
-    <string name="cdm_unsupported_desc">This vehicle does not report driving mode or custom speed support.</string>
     <string name="cv_app_center">App Center</string>
     <string name="vehicle_link_title">Vehicle link</string>
     <string name="vehicle_link_cast">Phone mirroring</string>

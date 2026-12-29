@@ -124,6 +124,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
     val busy = live["busy"] == JsonPrimitive(true)
     val connState = live.text("state")
     val connReason = live.text("reason")
+    val connecting = !linked && (busy || connState in setOf("connecting", "reconnecting", "authenticating", "subscribing"))
     val activeLights = rememberStableGaugeLights(metric("lightRaw"))
     val isGen3Meter = remember(state?.vehicle?.raw) { meterInductiveGeneration(null, state?.vehicle?.raw) == 3 }
     var showGen3UnsupportedDialog by remember(isGen3Meter) { mutableStateOf(isGen3Meter) }
@@ -133,11 +134,23 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
     var showReconnect by remember { mutableStateOf(false) }
     var manualTrigger by remember { mutableStateOf(0) }
     var lastResultCode by remember { mutableStateOf("") }
-    val hostSession = LocalDeviceHostSession.current
-    DisposableEffect(hostSession) {
-        hostSession?.setScreenAwake(true)
-        onDispose { hostSession?.setScreenAwake(false) }
+    val gaugeReason = connReason.ifBlank { lastResultCode }
+    val bluetoothOff = gaugeReason in setOf("BLUETOOTH_REQUIRED", "bluetooth_disabled")
+    val permissionMissing = gaugeReason in setOf("PERMISSION_REQUIRED", "permission_denied")
+    val locationOff = gaugeReason in setOf("LOCATION_REQUIRED", "location_disabled")
+    val gaugeTitle = when {
+        connecting -> Res.string.device_parity_cg_connecting
+        bluetoothOff -> Res.string.device_parity_cg_bluetooth_off
+        permissionMissing -> Res.string.device_parity_cg_permission_missing
+        locationOff -> Res.string.device_parity_cg_location_off
+        else -> Res.string.device_parity_cg_title
     }
+    val reconnectLabel = when {
+        permissionMissing -> Res.string.device_parity_cg_action_grant
+        bluetoothOff || locationOff -> Res.string.device_parity_cg_action_enable
+        else -> Res.string.device_parity_cg_reconnect
+    }
+    val hostSession = LocalDeviceHostSession.current
     LaunchedEffect(hostSession, linked, busy, connState, manualTrigger, isGen3Meter) {
         if (isGen3Meter) return@LaunchedEffect
         if (linked) {
@@ -222,7 +235,8 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         playing = currentMediaSnapshot?.playing == true,
     ) {
         Box(modifier.fillMaxSize().background(if (LocalMediaRootWallpaper.current) Color.Transparent else COUITheme.colorScheme.background)) {
-    CouiPage(title = stringResource(Res.string.device_parity_cg_title), onBack = onBack,
+    CouiPage(title = stringResource(gaugeTitle),
+        onBack = onBack, topBarStyle = CouiTopBarStyle.Small,
         modifier = Modifier.fillMaxSize().graphicsLayer {
             val scale = 1f + mediaPulseAmount * 0.004f
             scaleX = scale
@@ -283,7 +297,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                     ),
                 ) {
                     Text(
-                        text = stringResource(Res.string.device_parity_cg_reconnect),
+                        text = stringResource(reconnectLabel),
                         style = COUITheme.textStyles.bodyS.copy(fontWeight = FontWeight.Medium),
                     )
                 }
@@ -331,36 +345,6 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                                 color = COUITheme.colorScheme.labelTertiary,
                             )
                         }
-                    }
-                    if (!linked) {
-                        val effectiveReason = connReason.ifBlank { lastResultCode }
-                        val inProgress = busy || connState in setOf("connecting", "reconnecting", "authenticating", "subscribing")
-                        val statusText = when {
-                            inProgress -> when {
-                                connState == "reconnecting" -> stringResource(Res.string.device_wiring_gauge_reconnecting)
-                                effectiveReason == "scanning" -> stringResource(Res.string.device_wiring_gauge_scanning)
-                                connState == "authenticating" || effectiveReason == "authenticating" -> stringResource(Res.string.device_wiring_gauge_authenticating)
-                                connState == "subscribing" || effectiveReason == "subscribing" -> stringResource(Res.string.device_wiring_gauge_subscribing)
-                                else -> stringResource(Res.string.device_wiring_gauge_connecting)
-                            }
-                            effectiveReason in setOf("PERMISSION_REQUIRED", "permission_denied") -> stringResource(Res.string.device_wiring_gauge_permission)
-                            effectiveReason in setOf("BLUETOOTH_REQUIRED", "bluetooth_disabled") -> stringResource(Res.string.device_wiring_gauge_bluetooth)
-                            effectiveReason == "no_devices" -> stringResource(Res.string.device_wiring_gauge_no_devices)
-                            effectiveReason in setOf("missing_bluetooth_material", "missing_bluetooth_address", "material_encoding") -> stringResource(Res.string.device_wiring_gauge_material_missing)
-                            effectiveReason == "owner_not_verified" -> stringResource(Res.string.device_wiring_gauge_owner_required)
-                            effectiveReason in setOf("auth_failed", "auth_timeout", "challenge_invalid") || effectiveReason.startsWith("ble_auth_rejected") -> stringResource(Res.string.device_wiring_gauge_auth_failed)
-                            effectiveReason in setOf("connect_failed", "connect_timeout", "gatt_error", "service_missing", "notify_failed", "write_failed", "encode_failed") -> stringResource(Res.string.device_wiring_gauge_connect_failed)
-                            else -> stringResource(Res.string.device_wiring_gauge_disconnected)
-                        }
-                        val displayStatus = if (!inProgress && effectiveReason.isNotBlank() && effectiveReason != "disconnected" && effectiveReason != "idle") "$statusText ($effectiveReason)" else statusText
-                        Text(
-                            text = displayStatus,
-                            style = COUITheme.textStyles.bodyXS,
-                            color = if (inProgress) COUITheme.colorScheme.labelSecondary else COUITheme.colorScheme.error,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        )
                     }
                     DeviceGaugeSpeedDial(
                         value = metric("speedKph")?.let { androidDeviceNumber(it, 0) } ?: unknown,

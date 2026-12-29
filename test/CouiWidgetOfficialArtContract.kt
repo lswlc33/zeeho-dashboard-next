@@ -56,6 +56,42 @@ fun main() = runBlocking {
         kind = CouiVehicleStyle.Kind.Preset, presetUrl = "https://fixture.invalid/selected-picture.png")), "2D choice saved")
     syncCouiWidgetCar(context, current) { current }
     verify(encodedImage() == "https://fixture.invalid/selected-picture.png", "explicit 2D choice remains effective")
+
+    // Same vehicle and same filename: the widget must receive the newly saved contents.
+    val frame = NativeStore.active
+    val home = current.obj("vehicle_home")
+    val picture = kotlin.io.path.createTempFile().toFile()
+    CouiVehicleArtStore.picture = picture
+    val custom = CouiVehicleStyle.Choice(CouiVehicleStyle.Channel.Pic, CouiVehicleStyle.Kind.Custom, customName = "car.png")
+    HomeVehicleImageCache.fail = true
+    for (image in listOf("first picture", "replacement picture")) {
+        picture.writeText(image)
+        verify(CouiVehicleStyle.write(context, frame.vin, custom), "custom picture saved")
+        WidgetProviders.context = null
+        projectWidgetCar(context, frame, custom, home) { true }
+        verify(encodedImage() == image && WidgetProviders.context === context, "same-car replacement redraws the widget")
+    }
+    val preset = CouiVehicleStyle.Choice(CouiVehicleStyle.Channel.Pic, CouiVehicleStyle.Kind.Preset,
+        presetUrl = "https://fixture.invalid/preset.png")
+    picture.writeText("downloaded preset")
+    verify(CouiVehicleStyle.write(context, frame.vin, preset), "downloaded preset saved")
+    projectWidgetCar(context, frame, preset, home, presetPictureSaved = true) { true }
+    verify(encodedImage() == "downloaded preset", "saved preset reaches widget offline")
+    val afterPreset = WidgetCar.writes
+    projectWidgetCar(context, frame, custom, home) { true }
+    verify(WidgetCar.writes == afterPreset, "delayed custom save cannot overwrite newer preset")
+    HomeVehicleImageCache.fail = false
+    val official = CouiVehicleStyle.Choice(channel = CouiVehicleStyle.Channel.Pic)
+    verify(CouiVehicleStyle.write(context, frame.vin, official), "official picture selected again")
+    projectWidgetCar(context, frame, official, JSONObject()) { true }
+    verify(WidgetCar.writes == afterPreset, "missing official artwork never clears the last picture")
+    var live = true
+    HomeVehicleImageCache.beforeLoad = { live = false }
+    projectWidgetCar(context, frame, official, home) { live }
+    verify(WidgetCar.writes == afterPreset, "stale shared identity cannot replace the widget picture")
+    HomeVehicleImageCache.beforeLoad = null
+    projectWidgetCar(context, frame, official, home) { true }
+    verify(encodedImage() == "https://fixture.invalid/B.png", "returning to official art ignores the saved picture file")
     NativeStore.active = originalNative
     println("PASS: $checks official widget artwork integration checks (synthetic IO, production resolver/projection)")
 }

@@ -43,6 +43,10 @@ assert.match(widget,/final Context app = c\.getApplicationContext\(\)/,'旧桥�
 assert.match(widget,/CUSTOM_IO\.execute\(\(\) -> applyCustom\(app,/,'旧桥队列不捕获Activity context');
 const home=readFileSync(path.join(source,'CouiHomePage.kt'),'utf8');
 assert.match(home,/syncCouiWidgetCar\(context, state\) \{ repository\.state\.value \}/,'首页传入repository provider');
+const mediaHost=readFileSync(path.join(source,'AndroidMediaHostPort.kt'),'utf8');
+const saveArtwork=mediaHost.slice(mediaHost.indexOf("override suspend fun saveArtwork"),mediaHost.indexOf("override suspend fun copyText"));
+assert.match(saveArtwork,/CouiVehicleStyle\.write[\s\S]*if \(!written\) return false[\s\S]*scope\.launch[\s\S]*projectWidgetCar\(app, frame, choice,/, '仅在保存成功后由宿主同步所选立绘');
+assert.match(saveArtwork,/now\.accountEpoch == identity\.accountEpoch &&\s*now\.vehicleEpoch == identity\.vehicleEpoch && nativeMatches\(frame, now\)/, '核对共享仓库代次及原生会话');
 const commands=[
  {command:javac,args:['-encoding','UTF-8','-cp',gson,'-d',classes,...sources.filter(x=>x.endsWith('.java'))]},
  {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',

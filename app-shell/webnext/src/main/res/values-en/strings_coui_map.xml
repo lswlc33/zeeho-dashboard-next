@@ -46,4 +46,6 @@
     <string name="map_recenter_vehicle">Recenter on vehicle</string>
     <string name="map_recenter_me">Recenter on my location</string>
     <string name="map_nav_target_changed">The location or vehicle changed. Select navigation again.</string>
+    <string name="projection_tiles_unavailable">Map unavailable</string>
+    <string name="projection_tiles_attribution">© AMap</string>
 </resources>

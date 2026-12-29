@@ -93,7 +93,6 @@ object CouiVehicleSettingResolver {
     fun orderForDisplay(rows: List<ResolvedVehicleEntry>): List<ResolvedVehicleEntry> = rows.sortedBy(::displayPriority)
 
     private fun modelAllowed(spec: VehicleSetting, model: String): Boolean =
-        (spec.rowKey != "custom-drive-mode" || CouiVehicleSettingPolicy.customDriveModeSupported(model)) &&
         (!spec.modelAe7 || CouiVehicleSettingPolicy.isAe7(model)) &&
             (!spec.modelJoystick || CouiVehicleSettingPolicy.isJoystick(model)) &&
             (spec.key != "radarRcw" || !CouiVehicleSettingPolicy.isAe5(model))
@@ -294,8 +293,7 @@ object CouiVehicleSettingResolver {
             }
             val open = setting?.canOpen ?: when (definition.id) {
                 // 控制器、自定义模式及感应解锁 2.0/3.0 入口可打开查看说明，目标页面仍执行自己的能力与写入门禁。
-                "local-controller", "inductive-unlock", "inductive-unlock-3" -> !rowContext.demo
-                "custom-drive-mode" -> !rowContext.demo && CouiVehicleSettingPolicy.customDriveModeSupported(rowContext.model)
+                "local-controller", "inductive-unlock", "inductive-unlock-3", "custom-drive-mode" -> !rowContext.demo
                 else -> enabled
             }
             return ResolvedVehicleEntry(definition, setting, enabled, open,

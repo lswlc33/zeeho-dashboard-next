@@ -20,7 +20,7 @@ for (const title of ['projection_mirror_title', 'projection_car_link_title', 'pr
   assert.match(zh, new RegExp(`name="${title}"`));
   assert.match(en, new RegExp(`name="${title}"`));
 }
-for (const token of ['ProjectionMode.Mirror', 'ProjectionMode.CarLink', 'ProjectionHeroCard', 'ProjectionPreviewCard', 'ProjectionLogCard', 'FloatingEditToolbar', 'floatingToolbarScrim = true', 'defaultWindowInsetsPadding = false', 'projection_one_tap']) {
+for (const token of ['ProjectionMode.Mirror', 'ProjectionMode.CarLink', 'ProjectionStepCard', 'ProjectionPreviewCard', 'ProjectionLogCard', 'FloatingEditToolbar', 'floatingToolbarScrim = true', 'defaultWindowInsetsPadding = false', 'projection_one_tap']) {
   assert.ok(workspace.includes(token), `workspace missing ${token}`);
 }
 // The navigation workspace is its own page and must carry the same shell pieces.
@@ -55,14 +55,15 @@ assert.doesNotMatch(workspace, /takeLast\(20\)/);
 // The mirror / car link workspace never falls back to a navigation placeholder preview.
 assert.doesNotMatch(workspace, /ProjectionMapPreview/);
 assert.doesNotMatch(workspace, /ProjectionLandscapeViewer/);
-assert.match(workspace, /host\.Preview\(modifier\)/);
+assert.ok(workspace.includes('host.PreviewWithFrameState(modifier) { actualPreviewFrame = it }'));
+assert.ok(workspace.includes('host.Preview(Modifier.fillMaxSize())'));
 assert.match(workspace, /Res\.string\.projection_preview_empty/);
 // 占位与画面共用同一圆角：未出帧（或未启动）时用占位盖住黑色 Surface，出帧后原位替换。
 assert.match(host, /PREVIEW_CORNER_RADIUS: androidx\.compose\.ui\.unit\.Dp = 22\.dp/);
 assert.match(workspace, /cornerRadius = PREVIEW_CORNER_RADIUS/);
 assert.match(workspace, /clip\(RoundedCornerShape\(PREVIEW_CORNER_RADIUS\)\)/);
 assert.match(workspace, /if \(!previewAvailable \|\| !frameReady\)/);
-assert.match(workspace, /frameReady = snapshot\.firstFrame/);
+assert.ok(workspace.includes('frameReady = pageSnapshot?.firstFrame == true || castPreviewReady || actualPreviewFrame'));
 assert.match(workspace, /labelPrimary\.copy\(alpha = 0\.05f\)/);
 assert.doesNotMatch(workspace, /backgroundWithCard/);
 assert.match(androidHost, /clipToOutline = true/);

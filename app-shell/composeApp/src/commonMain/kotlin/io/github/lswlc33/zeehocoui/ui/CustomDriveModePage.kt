@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +53,9 @@ import io.github.lswlc33.zeehocoui.data.CustomDriveModePolicy.DrivingModeItem
 import io.github.lswlc33.zeehocoui.data.CustomDriveModePolicy.PowerCurvePoint
 import io.github.lswlc33.zeehocoui.data.CustomDriveModePolicy.SpeedRange
 import io.github.lswlc33.zeehocoui.data.CustomDriveModePolicy.ToggleDecision
+import io.github.lswlc33.zeehocoui.data.appVehicleSettingsModel
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
@@ -85,11 +88,10 @@ import kotlin.math.roundToInt
 private data class CdmSnapshot(
     val identity: AppFeatureIdentity,
     val vin: String,
-    val shared: Boolean,
     val capabilities: Capabilities,
     val modes: List<DrivingModeItem>,
     val modeSpeeds: Map<DrivingModeCode, Int?>,
-    val error: String? = null,
+    val incomplete: Boolean,
 )
 
 private data class CdmPendingToggle(val item: DrivingModeItem, val targetEnabled: Boolean)
@@ -103,82 +105,51 @@ internal fun CustomDriveModePage(
     modifier: Modifier = Modifier,
     onOpenMode: ((DrivingModeCode) -> Unit)? = null,
     searchFocus: String? = null,
+    initialDetailMode: DrivingModeCode? = null,
 ) {
-    val listState = rememberLazyListState()
-    val flashAlpha = rememberSubpageSearchFlashAlpha(searchFocus != null, listState, if ((state.accountsLoaded && state.accounts.isEmpty()) || state.vehicle == null) 2 else 1)
-    val highlightColor = searchFocusHighlightColor()
-    val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
+    val isPreview = state.accountsLoaded && state.accounts.isEmpty()
+    val identityKey = AppFeatureIdentity(
+        state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin, state.accountEpoch, state.vehicleEpoch,
+    )
+    val scope = key(identityKey) { rememberCoroutineScope() }
+    val snackbar = remember(identityKey) { SnackbarHostState() }
     val registerBack = LocalRideBackHandler.current
+    val modelSupported = CouiVehicleSettingPolicy.customDriveModeSupported(appVehicleSettingsModel(state))
 
-    val isPreview = (state.accountsLoaded && state.accounts.isEmpty()) || state.vehicle == null
-    val identityKey = Triple(state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin)
-
-    var refreshToken by remember { mutableIntStateOf(0) }
+    var refreshToken by remember(identityKey) { mutableIntStateOf(0) }
     var loading by remember(identityKey) { mutableStateOf(!isPreview) }
     var writing by remember(identityKey) { mutableStateOf(false) }
     var snapshot by remember(identityKey) { mutableStateOf<CdmSnapshot?>(null) }
-    var editingMode by remember(identityKey) { mutableStateOf<DrivingModeCode?>(null) }
+    var editingMode by remember(identityKey, initialDetailMode) { mutableStateOf(initialDetailMode) }
 
     var pendingToggle by remember(identityKey) { mutableStateOf<CdmPendingToggle?>(null) }
     var speedEditor by remember(identityKey) { mutableStateOf<CdmPendingSpeedEdit?>(null) }
-    var speedDraft by remember(identityKey) { mutableIntStateOf(50) }
+    var speedDraft by remember(identityKey) { mutableIntStateOf(0) }
     var pendingSpeedConfirm by remember(identityKey) { mutableStateOf<Pair<DrivingModeCode, Int>?>(null) }
 
     suspend fun loadSnapshot(): CdmSnapshot? = coroutineScope {
-        val identity = repository.captureFeatureIdentity()
-        val currentState = repository.state.value
-        val vehicle = currentState.vehicle ?: return@coroutineScope null
-        if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
-
-        val itemsDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_items") }.getOrNull() }
-        val infoDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_info") }.getOrNull() }
-        val modesDeferred = async { runCatching { repository.callFeature(identity, "custom_driving_mode") }.getOrNull() }
-
-        val itemsReply = itemsDeferred.await()
-        val infoReply = infoDeferred.await()
-        val modesReply = modesDeferred.await()
-
-        if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
-
-        // A failed current read is failure, never a retained response masquerading as Ready.
-        // callFeature already binds each reply to this identity; live additionally rejects auth,
-        // retained and stale envelopes before they can become capability evidence.
-        val itemsLive = itemsReply?.live == true && itemsReply.data is kotlinx.serialization.json.JsonArray
-        val infoLive = infoReply?.live == true && infoReply.data is JsonObject
-        val modesLive = modesReply?.live == true
-        val itemsData = itemsReply?.takeIf { itemsLive }?.data
-        val infoData = infoReply?.takeIf { infoLive }?.data as? JsonObject
-
-        val capabilities = CustomDriveModePolicy.parseCapabilities(itemsData)
-        val parsedModes = if (modesLive) {
-            CustomDriveModePolicy.parseModes(modesReply!!.data, capabilities.customSpeedRange)
-        } else {
-            emptyList()
+        val identity = identityKey
+        if (state.vehicle == null || !repository.featureIdentityCurrent(identity)) return@coroutineScope null
+        suspend fun read(endpoint: String) = try {
+            repository.callFeature(identity, endpoint).takeIf { it.live }?.data
+        } catch (_: AppFailure) {
+            null
         }
-        val modeSpeeds = CustomDriveModePolicy.parseModeSpeeds(infoData)
-        val error = when {
-            modesReply != null && !modesLive && capabilities.supportsDrivingModeSetting ->
-                modesReply.message.ifBlank { null }
-            infoReply != null && !infoLive -> infoReply.message.ifBlank { null }
-            itemsReply != null && !itemsLive -> itemsReply.message.ifBlank { null }
-            else -> null
-        }
+        val itemsDeferred = async { read("vehicle_set_items") }
+        val infoDeferred = async { read("vehicle_set_info") }
+        val modesDeferred = async { read("custom_driving_mode") }
 
+        val items = itemsDeferred.await() as? JsonArray
+        val info = infoDeferred.await() as? JsonObject
+        val modes = CustomDriveModePolicy.parseModes(modesDeferred.await())
+        if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
         CdmSnapshot(
             identity = identity,
-            vin = vehicle.vin,
-            shared = vehicle.shared,
-            capabilities = capabilities,
-            modes = parsedModes,
-            modeSpeeds = modeSpeeds,
-            error = error ?: when {
-                !modesLive -> modesReply?.message?.ifBlank { "获取驾驶模式失败" }
-                !infoLive -> infoReply?.message?.ifBlank { "车辆设置读取失败" }
-                !itemsLive -> itemsReply?.message?.ifBlank { "车辆能力读取失败" }
-                parsedModes.isEmpty() -> "未读取到驾驶模式"
-                else -> null
-            },
+            vin = identity.vin,
+            capabilities = CustomDriveModePolicy.parseCapabilities(items),
+            modes = modes,
+            modeSpeeds = CustomDriveModePolicy.parseModeSpeeds(info),
+            incomplete = items == null || info == null || modes.isEmpty() || modes.any { it.mode.custom && it.param == null },
         )
     }
 
@@ -201,22 +172,23 @@ internal fun CustomDriveModePage(
             repository.cancelFeatureWrite(ticket.id)
         }
         if (!repository.featureIdentityCurrent(identity)) return false to ""
-        if (!reply.ok || reply.data.toString() == "false") {
+        if (!reply.live || reply.data.toString() == "false") {
             return false to reply.message.ifBlank { reply.code }
         }
         for (attempt in 0 until 3) {
             if (attempt > 0) delay(650L)
             if (!repository.featureIdentityCurrent(identity)) return false to ""
             val refreshed = loadSnapshot() ?: return false to ""
-            snapshot = refreshed
-            if (matcher(refreshed)) {
+            val verified = matcher(refreshed)
+            if (verified || attempt == 2) snapshot = refreshed
+            if (verified) {
                 return true to getString(Res.string.cdm_saved_verified)
             }
         }
         return true to getString(Res.string.cdm_saved_pending)
     }
 
-    LaunchedEffect(identityKey, refreshToken, isPreview) {
+    LaunchedEffect(identityKey, refreshToken, isPreview, state.vehicle != null) {
         if (isPreview) {
             loading = false
             snapshot = null
@@ -230,27 +202,13 @@ internal fun CustomDriveModePage(
         }
     }
 
-    val capabilities = snapshot?.capabilities ?: Capabilities(
-        hasItemsEvidence = true,
-        supportsDrivingModeSetting = true,
-        supportsCustomDrivingMode = true,
-        supportsCustomizeMaxSpeed = true,
-        supportedModes = DrivingModeCode.entries.toSet(),
-        customFeatures = CustomDriveModePolicy.DEFAULT_CUSTOM_FEATURES,
-        customFeatureEvidence = true,
-    )
-
-    val canEdit = !isPreview && snapshot != null && !writing
-    val displayModes: List<DrivingModeItem> = remember(snapshot, isPreview) {
-        if (isPreview) {
-            CustomDriveModePolicy.sampleModes().filter { it.mode.toggleable }
-        } else {
-            val byCode = snapshot?.modes.orEmpty().associateBy { it.mode }
-            DrivingModeCode.entries.filter { it.toggleable }.map { code ->
-                byCode[code] ?: DrivingModeItem(id = null, mode = code, enabled = false, param = null)
-            }
-        }
+    val capabilities = snapshot?.capabilities ?: Capabilities()
+    val canEdit = modelSupported && !isPreview && snapshot != null && !writing && !loading
+    val displayModes = remember(snapshot, isPreview) {
+        CustomDriveModePolicy.displayModes(if (isPreview) CustomDriveModePolicy.sampleModes() else snapshot?.modes.orEmpty())
     }
+    fun canToggle(item: DrivingModeItem): Boolean = canEdit && item.canToggle &&
+        (!item.mode.custom || (item.param != null && item.param.maxSpeed in capabilities.customSpeedRange.min..capabilities.customSpeedRange.max))
 
     val displaySpeeds: Map<DrivingModeCode, Int?> = remember(snapshot, isPreview) {
         if (isPreview) {
@@ -264,26 +222,49 @@ internal fun CustomDriveModePage(
         }
     }
 
-    val activeEditItem = editingMode?.let { code -> displayModes.firstOrNull { it.mode == code } }
-    if (activeEditItem != null && activeEditItem.mode.custom) {
-        DisposableEffect(activeEditItem.mode, writing) {
-            registerBack?.invoke {
-                if (!writing) editingMode = null
-                true
-            }
-            onDispose { registerBack?.invoke(null) }
+    val activeEditItem = displayModes.firstOrNull { it.mode == editingMode }
+    if (activeEditItem != null) {
+        fun exitDetail() {
+            if (initialDetailMode == null) editingMode = null else onBack()
         }
-        val detailReadOnly = isPreview || snapshot == null || activeEditItem.param == null
+        if (initialDetailMode == null || writing) {
+            DisposableEffect(registerBack) {
+                registerBack { if (!writing && initialDetailMode == null) editingMode = null }
+                onDispose { registerBack(null) }
+            }
+        }
+        val initial = activeEditItem.param
+        if (initial == null) {
+            CouiPage(
+                title = cdmModeTitle(activeEditItem),
+                onBack = { if (!writing) exitDetail() },
+                modifier = modifier,
+                snackbarHostState = snackbar,
+            ) {
+                item {
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        CdmInfoBanner(stringResource(if (loading) Res.string.cdm_loading else Res.string.cdm_params_unavailable))
+                    }
+                }
+            }
+            return
+        }
+        val readOnlyReason = when {
+            isPreview -> Res.string.cdm_readonly_banner
+            !modelSupported -> Res.string.cdm_model_readonly
+            initial.maxSpeed !in capabilities.customSpeedRange.min..capabilities.customSpeedRange.max -> Res.string.cdm_params_unavailable
+            else -> null
+        }
         CdmDetailScreen(
-            item = activeEditItem,
+            initial = initial,
             capabilities = capabilities,
-            readOnly = detailReadOnly,
+            readOnlyReason = readOnlyReason,
             writing = writing,
             snackbar = snackbar,
-            onBack = { if (!writing) editingMode = null },
+            onBack = { if (!writing) exitDetail() },
             onSave = { editedParam ->
                 val currentSnap = snapshot ?: return@CdmDetailScreen
-                if (writing || detailReadOnly) return@CdmDetailScreen
+                if (!canEdit || readOnlyReason != null || writing) return@CdmDetailScreen
                 writing = true
                 scope.launch {
                     try {
@@ -293,7 +274,6 @@ internal fun CustomDriveModePage(
                             editedParam,
                             currentSnap.capabilities.customSpeedRange,
                         )
-                        val expectedSpeed = editedParam.effectiveMaxSpeed(currentSnap.capabilities.customSpeedRange)
                         val (ok, msg) = confirmedWrite(
                             currentSnap.identity,
                             "set_custom_driving_mode_setting",
@@ -305,14 +285,17 @@ internal fun CustomDriveModePage(
                                 updated.throttleSen == editedParam.throttleSen &&
                                 updated.eleBrake == editedParam.eleBrake &&
                                 updated.eleTcs == editedParam.eleTcs &&
-                                updated.maxSpeed == expectedSpeed &&
+                                updated.maxSpeed == editedParam.maxSpeed &&
                                 updated.powerCurve == editedParam.powerCurve
                         }
                         if (msg.isNotBlank()) snackbar.showSnackbar(msg)
-                        if (ok) editingMode = null
+                        if (!ok || !repository.featureIdentityCurrent(currentSnap.identity)) return@launch
                     } finally {
                         writing = false
                     }
+                    // The host back callback dispatches through the registered handler first.
+                    registerBack(null)
+                    exitDetail()
                 }
             },
             modifier = modifier,
@@ -320,6 +303,19 @@ internal fun CustomDriveModePage(
         return
     }
 
+    val listState = rememberLazyListState()
+    val banner = when {
+        isPreview -> Res.string.cdm_readonly_banner
+        loading -> Res.string.cdm_loading
+        !modelSupported -> Res.string.cdm_model_readonly
+        snapshot?.incomplete != false -> Res.string.cdm_incomplete
+        else -> null
+    }
+    val focusIndex = if (searchFocus == "cdm-modes") displayModes.indexOfFirst { it.mode.custom } else 0
+    val flashAlpha = rememberSubpageSearchFlashAlpha(
+        searchFocus != null && !loading, listState, focusIndex + if (banner == null) 1 else 2,
+    )
+    val highlightColor = searchFocusHighlightColor()
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loading || writing) { refreshToken++ }
 
     CouiPage(
@@ -327,6 +323,7 @@ internal fun CustomDriveModePage(
         onBack = onBack,
         modifier = modifier,
         snackbarHostState = snackbar,
+        listState = listState,
         refreshing = pullRefreshing,
         onRefresh = onPullRefresh,
         overlays = {
@@ -347,7 +344,7 @@ internal fun CustomDriveModePage(
                     },
                     positive = DialogButtonBarAction(
                         stringResource(Res.string.cdm_confirm),
-                        enabled = canEdit && displayModes.any { it == toggle?.item && it.switchReported },
+                        enabled = displayModes.any { it == toggle?.item && canToggle(it) },
                         recommended = true,
                     ) {
                         val target = toggle ?: return@DialogButtonBarAction
@@ -513,10 +510,10 @@ internal fun CustomDriveModePage(
             }
         },
     ) {
-        if (isPreview) {
+        if (banner != null) {
             item(key = "readonly-tip") {
                 Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                    CdmInfoBanner(text = stringResource(Res.string.cdm_readonly_banner))
+                    CdmInfoBanner(text = stringResource(banner))
                 }
             }
         }
@@ -530,16 +527,18 @@ internal fun CustomDriveModePage(
                 val modeSpeed = displaySpeeds[item.mode]
                 val title = cdmModeTitle(item)
                 val desc = cdmModeDescription(item.mode)
-                val focusModeCard = searchFocus != null && (item.mode == DrivingModeCode.CUSTOM_M1 || (searchFocus == "custom-drive-mode" && displayModes.firstOrNull()?.mode == item.mode))
+                val focusModeCard = searchFocus != null && displayModes[focusIndex].mode == item.mode
 
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).searchFocusFlashOverlay(if (focusModeCard) flashAlpha else 0f, highlightColor, 18.dp)) {
                     CardListGroup {
                         item {
-                            SwitchPreference(
+                            if (!isPreview && !item.switchReported) {
+                                BasicComponent(title = title, summary = desc, endActions = { Text(text = "—") })
+                            } else SwitchPreference(
                                 title = title,
                                 summary = desc,
                                 checked = item.enabled,
-                                enabled = canEdit && item.switchReported,
+                                enabled = canToggle(item),
                                 onCheckedChange = { targetEnabled ->
                                     when (CustomDriveModePolicy.evaluateToggle(displayModes, item.mode, targetEnabled)) {
                                         ToggleDecision.ALLOWED -> pendingToggle = CdmPendingToggle(item, targetEnabled)
@@ -590,10 +589,10 @@ internal fun CustomDriveModePage(
                             item {
                                 ArrowPreference(
                                     title = stringResource(Res.string.cdm_drive_params),
-                                    enabled = canEdit && item.param != null,
+                                    enabled = !loading && !writing && item.param != null,
                                     endActions = {
                                         Text(
-                                            text = stringResource(Res.string.cdm_go_setting),
+                                            text = if (item.param == null) "—" else stringResource(Res.string.cdm_go_setting),
                                             style = COUITheme.textStyles.bodyM,
                                             color = COUITheme.colorScheme.labelTertiary,
                                         )
@@ -611,9 +610,9 @@ internal fun CustomDriveModePage(
 
 @Composable
 private fun CdmDetailScreen(
-    item: DrivingModeItem,
+    initial: CustomDriveModeParam,
     capabilities: Capabilities,
-    readOnly: Boolean,
+    readOnlyReason: org.jetbrains.compose.resources.StringResource?,
     writing: Boolean,
     snackbar: SnackbarHostState,
     onBack: () -> Unit,
@@ -622,19 +621,19 @@ private fun CdmDetailScreen(
 ) {
     val haptic = rememberCouiHaptic()
     val speedRange = capabilities.customSpeedRange
-    val initial = remember(item) { item.param ?: CustomDriveModePolicy.defaultCustomParam(item.mode, speedRange) }
+    val editable = readOnlyReason == null && !writing
     val useDefaultFeatures = !capabilities.customFeatureEvidence || capabilities.customFeatures.isEmpty()
     fun showFeature(code: String): Boolean = useDefaultFeatures || capabilities.supportsCustomFeature(code)
 
     val modeName = initial.modeName
-    var energyLevel by remember(item) { mutableIntStateOf(initial.energyRecLevel.coerceIn(0, 4)) }
-    var powerCurve by remember(item) { mutableStateOf(CustomDriveModePolicy.normalizedCurve(initial.powerCurve)) }
-    var maxSpeed by remember(item) { mutableIntStateOf(initial.effectiveMaxSpeed(speedRange)) }
-    var throttleSen by remember(item) { mutableIntStateOf(initial.throttleSen) }
-    var eleBrake by remember(item) { mutableStateOf(initial.eleBrake == 1) }
-    var eleTcs by remember(item) { mutableStateOf(initial.eleTcs == 1) }
-    var activeCurveIndex by remember(item) { mutableStateOf<Int?>(null) }
-    var showSaveConfirm by remember(item) { mutableStateOf(false) }
+    var energyLevel by remember(initial) { mutableIntStateOf(initial.energyRecLevel.coerceIn(0, 4)) }
+    var powerCurve by remember(initial) { mutableStateOf(CustomDriveModePolicy.normalizedCurve(initial.powerCurve)) }
+    var maxSpeed by remember(initial) { mutableIntStateOf(initial.maxSpeed) }
+    var throttleSen by remember(initial) { mutableIntStateOf(initial.throttleSen) }
+    var eleBrake by remember(initial) { mutableStateOf(initial.eleBrake == 1) }
+    var eleTcs by remember(initial) { mutableStateOf(initial.eleTcs == 1) }
+    var activeCurveIndex by remember(initial) { mutableStateOf<Int?>(null) }
+    var showSaveConfirm by remember(initial) { mutableStateOf(false) }
 
     val energyLabels = listOf(
         stringResource(Res.string.cdm_energy_off),
@@ -684,7 +683,7 @@ private fun CdmDetailScreen(
                     },
                     positive = DialogButtonBarAction(
                         stringResource(Res.string.cdm_confirm),
-                        enabled = !writing,
+                        enabled = editable,
                         recommended = true,
                     ) {
                         showSaveConfirm = false
@@ -694,10 +693,10 @@ private fun CdmDetailScreen(
             }
         },
     ) {
-        if (readOnly) {
+        if (readOnlyReason != null) {
             item(key = "detail-readonly") {
                 Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                    CdmInfoBanner(text = stringResource(Res.string.cdm_readonly_banner))
+                    CdmInfoBanner(text = stringResource(readOnlyReason))
                 }
             }
         }
@@ -737,7 +736,7 @@ private fun CdmDetailScreen(
                                 steps = 3,
                                 showKeyPoints = true,
                                 hapticEffect = SliderDefaults.SliderHapticEffect.Step,
-                                enabled = !writing,
+                                enabled = editable,
                             )
                         }
                     }
@@ -762,7 +761,7 @@ private fun CdmDetailScreen(
                                             color = COUITheme.colorScheme.primary,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .clickable(enabled = !writing) {
+                                                .clickable(enabled = editable) {
                                                     powerCurve = CustomDriveModePolicy.defaultLinearCurve()
                                                     activeCurveIndex = null
                                                     haptic(CouiHapticEffect.Switch)
@@ -800,7 +799,7 @@ private fun CdmDetailScreen(
                             CdmPowerCurveEditor(
                                 points = powerCurve,
                                 activeIndex = activeCurveIndex,
-                                enabled = !writing,
+                                enabled = editable,
                                 onPointChanged = { idx, rawOut ->
                                     activeCurveIndex = idx
                                     val updated = CustomDriveModePolicy.updatePowerCurvePoint(powerCurve, idx, rawOut)
@@ -863,7 +862,7 @@ private fun CdmDetailScreen(
                                 },
                                 valueRange = speedRange.min.toFloat()..speedRange.max.toFloat(),
                                 hapticEffect = SliderDefaults.SliderHapticEffect.Edge,
-                                enabled = !writing,
+                                enabled = editable,
                                 modifier = Modifier.fillMaxWidth().onSizeChanged { detailSliderHeightPx = it.height },
                             )
                         }
@@ -892,7 +891,7 @@ private fun CdmDetailScreen(
                                 steps = 1,
                                 showKeyPoints = true,
                                 hapticEffect = SliderDefaults.SliderHapticEffect.Step,
-                                enabled = !writing,
+                                enabled = editable,
                             )
                         }
                     }
@@ -913,7 +912,7 @@ private fun CdmDetailScreen(
                                     summary = stringResource(Res.string.cdm_param_ele_brake_desc),
                                     checked = eleBrake,
                                     onCheckedChange = { eleBrake = it },
-                                    enabled = !writing,
+                                    enabled = editable,
                                 )
                             }
                         }
@@ -924,7 +923,7 @@ private fun CdmDetailScreen(
                                     summary = stringResource(Res.string.cdm_param_etcs_desc),
                                     checked = eleTcs,
                                     onCheckedChange = { eleTcs = it },
-                                    enabled = !writing,
+                                    enabled = editable,
                                 )
                             }
                         }
@@ -937,7 +936,7 @@ private fun CdmDetailScreen(
             Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
                 Button(
                     onClick = { showSaveConfirm = true },
-                    enabled = !readOnly && !writing,
+                    enabled = editable,
                     colors = ButtonDefaults.buttonColorsPrimary(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -1141,157 +1140,4 @@ private fun cdmModeDescription(mode: DrivingModeCode): String = when (mode) {
     DrivingModeCode.STREET -> stringResource(Res.string.cdm_mode_street_desc)
     DrivingModeCode.SPORT -> stringResource(Res.string.cdm_mode_sport_desc)
     DrivingModeCode.CUSTOM_M1, DrivingModeCode.CUSTOM_M2 -> stringResource(Res.string.cdm_mode_custom_desc)
-}
-
-@Composable
-internal fun CustomDriveModeDetailRoutePage(
-    modeWire: String,
-    repository: AppRepository,
-    state: AppState,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
-    val targetMode = remember(modeWire) {
-        DrivingModeCode.fromWire(modeWire)?.takeIf { it.custom } ?: DrivingModeCode.CUSTOM_M1
-    }
-    val isPreview = (state.accountsLoaded && state.accounts.isEmpty()) || state.vehicle == null
-    val identityKey = Triple(state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin)
-
-    var writing by remember(identityKey, targetMode) { mutableStateOf(false) }
-    var snapshot by remember(identityKey, targetMode) { mutableStateOf<CdmSnapshot?>(null) }
-
-    suspend fun loadSnapshot(): CdmSnapshot? = coroutineScope {
-        val identity = repository.captureFeatureIdentity()
-        val vehicle = repository.state.value.vehicle ?: return@coroutineScope null
-        if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
-
-        // Detail route must obtain every capability input in this read; cached responses are
-        // never promoted to current evidence after a failed or skipped request.
-        val itemsDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_items") }.getOrNull() }
-        val infoDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_info") }.getOrNull() }
-        val modesDeferred = async { runCatching { repository.callFeature(identity, "custom_driving_mode") }.getOrNull() }
-
-        val itemsReply = itemsDeferred.await()
-        val infoReply = infoDeferred.await()
-        val modesReply = modesDeferred.await()
-        if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
-
-        val itemsLive = itemsReply?.live == true && itemsReply.data is kotlinx.serialization.json.JsonArray
-        val infoLive = infoReply?.live == true && infoReply.data is JsonObject
-        val modesLive = modesReply?.live == true
-        val itemsData = itemsReply?.takeIf { itemsLive }?.data
-        val infoData = infoReply?.takeIf { infoLive }?.data as? JsonObject
-        val capabilities = CustomDriveModePolicy.parseCapabilities(itemsData)
-        val parsedModes = if (modesLive) {
-            CustomDriveModePolicy.parseModes(modesReply!!.data, capabilities.customSpeedRange)
-        } else emptyList()
-
-        CdmSnapshot(
-            identity = identity,
-            vin = vehicle.vin,
-            shared = vehicle.shared,
-            capabilities = capabilities,
-            modes = parsedModes,
-            modeSpeeds = CustomDriveModePolicy.parseModeSpeeds(infoData),
-            error = when {
-                !modesLive -> modesReply?.message?.ifBlank { "获取驾驶模式失败" }
-                !infoLive -> infoReply?.message?.ifBlank { "车辆设置读取失败" }
-                !itemsLive -> itemsReply?.message?.ifBlank { "车辆能力读取失败" }
-                parsedModes.isEmpty() -> "未读取到驾驶模式"
-                else -> null
-            },
-        )
-    }
-
-    LaunchedEffect(identityKey, targetMode, isPreview) {
-        if (!isPreview) snapshot = loadSnapshot()
-    }
-
-    val capabilities = snapshot?.capabilities ?: Capabilities(
-        hasItemsEvidence = true,
-        supportsDrivingModeSetting = true,
-        supportsCustomDrivingMode = true,
-        supportsCustomizeMaxSpeed = true,
-        supportedModes = DrivingModeCode.entries.toSet(),
-        customFeatures = CustomDriveModePolicy.DEFAULT_CUSTOM_FEATURES,
-        customFeatureEvidence = true,
-    )
-    val reportedItem = remember(snapshot, targetMode) {
-        snapshot?.modes?.firstOrNull { it.mode == targetMode }
-    }
-    val detailReadOnly = isPreview || snapshot == null || reportedItem?.param == null
-    val activeItem = remember(reportedItem, isPreview, targetMode) {
-        reportedItem
-            ?: CustomDriveModePolicy.sampleModes().firstOrNull { it.mode == targetMode }
-            ?: DrivingModeItem(null, targetMode, false, CustomDriveModePolicy.defaultCustomParam(targetMode))
-    }
-
-    CdmDetailScreen(
-        item = activeItem,
-        capabilities = capabilities,
-        readOnly = detailReadOnly,
-        writing = writing,
-        snackbar = snackbar,
-        onBack = { if (!writing) onBack() },
-        onSave = { editedParam ->
-            val currentSnap = snapshot ?: return@CdmDetailScreen
-            if (writing || detailReadOnly) return@CdmDetailScreen
-            writing = true
-            scope.launch {
-                try {
-                    val body = CustomDriveModePolicy.settingBody(
-                        currentSnap.vin,
-                        activeItem,
-                        editedParam,
-                        currentSnap.capabilities.customSpeedRange,
-                    )
-                    val ticket = try {
-                        repository.prepareFeatureWrite(currentSnap.identity, "set_custom_driving_mode_setting", body = body)
-                    } catch (f: AppFailure) {
-                        snackbar.showSnackbar(f.message ?: f.code); return@launch
-                    }
-                    val reply = try {
-                        repository.confirmFeatureWrite(ticket.id)
-                    } catch (f: AppFailure) {
-                        snackbar.showSnackbar(f.message ?: f.code); return@launch
-                    } finally {
-                        repository.cancelFeatureWrite(ticket.id)
-                    }
-                    if (!repository.featureIdentityCurrent(currentSnap.identity)) return@launch
-                    if (!reply.ok || reply.data.toString() == "false") {
-                        snackbar.showSnackbar(reply.message.ifBlank { reply.code }); return@launch
-                    }
-                    val expectedSpeed = editedParam.effectiveMaxSpeed(currentSnap.capabilities.customSpeedRange)
-                    var verified = false
-                    for (attempt in 0 until 3) {
-                        if (attempt > 0) delay(650L)
-                        if (!repository.featureIdentityCurrent(currentSnap.identity)) return@launch
-                        val refreshed = loadSnapshot() ?: return@launch
-                        snapshot = refreshed
-                        val updated = refreshed.modes.firstOrNull { it.mode == targetMode }?.param
-                        if (updated != null &&
-                            updated.energyRecLevel == editedParam.energyRecLevel &&
-                            updated.throttleSen == editedParam.throttleSen &&
-                            updated.eleBrake == editedParam.eleBrake &&
-                            updated.eleTcs == editedParam.eleTcs &&
-                            updated.maxSpeed == expectedSpeed &&
-                            updated.powerCurve == editedParam.powerCurve
-                        ) {
-                            verified = true
-                            break
-                        }
-                    }
-                    snackbar.showSnackbar(
-                        getString(if (verified) Res.string.cdm_saved_verified else Res.string.cdm_saved_pending),
-                    )
-                    onBack()
-                } finally {
-                    writing = false
-                }
-            }
-        },
-        modifier = modifier,
-    )
 }

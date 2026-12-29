@@ -77,7 +77,7 @@ test('unified projection routes use the shared workspace and host boundary', asy
   assert.match(routing, /root == "projection_navigation" -> ProjectionNavigationPage\(repository, state, onBack, onOpen\)/);
   assert.match(routing, /root == "projection_settings" -> ProjectionSettingsPage/);
   assert.match(workspace, /LocalProjectionHostPort\.current/);
-  assert.match(workspace, /ProjectionHeroCard/);
+  assert.match(workspace, /ProjectionStepCard/);
   assert.match(workspace, /ProjectionLogCard/);
   assert.match(workspace, /FloatingEditToolbar/);
   assert.match(host, /suspend fun requestScreenCapturePermission/);

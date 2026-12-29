@@ -8,7 +8,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
@@ -47,16 +51,15 @@ public object CustomDriveModePolicy {
         public val energyRecLevel: Int,
         public val powerCurve: List<PowerCurvePoint>,
         public val maxSpeed: Int,
-        public val maxSpeedPercent: Int = 100,
+        public val maxSpeedPercent: Int? = null,
         public val throttleSen: Int = 3,
         public val eleBrake: Int = 1,
-        public val tcs: Int = 1,
+        public val tcs: Int? = null,
         public val eleTcs: Int = 1,
-        public val abs: Int = 1,
+        public val abs: Int? = null,
         public val isSetParam: Int = 1,
     ) {
-        public fun effectiveMaxSpeed(range: SpeedRange): Int =
-            if (maxSpeed in range.min..range.max) maxSpeed else range.max
+        public val canToggle: Boolean get() = maxSpeedPercent != null && tcs != null && abs != null
     }
 
     public data class DrivingModeItem(
@@ -65,25 +68,21 @@ public object CustomDriveModePolicy {
         public val enabled: Boolean,
         public val param: CustomDriveModeParam?,
         public val switchReported: Boolean = false,
-    )
+    ) {
+        public val canToggle: Boolean get() = mode.toggleable && switchReported && (!mode.custom || param?.canToggle == true)
+    }
 
     public enum class CapabilityState { True, False, Unknown }
 
     public data class Capabilities(
-        public val hasItemsEvidence: Boolean = false,
         public val supportsDrivingModeSetting: Boolean = false,
-        public val supportsCustomDrivingMode: Boolean = false,
-        public val supportsCustomizeMaxSpeed: Boolean = false,
         public val supportedModes: Set<DrivingModeCode> = emptySet(),
         public val customFeatures: Set<String> = emptySet(),
         public val customSpeedRange: SpeedRange = DEFAULT_CUSTOM_SPEED_RANGE,
         public val modeSpeedRanges: Map<DrivingModeCode, SpeedRange> = emptyMap(),
         public val customFeatureEvidence: Boolean = false,
-        public val customSpeedRangeEvidence: Boolean = false,
     ) {
         public fun supportsCustomFeature(code: String): Boolean = customFeatureEvidence && code in customFeatures
-        public fun hasSpeedRange(mode: DrivingModeCode): Boolean = mode in modeSpeedRanges
-
         public fun speedEditorRange(mode: DrivingModeCode, current: Int): SpeedRange {
             modeSpeedRanges[mode]?.let { return it }
             val defaults = DEFAULT_MODE_SPEED_RANGES.getValue(mode)
@@ -125,23 +124,6 @@ public object CustomDriveModePolicy {
 
     public fun defaultLinearCurve(): List<PowerCurvePoint> =
         (1..10).map { PowerCurvePoint(throttle = it, output = it * 10) }
-
-    public fun defaultCustomParam(
-        mode: DrivingModeCode,
-        speedRange: SpeedRange = DEFAULT_CUSTOM_SPEED_RANGE,
-    ): CustomDriveModeParam = CustomDriveModeParam(
-        modeName = if (mode == DrivingModeCode.CUSTOM_M1) "M1" else "M2",
-        energyRecLevel = 2,
-        powerCurve = defaultLinearCurve(),
-        maxSpeed = speedRange.max,
-        maxSpeedPercent = 100,
-        throttleSen = 3,
-        eleBrake = 1,
-        tcs = 1,
-        eleTcs = 1,
-        abs = 1,
-        isSetParam = 0,
-    )
 
     public fun normalizedCurve(points: List<PowerCurvePoint>?): List<PowerCurvePoint> {
         if (points.isNullOrEmpty()) return defaultLinearCurve()
@@ -194,7 +176,7 @@ public object CustomDriveModePolicy {
             is JsonObject -> (itemsPayload["vehicleTypeDetailFunctionVOList"] as? JsonArray)
                 ?: (itemsPayload["data"] as? JsonArray)
             else -> null
-        } ?: return Capabilities(hasItemsEvidence = false)
+        } ?: return Capabilities()
 
         val byCode = LinkedHashMap<String, List<JsonObject>>()
         for (el in array) {
@@ -226,7 +208,6 @@ public object CustomDriveModePolicy {
 
         val supportsDrivingModeSetting = supported("DRIVING_MODE_SETTING")
         val supportsCustomDrivingMode = supported("CUSTOM_DRIVING_MODE")
-        val supportsCustomizeMaxSpeed = supported("CUSTOMIZE_MAX_SPEED") || supported("CUSTOMIZE_MAXIMUM_SPEED")
 
         val modes = LinkedHashSet<DrivingModeCode>()
         if (supported("ASSIST_MODE")) modes += DrivingModeCode.ASSIST
@@ -239,7 +220,6 @@ public object CustomDriveModePolicy {
         }
 
         var customSpeedRange = DEFAULT_CUSTOM_SPEED_RANGE
-        var customSpeedRangeEvidence = false
         val customFeatures = LinkedHashSet<String>()
         val customConfig = byCode["CUSTOM_DRIVING_MODE"]?.firstNotNullOfOrNull { it["functionConfig"] as? JsonArray }
         customConfig?.forEach { el ->
@@ -252,7 +232,6 @@ public object CustomDriveModePolicy {
                 val max = cfg?.str("maxSpeed")?.toIntOrNull()
                 if (min != null && max != null && min in 5..max && max <= 200) {
                     customSpeedRange = SpeedRange(min, max)
-                    customSpeedRangeEvidence = true
                 }
             }
         }
@@ -270,23 +249,16 @@ public object CustomDriveModePolicy {
         }
 
         return Capabilities(
-            hasItemsEvidence = true,
             supportsDrivingModeSetting = supportsDrivingModeSetting,
-            supportsCustomDrivingMode = supportsCustomDrivingMode,
-            supportsCustomizeMaxSpeed = supportsCustomizeMaxSpeed,
             supportedModes = modes,
             customFeatures = customFeatures,
             customSpeedRange = customSpeedRange,
             modeSpeedRanges = modeSpeedRanges,
             customFeatureEvidence = customConfig != null,
-            customSpeedRangeEvidence = customSpeedRangeEvidence,
         )
     }
 
-    public fun parseModes(
-        dataPayload: JsonElement?,
-        speedRange: SpeedRange = DEFAULT_CUSTOM_SPEED_RANGE,
-    ): List<DrivingModeItem> {
+    public fun parseModes(dataPayload: JsonElement?): List<DrivingModeItem> {
         val array = dataPayload as? JsonArray ?: return emptyList()
         val parsed = ArrayList<DrivingModeItem>(array.size)
         for (el in array) {
@@ -294,7 +266,7 @@ public object CustomDriveModePolicy {
             val mode = DrivingModeCode.fromWire(row.str("drivingMode")) ?: continue
             val sw = row.int("drivingModeSwitch", -1)
             val paramObj = row["appCustomDrivingModeParamVO"] as? JsonObject
-            val param = if (mode.custom && !paramObj.isNullOrEmpty()) parseCustomParam(paramObj, mode, speedRange) else null
+            val param = if (mode.custom && paramObj != null) parseCustomParam(paramObj) else null
             parsed += DrivingModeItem(
                 id = row.str("id").takeIf { it.isNotBlank() && it != "null" },
                 mode = mode,
@@ -307,33 +279,31 @@ public object CustomDriveModePolicy {
         return parsed.sortedBy { order[it.mode] ?: Int.MAX_VALUE }
     }
 
-    private fun parseCustomParam(
-        obj: JsonObject,
-        mode: DrivingModeCode,
-        speedRange: SpeedRange,
-    ): CustomDriveModeParam {
-        val fallback = defaultCustomParam(mode, speedRange)
-        val points = ArrayList<PowerCurvePoint>()
-        (obj["powerCurve"] as? JsonArray)?.forEach { el ->
-            val p = el as? JsonObject ?: return@forEach
-            val t = p.int("throttle", -1)
-            val o = p.int("output", -1)
-            if (t in 1..10 && o in 0..100) points += PowerCurvePoint(t, o)
+    /** Missing modes remain visible, but only reported fields may authorize a write. */
+    public fun displayModes(reported: List<DrivingModeItem>): List<DrivingModeItem> {
+        val byCode = reported.associateBy { it.mode }
+        return DrivingModeCode.entries.filter { it.toggleable }.map { code ->
+            byCode[code] ?: DrivingModeItem(id = null, mode = code, enabled = false, param = null)
         }
-        val rawSen = obj.int("throttleSen", fallback.throttleSen)
-        val normalizedSen = if (rawSen in THROTTLE_SENSITIVITY_VALUES) rawSen else fallback.throttleSen
+    }
+
+    private fun parseCustomParam(obj: JsonObject): CustomDriveModeParam? {
+        if (!validParamBo(obj)) return null
         return CustomDriveModeParam(
-            modeName = obj.str("modeName").trim().ifEmpty { fallback.modeName },
-            energyRecLevel = obj.int("energyRecLevel", fallback.energyRecLevel).coerceIn(0, 4),
-            powerCurve = normalizedCurve(points.takeIf { it.isNotEmpty() }),
-            maxSpeed = obj.int("maxSpeed", fallback.maxSpeed),
-            maxSpeedPercent = obj.int("maxSpeedPercent", fallback.maxSpeedPercent).coerceIn(0, 100),
-            throttleSen = normalizedSen,
-            eleBrake = obj.int("eleBrake", fallback.eleBrake).coerceIn(0, 1),
-            tcs = obj.int("tcs", fallback.tcs).coerceIn(0, 1),
-            eleTcs = obj.int("eleTcs", fallback.eleTcs).coerceIn(0, 1),
-            abs = obj.int("abs", fallback.abs).coerceIn(0, 1),
-            isSetParam = obj.int("isSetParam", 1).coerceIn(0, 1),
+            modeName = obj.str("modeName").trim(),
+            energyRecLevel = obj.getValue("energyRecLevel").jsonPrimitive.int,
+            powerCurve = obj.getValue("powerCurve").jsonArray.map { point ->
+                val p = point.jsonObject
+                PowerCurvePoint(p.getValue("throttle").jsonPrimitive.int, p.getValue("output").jsonPrimitive.int)
+            },
+            maxSpeed = obj.getValue("maxSpeed").jsonPrimitive.int,
+            maxSpeedPercent = obj.exactInt("maxSpeedPercent")?.takeIf { it in 0..100 },
+            throttleSen = obj.getValue("throttleSen").jsonPrimitive.int,
+            eleBrake = obj.getValue("eleBrake").jsonPrimitive.int,
+            tcs = obj.exactInt("tcs")?.takeIf { it in 0..1 },
+            eleTcs = obj.getValue("eleTcs").jsonPrimitive.int,
+            abs = obj.exactInt("abs")?.takeIf { it in 0..1 },
+            isSetParam = obj.int("isSetParam", 0),
         )
     }
 
@@ -355,8 +325,9 @@ public object CustomDriveModePolicy {
         targetEnabled: Boolean,
         speedRange: SpeedRange = DEFAULT_CUSTOM_SPEED_RANGE,
     ): JsonObject = buildJsonObject {
+        require(item.canToggle)
         if (item.mode.custom) {
-            val p = item.param ?: defaultCustomParam(item.mode, speedRange)
+            val p = requireNotNull(item.param)
             put("appCustomDrivingModeParamBO", buildParamJson(p, speedRange, includeExtended = true))
         } else {
             put("appCustomDrivingModeParamBO", JsonNull)
@@ -372,6 +343,7 @@ public object CustomDriveModePolicy {
         editedParam: CustomDriveModeParam,
         speedRange: SpeedRange = DEFAULT_CUSTOM_SPEED_RANGE,
     ): JsonObject = buildJsonObject {
+        require(item.mode.custom && item.param != null)
         put("appCustomDrivingModeParamBO", buildParamJson(editedParam, speedRange, includeExtended = false))
         put("drivingMode", item.mode.wire)
         if (item.switchReported) put("drivingModeSwitch", if (item.enabled) 1 else 0)
@@ -411,23 +383,24 @@ public object CustomDriveModePolicy {
         speedRange: SpeedRange,
         includeExtended: Boolean,
     ): JsonObject = buildJsonObject {
-        if (includeExtended) put("abs", param.abs.coerceIn(0, 1))
+        require(param.maxSpeed in speedRange.min..speedRange.max)
+        if (includeExtended) put("abs", requireNotNull(param.abs).coerceIn(0, 1))
         put("eleBrake", param.eleBrake.coerceIn(0, 1))
         put("eleTcs", param.eleTcs.coerceIn(0, 1))
         put("energyRecLevel", param.energyRecLevel.coerceIn(0, 4))
-        put("maxSpeed", param.effectiveMaxSpeed(speedRange))
-        if (includeExtended) put("maxSpeedPercent", param.maxSpeedPercent.coerceIn(0, 100))
-        put("modeName", param.modeName.trim().take(16).ifEmpty { "M1" })
+        put("maxSpeed", param.maxSpeed)
+        if (includeExtended) put("maxSpeedPercent", requireNotNull(param.maxSpeedPercent).coerceIn(0, 100))
+        put("modeName", param.modeName.trim().take(16))
         put("powerCurve", buildJsonArray {
-            for (pt in normalizedCurve(param.powerCurve)) {
+            for (pt in param.powerCurve) {
                 add(buildJsonObject {
                     put("output", pt.output)
                     put("throttle", pt.throttle)
                 })
             }
         })
-        if (includeExtended) put("tcs", param.tcs.coerceIn(0, 1))
-        put("throttleSen", if (param.throttleSen in THROTTLE_SENSITIVITY_VALUES) param.throttleSen else 3)
+        if (includeExtended) put("tcs", requireNotNull(param.tcs).coerceIn(0, 1))
+        put("throttleSen", param.throttleSen)
     }
 
     public fun validEnableBody(body: JsonObject, vin: String): Boolean {
@@ -453,7 +426,7 @@ public object CustomDriveModePolicy {
     }
 
     private fun validParamBo(bo: JsonObject): Boolean {
-        val name = bo.str("modeName").trim()
+        val name = (bo["modeName"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim() ?: return false
         if (name.isEmpty() || name.length > 16) return false
         if ((bo.exactInt("energyRecLevel") ?: return false) !in 0..4) return false
         if ((bo.exactInt("maxSpeed") ?: return false) !in 5..200) return false
