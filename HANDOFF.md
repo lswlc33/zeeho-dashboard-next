@@ -1,30 +1,29 @@
 # HANDOFF
 
-## Current goal
-Continue the requested local-branch integration with `origin/main` as the source of truth, validate the result, build a matching debug APK, and deliver it under `/sdcard/Download/DSH-Go/`. Do not bump the app version or describe this as a formal release.
+## 目标与基线
+按用户要求，以 `origin/main` 为主线整合现有本地工作，完成相关验证、构建并交付调试 APK；不升版本、不执行正式发布。起点为 `4e0175d6c1ed36e4cb87fb58e549f17a1bfe1f90`。
 
-## Current integration state
-- Remote baseline: `origin/main` at `4e0175d6c1ed36e4cb87fb58e549f17a1bfe1f90` (`feat: complete dashboard integration`).
-- Isolated integration branch/worktree: `origin-main-integration` at `/tmp/zeeho-origin-main-integration`.
-- Local dirty snapshot preserved as branch `local-main-wip-snapshot` at `6f96cfc0`; the original local `main` and root worktree have not been reset or discarded.
-- Conflict review kept the origin tile-map/navigation APIs, identity/privacy gates and coordinate conversion. The old local MapLibre implementation, its styles and its tile-map deletions were rejected.
-- One narrow route-safety change is staged: invalid custom-drive-mode route text now uses `DrivingModeCode.fromWire(...).takeIf { it.custom }` with `CUSTOM_M1` fallback, rather than throwing through `valueOf`.
-- The cherry-pick resolution is staged but not yet finalized as a commit.
+## 整合结果
+- 整合工作树：`/tmp/zeeho-origin-main-integration`，分支 `origin-main-integration`。代码修复提交：`4f277d10`（`fix: safely parse custom drive mode route`）。
+- 原本地脏工作区快照保留在 `local-main-wip-snapshot`（`6f96cfc0`）；没有重置或删除原本地 `main` 与工作区。
+- 冲突审阅保留主线 tile-map/navigation 实现、身份及位置隐私门控、GCJ-02→WGS 转换；拒绝旧 MapLibre 视图、样式和删除主线 tile-map 的修改。
+- 唯一移植的代码差异：未知/非法自定义驾驶模式 route 改由 `DrivingModeCode.fromWire(...).takeIf { it.custom }` 解析，并回退 `CUSTOM_M1`，避免 `valueOf` 抛异常。
 
-## Checks already run
-- Passed: `node test/coui-vehicle-settings-contract.mjs` (197 assertions).
-- Passed: `node test/coui-projection-navigation-contract.mjs`.
-- Passed: `node test/coui-android-media-shared.mjs` (8 tests).
-- Passed: `node test/coui-cast-page-wiring.mjs`.
-- Passed: `node test/coui-ios-carwithin-contract.mjs` (source checks only).
-- Passed: `node tools/coui-third-party-notices.mjs check` (112 unique artifacts, no unresolved entries; runtime/APK verification still false).
-- `git diff --cached --check` passed.
+## 已通过验证
+- `node test/coui-vehicle-settings-contract.mjs`：197 assertions。
+- `node test/coui-projection-navigation-contract.mjs`。
+- `node test/coui-android-media-shared.mjs`：8 tests。
+- `node test/coui-cast-page-wiring.mjs`。
+- `node test/coui-ios-carwithin-contract.mjs`：仅源码契约检查。
+- `node tools/coui-third-party-notices.mjs check`：112 项、111 第三方、7 项 vendored browser resources、无 unresolved。该检查的 `runtimeVerified` 与 `apkVerified` 字段仍为 false。
+- `git diff --check`；确认应用源码没有旧 MapLibre projection 引用。
+- Android `:webnext:assembleDebug` 成功（`bash ./gradlew :webnext:assembleDebug --console=plain`）。
 
-## Remaining actions
-1. Finalize and review the integration commit and confirm no MapLibre-only projection files/dependency returned.
-2. Run `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-arm64 ANDROID_HOME=/opt/android-sdk ./gradlew :webnext:assembleDebug --console=plain` in `app-shell/`.
-3. Verify the APK metadata/hash/size, copy it into `/sdcard/Download/DSH-Go/`, and replace this section with final artifact details.
-4. Only after validation, finish the authorized remote-main synchronization and report the exact final commit.
+## APK 交付
+- 文件：`/sdcard/Download/DSH-Go/zeeho-dashboard-origin-main-debug-20261229.apk`。
+- SHA-256：`0744fc24d690f59b1bbb06fbfde3ff1b964eca3167e36c132cc79cea0f46a221`。
+- 大小：30,811,465 bytes；Python ZIP integrity 检查通过，Manifest 存在；`apksigner verify --verbose` 通过，使用 APK Signature Scheme v2。
+- 元数据：`io.github.lswlc33.zeehocoui.test`，versionName `0.26.8` / versionCode `91`，minSdk 26。复制后 SHA-256 与构建输出一致。
 
-## Not verified
-No real account, vehicle, physical-device navigation or iOS build was tested. The previous APK from the old local-base worktree is interim and does not represent this origin-based integration.
+## 未验证与最后动作
+未验证真实账号、实车、实体设备导航或 iOS。旧本地基线构建的 APK 不是本次交付件。最后先 fetch 核对 `origin/main` 是否仍以整合基线为祖先；如可快进则推送本次主线提交，再把确切远端提交写入交接并报告。
