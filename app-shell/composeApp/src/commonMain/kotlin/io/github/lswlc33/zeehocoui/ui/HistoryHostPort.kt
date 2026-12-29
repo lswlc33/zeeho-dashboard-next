@@ -57,7 +57,7 @@ internal fun historyBatterySpec(voltage: String, ampHours: String, series: Strin
 data class HistoryMapPoint(val latitude: Double, val longitude: Double, val gapBefore: Boolean = false, val speedKmh: Double? = null)
 data class ProjectionNavCity(val name: String, val code: String, val adcode: String = code)
 data class ProjectionNavPlace(val id: String, val name: String, val district: String, val address: String, val point: HistoryMapPoint)
-data class ProjectionNavStep(val instruction: String, val distanceMeters: Long, val action: String = "", val road: String = "")
+data class ProjectionNavStep(val instruction: String, val distanceMeters: Long, val action: String, val road: String, val endPointIndex: Int)
 data class ProjectionNavRoute(val points: List<HistoryMapPoint>, val distanceMeters: Long, val durationSeconds: Long, val steps: List<ProjectionNavStep> = emptyList(), val usedMode: ProjectionNavMode = ProjectionNavMode.Driving)
 enum class ProjectionNavMode { Driving, Motorcycle, Bicycle }
 enum class ProjectionFullscreenOrientation { Landscape, Portrait, Auto }

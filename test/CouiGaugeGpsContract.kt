@@ -9,7 +9,7 @@ fun main() {
     ComposeProbe.reset()
     val manager = LocationManager.instance
     val identity = listOf<Any?>("synthetic-owner", "synthetic-vehicle", 1)
-    fun render(active: Boolean, owner: List<Any?> = identity): CouiGaugeGpsSample? {
+    fun render(active: Boolean, owner: List<Any?> = identity): Location? {
         ComposeProbe.begin()
         return rememberCouiGaugeGps(active, owner)
     }
@@ -17,9 +17,10 @@ fun main() {
     check(render(true) == null && manager.requests == 1)
     val first = manager.listeners.single()
     first.onLocationChanged(Location("gps"))
-    check(render(true) == CouiGaugeGpsSample(12.5,100_000L) && manager.requests == 1)
-    first.onLocationChanged(Location("gps", speedPresent = false))
-    check(render(true) == null)
+    check(render(true)?.speed == 12.5f && manager.requests == 1)
+    val positionOnly = Location("gps", speedPresent = false)
+    first.onLocationChanged(positionOnly)
+    check(render(true) === positionOnly && !positionOnly.hasSpeed())
     first.onLocationChanged(Location("network"))
     check(render(true) == null)
     first.onLocationChanged(Location("gps"))
@@ -39,7 +40,7 @@ fun main() {
     check(render(true,newIdentity) == null)
     val current = manager.listeners.single()
     current.onLocationChanged(Location("gps", speed = 15f))
-    check(render(true,newIdentity)?.metersPerSecond == 15.0)
+    check(render(true,newIdentity)?.speed == 15f)
     ComposeProbe.reset()
     check(manager.listeners.isEmpty() && manager.removals == 3)
     current.onLocationChanged(Location("gps"))

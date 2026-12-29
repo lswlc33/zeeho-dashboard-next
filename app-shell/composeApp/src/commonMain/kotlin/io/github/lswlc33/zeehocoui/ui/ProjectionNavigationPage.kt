@@ -80,7 +80,6 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     var positionLoading by remember(identity) { mutableStateOf(identity != null) }
     var returningFromSettings by remember(identity) { mutableStateOf(false) }
     var positionRefresh by remember(identity) { mutableIntStateOf(0) }
-    val origin = deviceOrigin
     val mediaSession = rememberAndroidMediaSession(repository)
     val media = mediaSession.host
     val mediaSnapshot by media.snapshot.collectAsState()
@@ -124,6 +123,16 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     var themeIndex by rememberSaveable(identity) { mutableIntStateOf(savedPreferences.theme) }
     var orientationIndex by rememberSaveable(identity) { mutableIntStateOf(savedPreferences.orientation.ordinal) }
     var fullscreen by rememberSaveable(identity) { mutableStateOf(false) }
+    val tracking = fullscreen || navigationRunning
+    val fix = if (identity != null && tracking) media.navigationFix(identity) else null
+    var lastPosition by remember(identity, positionRefresh) { mutableStateOf<HistoryMapPoint?>(null) }
+    val origin = fix?.point ?: lastPosition ?: deviceOrigin
+    val progress = remember(identity, route) { route?.let(::ProjectionRouteProgress) }
+    var remaining by remember(progress) { mutableStateOf(route) }
+    val currentRoute = remaining
+    var replanStart by remember(progress, destinationMode, tracking) { mutableStateOf<HistoryMapPoint?>(null) }
+    var replanFailed by remember(progress, destinationMode, tracking) { mutableStateOf(false) }
+    var lastReplanMs by remember(identity, selectedPlace, mode, tracking) { mutableLongStateOf(-8_000L) }
     var mapBearing by remember(identity) { mutableStateOf<Double?>(null) }
     var mapOverview by remember(identity) { mutableStateOf(false) }
     var mapDetached by remember(identity) { mutableStateOf(false) }
@@ -151,7 +160,9 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         stringResource(Res.string.proj_nav_quick_pharmacy) to "药店",
     )
     val quickScroll = rememberScrollState()
-    val bearing = if (destinationMode) projectionBearing(origin, route?.points?.getOrNull(1) ?: selectedPlace?.point) else null
+    val outputRoute = currentRoute.takeIf { destinationMode }
+    val outputPlace = selectedPlace.takeIf { destinationMode }
+    val bearing = projectionBearing(outputRoute?.points?.firstOrNull() ?: origin, outputRoute?.points?.getOrNull(1) ?: outputPlace?.point)
     // Engine logs are raw native lines stored newest-first (they can name the instrument MAC
     // or a link address): sanitize before display/copy, stamp them, then show oldest-first
     // so the newest event is last, matching the page's own timestamped log lines.
@@ -177,9 +188,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         put("height", height)
         put("dark", dark)
         put("mode", mode.name)
-        val outputRoute = route.takeIf { destinationMode }
-        val outputPlace = selectedPlace.takeIf { destinationMode }
-        put("heading", projectionBearing(origin, outputRoute?.points?.getOrNull(1) ?: outputPlace?.point) ?: 0.0)
+        put("heading", bearing ?: 0.0)
         put("distanceMeters", outputRoute?.distanceMeters ?: 0L)
         put("durationSeconds", outputRoute?.durationSeconds ?: 0L)
         origin?.let { point -> put("origin", buildJsonObject { put("lat", point.latitude); put("lon", point.longitude) }) }
@@ -316,7 +325,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         positionLoading = false
         logProjection("device-position", if (point == null) "missing" else "ready")
     }
-    LaunchedEffect(identity, origin, historyHost) {
+    LaunchedEffect(identity, deviceOrigin, historyHost) {
         cityLoading = false
         nearbyLoading = false
         if (identity == null || origin == null || historyHost == null) {
@@ -355,7 +364,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             logProjection("search-result", if (result == null) "failed" else "ready")
         }
     }
-    LaunchedEffect(identity, origin, selectedPlace, mode, historyHost, routeRetry, destinationMode) {
+    LaunchedEffect(identity, deviceOrigin, selectedPlace, mode, historyHost, routeRetry, destinationMode) {
         if (!destinationMode) {
             routeLoading = false
             routeFailed = false
@@ -379,6 +388,40 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             logProjection("route-result", if (result == null) "failed" else "ready")
         }
     }
+    LaunchedEffect(fix, progress, destinationMode) {
+        if (fix == null) return@LaunchedEffect
+        lastPosition = fix.point
+        if (!destinationMode || progress == null || (fix.accuracyMeters ?: 0.0) > 35.0) return@LaunchedEffect
+        val matched = progress.remaining(fix)
+        if (matched != null) {
+            remaining = matched
+            lastReplanMs = -8_000L
+            replanStart = null
+            replanFailed = false
+            return@LaunchedEffect
+        }
+        if (replanStart == null && fix.elapsedMs - lastReplanMs >= 8_000L) {
+            lastReplanMs = fix.elapsedMs
+            replanStart = fix.point
+            replanFailed = false
+        }
+    }
+    // A moving GPS fix must not cancel a pending route request. Returning to the route does.
+    LaunchedEffect(identity, replanStart, selectedPlace, mode, historyHost, progress) {
+        val start = replanStart ?: return@LaunchedEffect
+        if (identity == null || selectedPlace == null || historyHost == null) return@LaunchedEffect
+        logProjection("reroute", "requested")
+        val activeRoute = route
+        val result = historyHost.planProjectionRoute(identity, start, selectedPlace.point, mode)
+        if (!repository.featureIdentityCurrent(identity) || route !== activeRoute || replanStart != start) return@LaunchedEffect
+        replanStart = null
+        replanFailed = result == null
+        if (result != null) {
+            route = result
+            if (result.usedMode != mode) logProjection("route-mode", "fallback")
+        }
+        logProjection("reroute", if (result == null) "failed" else "ready")
+    }
     LaunchedEffect(identity, route, historyHost) {
         val currentRoute = route
         traffic = null
@@ -392,7 +435,6 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             logProjection("traffic-result", if (result == null) "failed" else "ready")
         }
     }
-    val currentRoute = route
     val currentCityName = city?.name
     val mapPlaceholder = stringResource(if (positionLoading) Res.string.proj_nav_locating else Res.string.proj_nav_data_unavailable)
     val cityStatus = when {
@@ -413,7 +455,12 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     val searchReady = identity != null && city != null && origin != null && historyHost != null
     val canStartNavigation = carLifeAvailable && !mediaSession.busy && origin != null &&
         if (destinationMode) selectedPlace != null && currentRoute != null && !routeLoading else true
-    val hudTexts = projectionHudTexts(destinationMode, currentRoute, selectedPlace, routeLoading, routeFailed, cityStatus)
+    val routeNotice = when {
+        replanStart != null -> stringResource(Res.string.proj_nav_rerouting)
+        replanFailed -> stringResource(Res.string.proj_nav_reroute_failed)
+        else -> null
+    }
+    val hudTexts = projectionHudTexts(destinationMode, currentRoute, selectedPlace, routeLoading, routeFailed, cityStatus, routeNotice)
 
     LaunchedEffect(navigationTab) {
         if (!destinationMode) {
@@ -429,7 +476,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         // 退出全屏时无条件释放返回处理；onDispose 读到的已是新状态，不能用它判断。
         onDispose { registerBack(null) }
     }
-    val speed = if (identity != null && (fullscreen || navigationRunning)) media.navigationSpeedKph(identity) else null
+    val speed = fix?.speedKph
     val speedText = speed?.let { if (it > 0.0 && it < 1.0) "<1" else it.roundToInt().toString() }
     val deviceHeading = if ((fullscreen || navigationRunning) && headingMode == ProjectionMapHeadingMode.Phone && !mapOverview) {
         historyHost?.rememberDeviceHeading()?.value
@@ -439,8 +486,12 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         headingMode == ProjectionMapHeadingMode.Phone -> deviceHeading ?: bearing ?: 0.0
         else -> bearing ?: 0.0
     }
-    if (navigationRunning && identity != null) {
-        val view = ProjectionHudState(headingMode, deviceHeading, mapOverview, speedText)
+    if (navigationRunning && identity != null && origin != null) {
+        val view = ProjectionHudState(
+            headingMode, deviceHeading, mapOverview, speedText, origin, outputPlace?.point,
+            outputRoute?.points.orEmpty(), bearing ?: 0.0, hudTexts.maneuver.name,
+            hudTexts.guidanceDistance, hudTexts.guidanceTitle, hudTexts.tripTitle, hudTexts.tripDetail,
+        )
         val latestView by rememberUpdatedState(view)
         DisposableEffect(media, identity) {
             onDispose {
@@ -755,7 +806,7 @@ if (navigationRunning && identity != null) {
                             currentRoute != null -> {
                                 item {
                                     BasicComponent(
-                                        title = stringResource(Res.string.proj_nav_route_ready),
+                                        title = routeNotice ?: stringResource(Res.string.proj_nav_route_ready),
                                         endActions = { Text(stringResource(Res.string.proj_nav_route_distance, currentRoute.distanceMeters.toInt(), (currentRoute.durationSeconds / 60).toInt()), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelTertiary) },
                                     )
                                 }
@@ -914,16 +965,24 @@ private fun projectionHudTexts(
     routeLoading: Boolean,
     routeFailed: Boolean,
     cityStatus: String,
+    routeNotice: String?,
 ): ProjectionHudTexts {
     val outputRoute = route.takeIf { destinationMode }
-    val step = outputRoute?.steps?.firstOrNull()
+    val arrived = outputRoute?.distanceMeters == 0L
+    val step = outputRoute?.steps?.firstOrNull()?.takeUnless { arrived || routeNotice != null }
     val maneuver = step?.let { projectionManeuver(it.action, it.instruction) }
-        ?: if (destinationMode) ProjectionManeuver.Unknown else ProjectionManeuver.Straight
+        ?: when {
+            arrived -> ProjectionManeuver.Arrive
+            destinationMode -> ProjectionManeuver.Unknown
+            else -> ProjectionManeuver.Straight
+        }
     val guidanceDistance = step?.takeIf { it.distanceMeters > 0L }?.let { value ->
         if (value.distanceMeters >= 1000L) stringResource(Res.string.proj_nav_hud_distance_km, projectionKilometers(value.distanceMeters))
         else stringResource(Res.string.proj_nav_hud_distance_m, value.distanceMeters.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
     }.orEmpty()
     val guidanceTitle = when {
+        routeNotice != null -> routeNotice
+        arrived -> projectionManeuverTitle(ProjectionManeuver.Arrive)
         step != null -> step.road.ifBlank { stringResource(Res.string.proj_nav_hud_unnamed_road) }
         !destinationMode -> stringResource(Res.string.proj_nav_cruise_tab)
         routeLoading -> stringResource(Res.string.proj_nav_loading)
@@ -937,6 +996,7 @@ private fun projectionHudTexts(
         else stringResource(Res.string.proj_nav_hud_trip_distance_m, value.distanceMeters.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
     }.orEmpty()
     val tripTitle = when {
+        arrived -> projectionManeuverTitle(ProjectionManeuver.Arrive)
         outputRoute != null && minutes != null -> stringResource(Res.string.proj_nav_hud_trip_summary, minutes, tripDistance)
         !destinationMode -> stringResource(Res.string.proj_nav_cruise_tab)
         routeLoading -> stringResource(Res.string.proj_nav_loading)
@@ -1001,7 +1061,9 @@ private fun ProjectionHudGuidanceCard(
         .padding(horizontal = hud.inset.dp, vertical = (hud.inset / 2f).dp)) {
         Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(hud.inset.dp)) {
-            ProjectionManeuverIcon(texts.maneuver, accent, Modifier.size(hud.leadingSize.dp))
+            if (texts.maneuver != ProjectionManeuver.Unknown) {
+                ProjectionManeuverIcon(texts.maneuver, accent, Modifier.size(hud.leadingSize.dp))
+            }
             val distance = texts.guidanceDistance
             ProjectionHudLine(distance.ifBlank { texts.guidanceTitle }, (if (distance.isBlank()) 46f else 92f) * scale,
                 foreground, Modifier.weight(1f).fillMaxHeight(), minimum = 0.42f)

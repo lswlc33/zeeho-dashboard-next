@@ -48,6 +48,8 @@
     <string name="proj_nav_route_ready_hint">Route ready: tap the preview for full screen or the bottom button to project now.</string>
     <string name="proj_nav_fullscreen_action">View full screen</string>
     <string name="proj_nav_route">Route</string>
+    <string name="proj_nav_rerouting">Off route · Rerouting</string>
+    <string name="proj_nav_reroute_failed">Off route · Rerouting failed</string>
     <string name="proj_nav_route_failed">Route unavailable for this mode.</string>
     <string name="proj_nav_route_distance">%1$d m · about %2$d min</string>
     <string name="proj_nav_cast">Project to car</string>

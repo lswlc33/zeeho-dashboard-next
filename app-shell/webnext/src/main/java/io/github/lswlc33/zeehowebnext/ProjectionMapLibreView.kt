@@ -202,7 +202,7 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
         ).joinToString("|")
         if (key == cameraKey) return
         cameraKey = key
-        if (value.cameraPaused) return
+        if (value.cameraPaused) { reportOrigin(true); return }
         val anchorX = value.targetScreenX.coerceIn(0.05f, 0.95f)
         val anchorY = value.targetScreenY.coerceIn(0.05f, 0.95f)
         // MapLibre centers the camera target inside the padded content area. Padding the
@@ -221,7 +221,7 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
                 (!value.interactive && value.cameraAction != ProjectionMapCameraAction.Follow)
             if (!overview) {
                 ready.setPadding(anchorPadding[0], anchorPadding[1], anchorPadding[2], anchorPadding[3])
-                val routeHeading = bearing(value.origin, value.route.getOrNull(1))
+                val routeHeading = bearing(value.route.first(), value.route[1])
                 // North-up is stable at zero degrees. Route-forward follows the
                 // next leg. Phone mode preserves the current map/device heading
                 // supplied by the shared HUD and falls back to the route heading
@@ -753,7 +753,7 @@ internal class ProjectionMapLibreView(context: Context) : FrameLayout(context) {
     }
 
     private fun updateOverlays(style: Style, value: ProjectionMapRequest) {
-        val arrowHeading = if (value.route.size > 1) bearing(value.origin, value.route.getOrNull(1)) else value.headingDegrees ?: 0.0
+        val arrowHeading = if (value.route.size > 1) bearing(value.route.first(), value.route[1]) else value.headingDegrees ?: 0.0
         style.getLayerAs<SymbolLayer>(LAYER_ORIGIN_ARROW)?.setProperties(
             PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             PropertyFactory.iconRotate(arrowHeading.toFloat()),

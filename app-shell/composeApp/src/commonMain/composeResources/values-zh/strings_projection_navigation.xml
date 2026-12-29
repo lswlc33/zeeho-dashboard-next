@@ -48,6 +48,8 @@
     <string name="proj_nav_route_ready_hint">路线已准备好：点击预览卡可全屏查看，或点击底部按钮立即投放。</string>
     <string name="proj_nav_fullscreen_action">全屏查看</string>
     <string name="proj_nav_route">路线</string>
+    <string name="proj_nav_rerouting">偏航，正在重新规划</string>
+    <string name="proj_nav_reroute_failed">偏航，重算失败</string>
     <string name="proj_nav_route_failed">此模式暂无可用路线。</string>
     <string name="proj_nav_route_distance">%1$d 米 · 约 %2$d 分钟</string>
     <string name="proj_nav_cast">投放到车机</string>

@@ -244,11 +244,7 @@
     false
    ],
    "paint": {
-    "line-color": "#1A4A4D",
-    "line-dasharray": [
-     2,
-     2
-    ]
+    "line-opacity": 0
    }
   },
   {

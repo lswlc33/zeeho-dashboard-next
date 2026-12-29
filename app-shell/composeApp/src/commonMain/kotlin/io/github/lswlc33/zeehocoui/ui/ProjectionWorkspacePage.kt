@@ -104,6 +104,8 @@ import io.github.lswlc33.zeehocoui.resources.proj_log_search_ready
 import io.github.lswlc33.zeehocoui.resources.proj_log_search_failed
 import io.github.lswlc33.zeehocoui.resources.proj_log_destination_selected
 import io.github.lswlc33.zeehocoui.resources.proj_log_destination_cleared
+import io.github.lswlc33.zeehocoui.resources.proj_nav_rerouting
+import io.github.lswlc33.zeehocoui.resources.proj_nav_reroute_failed
 import io.github.lswlc33.zeehocoui.resources.proj_log_route_start
 import io.github.lswlc33.zeehocoui.resources.proj_log_route_mode
 import io.github.lswlc33.zeehocoui.resources.proj_log_route_ready
@@ -521,6 +523,9 @@ private fun projectionLogText(line: String, time: String?): String {
         "search-result · failed" -> Res.string.proj_log_search_failed
         "destination · selected" -> Res.string.proj_log_destination_selected
         "destination · cleared" -> Res.string.proj_log_destination_cleared
+        "reroute · requested" -> Res.string.proj_nav_rerouting
+        "reroute · ready" -> Res.string.proj_log_route_ready
+        "reroute · failed" -> Res.string.proj_nav_reroute_failed
         "route-start · requested" -> Res.string.proj_log_route_start
         "route-mode · fallback" -> Res.string.proj_log_route_mode
         "route-result · ready" -> Res.string.proj_log_route_ready

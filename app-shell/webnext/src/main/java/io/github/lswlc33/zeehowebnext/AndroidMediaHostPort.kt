@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehowebnext
 
 import io.github.lswlc33.zeehocoui.ui.ProjectionHudState
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavFix
 import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
@@ -659,22 +660,27 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
             current(identity)
 
     @Composable
-    override fun navigationSpeedKph(identity: AppFeatureIdentity): Double? {
+    override fun navigationFix(identity: AppFeatureIdentity): ProjectionNavFix? {
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
         val active = lifecycle.isAtLeast(Lifecycle.State.RESUMED) && current(identity) &&
             app.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
         // This listener only requests GPS_PROVIDER; no vehicle session or gauge preferences.
         val fix = rememberCouiGaugeGps(active, listOf(identity)) ?: return null
-        if (!fix.metersPerSecond.isFinite() || fix.metersPerSecond < 0.0) return null
-        val age = SystemClock.elapsedRealtime() - fix.elapsedMs
+        val elapsedMs = fix.elapsedRealtimeNanos / 1_000_000L
+        val age = SystemClock.elapsedRealtime() - elapsedMs
         if (age !in 0L until 5_000L) return null
         return key(fix) {
-            var speed by remember { mutableStateOf<Double?>(fix.metersPerSecond * 3.6) }
+            var current by remember { mutableStateOf<ProjectionNavFix?>(ProjectionNavFix(
+                point = historyMapGcj(fix.longitude, fix.latitude),
+                accuracyMeters = fix.accuracy.toDouble().takeIf { fix.hasAccuracy() },
+                elapsedMs = elapsedMs,
+                speedKph = fix.speed.takeIf { fix.hasSpeed() && it.isFinite() && it >= 0f }?.times(3.6),
+            )) }
             LaunchedEffect(Unit) {
                 delay(5_000L - age)
-                speed = null
+                current = null
             }
-            speed
+            current
         }
     }
 

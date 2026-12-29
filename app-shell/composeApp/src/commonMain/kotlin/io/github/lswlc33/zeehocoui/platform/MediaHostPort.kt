@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehocoui.platform
 
 import io.github.lswlc33.zeehocoui.ui.ProjectionHudState
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavFix
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -86,9 +87,9 @@ interface MediaHostPort {
 
     suspend fun requestNavigationLocation(identity: AppFeatureIdentity): Boolean = false
 
-    /** Foreground GPS speed only. Missing or expired fixes are not a stopped vehicle. */
+    /** A fresh foreground GPS position can still lack a speed reading. */
     @Composable
-    fun navigationSpeedKph(identity: AppFeatureIdentity): Double? = null
+    fun navigationFix(identity: AppFeatureIdentity): ProjectionNavFix? = null
     fun updateNavigationHud(identity: AppFeatureIdentity, view: ProjectionHudState) {}
 
     @Composable

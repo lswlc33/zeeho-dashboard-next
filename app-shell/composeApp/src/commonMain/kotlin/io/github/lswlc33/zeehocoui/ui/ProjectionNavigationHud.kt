@@ -36,6 +36,15 @@ data class ProjectionHudState(
     val phoneHeading: Double?,
     val overview: Boolean,
     val speedText: String?,
+    val origin: HistoryMapPoint?,
+    val destination: HistoryMapPoint?,
+    val route: List<HistoryMapPoint>,
+    val routeBearing: Double,
+    val action: String,
+    val guidanceDistance: String,
+    val guidanceTitle: String,
+    val tripTitle: String,
+    val tripDetail: String,
 )
 
 /** A single set of 24-unit stroke paths for Compose and the independent Android encoder. */
