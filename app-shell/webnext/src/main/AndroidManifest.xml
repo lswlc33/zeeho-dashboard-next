@@ -187,6 +187,11 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice|location" />
 
+        <service
+            android:name=".CouiGaugeService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|location" />
+
         <!-- 方案 3：VPN 自动抓取。BIND_VPN_SERVICE 由系统在用户授权后绑定。 -->
         <service
             android:name=".AutoCaptureService"

@@ -45,7 +45,27 @@ const stubs={
  'Uri.kt':'package android.net\nclass Uri private constructor(private val value:String) { override fun toString()=value;companion object { fun parse(value:String)=Uri(value) } }\n',
  'Web.kt':'package android.webkit\ninterface WebResourceRequest { val url:android.net.Uri;val method:String;val isForMainFrame:Boolean }\nclass WebResourceResponse(val mimeType:String,val encoding:String?,val statusCode:Int,val reasonPhrase:String,val responseHeaders:Map<String,String>,val data:java.io.InputStream)\n',
  'Json.kt':'package android.util\ntypealias JsonReader=com.google.gson.stream.JsonReader\ntypealias JsonToken=com.google.gson.stream.JsonToken\n',
- 'Boundary.kt':'package io.github.lswlc33.zeehowebnext\nimport android.content.Context\nimport java.io.File\ninternal enum class VehicleAssetKind(val limit:Long) { Image(3L*1024*1024), Model(60L*1024*1024), Resource(60L*1024*1024) }\ninternal object CouiVehicleAssetCache { enum class Kind { Image,Model,Resource }; val files=java.util.concurrent.ConcurrentHashMap<String,File>();val calls=java.util.Collections.synchronizedList(mutableListOf<Pair<String,Kind>>());@Volatile var before:(()->Unit)?=null;fun file(context:Context,rawUrl:String,kind:Kind,timeoutMillis:Long=120_000):File? { calls.add(rawUrl to kind);before?.invoke();return files[rawUrl] } }\ninternal object CouiAccountRetention { @Volatile var owner:String?="synthetic-owner";val lookups=java.util.concurrent.atomic.AtomicInteger();fun vehicleKey(context:Context,vin:String):String? {lookups.incrementAndGet();return owner} }\ninternal object CouiVehicleArtStore { @Volatile var saved:File?=null;@Volatile var before:(()->Unit)?=null;val reads=java.util.concurrent.atomic.AtomicInteger();fun localUrlFor(vin:String,channel3d:Boolean)="https://coui-vehicle-art.local/"+(if(channel3d)"3d/" else "pic/")+vin;fun stream(context:Context,vin:String,channel3d:Boolean):File? {reads.incrementAndGet();before?.invoke();return saved} }\n',
+ 'Boundary.kt': [
+  'package io.github.lswlc33.zeehowebnext',
+  'import android.content.Context',
+  'import java.io.File',
+  'internal enum class VehicleAssetKind(val limit:Long) { Image(3L*1024*1024), Model(60L*1024*1024), Resource(60L*1024*1024) }',
+  'internal object CouiVehicleAssetCache {',
+  ' val presets=java.util.concurrent.ConcurrentHashMap<String,File>()',
+  ' fun cachedPreset(context:Context,rawUrl:String):File?=presets[rawUrl]',
+  ' fun storePreset(context:Context,rawUrl:String,bytes:ByteArray):Boolean {',
+  '  presets[rawUrl]=File.createTempFile("preset-", ".glb", context.filesDir).apply { writeBytes(bytes) }',
+  '  return true',
+  ' }',
+  ' enum class Kind { Image,Model,Resource }',
+  ' val files=java.util.concurrent.ConcurrentHashMap<String,File>()',
+  ' val calls=java.util.Collections.synchronizedList(mutableListOf<Pair<String,Kind>>())',
+  ' @Volatile var before:(()->Unit)?=null',
+  ' fun file(context:Context,rawUrl:String,kind:Kind,timeoutMillis:Long=120_000):File? { calls.add(rawUrl to kind);before?.invoke();return files[rawUrl] }',
+  '}',
+  'internal object CouiAccountRetention { @Volatile var owner:String?="synthetic-owner";val lookups=java.util.concurrent.atomic.AtomicInteger();fun vehicleKey(context:Context,vin:String):String? {lookups.incrementAndGet();return owner} }',
+  'internal object CouiVehicleArtStore { @Volatile var saved:File?=null;@Volatile var before:(()->Unit)?=null;val reads=java.util.concurrent.atomic.AtomicInteger();fun localUrlFor(vin:String,channel3d:Boolean)="https://coui-vehicle-art.local/"+(if(channel3d)"3d/" else "pic/")+vin;fun stream(context:Context,vin:String,channel3d:Boolean):File? {reads.incrementAndGet();before?.invoke();return saved} }',
+ ].join('\n'),
 };
 try {
  const stubPaths=Object.entries(stubs).map(([name,text])=>{const file=path.join(temp,name);writeFileSync(file,text);return file});

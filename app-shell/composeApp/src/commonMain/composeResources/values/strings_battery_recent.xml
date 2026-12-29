@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="battery_recent_title">Charging info</string>
+    <string name="battery_recent_title">Battery info</string>
     <string name="battery_recent_since">Since last charge</string>
-    <string name="battery_recent_expand">Expand charging info</string>
-    <string name="battery_recent_collapse">Collapse charging info</string>
+    <string name="battery_recent_expand">Expand battery info</string>
+    <string name="battery_recent_collapse">Collapse battery info</string>
     <string name="battery_recent_less_day">Less than 1 day</string>
     <string name="battery_recent_days">%1$d days</string>
     <string name="battery_recent_remaining">Estimated remaining range</string>

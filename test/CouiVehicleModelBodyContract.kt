@@ -21,12 +21,22 @@ internal fun bodyContracts(context: Context) {
     val original = source.readBytes()
     val url = "https://official.example.org/vehicle.glb"
     CouiVehicleAssetCache.files[url] = source
-    val request = object : WebResourceRequest {
-        override val url = Uri.parse(url); override val method = "GET"; override val isForMainFrame = false
+    val vin = "SYNTHETIC_BODY"
+    fun render(address: String): ByteArray = CouiVehicleViewerRequests(context, address, vin) { true }.use { viewer ->
+        val response = viewer.intercept(object : WebResourceRequest {
+            override val url = Uri.parse(address); override val method = "GET"; override val isForMainFrame = false
+        })
+        check(response.statusCode == 200 && response.mimeType == "model/gltf-binary")
+        response.data.use { it.readBytes() }
     }
-    val rendered = CouiVehicleViewerRequests(context, url, "SYNTHETIC_BODY") { true }.use { viewer ->
-        viewer.intercept(request).data.use { it.readBytes() }
-    }
+    val rendered = render(url)
+    check(CouiVehicleAssetCache.presets.getValue(url).readBytes().contentEquals(rendered))
+    CouiVehicleAssetCache.calls.clear()
+    CouiVehicleAssetCache.presets[url] = source
+    CouiVehicleArtStore.saved = source
+    check(render(url).contentEquals(rendered)) { "old preset must strip charging attachments" }
+    check(render(CouiVehicleArtStore.localUrlFor(vin, true)).contentEquals(rendered)) { "local GLB must show the same body" }
+    check(CouiVehicleAssetCache.calls.isEmpty()) { "neither disk path should fetch the model" }
     check(!rendered.contentEquals(original)) { "official default and repository viewer must serve a body-only derivative" }
     check(source.readBytes().contentEquals(original)) { "raw GLB and source hash input must never change" }
     check(rendered.takeLast(12) == original.takeLast(12)) { "BIN bytes must be preserved exactly" }
@@ -63,5 +73,5 @@ internal fun bodyContracts(context: Context) {
     val textBody = checkNotNull(CouiVehicleModelBody.prepare(textModel, false, derivedDirectory)).readText()
     check(textBody.contains("\"nodes\":[0]") && textBody.contains("0.1,0.2,0.3,1")) { "glTF keeps safe body and materials" }
     check(source.readBytes().contentEquals(original)) { "all regeneration paths preserve the original source" }
-    println("Official body derivative scene+nested stripping, raw/material/BIN preservation, cache repair and unknown-model safety: OK")
+    println("Remote, cached and local body derivative scene+nested stripping, raw/material/BIN preservation, cache repair and unknown-model safety: OK")
 }

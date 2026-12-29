@@ -28,6 +28,7 @@ public data class PendingHostRequest(
     val route: String = "",
     val command: String = "",
     val identity: AppHostRequestIdentity? = null,
+    val openLiveCharge: Boolean = false,
     val title: String = "",
     val body: String = "",
 ) {

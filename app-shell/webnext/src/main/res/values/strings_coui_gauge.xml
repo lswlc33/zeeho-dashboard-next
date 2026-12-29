@@ -52,14 +52,14 @@
     <string name="cg_dash">仪表数据请求</string>
     <string name="cg_acknowledged">车辆已回执 · 不代表已有有效读数</string>
     <string name="cg_requested">已发送请求 · 尚无车辆回执</string>
-    <string name="cg_fresh_note">缺失、断连或超过 5 秒的字段均为未知。后台暂停并断开，回前台后仅恢复您已发起的连接；离开页面、手动断开或身份变化即取消恢复。前台瞬断最多自动重试三次。</string>
+    <string name="cg_fresh_note">缺失或过期的字段显示为未知。保留通知后，仪表继续连接和自动重连；确认退出或切换账号、车辆时停止。</string>
     <string name="cg_transport_busy">蓝牙通道正被其他配对或录制会话占用。请结束该会话后重试。</string>
     <string name="cg_owner_failed">无法确认当前车辆属主，未建立仪表连接。</string>
     <string name="cg_auth_expired">车辆授权已过期，请重新连接以核验。</string>
     <string name="cg_material_failed">当前车辆缺少有效的蓝牙地址或认证材料，暂不能连接。</string>
     <string name="cg_retry_note">未能完成蓝牙连接或数据订阅。请确认车辆可连接后重试；尚未获得的读数保持未知。</string>
     <string name="cg_gps_option">高速时显示 GPS 速度</string>
-    <string name="cg_gps_option_note">默认关闭并记住选择。车辆速度达到 45 km/h 时，优先显示手机 GPS 速度（一位小数）；定位不可用时显示车辆速度。仅在仪表前台连接期间使用定位。</string>
+    <string name="cg_gps_option_note">车辆速度达到 45 km/h 时优先使用手机 GPS，不可用时回退到车辆速度。仪表通知运行时可继续测速。</string>
     <string name="cg_gps_badge">GPS</string>
     <string name="cg_gps_source">当前显示手机 GPS 速度</string>
     <string name="cg_gps_permission">授予精确定位权限</string>
@@ -96,4 +96,10 @@
     <string name="cg_charge_charging">充电</string>
     <string name="cg_charge_discharging">放电</string>
     <string name="cg_charge_idle">待机</string>
+    <string name="cg_live_eco">经济</string>
+    <string name="cg_live_sport">运动</string>
+    <string name="cg_live_street">街道</string>
+    <string name="cg_live_assist">助力</string>
+    <string name="cg_live_tire">%1$s　%2$s  ·  %3$s</string>
+    <string name="cg_live_battery">电池　%1$s  ·  %2$s</string>
 </resources>

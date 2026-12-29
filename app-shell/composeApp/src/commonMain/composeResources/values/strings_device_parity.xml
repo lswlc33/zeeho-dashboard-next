@@ -85,7 +85,7 @@
     <string name="device_parity_cgs_gps_mode_off">Off</string>
     <string name="device_parity_cgs_gps_mode_above_45">Above 45 km/h</string>
     <string name="device_parity_cgs_gps_mode_always">Always</string>
-    <string name="device_parity_cgs_gps_summary">Prefer a GPS speed reading no older than 5 seconds. Requires precise foreground location and stops when leaving the gauge or entering the background.</string>
+    <string name="device_parity_cgs_gps_summary">Prefer GPS readings from the last 5 seconds. Requires precise location. On Android, speed tracking continues while the gauge notification is active and stops when you exit.</string>
     <string name="device_parity_cgs_power_category">Power and current</string>
     <string name="device_parity_cgs_power_formula">Power formula (W)</string>
     <string name="device_parity_cgs_max_current">Output bus current limit (A)</string>
@@ -252,4 +252,8 @@
     <string name="current_media_access_required">Allow notification access to read and control current media.</string>
     <string name="current_media_open_settings">Open settings</string>
     <string name="current_media_unavailable">Current media is unavailable on this platform</string>
+    <string name="device_gauge_exit_title">Exit twin gauge?</string>
+    <string name="device_gauge_exit_body">Keep reconnecting automatically. The notification disappears when disconnected and returns when the vehicle reconnects. Tap it to return to the gauge.</string>
+    <string name="device_gauge_keep">Keep notification</string>
+    <string name="device_gauge_exit_confirm">Exit gauge</string>
 </resources>

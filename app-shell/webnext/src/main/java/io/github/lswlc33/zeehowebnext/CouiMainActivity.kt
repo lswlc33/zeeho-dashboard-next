@@ -15,6 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.lswlc33.zeehocoui.platform.*
+import io.github.lswlc33.zeehocoui.data.AppFailure
 import io.github.lswlc33.zeehocoui.data.StartupTiming.Stage
 import io.github.lswlc33.zeehocoui.ui.LocalStartupTiming
 import io.github.lswlc33.zeehocoui.ui.LocalHistoryHostPort
@@ -112,11 +113,14 @@ class CouiMainActivity : ComponentActivity() {
             val vehicleSettings = rememberAndroidVehicleSettingsPlatformPort(runtime.repository)
             val history = remember(runtime.repository) { AndroidHistoryHostPort(this, runtime.repository) }
             val request = pendingHost
+            var ready by remember(request?.id) { mutableStateOf<PendingHostRequest?>(null) }
             LaunchedEffect(request?.id) {
-                if (request != null && request.identity == null && request.kind != AppHostRequestKind.OpenRoute) {
-                    val resolved = intents.resolve(request, runtime.repository)
-                    if (pendingHost?.id == request.id) pendingHost = resolved
-                }
+                if (request == null) return@LaunchedEffect
+                val resolved = try { intents.resolve(request, runtime.repository) }
+                catch (_: AppFailure) { null }
+                if (pendingHost?.id != request.id) return@LaunchedEffect
+                if (resolved == null) { dismiss(request.id); return@LaunchedEffect }
+                ready = resolved
             }
             BackHandler(enabled = canGoBack || pendingHost != null) {
                 val pending = pendingHost
@@ -144,7 +148,7 @@ class CouiMainActivity : ComponentActivity() {
                     projectionHost = projection,
                     onDarkChanged = ::systemBars,
                     onActiveRouteChanged = { foregroundRoute = it.substringBefore('/').substringBefore('?') },
-                    hostRequest = pendingHost,
+                    hostRequest = ready,
                     hostRequestCurrent = { intents.isCurrent(it, runtime.repository.state.value) },
                     consumeHostControl = { request, action -> intents.consumeShortcut(request, runtime.repository.state.value, action) },
                     onDismissHostRequest = ::dismiss,

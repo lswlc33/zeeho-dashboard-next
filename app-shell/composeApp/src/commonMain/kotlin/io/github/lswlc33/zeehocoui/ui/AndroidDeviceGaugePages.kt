@@ -75,27 +75,39 @@ private val GAUGE_LAMP_BLUE_DARK = Color(0xFF79B8FF)
 private val GAUGE_LAMP_RED_LIGHT = Color(0xFFC62828)
 private val GAUGE_LAMP_RED_DARK = Color(0xFFFF8585)
 
-private data class GaugeRideMode(val name: String, val gear: String? = null)
+/** The dial and Android Live Update render the same snapshot, including the BMS fallback. */
+public class GaugeReadings(private val host: DeviceHostSnapshot) {
+    public fun metric(key: String): Double? = (host.gauge[key] as? JsonPrimitive)?.doubleOrNull?.takeIf(Double::isFinite)
+    public val speed: String? = metric("speedKph")?.let { androidDeviceNumber(it, 0) }
+    public val gps: Boolean = host.gauge["gps"] == JsonPrimitive(true)
+    public val soc: String = androidDeviceNumber(metric("socPercent"), 0, "%")
+    public val temperature: String = androidDeviceNumber(metric("tempC"), 1, "°C")
+    public val frontPressure: String = androidDeviceNumber(metric("tireKpaA")?.div(100), 2, "bar")
+    public val rearPressure: String = androidDeviceNumber(metric("tireKpaB")?.div(100), 2, "bar")
+    public val frontTemperature: String = androidDeviceNumber(metric("tireTempCA"), 1, "°C")
+    public val rearTemperature: String = androidDeviceNumber(metric("tireTempCB"), 1, "°C")
 
-@Composable
-private fun decodeGaugeRideMode(raw: Int?): GaugeRideMode {
-    val unknown = GaugeRideMode(stringResource(Res.string.device_wiring_unknown))
-    if (raw == 15) return GaugeRideMode(stringResource(Res.string.device_wiring_mode_street))
-    if (raw == null || raw !in 0..0x33 || (raw and 0x0C) != 0) return unknown
-    // BLE1: the upper nibble describes ride mode, the two low bits describe vehicle state.
-    val gear = when (raw and 3) {
+    private val vehiclePower = metric("powerDeltaRaw")?.plus(1500)?.let { AndroidDeviceGaugeFormula.evaluate(host.powerFormula, it) }
+    private val vehicleVoltage = metric("voltageV")
+    private val vehicleCurrent = AndroidDeviceGaugeFormula.currentAmps(vehiclePower, vehicleVoltage)
+    private val bms = host.external.takeIf { vehicleCurrent == null && it.connected && !it.stale && it.current != null }
+    public val current: Double? = vehicleCurrent ?: bms?.current
+    public val voltage: Double? = if (bms != null) bms.voltage else vehicleVoltage
+    public val power: Double? = if (bms != null) bms.power else vehiclePower
+    public val voltageText: String = androidDeviceNumber(voltage, 1, "V")
+    public val currentText: String = androidDeviceNumber(current, 1, "A")
+    public val powerText: String = androidDeviceNumber(power, 0, "W")
+
+    public enum class Mode { Eco, Sport, Street, Assist }
+    private val raw = metric("modeRaw")?.toInt()?.takeIf {
+        it == 15 || (it in 0..0x33 && it and 0x0C == 0 && it and 3 != 1)
+    }
+    public val gear: String? = when (raw?.and(3)) {
         0 -> "H"
         2 -> "P"
-        3 -> null
-        else -> return unknown // No confirmed sample for state 01.
+        else -> null
     }
-    val mode = when (raw ushr 4) {
-        0 -> Res.string.device_wiring_mode_eco
-        1 -> Res.string.device_wiring_mode_sport
-        2 -> Res.string.device_wiring_mode_street
-        else -> Res.string.device_wiring_mode_assist
-    }
-    return GaugeRideMode(stringResource(mode), gear)
+    public val mode: Mode? = raw?.let { if (it == 15) Mode.Street else Mode.entries[it ushr 4] }
 }
 
 private fun decodeGaugeLightMask(raw: Double?): Set<Int> {
@@ -127,10 +139,11 @@ private fun rememberStableGaugeLights(raw: Double?): Set<Int> {
 @Composable
 internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val feedback = rememberDevicePageFeedback()
-    val unknown = stringResource(Res.string.device_parity_cg_unknown)
+    val unknown = stringResource(Res.string.device_parity_unknown)
     val host = deviceHostSnapshot()
     val live = host.gauge
-    fun metric(key: String): Double? = (live[key] as? JsonPrimitive)?.doubleOrNull?.takeIf(Double::isFinite)
+    val readings = GaugeReadings(host)
+    fun metric(key: String) = readings.metric(key)
     val linked = live["connected"] == JsonPrimitive(true)
     val busy = live["busy"] == JsonPrimitive(true)
     val connState = live.text("state")
@@ -162,14 +175,45 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         else -> Res.string.device_parity_cg_reconnect
     }
     val hostSession = LocalDeviceHostSession.current
-    LaunchedEffect(hostSession, linked, busy, connState, manualTrigger, isGen3Meter) {
-        if (isGen3Meter) return@LaunchedEffect
+    val androidGauge = LocalAppHostCapabilities.current.androidSystem && !isGen3Meter && hostSession != null
+    val visit = LocalGaugeVisit.current
+    var showExit by remember(linked, visit) { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    fun leave() {
+        leaving = true
+        showExit = false
+        hostSession?.close()
+        onBack()
+    }
+    fun back() {
+        if (!androidGauge) { onBack(); return }
+        if (leaving) return
+        if (!linked || !hostSession.gaugeNotificationVisible()) { leave(); return }
+        showExit = !showExit
+    }
+    LaunchedEffect(host.foreground) {
+        if (host.foreground && showExit && hostSession?.gaugeNotificationVisible() != true) showExit = false
+    }
+    val registerBack = LocalRideBackHandler.current
+    val latestBack by rememberUpdatedState { back() }
+    DisposableEffect(hostSession, androidGauge, registerBack) {
+        if (androidGauge) registerBack { latestBack() }
+        onDispose { if (androidGauge) registerBack(null) }
+    }
+    var handledTrigger by remember { mutableIntStateOf(0) }
+    LaunchedEffect(hostSession, linked, busy, connState, manualTrigger, isGen3Meter, host.foreground, leaving) {
+        if (isGen3Meter || leaving || !host.foreground) return@LaunchedEffect
         if (linked) {
             reconnectAttempts = 0
             showReconnect = false
             return@LaunchedEffect
         }
         if (busy || hostSession == null) return@LaunchedEffect
+        // The Android runtime keeps both retry tiers alive without a composed page.
+        if (androidGauge && live.isNotEmpty() && handledTrigger == manualTrigger) {
+            if (live["needsUser"] == JsonPrimitive(true) || bluetoothOff || locationOff) showReconnect = true
+            return@LaunchedEffect
+        }
         val waitMs = when (reconnectAttempts) {
             0 -> 0L
             1 -> 2_500L
@@ -177,7 +221,8 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
             else -> 8_000L
         }
         if (waitMs > 0L) kotlinx.coroutines.delay(waitMs)
-        val silent = manualTrigger == 0
+        val silent = manualTrigger == handledTrigger
+        handledTrigger = manualTrigger
         val result = runCatching {
             hostSession.perform(DeviceHostCommand(DeviceHostAction.GaugeConnect, if (silent) mapOf("silent" to "true") else emptyMap()))
         }.getOrNull()
@@ -194,16 +239,18 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         kotlinx.coroutines.delay(18_000L)
         if (!linked) showReconnect = true
     }
-    val rideMode = decodeGaugeRideMode(metric("modeRaw")?.toInt())
-    val vehiclePower = metric("powerDeltaRaw")?.plus(1500)?.let { AndroidDeviceGaugeFormula.evaluate(host.powerFormula, it) }
-    val vehicleVoltage = metric("voltageV")
-    val vehicleCurrent = AndroidDeviceGaugeFormula.currentAmps(vehiclePower, vehicleVoltage)
-    val bms = host.external.takeIf { vehicleCurrent == null && it.connected && !it.stale && it.current != null }
-    val current = vehicleCurrent ?: bms?.current
-    val voltage = if (bms != null) bms.voltage else vehicleVoltage
-    val power = if (bms != null) bms.power else vehiclePower
+    val modeName = stringResource(when (readings.mode) {
+        GaugeReadings.Mode.Eco -> Res.string.device_wiring_mode_eco
+        GaugeReadings.Mode.Sport -> Res.string.device_wiring_mode_sport
+        GaugeReadings.Mode.Street -> Res.string.device_wiring_mode_street
+        GaugeReadings.Mode.Assist -> Res.string.device_wiring_mode_assist
+        null -> Res.string.device_parity_unknown
+    })
+    val current = readings.current
+    val voltage = readings.voltage
+    val power = readings.power
     val showEffect = host.boostStyle != AndroidDeviceGaugeFormula.BOOST_STYLE_OFF
-    val nitroActive = host.foreground && rideMode.gear == null && (showEffect || host.nitroTimerEnabled) &&
+    val nitroActive = host.foreground && readings.gear == null && (showEffect || host.nitroTimerEnabled) &&
         rememberDeviceGaugeBoostActive(current, host.boostThresholdA)
     val boosting = nitroActive && showEffect
     val haptic = rememberCouiHaptic()
@@ -218,15 +265,14 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         val now = Clock.System.now().toEpochMilliseconds()
         if (now >= cooldownUntilMs) cooldownUntilMs = now + host.nitroCooldownSeconds * 1000L
     }
-    val values = listOf(androidDeviceNumber(metric("socPercent"), 0, "%"), androidDeviceNumber(metric("tempC"), 1, "°C"),
-        rideMode.name, androidDeviceNumber(voltage, 1, "V"), androidDeviceNumber(current, 1, "A"), androidDeviceNumber(power, 0, "W"))
+    val values = listOf(readings.soc, readings.temperature, modeName, readings.voltageText, readings.currentText, readings.powerText)
     val currentMediaHost = LocalCurrentMediaHostPort.current
     val currentMediaSnapshot by currentMediaHost.snapshot.collectAsState()
     val themePreferences = LocalCouiThemePreferences.current
     val musicCardVisible = themePreferences.musicCardVisible
     var mediaAccessRequired by remember { mutableStateOf(currentMediaHost.accessRequired) }
-    var showCurrentMediaAccessDialog by remember { mutableStateOf(false) }
-    var currentMediaAccessPrompted by remember { mutableStateOf(false) }
+    var showCurrentMediaAccessDialog by remember(visit) { mutableStateOf(false) }
+    var currentMediaAccessPrompted by remember(visit) { mutableStateOf(visit != null) }
     val mediaPulseTransition = rememberInfiniteTransition(label = "current_media_page_beat")
     val mediaPulse by mediaPulseTransition.animateFloat(
         initialValue = 0f,
@@ -262,7 +308,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
     ) {
         Box(modifier.fillMaxSize().background(if (LocalMediaRootWallpaper.current) Color.Transparent else COUITheme.colorScheme.background)) {
     CouiPage(title = stringResource(gaugeTitle),
-        onBack = onBack, topBarStyle = CouiTopBarStyle.Small,
+        onBack = ::back, topBarStyle = CouiTopBarStyle.Small,
         modifier = Modifier.fillMaxSize().graphicsLayer {
             val scale = 1f + mediaPulseAmount * 0.004f
             scaleX = scale
@@ -271,6 +317,23 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         transparentBackground = LocalMediaRootWallpaper.current,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar,
         overlays = {
+            CouiOverlayDialog(
+                show = showExit,
+                title = stringResource(Res.string.device_gauge_exit_title),
+                summary = stringResource(Res.string.device_gauge_exit_body),
+                onDismissRequest = { showExit = false },
+            ) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(Res.string.device_gauge_keep)) {
+                        hostSession?.keepGaugeNotification()
+                        leave()
+                    },
+                    positive = DialogButtonBarAction(stringResource(Res.string.device_gauge_exit_confirm), recommended = true) {
+                        hostSession?.stopGauge()
+                        leave()
+                    },
+                )
+            }
             CouiOverlayDialog(
                 show = showCurrentMediaAccessDialog,
                 title = stringResource(Res.string.current_media_access_prompt_title),
@@ -374,9 +437,9 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                     }
                     Box(Modifier.fillMaxWidth()) {
                         DeviceGaugeSpeedDial(
-                            value = metric("speedKph")?.let { androidDeviceNumber(it, 0) } ?: unknown,
-                            hasSpeed = metric("speedKph") != null,
-                            gear = rideMode.gear,
+                            value = readings.speed ?: unknown,
+                            hasSpeed = readings.speed != null,
+                            gear = readings.gear,
                             currentA = current,
                             voltageV = voltage,
                             powerW = power,
@@ -439,8 +502,8 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                 ) {
                     DeviceGaugeTireSlot(
                         label = stringResource(Res.string.device_parity_cg_tire_front),
-                        pressure = androidDeviceNumber(metric("tireKpaA")?.div(100), 2, "bar"),
-                        temperature = androidDeviceNumber(metric("tireTempCA"), 1, "°C"),
+                        pressure = readings.frontPressure,
+                        temperature = readings.frontTemperature,
                         modifier = Modifier.weight(1f),
                     )
                     Box(
@@ -449,8 +512,8 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                     )
                     DeviceGaugeTireSlot(
                         label = stringResource(Res.string.device_parity_cg_tire_rear),
-                        pressure = androidDeviceNumber(metric("tireKpaB")?.div(100), 2, "bar"),
-                        temperature = androidDeviceNumber(metric("tireTempCB"), 1, "°C"),
+                        pressure = readings.rearPressure,
+                        temperature = readings.rearTemperature,
                         modifier = Modifier.weight(1f),
                     )
                 }

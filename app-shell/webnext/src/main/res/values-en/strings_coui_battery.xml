@@ -63,10 +63,9 @@
     <string name="cb_save_failed">Could not save. Please retry.</string>
     <string name="cb_invalid">Enter valid pack voltage, capacity and an integer cell count.</string>
     <string name="cb_save">Save</string>
-    <string name="cb_charge_info">Charging information</string>
     <string name="cb_since_charge">Since last charge</string>
-    <string name="cb_expand">Expand charging information</string>
-    <string name="cb_collapse">Collapse charging information</string>
+    <string name="cb_expand">Expand battery info</string>
+    <string name="cb_collapse">Collapse battery info</string>
     <string name="cb_less_day">Less than 1 day</string>
     <string name="cb_days">%1$d days</string>
     <string name="cb_remaining">Estimated remaining range</string>

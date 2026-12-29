@@ -27,6 +27,7 @@ internal class AndroidKmpIntentBridge(context: Context) {
         val kind: AppHostRequestKind,
         val monitor: CouiMonitorNotificationRoute? = null,
         val shortcut: CouiShortcutRequest? = null,
+        val gaugeAction: String? = null,
     ) {
         @Volatile var identity: List<String>? = null
         @Volatile var target: CouiMonitorNotificationRoute.Target? = null
@@ -42,6 +43,8 @@ internal class AndroidKmpIntentBridge(context: Context) {
                 val kind = if (route.type == "message") AppHostRequestKind.MonitorMessage else AppHostRequestKind.MonitorVehicle
                 register(Entry(kind, monitor = route), route = if (route.type == "message") "messages" else "")
             }
+            CouiGaugeService.isGaugeTap(intent?.action) ->
+                register(Entry(AppHostRequestKind.OpenRoute, gaugeAction = intent?.action), route = "gauge")
             intent?.action == BackgroundTileService.OPEN_SETTINGS -> register(Entry(AppHostRequestKind.OpenRoute), route = "background")
             else -> {
                 val shortcut = CouiLauncherShortcuts.take(intent) ?: return null
@@ -60,10 +63,11 @@ internal class AndroidKmpIntentBridge(context: Context) {
     /** Resolves local proof and selection only. Vehicle writes still require a later explicit user confirmation. */
     suspend fun resolve(request: PendingHostRequest, repository: AppRepository): PendingHostRequest? {
         val entry = entries[request.id]?.takeIf { it.active && it.kind == request.kind } ?: return null
+        if (entry.kind == AppHostRequestKind.OpenRoute && entry.gaugeAction == null) return request
         repository.load()
         if (!repository.state.value.accountsLoaded || !entry.active) return null
         return when (entry.kind) {
-            AppHostRequestKind.OpenRoute -> request
+            AppHostRequestKind.OpenRoute -> request.copy(identity = publicIdentity(repository.state.value))
             AppHostRequestKind.ShortcutControl -> resolveShortcut(request, repository.state.value)
             AppHostRequestKind.MonitorVehicle, AppHostRequestKind.MonitorMessage -> resolveMonitor(request, entry, repository)
         }
@@ -100,7 +104,7 @@ internal class AndroidKmpIntentBridge(context: Context) {
         val captured = identity(state, requireVehicle = route.type == "vehicle") ?: return null
         if (!bind(entry, captured)) return null
         entry.target = resolved
-        val result = request.copy(identity = publicIdentity(state))
+        val result = request.copy(identity = publicIdentity(state), openLiveCharge = route.liveCharge)
         return if (route.type == "message") readMonitorMessage(result, entry, repository) else result
     }
 
@@ -140,7 +144,9 @@ internal class AndroidKmpIntentBridge(context: Context) {
     /** Recheck immediately before rendering proof-bound content or consuming a shortcut. */
     fun isCurrent(request: PendingHostRequest, state: AppState): Boolean {
         val entry = entries[request.id]?.takeIf { it.active && it.kind == request.kind } ?: return false
-        if (entry.kind == AppHostRequestKind.OpenRoute) return true
+        if (entry.kind == AppHostRequestKind.OpenRoute) return entry.gaugeAction == null ||
+            (request.identity?.matches(state) == true && CouiGaugeService.isGaugeTap(entry.gaugeAction) &&
+                CouiGaugeRun.active?.matchesSelection(state) == true)
         if (request.identity?.matches(state) != true) return false
         val current = identity(state, requireVehicle = entry.kind != AppHostRequestKind.MonitorMessage) ?: return false
         if (entry.identity != current) return false

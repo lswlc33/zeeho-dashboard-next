@@ -38,7 +38,7 @@ function run(command,args) {
 }
 try {
  const context=path.join(temp,'Context.kt');
- writeFileSync(context,'package android.content\nopen class Context(val filesDir: java.io.File)\n');
+ writeFileSync(context,'package android.content\nopen class Context(val filesDir: java.io.File) { val applicationContext get() = this }\n');
  const src=path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
  run(javac,['-d',classes,path.join(root,'test/CouiKotlinHttpLogStub.java'),path.join(src,'NetworkHttp.java')]);
  run(java,['-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17',
@@ -55,7 +55,8 @@ try {
  assert.match(production,/private object VehicleAssetHttps/);
  assert.match(production,/NetworkHttp\.start\("vehicle_asset_cache", "GET"\)/);
  assert.match(production,/addresses\.all\(VehicleAssetUrls::isPublic\)/);
- assert.match(production,/InetSocketAddress\(addresses\.first\(\), 443\)/);
+ assert.match(production,/val address = addresses\.sortedBy \{[^}]+\}\.first\(\)/);
+ assert.match(production,/InetSocketAddress\(address, 443\)/);
  assert.match(production,/endpointIdentificationAlgorithm = "HTTPS"/);
  assert.match(production,/require\(headers.status == 200\)/);
  assert.doesNotMatch(production,/Authorization:|Cookie:|openConnection\(|followRedirects|println\(/);

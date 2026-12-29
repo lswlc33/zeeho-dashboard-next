@@ -32,6 +32,8 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
+internal val LocalGaugeVisit = compositionLocalOf<String?> { null }
+
 @Composable
 public fun ZeehoCouiApp(
     repository: AppRepository,
@@ -60,9 +62,13 @@ public fun ZeehoCouiApp(
     val stack = rememberAppBackStack()
     val firmwareCenter = remember(files, stack) { FirmwareCenter(files) { (stack.lastOrNull() as? AppRoute)?.path.orEmpty() } }
     val activeRoute = stack.lastOrNull()
+    var gaugeVisit by remember { mutableStateOf<String?>(null) }
     DisposableEffect(projectionHost) { onDispose { projectionHost.close() } }
     DisposableEffect(firmwareCenter, state.accountEpoch, state.vehicleEpoch) { onDispose { firmwareCenter.clear() } }
-    LaunchedEffect(activeRoute) { if (activeRoute != AppRoute.OtaPush) firmwareCenter.clear() }
+    LaunchedEffect(activeRoute) {
+        if (activeRoute != AppRoute.OtaPush) firmwareCenter.clear()
+        if (activeRoute != AppRoute.Gauge) gaugeVisit = null
+    }
     var firmwareBackHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
     val registerFirmwareBackHandler = remember { { handler: (() -> Unit)? -> firmwareBackHandler = handler } }
     // Never save the visit with the navigation stack or the Home visibility preference.
@@ -110,15 +116,28 @@ public fun ZeehoCouiApp(
     }
     fun openPath(path: String) = open(parseCouiRoute(path))
     var hostBusy by remember { mutableStateOf(false) }
+    var vehicleRequest by remember(hostRequest?.id) { mutableStateOf<PendingHostRequest?>(null) }
     val latestHostRequest by rememberUpdatedState(hostRequest)
     SideEffect { onBackHandler(hostRequest != null || appSettingsVisible || rideBackHandler != null || stack.size > 1) {
         if (hostRequest != null) onDismissHostRequest(hostRequest.id) else back()
     } }
-    LaunchedEffect(hostRequest?.id) {
+    LaunchedEffect(hostRequest?.id, state.accountsLoaded, state.accountEpoch, state.vehicleEpoch) {
         val request = hostRequest ?: return@LaunchedEffect
         if (!hostRequestCurrent(request)) { onDismissHostRequest(request.id); return@LaunchedEffect }
-        if (request.kind == AppHostRequestKind.OpenRoute && request.route.isNotBlank()) {
-            openPath(request.route); onDismissHostRequest(request.id)
+        if (request.identity?.matches(state) == false) return@LaunchedEffect
+        when (request.kind) {
+            AppHostRequestKind.OpenRoute -> {
+                appSettingsModal = false
+                if (request.route == AppRoute.Gauge.path) gaugeVisit = request.id
+                openPath(request.route)
+                onDismissHostRequest(request.id)
+            }
+            AppHostRequestKind.MonitorVehicle -> {
+                appSettingsModal = false
+                open(AppRoute.Home)
+                vehicleRequest = request
+            }
+            AppHostRequestKind.MonitorMessage, AppHostRequestKind.ShortcutControl -> Unit
         }
     }
     fun confirmHost(request: PendingHostRequest, action: String) {
@@ -189,6 +208,7 @@ public fun ZeehoCouiApp(
         CompositionLocalProvider(
             io.github.lswlc33.zeehocoui.platform.LocalFirmwareFiles provides files,
             LocalAppHostCapabilities provides capabilities,
+            LocalGaugeVisit provides gaugeVisit,
             LocalProjectionHostPort provides projectionHost,
             LocalRideBackHandler provides registerRideBackHandler,
             LocalFirmwareCenter provides firmwareCenter,
@@ -216,6 +236,13 @@ public fun ZeehoCouiApp(
                             DashboardPage(repository, state, initialTask, surfaceTicket, surfaceError,
                                 onDismissPending = { surfaces?.dismissPendingControl() }, onOpen = ::open,
                                 onOpenHiddenParking = ::openHiddenParking,
+                                vehicleRequestId = vehicleRequest?.id,
+                                consumeLiveCharge = {
+                                    val pending = vehicleRequest
+                                    val live = pending != null && pending.openLiveCharge && hostRequestCurrent(pending)
+                                    if (pending != null) onDismissHostRequest(pending.id)
+                                    live
+                                },
                                 widgetsAvailable = capabilities.widgets,
                                 iosDiagnosticsEnabled = capabilities.diagnostics, androidFeaturesAvailable = capabilities.androidSystem, tasksAvailable = capabilities.tasks, preferences = preferences, onThemeChange = themeStore::update)
                         }
@@ -224,7 +251,9 @@ public fun ZeehoCouiApp(
                         appRouteEntry(route) { actual ->
                             CompositionLocalProvider(LocalParkingMapVisit provides parkingVisit.takeIf { actual == AppRoute.BigMap }) {
                                 SharedAndroidRoutePage(actual, repository, state, files, preferences, themeStore::update,
-                                    surfaces, capabilities.diagnostics, if (actual == AppRoute.OtaPush) ::popRoute else ::back, ::openPath, unsupported)
+                                    surfaces, capabilities.diagnostics,
+                                    if (actual == AppRoute.OtaPush || (actual == AppRoute.Gauge && capabilities.androidSystem)) ::popRoute else ::back,
+                                    ::openPath, unsupported)
                             }
                         }
                     }
@@ -242,7 +271,8 @@ public fun ZeehoCouiApp(
                     )
                     val request = hostRequest
                     CouiOverlayDialog(
-                        show = request != null && request.kind != AppHostRequestKind.OpenRoute,
+                        show = request?.kind == AppHostRequestKind.ShortcutControl ||
+                            request?.kind == AppHostRequestKind.MonitorMessage,
                         title = request?.title?.ifBlank { stringResource(Res.string.ios_control_review) } ?: stringResource(Res.string.ios_control_review),
                         summary = when {
                             request?.kind == AppHostRequestKind.ShortcutControl -> stringResource(Res.string.ios_control_review_body, stringResource(controlResource(request.command)))

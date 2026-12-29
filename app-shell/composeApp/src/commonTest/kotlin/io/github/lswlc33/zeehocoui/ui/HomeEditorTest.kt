@@ -6,12 +6,13 @@ import kotlin.test.assertEquals
 class HomeEditorTest {
     @Test fun layoutRoundTrip() {
         val initial = homeOrder("default")
-        assertEquals("links", initial.last())
-        val changed = (initial - "duo" + "ride").moveHomeTile("ride", -20)
-        assertEquals("ride", changed.first())
+        assertEquals(listOf("vehicle_hero", "vehicle_controls", "external_device", "charging", "duo"), initial)
+        val changed = (initial - "duo").moveHomeTile("charging", -20)
+        assertEquals("charging", changed.first())
         assertEquals(changed, homeOrder(changed.joinToString(",")))
-        assertEquals(listOf("ride", "duo"), homeOrder("ride,unknown,ride,duo"))
+        assertEquals(listOf("duo", "vehicle_hero"),
+            homeOrder("ride,duo,tire,unknown,duo,battery,vehicle_hero,links"))
         assertEquals(emptyList(), homeOrder(""))
-        assertEquals(initial, initial.moveHomeTile("links", 5))
+        assertEquals(initial, initial.moveHomeTile("duo", 5))
     }
 }

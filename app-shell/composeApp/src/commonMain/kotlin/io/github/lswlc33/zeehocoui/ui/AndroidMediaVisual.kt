@@ -1302,18 +1302,11 @@ internal fun AndroidMediaVehicleModelPage(state:AppState,onBack:()->Unit,onOpen:
         overlays={ AndroidMediaSessionOverlays(session) },snackbarHostState=session.snackbar) {
         if(session.unconfirmed) item("unconfirmed") { AndroidMediaNote(stringResource(Res.string.media_host_unconfirmed)) }
         if(state.vehicle==null) item("no_vehicle") { AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_vm_no_vehicle),summary=stringResource(Res.string.media_vm_no_vehicle_hint)) } } }
-        item("official") { PreferenceCategory(title=stringResource(Res.string.media_vm_official));AndroidMediaCard {
-            item { BasicComponent(title=stringResource(Res.string.media_vm_official_type),summary=androidMediaOfficialType(home).ifBlank { stringResource(Res.string.media_vm_type_unknown) }) }
-            item { BasicComponent(title=stringResource(Res.string.media_vm_style_pic),summary=stringResource(if(officialPic.isNotBlank()) Res.string.media_vm_support else Res.string.media_vm_missing)) }
-            item { BasicComponent(title=stringResource(Res.string.media_vm_style_3d),summary=stringResource(when { officialModel.isNotBlank()->Res.string.media_vm_support;modelRaw.isNotBlank()->Res.string.media_vm_missing_bad_url;else->Res.string.media_vm_missing })) }
-        }
-            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                TextButton(text=stringResource(Res.string.media_vm_copy_info),onClick={ session.launch { host.copyText(androidMediaOfficialType(home)+"\n"+officialPic+"\n"+officialModel) } },modifier=Modifier.weight(1f),minWidth=0.dp)
-                TextButton(text=stringResource(Res.string.media_vm_feedback),onClick={ session.launch { host.openArtworkFeedback() } },modifier=Modifier.weight(1f),minWidth=0.dp)
+        item("preview") { Card(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=16.dp)) {
+            session.host.VehicleArtworkPreview(session.identity,Modifier.fillMaxWidth().height(220.dp)) { fallback ->
+                Box(fallback) { Text(stringResource(Res.string.media_vm_no_image),modifier=Modifier.padding(16.dp)) }
             }
-        }
-        item("channel") { PreferenceCategory(title=stringResource(Res.string.media_vm_style_title));SegmentButton(items=listOf(stringResource(Res.string.media_vm_style_pic),stringResource(Res.string.media_vm_style_3d)),selectedIndex=channel,onSelectedIndexChange=::chooseOfficial,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp)) }
-        item("kind") { PreferenceCategory(title=stringResource(Res.string.media_vm_source_title));SegmentButton(items=listOf(stringResource(Res.string.media_vm_source_official),stringResource(Res.string.media_vm_source_repo),stringResource(Res.string.media_vm_source_custom)),selectedIndex=source,onSelectedIndexChange={ if(!session.busy) { if(it==0) chooseOfficial(channel) else { source=it;if(it==2) session.launch { check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel==1,"custom"))) } } } },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp)) }
+        } }
         item("current") { AndroidMediaCard {
             item { BasicComponent(title=stringResource(Res.string.media_vm_repo_current),summary=snapshot.artwork.name.ifBlank { stringResource(Res.string.media_vm_source_official) }) }
             if (canPaint) {
@@ -1346,11 +1339,18 @@ internal fun AndroidMediaVehicleModelPage(state:AppState,onBack:()->Unit,onOpen:
                 }
             }
         } }
-        item("preview") { Card(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=16.dp)) {
-            session.host.VehicleArtworkPreview(session.identity,Modifier.fillMaxWidth().height(220.dp)) { fallback ->
-                Box(fallback) { Text(stringResource(Res.string.media_vm_no_image),modifier=Modifier.padding(16.dp)) }
+        item("official") { PreferenceCategory(title=stringResource(Res.string.media_vm_official));AndroidMediaCard {
+            item { BasicComponent(title=stringResource(Res.string.media_vm_official_type),summary=androidMediaOfficialType(home).ifBlank { stringResource(Res.string.media_vm_type_unknown) }) }
+            item { BasicComponent(title=stringResource(Res.string.media_vm_style_pic),summary=stringResource(if(officialPic.isNotBlank()) Res.string.media_vm_support else Res.string.media_vm_missing)) }
+            item { BasicComponent(title=stringResource(Res.string.media_vm_style_3d),summary=stringResource(when { officialModel.isNotBlank()->Res.string.media_vm_support;modelRaw.isNotBlank()->Res.string.media_vm_missing_bad_url;else->Res.string.media_vm_missing })) }
+        }
+            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                TextButton(text=stringResource(Res.string.media_vm_copy_info),onClick={ session.launch { host.copyText(androidMediaOfficialType(home)+"\n"+officialPic+"\n"+officialModel) } },modifier=Modifier.weight(1f),minWidth=0.dp)
+                TextButton(text=stringResource(Res.string.media_vm_feedback),onClick={ session.launch { host.openArtworkFeedback() } },modifier=Modifier.weight(1f),minWidth=0.dp)
             }
-        } }
+        }
+        item("channel") { PreferenceCategory(title=stringResource(Res.string.media_vm_style_title));SegmentButton(items=listOf(stringResource(Res.string.media_vm_style_pic),stringResource(Res.string.media_vm_style_3d)),selectedIndex=channel,onSelectedIndexChange=::chooseOfficial,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp)) }
+        item("kind") { PreferenceCategory(title=stringResource(Res.string.media_vm_source_title));SegmentButton(items=listOf(stringResource(Res.string.media_vm_source_official),stringResource(Res.string.media_vm_source_repo),stringResource(Res.string.media_vm_source_custom)),selectedIndex=source,onSelectedIndexChange={ if(!session.busy) { if(it==0) chooseOfficial(channel) else { source=it;if(it==2) session.launch { check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel==1,"custom"))) } } } },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp)) }
         if (downloadingKey.isNotEmpty()) {
             item("download-progress") {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {

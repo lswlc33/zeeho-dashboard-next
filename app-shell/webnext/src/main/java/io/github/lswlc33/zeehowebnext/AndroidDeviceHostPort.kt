@@ -6,8 +6,6 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.*
 import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.net.wifi.p2p.WifiP2pDevice
@@ -203,19 +201,14 @@ private class AndroidDeviceHostSession(
     private var controller: CouiControllerSession? = null
     private var controllerRevision = 0L
     private var controllerTarget = ""
-    @Volatile private var gaugeAttempt = 0L
     @Volatile private var pairingAttempt = 0L
-    private var gauge: CouiGaugeSession? = null
-    private var rawGauge: JSONObject? = null
+    private var gauge: CouiGaugeRun? = null
+    private var gaugeJob: Job? = null
     private var awaitingGpsPermission = false
     private var pendingGpsMode = CouiGaugePowerPolicy.GPS_MODE_OFF
     private var pairing: DevicePairingActor? = null
     private var external: ExternalDeviceLink? = null
     private var externalJob: Job? = null
-    private var gpsManager: LocationManager? = null
-    private var gpsListener: LocationListener? = null
-    private var gps: Pair<Double, Long>? = null
-    private val gpsFusion = CouiGaugeImuGpsFusion(app) { if (current() && route == "gauge") publishGauge() }
     private var p2p: MeterCarP2p? = null
     private var peers = emptyList<WifiP2pDevice>()
     @Volatile private var groupOwner = ""
@@ -250,7 +243,6 @@ private class AndroidDeviceHostSession(
                 nitroCooldownSeconds = value.nitroCooldownSeconds, useGpsAbove45 = value.useGpsAbove45,
                 gpsMode = value.gpsMode,
             ) }
-            updateGps()
         }
     }
 
@@ -264,12 +256,14 @@ private class AndroidDeviceHostSession(
             while (isActive) {
                 delay(1_000)
                 if (!identityCurrent()) { close(); break }
-                if (host.foreground) { publishGauge(); if (meterPage) publishMeterLink() }
+                if (host.foreground && meterPage) publishMeterLink()
             }
         }
         if (meterPage) publishMeterLink()
         if (route in setOf("external_devices", "gauge") && identityCurrent()) {
             host.external(identity)?.let { observeExternal(it) }
+            // A retained session must remain stoppable even when the adapter is now disabled.
+            if (route == "gauge") CouiGaugeRun.active?.takeIf { it.current() && nativeMatches(it.frame) }?.let(::attachGauge)
         }
     }
 
@@ -283,7 +277,7 @@ private class AndroidDeviceHostSession(
         if (!current()) throw AppFailure("STALE_RESULT")
         if (owned && repository.state.value.vehicle?.shared != false) throw AppFailure("DEVICE_OWNER_REQUIRED")
     }
-    private fun nativeMatches(frame: NativeStore.Session): Boolean = current() && frame.vehicleReady() &&
+    private fun nativeMatches(frame: NativeStore.Session): Boolean = frame.vehicleReady() &&
         capturedAccount != null && capturedOwner != null && frame.accountId == capturedAccount.id && frame.token == capturedAccount.token && frame.uid == capturedAccount.userid &&
         frame.vehicleAccountId == capturedOwner.id && frame.vehicleToken == capturedOwner.token && frame.vehicleUid == capturedOwner.userid && frame.vin == identity.vin
     private suspend fun native(owned: Boolean = true): NativeStore.Session {
@@ -408,14 +402,17 @@ private class AndroidDeviceHostSession(
             }
             DeviceHostAction.GaugeConnect -> {
                 val silent = p["silent"] == "true"
-                requireCurrent(true); bluetooth(false, prompt = !silent)?.let { return DeviceHostResult(it) }
-                val frame = native(); val serial = generation.get(); val attempt = ++gaugeAttempt
-                gauge?.close(); rawGauge = null
-                gauge = CouiGaugeSession(app, frame, { guarded(serial, frame) && gaugeAttempt == attempt }, { value -> main.post {
-                    if (guarded(serial, frame) && gaugeAttempt == attempt) { rawGauge = value; publishGauge(); updateGps() }
-                } }).also { it.start() }
+                requireCurrent(true)
+                bluetooth(false, prompt = !silent)?.let { return DeviceHostResult(it) }
+                val serial = generation.get()
+                val frame = native()
+                if (serial != generation.get()) throw AppFailure("STALE_RESULT")
+                val running = CouiGaugeRun.active?.takeIf { it.current() && nativeMatches(it.frame) }
+                val run = running ?: CouiGaugeRun(app, frame, identity, repository.state).also { it.start() }
+                if (!silent && running != null) run.connect()
+                attachGauge(run)
             }
-            DeviceHostAction.GaugeDisconnect -> { gaugeAttempt++; gauge?.close(); gauge = null; rawGauge = null; stopGps(); publishGauge() }
+            DeviceHostAction.GaugeDisconnect -> stopGauge()
             DeviceHostAction.GaugeFormula -> {
                 val formula = p["formula"].orEmpty()
                 if (!CouiGaugePowerPolicy.isValidFormula(formula)) throw AppFailure("DEVICE_INVALID_DATA")
@@ -480,7 +477,6 @@ private class AndroidDeviceHostSession(
                 if (!saved) throw AppFailure("STORAGE_WRITE")
                 val latest = readGaugePreferences(prefs)
                 mutable.update { it.copy(useGpsAbove45 = latest.useGpsAbove45, gpsMode = latest.gpsMode) }
-                updateGps(); publishGauge()
             }
             DeviceHostAction.InductiveRefresh -> {
                 val frame = native(); val serial = generation.get(); val attempt = ++pairingAttempt
@@ -512,7 +508,6 @@ private class AndroidDeviceHostSession(
             .commit()
         val latest = readGaugePreferences(prefs)
         mutable.update { it.copy(useGpsAbove45 = latest.useGpsAbove45, gpsMode = latest.gpsMode, gpsPermissionDenied = !granted || !saved) }
-        updateGps(); publishGauge()
     }
 
     private fun observeExternal(link: ExternalDeviceLink) {
@@ -535,91 +530,44 @@ private class AndroidDeviceHostSession(
         return link.transport()
     }
 
-    private fun publishGauge() {
-        if (!identityCurrent()) return
-        val raw = rawGauge.takeIf { host.foreground }
-        val now = System.currentTimeMillis()
-        val output = buildJsonObject {
-            put("state", CouiGaugePolicy.status(raw, now)); put("connected", CouiGaugePolicy.linked(raw))
-            put("busy", raw?.optBoolean("busy") == true); put("reason", raw?.optString("reason").orEmpty())
-            val speed = CouiGaugePolicy.metric(raw, "speedKph", now)
-            val nowElapsed = SystemClock.elapsedRealtime()
-            val fusedMps = gpsFusion.currentSpeedMps(nowElapsed)
-            val anchor = gpsFusion.lastGpsAnchor() ?: gps
-            val gpsSpeed = when (state.value.gpsMode) {
-                CouiGaugePowerPolicy.GPS_MODE_ALWAYS -> fusedMps?.let { it * 3.6 }
-                    ?: anchor?.let { (mps, at) ->
-                        val age = nowElapsed - at
-                        if (mps.isFinite() && mps >= 0 && mps * 3.6 <= 300.0 && at > 0 && age in 0..5000) mps * 3.6 else null
-                    }
-                CouiGaugePowerPolicy.GPS_MODE_ABOVE_45 -> {
-                    val mps = fusedMps ?: anchor?.first
-                    val at = anchor?.second ?: 0L
-                    if (mps != null) CouiGaugePolicy.gpsSpeed(true, speed, mps, at, nowElapsed) else null
-                }
-                else -> null
-            }
-            (gpsSpeed ?: speed)?.let { put("speedKph", it) }; put("gps", gpsSpeed != null)
-            listOf("socPercent", "voltageV", "tempC", "modeRaw", "lightRaw", "powerDeltaRaw", "tireKpaA", "tireKpaB", "tireTempCA", "tireTempCB").forEach { key ->
-                CouiGaugePolicy.metric(raw, key, now)?.let { put(key, it) }
+    private fun attachGauge(run: CouiGaugeRun) {
+        if (gauge === run) return
+        gauge = run
+        run.observeExternal(external?.state)
+        gaugeJob?.cancel()
+        gaugeJob = scope.launch {
+            run.state.collect { snapshot ->
+                if (identityCurrent()) mutable.update { it.copy(gauge = snapshot.gauge) }
             }
         }
-        mutable.update { it.copy(gauge = output) }
     }
-    private fun updateGps() {
-        val permitted = app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val gpsMode = state.value.gpsMode
-        val wantsGps = when (gpsMode) {
-            CouiGaugePowerPolicy.GPS_MODE_ALWAYS -> true
-            CouiGaugePowerPolicy.GPS_MODE_ABOVE_45 -> CouiGaugePolicy.linked(rawGauge)
-            else -> false
-        }
-        if (!current() || route != "gauge" || !wantsGps || !permitted) { stopGps(); return }
-        if (gpsListener != null) return
-        val manager = app.getSystemService(LocationManager::class.java) ?: return
-        val listener = object : LocationListener {
-            override fun onLocationChanged(value: Location) {
-                if (!current() || state.value.gpsMode == CouiGaugePowerPolicy.GPS_MODE_OFF || app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
-                val at = value.elapsedRealtimeNanos / 1_000_000L
-                val nowElapsed = SystemClock.elapsedRealtime()
-                val age = nowElapsed - at
-                if (value.provider == LocationManager.GPS_PROVIDER && value.hasSpeed() && value.speed.isFinite() && value.speed >= 0 && age in 0..5000) {
-                    val mps = value.speed.toDouble()
-                    val bearing = if (value.hasBearing() && value.bearing.isFinite()) value.bearing.toDouble() else null
-                    val speedAcc = if (Build.VERSION.SDK_INT >= 26 && value.hasSpeedAccuracy() && value.speedAccuracyMetersPerSecond.isFinite()) {
-                        value.speedAccuracyMetersPerSecond.toDouble()
-                    } else null
-                    gps = mps to at
-                    gpsFusion.onGpsSample(mps, at, bearing, speedAcc, nowElapsed)
-                } else {
-                    gps = null
-                    gpsFusion.clearGps()
-                    publishGauge()
-                }
-            }
-            override fun onProviderDisabled(provider: String) { gps = null; gpsFusion.clearGps(); publishGauge() }
-            override fun onProviderEnabled(provider: String) = Unit
-            @Deprecated("Android compatibility") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
-        }
-        try {
-            gpsFusion.start()
-            manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0f, listener, Looper.getMainLooper())
-            gpsManager = manager; gpsListener = listener
-        } catch (_: RuntimeException) { stopGps() }
+
+    override fun gaugeNotificationVisible(): Boolean = current() && gauge?.notification?.visible() == true
+
+    override fun keepGaugeNotification() {
+        if (gaugeNotificationVisible()) gauge?.keep()
     }
-    private fun stopGps() {
-        gpsFusion.stop()
-        gpsListener?.let { runCatching { gpsManager?.removeUpdates(it) } }
-        gpsListener = null; gpsManager = null; gps = null
+
+    override fun stopGauge() {
+        generation.incrementAndGet()
+        gaugeJob?.cancel()
+        gauge?.close()
+        gauge = null
+        mutable.update { it.copy(gauge = JsonObject(emptyMap())) }
     }
 
     fun foreground(value: Boolean) {
         if (closed.get()) return
         mutable.update { it.copy(foreground = value) }
         applyScreenAwake()
+        if (route == "gauge") {
+            if (value) gauge?.refreshNotification()
+            if (!value && gauge?.keepRunningInBackground == false) stopGauge()
+            return
+        }
         if (!value) {
-            generation.incrementAndGet(); controller?.close(); controller = null; gauge?.close(); gauge = null
-            pairing?.close(); pairing = null; rawGauge = null; stopGps(); meterTask?.cancel()
+            generation.incrementAndGet(); controller?.close(); controller = null
+            pairing?.close(); pairing = null; meterTask?.cancel()
             synchronized(sockets) { sockets.toList().forEach { runCatching { it.close() } } }; sockets.clear()
             p2p?.close(); p2p = null; peers = emptyList(); groupOwner = ""; groupInterface = ""; connectedPeer = ""; targetPeer = ""; peerName = ""
             mutable.update { it.copy(controller = JsonObject(emptyMap()), controllerRevision = (++controllerRevision).toString(), gauge = JsonObject(emptyMap()), inductive = JsonObject(emptyMap())) }
@@ -631,8 +579,9 @@ private class AndroidDeviceHostSession(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         applyScreenAwake()
-        generation.incrementAndGet(); controller?.close(); gauge?.close(); pairing?.close(); externalJob?.cancel()
-        stopGps(); meterTask?.cancel(); p2p?.close()
+        if (gauge?.retained == false) stopGauge()
+        generation.incrementAndGet(); controller?.close(); pairing?.close(); externalJob?.cancel()
+        meterTask?.cancel(); p2p?.close()
         synchronized(sockets) { sockets.toList().forEach { runCatching { it.close() } } }; sockets.clear()
         packageFile?.delete(); packageFile = null; audio?.fill(0); audio = null
         prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener)

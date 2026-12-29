@@ -24,6 +24,9 @@ public interface DeviceHostSession {
     public fun openMeterApps(revision: String): MeterAppConnection = error("HOST_REQUIRED")
     /** 仅在孪生仪表页处于前台时阻止自动息屏，不申请唤醒锁。 */
     public fun setScreenAwake(enabled: Boolean) {}
+    public fun gaugeNotificationVisible(): Boolean = false
+    public fun keepGaugeNotification() {}
+    public fun stopGauge() {}
     public suspend fun perform(command: DeviceHostCommand): DeviceHostResult
     public suspend fun loadFirmware(file: FirmwareFile, localOnly: Boolean = false): Boolean = false
     /** Immediately revoke callbacks and queued writes, then release the platform transport. */

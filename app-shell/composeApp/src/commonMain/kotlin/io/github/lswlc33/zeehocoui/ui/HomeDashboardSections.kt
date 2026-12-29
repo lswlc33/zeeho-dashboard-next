@@ -66,7 +66,6 @@ fun LazyListScope.HomeDashboardSections(
     mapPreview: (@Composable BoxScope.() -> Unit)? = null,
     platform: HomeDashboardPlatformSlots = HomeDashboardPlatformSlots(),
     order: List<String> = listOf("vehicle_hero", "vehicle_controls", "external_device", "charging", "duo", "last_charge"),
-    shortcut: @Composable (String) -> Unit = {},
 ) {
     model.previewNotice?.let { notice -> item(key = "preview_notice") { HomeDashboardPreviewNotice(notice, surface = platform.cardSurface) } }
     for (id in order) when (id) {
@@ -91,7 +90,6 @@ fun LazyListScope.HomeDashboardSections(
             }
         }
         "last_charge" -> platform.afterDuo(this)
-        else -> item(key = id) { shortcut(id) }
     }
     model.footer?.let { footer -> item(key = "home_footer") { HomeDashboardFooter(footer, onClick = actions.onFooter) } }
     platform.afterFooter(this)

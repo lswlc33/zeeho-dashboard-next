@@ -37,7 +37,7 @@
     <string name="home_dashboard_data_stale_refresh">刷新数据</string>
     <string name="home_dashboard_data_time_unknown">未知</string>
 
-    <string name="home_dashboard_tip">tips：%1$s</string>
+    <string name="home_dashboard_tip">Tips：%1$s</string>
     <string name="home_tip_range">点击首页续航，可切换为电压显示。</string>
     <string name="home_tip_battery">长按首页电量，可打开本地电池设置。</string>
     <string name="home_tip_history">充电记录和里程推算需要持续在后台记录数据。</string>

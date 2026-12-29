@@ -19,8 +19,7 @@ private const val ORIGIN = "https://coui-vehicle-art.local"
 private const val VIN = "SYNTHETIC_VIN_01"
 private val PINNED = listOf("vehicle-viewer/model-viewer-umd.min.js",
     "vehicle-viewer/draco/1.5.6/draco_wasm_wrapper.js", "vehicle-viewer/draco/1.5.6/draco_decoder.wasm",
-    "vehicle-viewer/draco/1.5.6/draco_decoder.js", "vehicle-viewer/basis/2021-04-15-ba1c3e4/basis_transcoder.js",
-    "vehicle-viewer/basis/2021-04-15-ba1c3e4/basis_transcoder.wasm", "vehicle-viewer/meshopt/0.18.1/meshopt_decoder.js")
+    "vehicle-viewer/meshopt/0.18.1/meshopt_decoder.js")
 private fun request(raw: String, method: String = "GET", main: Boolean = false) = object : WebResourceRequest {
     override val url = Uri.parse(raw)
     override val method = method
@@ -52,6 +51,7 @@ private fun glb(json: String, bin: Boolean = true): ByteArray {
     return result.array()
 }
 private fun reset() {
+    CouiVehicleAssetCache.presets.clear()
     CouiVehicleAssetCache.files.clear(); CouiVehicleAssetCache.calls.clear(); CouiVehicleAssetCache.before = null
     CouiVehicleArtStore.saved = null; CouiVehicleArtStore.before = null; CouiVehicleArtStore.reads.set(0)
     CouiAccountRetention.owner = "synthetic-owner"; CouiAccountRetention.lookups.set(0)
@@ -79,7 +79,11 @@ fun main(args: Array<String>) {
             if (path.endsWith(".wasm")) check(bytes.take(4) == listOf<Byte>(0,97,115,109))
         }
         val opened = assets.opens.get()
-        listOf(ORIGIN + "/vehicle-viewer/unknown.js", ORIGIN + "/vehicle-viewer/../vehicle-viewer/model-viewer-umd.min.js",
+        check(opened == PINNED.size && assets.closes.get() == opened)
+        listOf(ORIGIN + "/vehicle-viewer/draco/1.5.6/draco_decoder.js",
+            ORIGIN + "/vehicle-viewer/basis/2021-04-15-ba1c3e4/basis_transcoder.js",
+            ORIGIN + "/vehicle-viewer/basis/2021-04-15-ba1c3e4/basis_transcoder.wasm",
+            ORIGIN + "/vehicle-viewer/unknown.js", ORIGIN + "/vehicle-viewer/../vehicle-viewer/model-viewer-umd.min.js",
             ORIGIN + "/vehicle-viewer/model-viewer-umd.min.js?x=1", ORIGIN + "/vehicle-viewer/%6dodel-viewer-umd.min.js",
             "http://coui-vehicle-art.local/" + PINNED[0], "https://coui-vehicle-art.local:443/" + PINNED[0],
             "https://user@coui-vehicle-art.local/" + PINNED[0], "https://cdn.example.org/" + PINNED[0],
@@ -95,7 +99,7 @@ fun main(args: Array<String>) {
             CouiVehicleViewerRequests(context, invalid, VIN) { true }.use { denied(it.intercept(request(invalid))) }
         }
         check(CouiVehicleAssetCache.calls.isEmpty())
-        println("Constructor performs no IO; exact seven real APK assets, MIME and no passthrough: OK")
+        println("Constructor performs no IO; exact four packaged viewer assets, MIME and no passthrough: OK")
 
         reset()
         val json = """{"asset":{"version":"2.0"},"buffers":[{"uri":"./mesh.bin?part=1","byteLength":4}],"images":[{"uri":"../textures/paint.png?t=2"},{"uri":"https://texture.example.org/paint.ktx2?part=3"},{"uri":"data:image/png;base64,c3ludGhldGlj"}],"extras":{"uri":"https://evil.example.org/not-declared.png"}}"""
@@ -141,10 +145,15 @@ fun main(args: Array<String>) {
             check(ok(adapter.intercept(request(binaryUrl)), "model/gltf-binary").contentEquals(binary))
             check(ok(adapter.intercept(request(texture)), "image/webp").contentEquals(byteArrayOf(4,5,6)))
         }
-        remote(binaryUrl, glb("""{"asset":{"version":"2.0"}}""", bin = false))
-        CouiVehicleViewerRequests(context, binaryUrl, VIN) { true }.use { ok(it.intercept(request(binaryUrl)), "model/gltf-binary") }
+        check(binaryUrl !in CouiVehicleAssetCache.presets.keys) { "a preset must be self-contained" }
+        val jsonOnly = glb("""{"asset":{"version":"2.0"}}""", bin = false)
+        remote(binaryUrl, jsonOnly)
+        CouiVehicleViewerRequests(context, binaryUrl, VIN) { true }.use {
+            check(ok(it.intercept(request(binaryUrl)), "model/gltf-binary").contentEquals(jsonOnly))
+        }
         println("GLB JSON/BIN chunk and external texture; JSON-only GLB compatibility: OK")
 
+        reset()
         val badJson = listOf("[]", "{}", "{\"asset\":{\"version\":\"1.0\"}}", "{\"asset\":{\"version\":\"2.0\"},}",
             "{\"asset\":{\"version\":\"2.0\"},\"asset\":{\"version\":\"2.0\"}}",
             "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":7}]}",
@@ -201,7 +210,7 @@ fun main(args: Array<String>) {
         val beforeClose = assets.closes.get()
         val streams = List(3) { closable.intercept(request(ORIGIN + "/" + PINNED[0])).data }
         closable.close(); closable.close()
-        check(assets.closes.get() == beforeClose + 3)
+        check(assets.opens.get() == opened && assets.closes.get() == beforeClose) { "cached scripts must not reopen APK assets" }
         streams.forEach { stream -> readDenied { stream.read() } }
         denied(closable.intercept(request(ORIGIN + "/" + PINNED[0])))
         CouiVehicleViewerRequests(context, base, VIN) { error("synthetic callback failure") }.use {

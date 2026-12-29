@@ -85,7 +85,7 @@
     <string name="device_parity_cgs_gps_mode_off">不使用</string>
     <string name="device_parity_cgs_gps_mode_above_45">超过 45 时使用</string>
     <string name="device_parity_cgs_gps_mode_always">始终使用</string>
-    <string name="device_parity_cgs_gps_summary">优先使用 5 秒内的 GPS 速度；需要前台精确位置权限，离开仪表或进入后台后停止定位。</string>
+    <string name="device_parity_cgs_gps_summary">优先使用 5 秒内的 GPS 速度，需要精确位置权限。Android 上仪表通知运行时可在后台继续测速，确认退出后停止。</string>
     <string name="device_parity_cgs_power_category">功率与电流</string>
     <string name="device_parity_cgs_power_formula">功率公式（W）</string>
     <string name="device_parity_cgs_max_current">输出母线上限（A）</string>
@@ -252,4 +252,8 @@
     <string name="current_media_access_required">请允许通知使用权，以读取和控制当前媒体。</string>
     <string name="current_media_open_settings">打开设置</string>
     <string name="current_media_unavailable">当前平台无法读取系统媒体</string>
+    <string name="device_gauge_exit_title">是否退出孪生仪表？</string>
+    <string name="device_gauge_exit_body">保留后会继续自动重连。断连时通知消失，重新连上车辆后恢复。点按通知可返回仪表。</string>
+    <string name="device_gauge_keep">保留通知</string>
+    <string name="device_gauge_exit_confirm">确认退出</string>
 </resources>

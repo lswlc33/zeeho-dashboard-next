@@ -47,6 +47,15 @@ match(components, /homeRideBarHeightFraction\(mileage, peak\)/, 'Ride bars scale
 for (const field of ['todayMileageKm', 'monthMileageKm', 'monthRideMinutes', 'averageSpeed']) {
   match(components, new RegExp('model\\.' + field + '\\b'), 'Ride card renders production ' + field);
 }
+const editor = await read(common + 'HomeEditor.kt');
+match(editor, /item\(key = id\)[\s\S]*?Icon\(icon,/, 'Reordered cards retain their key and icon');
+match(editor, /onDragCancel = \{[^}]*draft = order/, 'Cancelling restores the original order');
+match(editor, /onDragEnd = \{[^}]*if \(draft != order\) save\(draft\)/, 'Only completed changes persist');
+match(editor, /if \(draft != before\) haptic\(CouiHapticEffect\.SteppingShort\)/, 'Only a position change provides drag feedback');
+match(editor, /CardGroup\(draft, visible = true\)\s+CardGroup\(homeTiles\.keys - order\.toSet\(\), visible = false\)/, 'Visible and available cards use the same row group');
+match(editor, /save\(if \(visible\) order - id else order \+ id\)[\s\S]*?if \(visible\) COUIIcons\.Remove else COUIIcons\.Add/, 'Minus removes a shown card and plus appends an available one');
+match(editor, /if \(!visible\) \{\s*Spacer\(Modifier\.size\(48\.dp\)\)\s*return@actions\s*\}[\s\S]*?Canvas\(Modifier\.size\(48\.dp\)/, 'Available actions align with remove actions without exposing a drag handle');
+
 const rideCard = between(components, 'fun HomeRideStatisticsCard(', 'private fun HomeRideTile(');
 match(rideCard, /homeRideDurationHours\(model\.monthRideMinutes\)/, 'Duration uses the tested decimal-hours formatter');
 match(rideCard, /home_shared_average_speed_kmh/, 'Average-speed unit is part of its label line');
@@ -55,7 +64,11 @@ match(rideCard, /heightIn\(min = 40\.dp\)/, 'Plot retains a visible minimum heig
 match(rideCard, /home_shared_ride_day_missing/, 'Missing-day accessibility describes missing data');
 match(rideCard, /home_shared_ride_day_distance/, 'Measured zero is announced as a distance');
 const rideTile = between(components, 'private fun HomeRideTile(', 'private fun homeSharedNumber(');
-wiringChecks++; assert.equal((rideTile.match(/maxLines = 1, softWrap = false, overflow = TextOverflow\.Ellipsis/g) || []).length, 2, 'Both tile lines remain single-line within equally weighted columns');
+match(rideTile, /Text\(labelText,[\s\S]*?maxLines = 1, softWrap = false, overflow = TextOverflow\.Ellipsis/, 'Ride label remains single-line');
+match(rideTile, /RollingMetric\(value,/, 'Ride value uses the rolling single-line readout');
+const rolling = await read(common + 'RollingMetric.kt');
+match(rolling, /maxLines = 1, softWrap = false, overflow = overflow/, 'Non-numeric placeholders remain single-line');
+match(rolling, /Row\([\s\S]*?Constraints\.Infinity[\s\S]*?scaleX = width\.toFloat\(\) \/ reading\.width[\s\S]*?scaleY = scaleX/, 'Rolling values scale as one line without losing digits');
 wiringChecks++; assert.equal((rideCard.match(/HomeRideTile\([^\n]*Modifier\.weight\(1f\)/g) || []).length, 4, 'Every tile keeps the same column width');
 const hero = between(androidHome, 'HomeDashboardSections(', 'mapPreview = if (locationVisibility.shown');
 match(hero, /model = geometryDashboard, actions = geometryActions/, 'Android Geometry Home uses the same production section tree');
@@ -110,7 +123,8 @@ for (const locale of ['values', 'values-zh']) {
   const xml = await read('app-shell/composeApp/src/commonMain/composeResources/' + locale + '/strings_home_dashboard.xml');
   const translations = [...xml.matchAll(/<string name="(home_tip_\w+)">[^<]+<\/string>/g)].map(m => m[1]);
   wiringChecks++; assert.deepEqual(translations.sort(), [...tips].sort(), 'Each tip needs a translation in ' + locale);
-  match(xml, /<string name="home_dashboard_tip">[^<]*%1\$s/, 'The tip line includes the selected tip');
+  const prefix = locale === 'values-zh' ? 'Tips：' : 'Tips: ';
+  wiringChecks++; assert.ok(xml.includes(`<string name="home_dashboard_tip">${prefix}%1$s</string>`), 'Capitalized Tips prefix in ' + locale);
 }
 match(tipSource, /^private val launchTipSeed = Random\.nextInt\(\)$/m, 'The tip seed belongs to the process, not to a page or account');
 match(tipSource, /\.random\(Random\(launchTipSeed\)\)/, 'Recreating the page repeats the launch draw within the eligible tips');
@@ -120,7 +134,7 @@ match(duoSurface, /!LocalMediaRootWallpaper\.current && isSquircleEnabled\(\)[\s
 match(duoSurface, /surface\(clipped, onClick, content\)[\s\S]*surface\(clipped\.combinedClickable\(.*\), null, content\)/, 'Clip outside both the tap-only and combined gesture indicators');
 match(components, /weight\(1f\)\.clip\(RoundedCornerShape\(18\.dp\)\)\s*\.combinedClickable\(enabled = action\.enabled/, 'Control highlights stay inside their rounded boxes');
 match(commonHome, /appVersionLabel,[\s\S]*home_dashboard_updated_at[\s\S]*joinToString\(" · "\)/, 'Platform version precedes the clock');
-match(commonHome, /footer = footerTitle \+ "\\n" \+ stringResource\(Res\.string\.home_dashboard_tip, stringResource\(tip\)\)/, 'The tip starts on its own line');
+match(commonHome, /footer = footerTitle \+ "\\n\\n" \+ stringResource\(Res\.string\.home_dashboard_tip, stringResource\(tip\)\)/, 'One blank line separates the version and Tips');
 const parkingShortcut = between(commonHome, 'onParkingDetail =', 'onToggleLocation =');
 match(parkingShortcut, /shortcut \{ capture ->[\s\S]*onOpen\(AppRoute\.BigMap\)\s+onOpenHiddenParking\(capture\)/, 'Only a hidden hold needs a temporary map visit');
 wiringChecks++; assert.doesNotMatch(commonHome, /parkingPeek|CouiBottomSheet\([^)]*parking_title/, 'Holding the card must not show a coordinate sheet');

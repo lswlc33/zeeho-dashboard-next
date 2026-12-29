@@ -73,7 +73,7 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
         if (days == 0) stringResource(Res.string.battery_recent_less_day) else stringResource(Res.string.battery_recent_days, days)
     }
     val short = listOfNotNull(dayText, range?.drivenKm?.let { batteryNumberText(it, 1) + " km" }).joinToString(" · ")
-    MediaHomeSurfaceCard(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+    MediaHomeSurfaceCard(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         Column {
             BasicComponent(title = stringResource(Res.string.battery_recent_title),
                 summary = short.takeIf { it.isNotBlank() }?.let { stringResource(Res.string.battery_recent_since) + " · " + it },
@@ -90,21 +90,9 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
                         val from = androidRideMillis(row.text("from")); val to = androidRideMillis(row.text("to"))
                         (row["pts"] as? JsonArray)?.size?.let { it >= 2 } == true && from != null && to != null && to > from && to <= now
                     }
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (loading) CircularProgressIndicator()
-                    if (last == null) Text(stringResource(when {
-                        loading -> Res.string.bsh_loading
-                        failed -> Res.string.bsh_read_error
-                        else -> Res.string.bsh_no_records
-                    }), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    else {
-                        val points = last["pts"] as? JsonArray
-                        val startSoc = (points?.firstOrNull() as? JsonObject)?.number("soc")?.takeIf { it in 0.0..100.0 }
-                        val endSoc = (points?.lastOrNull() as? JsonObject)?.number("soc")?.takeIf { it in 0.0..100.0 }
-                        val socText = if (startSoc != null && endSoc != null) " · " + batteryNumberText(startSoc, 0) + "% → " + batteryNumberText(endSoc, 0) + "%" else ""
-                        val startText = androidRideMillis(last.text("from"))?.let { formatHomeLocalDateTime(it, "MM-dd HH:mm") } ?: "—"
-                        Text(startText + socText,
-                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (last != null) {
                         BatteryHealthValues(detail?.takeIf { it.localAnalysisAvailable }?.analysis ?: BatteryAnalysis())
                         val energy = batteryChargeEnergy(last)
                         val snapshot = range
@@ -137,12 +125,15 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
                                 if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
-
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (last != null) Text(stringResource(Res.string.battery_recent_estimate_note), Modifier.weight(1f),
-                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                        else Spacer(Modifier.weight(1f))
+                        if (loading) CircularProgressIndicator(Modifier.size(20.dp))
+                        Text(stringResource(when {
+                            last != null -> Res.string.battery_recent_estimate_note
+                            loading -> Res.string.bsh_loading
+                            failed -> Res.string.bsh_read_error
+                            else -> Res.string.bsh_no_records
+                        }), Modifier.weight(1f), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                         Button(onClick = onOpenHistory, minWidth = 0.dp, minHeight = 32.dp, cornerRadius = 16.dp,
                             insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             colors = ButtonDefaults.buttonColors(color = COUITheme.colorScheme.secondaryButton, contentColor = COUITheme.colorScheme.labelPrimary)) {

@@ -125,6 +125,8 @@ internal fun HomePage(
     onOpen: (AppRoute) -> Unit,
     onOpenHiddenParking: (AppFeatureIdentity) -> Unit,
     iosDiagnosticsEnabled: Boolean = false,
+    vehicleRequestId: String?,
+    consumeLiveCharge: () -> Boolean,
     pageActive: Boolean = true,
     onFirmwareChanged: () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
@@ -347,7 +349,7 @@ internal fun HomePage(
         anomalyLabel = staleDataLabel,
         frontTire = tire(1), rearTire = tire(2), charging = charging,
         locationTitle = stringResource(Res.string.home_dashboard_location),
-        footer = footerTitle + "\n" + stringResource(Res.string.home_dashboard_tip, stringResource(tip)),
+        footer = footerTitle + "\n\n" + stringResource(Res.string.home_dashboard_tip, stringResource(tip)),
         locationText = nearbyText ?: locationText, locationMeta = locationMeta,
         nearbyPresent = nearbyText != null,
     )
@@ -463,6 +465,17 @@ internal fun HomePage(
     val ws = vehicleKey in wsKeys
     var editing by remember(state.accountEpoch, state.vehicleEpoch) { mutableStateOf(false) }
     var modeChanged by remember(vehicleKey) { mutableStateOf(false) }
+    LaunchedEffect(vehicleRequestId, pageActive) {
+        if (vehicleRequestId == null || !pageActive || !consumeLiveCharge()) return@LaunchedEffect
+        editing = false
+        batterySettings = false
+        staleDataSheet = false
+        vehiclePicker = false
+        prepareTask.cancel()
+        control = null
+        chargeRecords = false
+        chargeSheet = true
+    }
     HomeSharedPage(
         title = "", modifier = homeModifier, topBarStyle = CouiTopBarStyle.Small,
         topBarContainer = { topBar -> BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { coordinates ->
@@ -637,9 +650,9 @@ internal fun HomePage(
                 parkingIdentity, Modifier.fillMaxSize(), onDoubleTap = openGaugeFromArt,
             ) { fallback -> HomeOriginalVehicleArtwork(
                 fallback.homeArtworkDoubleTap(homeArtGestureIdentity, openGaugeFromArt), contentDescription = dashboard.vehicleName) }
-        }, order = if (readOnlyPreview) homeOrder("default") - "links" else order.map {
+        }, order = if (readOnlyPreview) homeOrder("default") else order.map {
             if (it == "charging" && !vehicleModel.charging) "last_charge" else it
-        }, shortcut = { HomeShortcut(it, onOpen) }, platform = HomeDashboardPlatformSlots(afterControls = {
+        }, platform = HomeDashboardPlatformSlots(afterControls = {
             if (!readOnlyPreview && external != null && showExternal && parkingIdentity != null) item(key = "external_device") {
                 val snapshot = external.value
                 if (snapshot.hasHomeTelemetry) AndroidDeviceExternalTelemetry(snapshot, onClick = {

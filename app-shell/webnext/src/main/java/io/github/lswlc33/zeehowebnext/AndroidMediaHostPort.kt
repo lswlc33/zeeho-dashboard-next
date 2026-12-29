@@ -361,7 +361,8 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 paintFinish = paintFinishOverride ?: baseStyle.paintFinish,
             )
         } else baseStyle
-        val retained = if (live && identity != null) {
+        // A WebView has one parent. Previews own their stage while Home keeps its retained viewer.
+        val retained = if (hero && live && identity != null) {
             LocalHomeVehicleViewerSession.current ?: obtainViewerSession(identity.vin)
         } else null
         key(identity) {

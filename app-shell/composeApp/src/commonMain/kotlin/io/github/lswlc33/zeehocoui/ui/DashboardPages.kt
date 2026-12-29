@@ -52,6 +52,8 @@ internal fun DashboardPage(
     onDismissPending: () -> Unit,
     onOpen: (AppRoute) -> Unit,
     onOpenHiddenParking: (AppFeatureIdentity) -> Unit,
+    vehicleRequestId: String?,
+    consumeLiveCharge: () -> Boolean,
     widgetsAvailable: Boolean,
     iosDiagnosticsEnabled: Boolean = false,
     androidFeaturesAvailable: Boolean = false,
@@ -100,8 +102,12 @@ internal fun DashboardPage(
     }
 
     fun open(path: String) = onOpen(parseCouiRoute(path))
-    LaunchedEffect(pendingControl?.id) { if (pendingControl != null) tab = 0 }
-    LaunchedEffect(tab) {
+    LaunchedEffect(pendingControl?.id, vehicleRequestId) {
+        if (pendingControl != null || vehicleRequestId != null) tab = 0
+        if (vehicleRequestId != null) pagerState.requestScrollToPage(0)
+    }
+    LaunchedEffect(tab, vehicleRequestId) {
+        if (vehicleRequestId != null) return@LaunchedEffect
         if (pagerState.currentPage != tab) {
             programmaticTarget = tab
             try { pagerState.animateScrollToPage(tab) }
@@ -164,6 +170,12 @@ internal fun DashboardPage(
                 Box(Modifier.fillMaxSize()) {
                     HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 2, key = { it }) { page ->
                         val bar = rememberSharedCommonTopBarState()
+                        LaunchedEffect(vehicleRequestId) {
+                            if (vehicleRequestId == null) return@LaunchedEffect
+                            bar.settings = false
+                            bar.messages = false
+                            bar.theme = false
+                        }
                         val emptyAccount = state.accountsLoaded && state.accounts.isEmpty()
                         val onProfileIconClick = rememberProfileTopBarIconClick()
                         val profileTrailing: @Composable RowScope.() -> Unit = {
@@ -219,6 +231,7 @@ internal fun DashboardPage(
                             page == 0 -> HomePage(repository, state, initialTask, pendingControl, surfaceError, onDismissPending,
                                 modifier = Modifier.fillMaxSize(), onOpen = onOpen, iosDiagnosticsEnabled = iosDiagnosticsEnabled,
                                 onOpenHiddenParking = onOpenHiddenParking,
+                                vehicleRequestId = vehicleRequestId, consumeLiveCharge = consumeLiveCharge,
                                 pageActive = tab == 0 && pagerState.currentPage == 0 && pagerState.settledPage == 0 && !pagerState.isScrollInProgress,
                                 onFirmwareChanged = { firmwareChange++ }, actions = header, overlays = overlays)
                             page == 1 -> VehicleSettingsPage(settingsPort, modifier = Modifier.fillMaxSize(), actions = header,

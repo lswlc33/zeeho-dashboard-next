@@ -37,7 +37,7 @@
     <string name="home_dashboard_data_stale_refresh">Refresh data</string>
     <string name="home_dashboard_data_time_unknown">Unknown</string>
 
-    <string name="home_dashboard_tip">Tip: %1$s</string>
+    <string name="home_dashboard_tip">Tips: %1$s</string>
     <string name="home_tip_range">Tap the range on Home to switch to voltage.</string>
     <string name="home_tip_battery">Press and hold the battery level on Home to open local battery settings.</string>
     <string name="home_tip_history">Keep background recording on for charging history and range estimates.</string>

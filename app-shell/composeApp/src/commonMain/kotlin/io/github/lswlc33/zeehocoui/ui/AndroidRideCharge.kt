@@ -55,8 +55,9 @@ internal fun AndroidRideChargePage(source: AppState, onBack: () -> Unit, modifie
 @Composable
 internal fun HomeChargePanels(repository: AppRepository, source: AppState, show: Boolean, initialRecords: Boolean = false, onDismiss: () -> Unit) {
     key(source.historyIdentity()) {
-        var records by remember { mutableStateOf(false) }
+        var records by remember(show) { mutableStateOf(false) }
         var pendingRecords by remember { mutableStateOf(false) }
+        LaunchedEffect(show) { if (show) pendingRecords = false }
         var cached by remember { mutableStateOf(source) }
         CompositionLocalProvider(LocalAndroidRideRepository provides repository) {
             val load = if (show || records || pendingRecords) rememberAndroidRideLoad(source,

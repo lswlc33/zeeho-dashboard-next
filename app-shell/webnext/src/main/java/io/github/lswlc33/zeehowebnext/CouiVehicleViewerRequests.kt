@@ -93,20 +93,22 @@ internal class CouiVehicleViewerRequests(
         if (!local && VehicleAssetUrls.parse(targetUrl) == null) return@synchronized null
         val binary = local || VehicleAssetUrls.extension(targetUrl) == "glb"
         if (!binary && VehicleAssetUrls.extension(targetUrl) != "gltf") return@synchronized null
-        // Fast path: serve already-downloaded preset GLB directly from local disk without re-downloading.
-        val presetFile = if (!local && binary) CouiVehicleAssetCache.cachedPreset(app, targetUrl) else null
-        if (presetFile != null && current()) {
-            return@synchronized Model(presetFile, "model/gltf-binary", emptySet()).also { model = it }
+        val diskModel = when {
+            local -> CouiVehicleArtStore.stream(app, vin, true) ?: return@synchronized null
+            binary -> CouiVehicleAssetCache.cachedPreset(app, targetUrl)
+            else -> null
         }
-        val prepared = if (local) null else CouiVehicleModelAsset.prepare(app, targetUrl, isCurrent = ::current)
-        val file = if (local) CouiVehicleArtStore.stream(app, vin, true) else prepared?.file
-        if (file == null || !current() || local && CouiAccountRetention.vehicleKey(app, vin) != owner) {
-            return@synchronized null
-        }
-        val dependencies = (if (local) CouiVehicleModelAsset.dependencies(file, targetUrl, binary)
-            else prepared?.dependencies) ?: return@synchronized null
         if (!current() || local && CouiAccountRetention.vehicleKey(app, vin) != owner) return@synchronized null
-        if (!local && binary && dependencies.isEmpty()) {
+        // Previously cached presets can contain the original charging accessories. Never rewrite the source.
+        val prepared = if (diskModel != null) {
+            val body = CouiVehicleModelBody.prepare(diskModel, true, File(app.filesDir, "vehicle-model-derived"))
+                ?: return@synchronized null
+            val dependencies = CouiVehicleModelAsset.dependencies(body, targetUrl, true) ?: return@synchronized null
+            CouiVehicleModelAsset.Prepared(body, true, dependencies)
+        } else CouiVehicleModelAsset.prepare(app, targetUrl, isCurrent = ::current) ?: return@synchronized null
+        if (!current() || local && CouiAccountRetention.vehicleKey(app, vin) != owner) return@synchronized null
+        val (file, _, dependencies) = prepared
+        if (diskModel == null && binary && dependencies.isEmpty()) {
             runCatching { CouiVehicleAssetCache.storePreset(app, targetUrl, file.readBytes()) }
         }
         Model(file, if (binary) "model/gltf-binary" else "model/gltf+json", dependencies)

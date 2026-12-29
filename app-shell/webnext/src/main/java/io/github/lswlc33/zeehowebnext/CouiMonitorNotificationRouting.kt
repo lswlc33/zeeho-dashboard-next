@@ -22,6 +22,7 @@ internal class CouiMonitorNotificationRoute private constructor(
     val type: String, val scope: String, val item: String, private val proof: String,
 ) {
     data class Target(val account: CouiAccount, val vin: String)
+    val liveCharge: Boolean get() = item == "charge_progress" || item == PendingEvents.START
 
     fun resolve(context: Context): Target? {
         val snapshot = CouiAccountRetention.monitorSnapshot(context) ?: return null
@@ -43,7 +44,7 @@ internal class CouiMonitorNotificationRoute private constructor(
         return Notify.monitorRouteValid(context, type, scope, item, a.token, proof) &&
             if (v.isEmpty()) CouiAccountRetention.accountAllowed(context, a.id, a.token, a.userid)
             else CouiAccountRetention.vehicleAllowed(context, a.id, a.token, a.userid, v) &&
-                (item != "charge_progress" || MonitorIdentity.vehicles(context).any {
+                (!liveCharge || MonitorIdentity.vehicles(context).any {
                     it.vehicleKey == scope && MonitorIdentity.authorized(context, it, "notification_click")
                 })
     }

@@ -52,14 +52,14 @@
     <string name="cg_dash">Gauge data request</string>
     <string name="cg_acknowledged">Vehicle acknowledged · this alone does not prove valid readings</string>
     <string name="cg_requested">Request sent · no vehicle acknowledgement yet</string>
-    <string name="cg_fresh_note">Missing, disconnected or over-5-second-old fields are unknown. Backgrounding pauses and disconnects; returning only resumes a connection you requested. Leaving this page, disconnecting or changing identity cancels recovery. Foreground drops retry at most three times.</string>
+    <string name="cg_fresh_note">Missing or stale fields are unknown. Keeping the notification keeps the gauge connected and allows reconnection. Exiting or changing account or vehicle stops it.</string>
     <string name="cg_transport_busy">Bluetooth is in use by another pairing or recording session. End it before retrying.</string>
     <string name="cg_owner_failed">Vehicle ownership could not be verified; the gauge was not connected.</string>
     <string name="cg_auth_expired">Vehicle authorization expired. Reconnect to verify again.</string>
     <string name="cg_material_failed">The current vehicle has no valid Bluetooth address or authentication material.</string>
     <string name="cg_retry_note">Bluetooth connection or data subscription did not complete. Check the vehicle is available and retry; unavailable readings remain unknown.</string>
     <string name="cg_gps_option">Show GPS speed at higher speeds</string>
-    <string name="cg_gps_option_note">Off by default; your choice is saved. At vehicle speeds of 45 km/h or above, prefer phone GPS speed with one decimal place. Falls back to vehicle speed when GPS is unavailable. Location is used only while the gauge is connected in the foreground.</string>
+    <string name="cg_gps_option_note">At 45 km/h and above, prefer phone GPS speed when available. Tracking can continue while the gauge notification is active.</string>
     <string name="cg_gps_badge">GPS</string>
     <string name="cg_gps_source">Showing phone GPS speed</string>
     <string name="cg_gps_permission">Allow precise location</string>
@@ -96,4 +96,10 @@
     <string name="cg_charge_charging">Charging</string>
     <string name="cg_charge_discharging">Discharging</string>
     <string name="cg_charge_idle">Idle</string>
+    <string name="cg_live_eco">Eco</string>
+    <string name="cg_live_sport">Sport</string>
+    <string name="cg_live_street">Street</string>
+    <string name="cg_live_assist">Assist</string>
+    <string name="cg_live_tire">%1$s　%2$s  ·  %3$s</string>
+    <string name="cg_live_battery">Battery　%1$s  ·  %2$s</string>
 </resources>

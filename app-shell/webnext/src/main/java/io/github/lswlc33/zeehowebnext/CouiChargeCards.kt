@@ -607,7 +607,7 @@ internal fun CouiRecentChargeCard(
     HomeSurfaceCard(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         Column {
             // 标题行是一整块可点控件；打开记录始终是独立 bottom sheet。
-            BasicComponent(title = stringResource(R.string.cb_charge_info),
+            BasicComponent(title = stringResource(R.string.home_battery_info_card),
                 summary = short.takeIf { it.isNotBlank() }?.let { stringResource(R.string.cb_since_charge) + " · $it" },
                 onClick = { expanded = !expanded },
                 endActions = { Icon(COUIIcons.ExpandMore,
@@ -626,57 +626,55 @@ internal fun CouiRecentChargeCard(
                 val energy = summary?.optJSONObject("energy")
                 val estimated = (historyNumber(energy?.opt("estimatedMin")) ?: 0.0) > 0
                 val kwh = historyNumber(energy?.opt("totalKwh")) ?: historyNumber(summary?.opt("kwh"))
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (last == null) {
-                        Text(stringResource(if (loading) R.string.cb_loading else if (data.error) R.string.cb_read_error else R.string.cb_no_records),
-                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    } else {
-                    Text(listOf(couiHistoryTime(last.fromMs), couiHistoryTime(last.toMs)).joinToString(" – ") +
-                        if (last.socStart != null && last.socEnd != null) " · ${last.socStart}% → ${last.socEnd}%" else "",
-                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    val empty = range.display.empty
-                    val low = range.display.low
-                    val remaining = range.display.value
-                    // 旧版 recent-charge-stats 是一个连续两列网格；未知健康仍占本来的两格。
-                    val healthLabel = stringResource(R.string.cb_health)
-                    val healthExplanation = couiHealthExplanation(data)
-                    val remainingExplanation = stringResource(R.string.crp_remaining_unavailable)
-                    val cells = buildList {
-                        val percent = data.health?.let(::couiHealthPercent)
-                        val capacity = data.capacity?.let { historyNumber(it.opt("ah")) }
-                        add(Triple(stringResource(R.string.cb_health), percent?.let { couiHistoryNumber(it, 1) } ?: "—", if (percent != null) "%" else ""))
-                        add(Triple(stringResource(R.string.cb_capacity), capacity?.let { couiHistoryNumber(it, 2) } ?: "—", if (capacity != null) "Ah" else ""))
-                        add(Triple(stringResource(R.string.cb_remaining), when {
-                            empty -> stringResource(R.string.cb_depleted); low -> stringResource(R.string.cb_reserve)
-                            remaining != null -> stringResource(R.string.crp_approx, couiHistoryNumber(remaining, 1)); else -> "—"
-                        }, if (remaining != null && !low && !empty) "km" else ""))
-                        if (kwh != null) add(Triple(stringResource(if (estimated) R.string.cb_energy_estimated else R.string.cb_energy_measured),
-                            couiHistoryNumber(kwh, 3), "kWh"))
-                        (historyNumber(summary?.opt("durMin")) ?: last.minutes)?.takeIf { it > 0 }?.let {
-                            add(Triple(stringResource(R.string.cb_duration), homeDuration(it), ""))
-                        }
-                        dayText?.let { add(Triple(stringResource(R.string.cb_since_charge), it, "")) }
-                        km?.let { add(Triple(stringResource(R.string.cb_driven), couiHistoryNumber(it, 1), "km")) }
-                        used?.let { add(Triple(stringResource(R.string.cb_used), couiHistoryNumber(it, 0), "%")) }
-                        per10?.let { add(Triple(stringResource(R.string.cb_per10), couiHistoryNumber(it, 1), "km")) }
-                    }
-                    cells.chunked(2).forEach { pair -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        pair.forEach { (label, value, unit) ->
-                            when {
-                                label == healthLabel -> BatteryStat(label, value, unit, Modifier.weight(1f), tooltip = healthExplanation)
-                                label == stringResource(R.string.cb_remaining) && value == "—" -> BatteryStat(label, value, unit, Modifier.weight(1f), tooltip = remainingExplanation)
-                                else -> BatteryStat(label, value, unit, Modifier.weight(1f))
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (last != null) {
+                        val empty = range.display.empty
+                        val low = range.display.low
+                        val remaining = range.display.value
+                        // 旧版 recent-charge-stats 是一个连续两列网格；未知健康仍占本来的两格。
+                        val healthLabel = stringResource(R.string.cb_health)
+                        val healthExplanation = couiHealthExplanation(data)
+                        val remainingExplanation = stringResource(R.string.crp_remaining_unavailable)
+                        val cells = buildList {
+                            val percent = data.health?.let(::couiHealthPercent)
+                            val capacity = data.capacity?.let { historyNumber(it.opt("ah")) }
+                            add(Triple(stringResource(R.string.cb_health), percent?.let { couiHistoryNumber(it, 1) } ?: "—", if (percent != null) "%" else ""))
+                            add(Triple(stringResource(R.string.cb_capacity), capacity?.let { couiHistoryNumber(it, 2) } ?: "—", if (capacity != null) "Ah" else ""))
+                            add(Triple(stringResource(R.string.cb_remaining), when {
+                                empty -> stringResource(R.string.cb_depleted); low -> stringResource(R.string.cb_reserve)
+                                remaining != null -> stringResource(R.string.crp_approx, couiHistoryNumber(remaining, 1)); else -> "—"
+                            }, if (remaining != null && !low && !empty) "km" else ""))
+                            if (kwh != null) add(Triple(stringResource(if (estimated) R.string.cb_energy_estimated else R.string.cb_energy_measured),
+                                couiHistoryNumber(kwh, 3), "kWh"))
+                            (historyNumber(summary?.opt("durMin")) ?: last.minutes)?.takeIf { it > 0 }?.let {
+                                add(Triple(stringResource(R.string.cb_duration), homeDuration(it), ""))
                             }
+                            dayText?.let { add(Triple(stringResource(R.string.cb_since_charge), it, "")) }
+                            km?.let { add(Triple(stringResource(R.string.cb_driven), couiHistoryNumber(it, 1), "km")) }
+                            used?.let { add(Triple(stringResource(R.string.cb_used), couiHistoryNumber(it, 0), "%")) }
+                            per10?.let { add(Triple(stringResource(R.string.cb_per10), couiHistoryNumber(it, 1), "km")) }
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    } }
-                    if (range.preferences.mode == "estimated" && remaining != null) Text(stringResource(R.string.cb_range_note), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        cells.chunked(2).forEach { pair -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            pair.forEach { (label, value, unit) ->
+                                when {
+                                    label == healthLabel -> BatteryStat(label, value, unit, Modifier.weight(1f), tooltip = healthExplanation)
+                                    label == stringResource(R.string.cb_remaining) && value == "—" -> BatteryStat(label, value, unit, Modifier.weight(1f), tooltip = remainingExplanation)
+                                    else -> BatteryStat(label, value, unit, Modifier.weight(1f))
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        } }
+                        if (range.preferences.mode == "estimated" && remaining != null) Text(stringResource(R.string.cb_range_note), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (last != null) Text(stringResource(R.string.cb_charge_estimate_note), Modifier.weight(1f),
-                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                        else Spacer(Modifier.weight(1f))
+                        Text(stringResource(when {
+                            last != null -> R.string.cb_charge_estimate_note
+                            loading -> R.string.cb_loading
+                            data.error -> R.string.cb_read_error
+                            else -> R.string.cb_no_records
+                        }), Modifier.weight(1f), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                         SmallSecondaryButton(stringResource(R.string.cb_records), onClick = onOpenHistory)
                     }
                 }

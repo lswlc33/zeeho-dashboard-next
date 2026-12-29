@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="battery_recent_title">充电信息</string>
+    <string name="battery_recent_title">电池信息</string>
     <string name="battery_recent_since">距上次充电</string>
-    <string name="battery_recent_expand">展开充电信息</string>
-    <string name="battery_recent_collapse">收起充电信息</string>
+    <string name="battery_recent_expand">展开电池信息</string>
+    <string name="battery_recent_collapse">收起电池信息</string>
     <string name="battery_recent_less_day">不足 1 天</string>
     <string name="battery_recent_days">%1$d 天</string>
     <string name="battery_recent_remaining">预估剩余里程</string>
