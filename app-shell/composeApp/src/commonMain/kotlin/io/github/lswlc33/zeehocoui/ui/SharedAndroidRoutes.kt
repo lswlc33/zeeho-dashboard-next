@@ -120,7 +120,7 @@ internal fun SharedAndroidRoutePage(
         root == "settings" -> VehicleSettingsPage(settingsPort, onBack = onBack, onOpen = onOpen, wsFirmware = usesWsFirmware(state, repository), initialSearchFocus = (route as? AppRoute.VehicleSettingsFocus)?.focus)
         route is AppRoute.CustomDriveModeDetail -> CustomDriveModePage(
             repository, state, onBack,
-            initialDetailMode = DrivingModeCode.valueOf(route.mode),
+            initialDetailMode = DrivingModeCode.fromWire(route.mode)?.takeIf { it.custom } ?: DrivingModeCode.CUSTOM_M1,
         )
         root == "custom_drive_mode" -> CustomDriveModePage(repository, state, onBack, onOpenMode = { onOpen("custom_drive_mode/" + it.wire) }, searchFocus = path.substringAfter("?focus=", "").takeIf(String::isNotBlank))
         root == "app_settings" ->
