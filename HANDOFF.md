@@ -25,5 +25,5 @@
 - 大小：30,811,465 bytes；Python ZIP integrity 检查通过，Manifest 存在；`apksigner verify --verbose` 通过，使用 APK Signature Scheme v2。
 - 元数据：`io.github.lswlc33.zeehocoui.test`，versionName `0.26.8` / versionCode `91`，minSdk 26。复制后 SHA-256 与构建输出一致。
 
-## 未验证与最后动作
-未验证真实账号、实车、实体设备导航或 iOS。旧本地基线构建的 APK 不是本次交付件。最后先 fetch 核对 `origin/main` 是否仍以整合基线为祖先；如可快进则推送本次主线提交，再把确切远端提交写入交接并报告。
+## 未验证与同步状态
+未验证真实账号、实车、实体设备导航或 iOS。旧本地基线构建的 APK 不是本次交付件。远端同步已通过普通 fast-forward push 完成；随后 fetch 已确认 `origin/main` 与整合分支 HEAD 一致，没有强推或正式发布。
