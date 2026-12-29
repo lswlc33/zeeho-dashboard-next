@@ -38,7 +38,6 @@ internal class ProjectionNavigationRenderer(
 ) {
     private val maxWidth = ((args["width"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 1280).coerceIn(320, 3840)
     private val maxHeight = ((args["height"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 720).coerceIn(240, 2160)
-    private val dark = (args["dark"] as? JsonPrimitive)?.contentOrNull == "true"
     private val speedUnit = stringArg("speedUnit").ifBlank { "km/h" }
     private var view = ProjectionHudState(
         headingMode = ProjectionMapHeadingMode.entries.firstOrNull { it.name == stringArg("headingMode") } ?: ProjectionMapHeadingMode.Route,
@@ -52,7 +51,9 @@ internal class ProjectionNavigationRenderer(
         guidanceTitle = stringArg("guidanceTitle"),
         tripTitle = stringArg("tripTitle"),
         tripDetail = stringArg("tripDetail"),
+        dark = (args["dark"] as? JsonPrimitive)?.contentOrNull == "true",
     )
+    private val dark get() = view.dark
     private val origin get() = view.origin
     private val destination get() = view.destination
     private val route get() = view.route

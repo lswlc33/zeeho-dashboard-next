@@ -491,7 +491,8 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             headingMode, deviceHeading, mapOverview, speedText, origin, outputPlace?.point,
             outputRoute?.points.orEmpty(), bearing ?: 0.0, hudTexts.maneuver.name,
             hudTexts.guidanceDistance, hudTexts.guidanceTitle, hudTexts.tripTitle, hudTexts.tripDetail,
-            if (destinationMode) traffic?.roads.orEmpty() else emptyList(),
+            dark = dark,
+            traffic = if (destinationMode) traffic?.roads.orEmpty() else emptyList(),
         )
         val latestView by rememberUpdatedState(view)
         DisposableEffect(media, identity) {

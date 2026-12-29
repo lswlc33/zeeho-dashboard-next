@@ -45,6 +45,7 @@ data class ProjectionHudState(
     val guidanceTitle: String,
     val tripTitle: String,
     val tripDetail: String,
+    val dark: Boolean,
     val traffic: List<ProjectionNavTrafficRoad> = emptyList(),
 )
 
