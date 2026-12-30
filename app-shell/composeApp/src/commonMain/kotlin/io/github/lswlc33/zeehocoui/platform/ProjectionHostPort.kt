@@ -7,12 +7,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import io.github.lswlc33.zeehocoui.projection.ProjectionCatalog
+import io.github.lswlc33.zeehocoui.projection.ProjectionPhase
 import io.github.lswlc33.zeehocoui.projection.ProjectionRequest
 import io.github.lswlc33.zeehocoui.projection.ProjectionSettings
 import io.github.lswlc33.zeehocoui.projection.ProjectionSnapshot
+import io.github.lswlc33.zeehocoui.projection.amapProtocol
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 
 /** Capabilities exposed by the unified projection host, independent of page routes. */
 public enum class ProjectionCapability {
@@ -73,6 +76,19 @@ public interface ProjectionHostPort {
 
     /** Host lifetime hook for adapters that own a native observation scope. */
     public fun close() {}
+}
+
+/** Only the toolbar shortcut may chain local authorization and vehicle output. */
+internal suspend fun ProjectionHostPort.startAmapOneTap(request: ProjectionRequest): Boolean {
+    val current = snapshot.value
+    val preview = current.previewAvailable && current.request?.identity == request.identity &&
+        current.request?.amapProtocol == request.amapProtocol
+    if (!preview) {
+        startLocalSource(request)
+        val source = snapshot.first { it.request !== request || it.phase != ProjectionPhase.SourceStarting }
+        if (source.request !== request || source.phase != ProjectionPhase.SourceReady) return false
+    }
+    return start(request)
 }
 
 /** Explicit unsupported host used before a platform adapter is injected. */

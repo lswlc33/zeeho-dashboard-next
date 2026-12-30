@@ -9,10 +9,8 @@
     <string name="projection_hero_idle">准备投送</string>
     <string name="projection_hero_preparing">正在准备</string>
     <string name="projection_hero_permission">需要录屏权限</string>
-    <string name="projection_hero_connecting">正在连接车机</string>
     <string name="projection_hero_source_starting">正在启动本机内容</string>
     <string name="projection_hero_source_ready">本机内容已就绪</string>
-    <string name="projection_hero_waiting_frame">等待首帧画面</string>
     <string name="projection_hero_streaming">正在投送</string>
     <string name="projection_hero_stopping">正在停止投送</string>
     <string name="projection_hero_failed">投送失败</string>
@@ -68,8 +66,8 @@
     <string name="projection_logs_expand">展开全部（%1$d 条）</string>
     <string name="projection_logs_collapse">收起</string>
     <string name="projection_logs_copied">投送日志已复制</string>
-    <string name="projection_settings">投放设置</string>
-    <string name="projection_one_tap">一键投放</string>
+    <string name="projection_settings">投送设置</string>
+    <string name="projection_one_tap">一键投送</string>
     <string name="projection_stop">停止投送</string>
     <string name="projection_action_failed">操作未完成，请查看投送日志。</string>
     <string name="projection_request_permission">获取投屏权限</string>
@@ -78,6 +76,11 @@
     <string name="projection_connection_category">车机连接</string>
     <string name="projection_protocol">车联协议</string>
     <string name="projection_protocol_auto">自动选择</string>
+    <string name="projection_amap_start">启动预览</string>
+    <string name="projection_amap_send">投送到车机</string>
+    <string name="projection_amap_disconnected">高德画面已断开，请重新启动预览。</string>
+    <string name="projection_amap_link_lost">车机网络已断开，请重新连接后再投送。</string>
+    <string name="projection_amap_output_failed">车机投送已中断，请检查仪表投屏模式后重试。</string>
     <string name="projection_protocol_unavailable">没有可用的手机互联协议</string>
     <string name="projection_navigation_mode">导航模式</string>
     <string name="projection_destination">目的地导航</string>

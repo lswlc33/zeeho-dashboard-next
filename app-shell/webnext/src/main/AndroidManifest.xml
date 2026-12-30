@@ -86,6 +86,7 @@
         <package android:name="com.hihonor.auto" />
         <package android:name="com.baidu.carlife.honor" />
         <package android:name="com.autonavi.minimap" />
+        <package android:name="com.autonavi.amapauto" />
         <package android:name="com.cfmoto" />
         <package android:name="com.miHoYo.hkrpg" />
         <!-- 仅对 vivo 原生桌面调整微件尺寸；第三方桌面仍用原比例。 -->
@@ -105,6 +106,14 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ZeehoCoui"
         android:usesCleartextTraffic="false">
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <!-- 自更新 APK 的只读出口；不给任意路径，安装器拿到的是 content:// -->
         <provider
@@ -209,7 +218,7 @@
         <service
             android:name="com.example.carwithin.ProjectionService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|mediaProjection">
+            android:foregroundServiceType="specialUse|mediaProjection|location">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-initiated CarLife reception and instrument projection" />
         </service>

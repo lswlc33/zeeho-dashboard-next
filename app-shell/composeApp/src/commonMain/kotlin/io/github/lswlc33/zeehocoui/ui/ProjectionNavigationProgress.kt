@@ -1,5 +1,8 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -79,5 +82,55 @@ internal class ProjectionRouteProgress(private val plan: ProjectionNavRoute) {
             durationSeconds = (plan.durationSeconds * fractionLeft).roundToLong(),
             steps = listOfNotNull(step),
         )
+    }
+}
+
+/** Updated by GPS and route events; no phone display frame is required to advance the trip. */
+internal class ProjectionNavigationTrack {
+    var route by mutableStateOf<ProjectionNavRoute?>(null)
+        private set
+    var remaining by mutableStateOf<ProjectionNavRoute?>(null)
+        private set
+    var replanStart by mutableStateOf<HistoryMapPoint?>(null)
+        private set
+    var replanFailed by mutableStateOf(false)
+        private set
+    private var progress: ProjectionRouteProgress? = null
+    private var lastReplanMs = -8_000L
+
+    fun setPlan(plan: ProjectionNavRoute?) {
+        route = plan
+        remaining = plan
+        progress = plan?.let(::ProjectionRouteProgress)
+        replanStart = null
+        replanFailed = false
+    }
+
+    fun resetReplan() {
+        replanStart = null
+        replanFailed = false
+        lastReplanMs = -8_000L
+    }
+
+    fun advance(fix: ProjectionNavFix) {
+        val progress = progress ?: return
+        if ((fix.accuracyMeters ?: 0.0) > 35.0) return
+        val matched = progress.remaining(fix)
+        if (matched != null) {
+            remaining = matched
+            resetReplan()
+            return
+        }
+        if (replanStart == null && fix.elapsedMs - lastReplanMs >= 8_000L) {
+            lastReplanMs = fix.elapsedMs
+            replanStart = fix.point
+            replanFailed = false
+        }
+    }
+
+    fun completeReplan(result: ProjectionNavRoute?) {
+        if (result != null) return setPlan(result)
+        replanStart = null
+        replanFailed = true
     }
 }

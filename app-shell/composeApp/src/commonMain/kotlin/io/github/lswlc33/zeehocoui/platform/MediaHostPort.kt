@@ -40,6 +40,7 @@ data class MediaHostSnapshot(
     val sound: JsonObject = JsonObject(emptyMap()),
     val cast: JsonObject = JsonObject(emptyMap()),
     val carLife: JsonObject = JsonObject(emptyMap()),
+    val navigationFix: ProjectionNavFix? = null,
     val wallpaper: JsonObject = JsonObject(emptyMap()),
     val home: MediaHomeAppearance = MediaHomeAppearance(),
     val artwork: MediaArtworkChoice = MediaArtworkChoice(),
@@ -87,7 +88,7 @@ interface MediaHostPort {
 
     suspend fun requestNavigationLocation(identity: AppFeatureIdentity): Boolean = false
 
-    /** A fresh foreground GPS position can still lack a speed reading. */
+    /** Preview only. While casting, the location service supplies snapshot.navigationFix. */
     @Composable
     fun navigationFix(identity: AppFeatureIdentity): ProjectionNavFix? = null
     fun updateNavigationHud(identity: AppFeatureIdentity, view: ProjectionHudState) {}

@@ -195,13 +195,19 @@ public final class CastP2pLink {
         return pm != null && pm.hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT);
     }
 
-    static final class WifiRoute {
-        final Network network;
+    public static final class WifiRoute {
+        public final Network network;
+        public final String iface;
+        public final Inet4Address local;
+        public final Inet4Address remote;
         final String gateway;
 
-        WifiRoute(Network network, String gateway) {
+        WifiRoute(Network network, String iface, Inet4Address local, Inet4Address remote) {
             this.network = network;
-            this.gateway = gateway;
+            this.iface = iface;
+            this.local = local;
+            this.remote = remote;
+            this.gateway = remote.getHostAddress();
         }
     }
 
@@ -233,11 +239,13 @@ public final class CastP2pLink {
                 if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                         || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue;
                 LinkProperties properties = cm.getLinkProperties(network);
-                if (properties == null || (target != null && !hasWifiAddress(properties, wifiAddress))) continue;
+                if (properties == null) continue;
+                Inet4Address local = target == null ? null : wifiAddress(properties, wifiAddress);
+                if (target != null && local == null) continue;
                 for (RouteInfo route : properties.getRoutes()) {
                     InetAddress gateway = route.getGateway();
                     if (route.isDefaultRoute() && gateway instanceof Inet4Address && gateway.isSiteLocalAddress()) {
-                        WifiRoute candidate = new WifiRoute(network, gateway.getHostAddress());
+                        WifiRoute candidate = new WifiRoute(network, properties.getInterfaceName(), local, (Inet4Address) gateway);
                         if (target == null) return candidate;
                         // 当前主 Wi-Fi 的 SSID 不能套到另一个同时连接的 Wi-Fi Network 上。
                         if (match != null) return null;
@@ -253,8 +261,12 @@ public final class CastP2pLink {
         return null;
     }
 
+    public static WifiRoute targetWifiRoute(Context context, CastProfile target) {
+        return target == null ? null : connectedWifiRoute(context, target);
+    }
+
     public static boolean isTargetWifiConnected(Context context, CastProfile target) {
-        return target != null && connectedWifiRoute(context, target) != null;
+        return targetWifiRoute(context, target) != null;
     }
 
     /**
@@ -300,15 +312,15 @@ public final class CastP2pLink {
     }
 
     /** WifiInfo 的 IPv4 是小端整数；只接受与该 Network 本地地址完全相同的路由。 */
-    private static boolean hasWifiAddress(LinkProperties properties, int address) {
+    private static Inet4Address wifiAddress(LinkProperties properties, int address) {
         for (LinkAddress local : properties.getLinkAddresses()) {
             if (!(local.getAddress() instanceof Inet4Address)) continue;
             byte[] bytes = local.getAddress().getAddress();
             int localAddress = (bytes[0] & 0xff) | ((bytes[1] & 0xff) << 8)
                     | ((bytes[2] & 0xff) << 16) | ((bytes[3] & 0xff) << 24);
-            if (localAddress == address) return true;
+            if (localAddress == address) return (Inet4Address) local.getAddress();
         }
-        return false;
+        return null;
     }
 
     /** 仅在确有 Wi-Fi 路由时解释隐藏 SSID；不能把名称不匹配伪装成定位问题。 */

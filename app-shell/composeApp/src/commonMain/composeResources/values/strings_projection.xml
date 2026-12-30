@@ -9,10 +9,8 @@
     <string name="projection_hero_idle">Ready to project</string>
     <string name="projection_hero_preparing">Preparing</string>
     <string name="projection_hero_permission">Screen recording permission required</string>
-    <string name="projection_hero_connecting">Connecting to vehicle</string>
     <string name="projection_hero_source_starting">Starting phone source</string>
     <string name="projection_hero_source_ready">Phone source is ready</string>
-    <string name="projection_hero_waiting_frame">Waiting for the first frame</string>
     <string name="projection_hero_streaming">Projecting</string>
     <string name="projection_hero_stopping">Stopping projection</string>
     <string name="projection_hero_failed">Projection failed</string>
@@ -78,6 +76,11 @@
     <string name="projection_connection_category">Vehicle connection</string>
     <string name="projection_protocol">Connection protocol</string>
     <string name="projection_protocol_auto">Automatic</string>
+    <string name="projection_amap_start">Start preview</string>
+    <string name="projection_amap_send">Send to instrument</string>
+    <string name="projection_amap_disconnected">AMap Auto disconnected. Start the preview again.</string>
+    <string name="projection_amap_link_lost">Instrument network disconnected. Reconnect and send again.</string>
+    <string name="projection_amap_output_failed">Projection stopped. Check the instrument projection mode and try again.</string>
     <string name="projection_protocol_unavailable">No supported phone link protocol</string>
     <string name="projection_navigation_mode">Navigation mode</string>
     <string name="projection_destination">Destination navigation</string>

@@ -31,6 +31,9 @@ import android.view.SurfaceView
 import android.graphics.Outline
 import android.view.View
 import android.view.ViewOutlineProvider
+import com.example.carwithin.AMAP_PACKAGE
+import com.example.carwithin.AmapAccess
+import com.example.carwithin.amapBounds
 import com.example.carwithin.CarLifeKeyAction
 import com.example.carwithin.CarLifeKeyBinding
 import io.github.lswlc33.zeehocoui.ui.MediaHomeWallpaperHost
@@ -38,6 +41,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.carwithin.ProjectionService
+import com.example.carwithin.projectionFix
+import com.example.carwithin.validForMs
 import com.example.carwithin.DisplayArea
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
@@ -386,11 +391,12 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     override fun CarLifePreviewWithFrameState(identity: AppFeatureIdentity?, modifier: Modifier, onFrameState: (Boolean) -> Unit) {
         val status by snapshot.collectAsState()
         val held = projection
+        val amap = status.carLife["amapProtocol"]?.jsonPrimitive?.content.orEmpty().isNotEmpty()
         val carLink = status.carLife["carLifeRunning"] as? JsonPrimitive
         val mirroring = status.carLife["localScreenRunning"] as? JsonPrimitive
         val active = identity != null && current(identity) && carLifeOwner == identity &&
             (carLink?.booleanOrNull == true || mirroring?.booleanOrNull == true)
-        key(identity, held, active) {
+        key(identity, held, active, amap) {
             when {
                 !active || held == null -> Box(modifier)
                 // The car link decodes its own Surface; the mirror has no Surface, so its
@@ -400,8 +406,18 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 else -> {
                     // factory 不是组合作用域，圆角像素值要先在这里算好。
                     val radius = with(LocalDensity.current) { PREVIEW_CORNER_RADIUS.toPx() }
-                    AndroidView(modifier = modifier,
-                        factory = { SharedCarLifePreview(it, held, { foreground && current(requireNotNull(identity)) }, radius) })
+                    if (amap) {
+                        val report = rememberUpdatedState(onFrameState)
+                        DisposableEffect(held) {
+                            report.value(true)
+                            onDispose { report.value(false) }
+                        }
+                    }
+                    AndroidView(modifier = modifier, factory = { viewContext ->
+                        SharedCarLifePreview(viewContext, held, {
+                            foreground && current(requireNotNull(identity))
+                        }, radius, amap)
+                    })
                 }
             }
         }
@@ -592,6 +608,8 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         put("connected", state.connected); put("connecting", state.connecting)
         put("carLifeRunning", state.carLifeRunning); put("localScreenRunning", state.localScreenRunning)
         put("navigationRunning", state.navigationRunning)
+        put("amapProtocol", state.amapProtocol); put("amapError", state.amapError)
+        put("linkError", state.linkError); put("outputError", state.outputError)
         put("outputRunning", state.outputRunning); put("testPattern", state.testPattern)
         put("width", state.width); put("height", state.height)
         put("fps", state.fps); put("highRateSupported", state.highRateSupported)
@@ -604,9 +622,14 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         // Installed phone link hosts, so the protocol picker only offers what this
         // device can actually launch. Probing packages is cheap and read-only.
         val installedHosts = runCatching { com.example.carwithin.LocalCarLifeHost.installed(app) }.getOrDefault(emptyList())
-        put("linkHosts", JsonArray(com.example.carwithin.LocalCarLifeHost.entries.map { h -> buildJsonObject {
+        val hosts = com.example.carwithin.LocalCarLifeHost.entries.map { h -> buildJsonObject {
             put("id", h.name); put("title", h.title); put("installed", h in installedHosts); put("protocolMinor", h.protocolMinor)
-        } }))
+        } }
+        val hasAmap = Build.VERSION.SDK_INT >= 29 && app.packageManager.getLaunchIntentForPackage(AMAP_PACKAGE) != null
+        val mapHosts = AmapAccess.entries.map { access -> buildJsonObject {
+            put("id", access.name); put("title", context.getString(access.title)); put("installed", hasAmap)
+        } }
+        put("linkHosts", JsonArray(hosts + mapHosts))
         put("hostMode", state.hostMode)
         put("peers", JsonArray(state.peers.filter { state.model.matches(it.deviceName) }.map { device ->
             buildJsonObject { put("name", device.deviceName.orEmpty()); put("address", device.deviceAddress.orEmpty()) }
@@ -616,7 +639,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         // A running source is not a delivered frame: firstFrame/previewAvailable only come
         // from real engine output (the frameSent callback or a live preview bitmap).
         put("firstFrame", state.firstFrameSent)
-        put("previewAvailable", state.firstFrameSent || state.localScreenRunning || state.navigationRunning || state.testPattern)
+        put("previewAvailable", (state.amapProtocol.isNotEmpty() && state.carLifeRunning) || state.firstFrameSent || state.localScreenRunning || state.navigationRunning || state.testPattern)
         // The consent stays valid until it is consumed by a start, the session stops or the
         // identity changes; a granted-but-not-yet-started capture is still "permission granted".
         put("permissionGranted", state.localScreenRunning || grantedCapture != null)
@@ -629,7 +652,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         val environment = if (connected) "" else runCatching { CastP2pLink.environmentError(app).orEmpty() }.getOrDefault("")
         put("environmentError", environment)
         put("wifiEnabled", wifiEnabled())
-        put("vehicleWifiRoute", runCatching { CastP2pLink.hasConnectedVehicleWifi(app) }.getOrDefault(false))
+        put("vehicleWifiRoute", CastP2pLink.isTargetWifiConnected(app, pairing))
         put("directSupported", CastP2pLink.hasWifiDirect(app))
         put("profileAvailable", pairing != null)
         pairing?.let { put("ssid", it.ssid); put("password", it.password); put("profileModelId", it.modelId) }
@@ -646,10 +669,14 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 if (carLifeOwner?.let(::current) == false) {
                     held.stopProjection(); held.stopCarLife(); held.disconnect(); return@collect
                 }
-                mutable.update { old -> old.copy(carLife = buildProjectionSnapshot(state)) }
+                publishProjection(state)
             } }
         }
-        override fun onServiceDisconnected(name: ComponentName) { projection = null; projectionCollection?.cancel() }
+        override fun onServiceDisconnected(name: ComponentName) {
+            projection = null
+            projectionCollection?.cancel()
+            mutable.update { it.copy(carLife = JsonObject(emptyMap()), navigationFix = null) }
+        }
     }
 
     private suspend fun projectionService(identity: AppFeatureIdentity): ProjectionService {
@@ -695,19 +722,11 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         val active = lifecycle.isAtLeast(Lifecycle.State.RESUMED) && current(identity) &&
             app.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
         // This listener only requests GPS_PROVIDER; no vehicle session or gauge preferences.
-        val fix = rememberCouiGaugeGps(active, listOf(identity)) ?: return null
-        val elapsedMs = fix.elapsedRealtimeNanos / 1_000_000L
-        val age = SystemClock.elapsedRealtime() - elapsedMs
-        if (age !in 0L until 5_000L) return null
+        val fix = rememberCouiGaugeGps(active, listOf(identity))?.projectionFix() ?: return null
         return key(fix) {
-            var current by remember { mutableStateOf<ProjectionNavFix?>(ProjectionNavFix(
-                point = historyMapGcj(fix.longitude, fix.latitude),
-                accuracyMeters = fix.accuracy.toDouble().takeIf { fix.hasAccuracy() },
-                elapsedMs = elapsedMs,
-                speedKph = fix.speed.takeIf { fix.hasSpeed() && it.isFinite() && it >= 0f }?.times(3.6),
-            )) }
+            var current by remember { mutableStateOf<ProjectionNavFix?>(fix) }
             LaunchedEffect(Unit) {
-                delay(5_000L - age)
+                delay(fix.validForMs)
                 current = null
             }
             current
@@ -728,11 +747,20 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     override suspend fun connectProjection(identity: AppFeatureIdentity, manual: Boolean): Boolean {
         if (!current(identity) || !foreground) return false
         val service = projectionService(identity)
-        val manualReady = manual && runCatching {
-            vehiclePairing()?.let { CastP2pLink.isTargetWifiConnected(app, it) } ?: CastP2pLink.hasConnectedVehicleWifi(app)
-        }.getOrDefault(false)
-        val ready = manualReady || service.connectVehicle()
-        if (!current(identity)) return false
+        if (service.state.value.connected) return true
+        val pairing = vehiclePairing()
+        val permissions = if (manual) VehicleLinkPermissions.locationPermissions()
+            else VehicleLinkPermissions.nearbyDevicesPermissions()
+        val allowed = requestPermissions(permissions)
+        if (!current(identity) || !foreground || projection !== service) return false
+        val ready = when {
+            !allowed -> service.linkFailed(R.string.cl_instrument_permission)
+            service.state.value.connected -> true
+            pairing != null && service.useVehicleWifi(pairing) -> true
+            manual -> service.linkFailed(R.string.cl_instrument_wifi)
+            else -> service.connectVehicle(pairing?.p2pMac)
+        }
+        if (!current(identity) || !foreground || projection !== service) return false
         publishProjection()
         return ready
     }
@@ -750,6 +778,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     ): Boolean {
         if (!current(identity) || !foreground) return false
         val service = projectionService(identity)
+        if (!current(identity) || !foreground) return false
         val result = when (action) {
             "status" -> true
             "stop" -> {
@@ -824,7 +853,11 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     }.getOrDefault(false)
 
     private fun publishProjection() {
-        projection?.state?.value?.let { state -> mutable.update { it.copy(carLife = buildProjectionSnapshot(state)) } }
+        projection?.state?.value?.let(::publishProjection)
+    }
+
+    private fun publishProjection(state: com.example.carwithin.ProjectionState) {
+        mutable.update { it.copy(carLife = buildProjectionSnapshot(state), navigationFix = state.navigationFix) }
     }
 
     /** Engine configuration (instrument class, link host, output shape); valid only while idle. */
@@ -941,6 +974,7 @@ private class SharedCarLifePreview(
     private val service: ProjectionService,
     private val current: () -> Boolean,
     cornerRadius: Float,
+    private val amap: Boolean,
 ) : SurfaceView(context), SurfaceHolder.Callback {
     private var surface: android.view.Surface? = null
     private var dragging = false
@@ -949,7 +983,7 @@ private class SharedCarLifePreview(
 
     init {
         holder.addCallback(this)
-        contentDescription = context.getString(R.string.cl_touch)
+        contentDescription = context.getString(if (amap) R.string.cl_amap_ready else R.string.cl_touch)
         // SurfaceView 不在窗口层绘制，Compose 的 clip 裁不到它；用 outline 裁出与卡片一致的圆角。
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
@@ -964,7 +998,9 @@ private class SharedCarLifePreview(
         surface = holder.surface
         service.attachPreview(holder.surface)
     }
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (amap && current()) service.attachPreview(holder.surface)
+    }
     override fun surfaceDestroyed(holder: SurfaceHolder) { releasePreview() }
     override fun onDetachedFromWindow() { releasePreview();super.onDetachedFromWindow() }
 
@@ -994,12 +1030,15 @@ private class SharedCarLifePreview(
     override fun performClick(): Boolean = super.performClick()
     private fun send(event: MotionEvent, action: Int): Boolean {
         if (width <= 0 || height <= 0 || !current()) return false
-        lastX = (event.x / width).coerceIn(0f, 1f);lastY = (event.y / height).coerceIn(0f, 1f)
+        val bounds = if (amap) amapBounds(width, height) else RectF(0f, 0f, width.toFloat(), height.toFloat())
+        if (action == MotionEvent.ACTION_DOWN && !bounds.contains(event.x, event.y)) return false
+        lastX = ((event.x - bounds.left) / bounds.width()).coerceIn(0f, 1f)
+        lastY = ((event.y - bounds.top) / bounds.height()).coerceIn(0f, 1f)
         return service.touch(action, lastX, lastY)
     }
     private fun cancelTouch() {
         if (dragging) {
-            service.touch(MotionEvent.ACTION_UP, lastX, lastY)
+            service.touch(if (amap) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP, lastX, lastY)
             parent?.requestDisallowInterceptTouchEvent(false);dragging = false
         }
     }

@@ -21,6 +21,9 @@ import io.github.lswlc33.zeehocoui.projection.ProjectionRequest
 import io.github.lswlc33.zeehocoui.projection.ProjectionSettings
 import io.github.lswlc33.zeehocoui.projection.ProjectionStep
 import io.github.lswlc33.zeehocoui.projection.ProjectionWifiState
+import io.github.lswlc33.zeehocoui.projection.amapProtocol
+import io.github.lswlc33.zeehocoui.projection.defaultLinkHosts
+import io.github.lswlc33.zeehocoui.projection.isAmapProtocol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +106,9 @@ public class MediaProjectionHostAdapter(
         val engine = media.snapshot.value.carLife
         // The user's last choice wins; the engine snapshot is the fallback for a first run.
         val savedModel = raw["targetModel"].orEmpty().ifBlank { engine.text("model") }
-        val savedHost = raw["protocol"].orEmpty().ifBlank { engine.text("hostMode") }
+        val savedHost = raw["protocol"].orEmpty().ifBlank {
+            engine.text("hostMode").takeUnless { it.isAmapProtocol }.orEmpty()
+        }
         val savedInstrument = instrument(savedModel)
         return ProjectionSettings(
             targetModel = savedModel.ifBlank { DEFAULT_INSTRUMENT },
@@ -232,13 +237,13 @@ public class MediaProjectionHostAdapter(
     override suspend fun startLocalSource(request: ProjectionRequest): Boolean {
         if (!begin(request)) return false
         if (useCarPlay(request)) return startIos(request, sourceOnly = true)
-        return orchestrator.startLocalSource(request)
+        return orchestrator.startLocalSource(request).also { if (request.amapProtocol != null) syncNativeState() }
     }
 
     override suspend fun start(request: ProjectionRequest): Boolean {
         if (!begin(request)) return false
         if (useReplayKit(request) || useCarPlay(request)) return startIos(request)
-        return orchestrator.start(request)
+        return orchestrator.start(request).also { if (request.amapProtocol != null) syncNativeState() }
     }
 
     override suspend fun stop(): Boolean {
@@ -262,10 +267,10 @@ public class MediaProjectionHostAdapter(
         return orchestrator.runDynamicTest(request)
     }
 
-    override fun availableCarLinkProtocols(): List<String> = catalog().linkHosts
-        .filter { it.installed }
-        .map { it.id }
-        .ifEmpty { catalog().linkHosts.map { it.id } }
+    override fun availableCarLinkProtocols(): List<String> {
+        val catalog = catalog()
+        return (catalog.defaultLinkHosts + catalog.linkHosts.filter { it.id.isAmapProtocol && it.installed }).map { it.id }
+    }
 
     override fun copyLogs(): String = orchestrator.copyableLogs()
 
@@ -322,6 +327,11 @@ public class MediaProjectionHostAdapter(
     private fun begin(request: ProjectionRequest): Boolean {
         if (closed || request.identity == null) return false
         val active = snapshot.value
+        if (request.mode == ProjectionMode.CarLink && request.settings.protocol.isAmapProtocol &&
+            request.settings.protocol != request.amapProtocol) return false
+        val protocol = media.snapshot.value.carLife.text("amapProtocol")
+        if (protocol.isNotEmpty() && protocol != request.amapProtocol) return false
+        if (active.active && active.request?.amapProtocol != request.amapProtocol) return false
         if (active.active && active.request?.let { it.requestId != request.requestId || it.identity != request.identity } == true) return false
         currentRequest = request
         currentIdentity = request.identity
@@ -353,7 +363,11 @@ public class MediaProjectionHostAdapter(
         instrument(pending.model)?.let { chosen ->
             apply("model") { buildJsonObject { put("model", chosen.id) } }
         }
-        if (pending.protocol.isNotBlank()) apply("host") { buildJsonObject { put("host", pending.protocol) } }
+        // Amap is a virtual display source, not a CarLife engine host.
+        if (pending.protocol.isNotBlank() && !pending.protocol.isAmapProtocol &&
+            media.snapshot.value.carLife.text("amapProtocol").isEmpty()) {
+            apply("host") { buildJsonObject { put("host", pending.protocol) } }
+        }
         apply("fps") { buildJsonObject { put("fps", pending.fps) } }
         apply("quality") { buildJsonObject { put("quality", pending.quality) } }
         if (pending.displayMode.isNotBlank()) apply("displayMode") { buildJsonObject { put("displayMode", pending.displayMode) } }
@@ -426,7 +440,7 @@ public class MediaProjectionHostAdapter(
     private fun engineContent(request: ProjectionRequest): io.github.lswlc33.zeehocoui.projection.ProjectionContent? =
         when (request.mode) {
             ProjectionMode.Mirror -> io.github.lswlc33.zeehocoui.projection.ProjectionContent.FullScreenMirror
-            ProjectionMode.CarLink -> io.github.lswlc33.zeehocoui.projection.ProjectionContent.LocalCarLink(request.settings.protocol)
+            ProjectionMode.CarLink -> io.github.lswlc33.zeehocoui.projection.ProjectionContent.LocalCarLink(request.amapProtocol ?: request.settings.protocol)
             ProjectionMode.Navigation -> io.github.lswlc33.zeehocoui.projection.ProjectionContent.NavigationMap(
                 mapKind = request.settings.mapKind,
                 cruise = (request.content as? io.github.lswlc33.zeehocoui.projection.ProjectionContent.NavigationMap)?.cruise == true,
@@ -449,6 +463,11 @@ public class MediaProjectionHostAdapter(
     private fun syncNativeState() {
         val request = currentRequest ?: return
         val current = snapshot.value
+        if (request.amapProtocol != null && (current.active || current.sourceReady)) {
+            val native = nativeState(request)
+            orchestrator.observeAmap(request, native.result(), native.outputStarted)
+            return
+        }
         if (current.phase in setOf(ProjectionPhase.Idle, ProjectionPhase.Failed, ProjectionPhase.Stopping)) return
         if (useReplayKit(request)) {
             val cast = media.snapshot.value.cast
@@ -500,7 +519,24 @@ public class MediaProjectionHostAdapter(
 
     private fun nativeState(request: ProjectionRequest): NativeState = when (request.mode) {
         ProjectionMode.Mirror -> engineNativeState(sourceReady = { it.text("localScreenRunning") == "true" })
-        ProjectionMode.CarLink -> engineNativeState(sourceReady = { it.text("carLifeRunning") == "true" })
+        ProjectionMode.CarLink -> {
+            val protocol = request.amapProtocol
+            val engine = media.snapshot.value.carLife
+            val active = engine.text("amapProtocol")
+            val state = engineNativeState { it.text("carLifeRunning") == "true" && active == protocol.orEmpty() }
+            if (protocol == null) state else {
+                val error = engine.text("amapError")
+                val ready = state.sourceReady && error.isBlank()
+                state.copy(
+                    accepted = active == protocol && error.isBlank(),
+                    sourceReady = ready,
+                    previewAvailable = ready,
+                    outputStarted = ready && state.outputStarted,
+                    firstFrame = ready && state.outputStarted && state.connected && state.firstFrame,
+                    message = if (!ready) error else engine.text("linkError", "outputError"),
+                )
+            }
+        }
         ProjectionMode.Navigation -> engineNativeState(sourceReady = { it.text("navigationRunning") == "true" })
     }
 
@@ -528,7 +564,7 @@ public class MediaProjectionHostAdapter(
             pollNative(request)
             val state = nativeState(request)
             return when (request.mode) {
-                ProjectionMode.Mirror, ProjectionMode.CarLink -> state.result()
+                ProjectionMode.Mirror, ProjectionMode.CarLink -> state.result(accepted = true)
                 ProjectionMode.Navigation -> ProjectionDriverResult(
                     accepted = ProjectionCapability.Navigation in capabilities,
                     mapReady = true,
@@ -563,7 +599,7 @@ public class MediaProjectionHostAdapter(
             if (manual && !environment.vehicleConnected && !environment.credentialsAvailable) {
                 return ProjectionDriverResult(
                     accepted = false,
-                    message = "请先在系统 Wi-Fi 中连接车机网络（或关闭“下次自动连接”）",
+                    message = "缺少当前车辆的配对信息，无法核对手动连接的 Wi-Fi",
                     wifi = environment,
                 )
             }
@@ -575,6 +611,7 @@ public class MediaProjectionHostAdapter(
                 connected = state.connected,
                 message = when {
                     state.connected -> "车机网络已连接"
+                    request.amapProtocol != null && state.message.isNotBlank() -> state.message
                     environment.environmentError == "wifi_disabled" -> "Wi-Fi 未开启，请先开启 Wi-Fi"
                     environment.environmentError == "hotspot_active" -> "热点已开启，请先关闭热点"
                     environment.environmentError == "wifi_permission_denied" -> "缺少附近设备或定位权限"
@@ -609,6 +646,7 @@ public class MediaProjectionHostAdapter(
             val accepted = command(request) { media.project(it, "start-source", engineContent(request)) }
             pollNative(request)
             val state = nativeState(request)
+            if (request.amapProtocol != null) return state.result(accepted = accepted && state.accepted)
             return state.result(
                 accepted = accepted || state.sourceReady,
                 message = state.message.ifBlank { if (accepted) "已启动本机车联，等待画面" else "本机车联启动失败" },
@@ -620,6 +658,20 @@ public class MediaProjectionHostAdapter(
             val accepted = command(request) { media.project(it, "start", engineContent(request)) }
             pollNative(request)
             val state = nativeState(request)
+            if (request.amapProtocol != null) {
+                val running = accepted && state.sourceReady && state.connected && state.outputStarted
+                return state.result(
+                    accepted = running,
+                    message = state.message.ifBlank {
+                        when {
+                            running -> ""
+                            !state.sourceReady -> "amap · disconnected"
+                            !state.connected -> "amap · link-lost"
+                            else -> "amap · output-failed"
+                        }
+                    },
+                )
+            }
             return state.result(
                 accepted = accepted || state.outputStarted || state.connected,
                 message = state.message.ifBlank { if (accepted) "车机输出已启动，等待首帧" else "车机输出启动失败" },
@@ -643,16 +695,9 @@ public class MediaProjectionHostAdapter(
             )
         }
 
-        override suspend fun stop() {
-            val request = currentRequest ?: return
-            val identity = request.identity ?: return
-            try {
-                media.project(identity, "stop")
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // Stop remains idempotent even when the engine session already disappeared.
-            }
+        override suspend fun stop(): Boolean {
+            val request = currentRequest ?: return false
+            return command(request) { media.project(it, "stop") }
         }
 
         private suspend fun command(request: ProjectionRequest, block: suspend (AppFeatureIdentity) -> Boolean): Boolean {

@@ -60,6 +60,27 @@ public data class ProjectionInstrument(
     public val aspectRatio: Float get() = if (height <= 0) 16f / 9f else width.toFloat() / height
 }
 
+internal val String.isAmapProtocol: Boolean
+    get() = this == "AMAP_SHIZUKU" || this == "AMAP_ROOT"
+
+internal val ProjectionRequest.amapProtocol: String?
+    get() = (content as? ProjectionContent.LocalCarLink)?.protocol?.takeIf { mode == ProjectionMode.CarLink && it.isAmapProtocol }
+
+// Virtual displays are opt-in, even when there are no installed CarLife hosts.
+internal val ProjectionCatalog.defaultLinkHosts: List<ProjectionLinkHost>
+    get() {
+        val hosts = linkHosts.filterNot { it.id.isAmapProtocol }
+        return hosts.filter { it.installed }.ifEmpty { hosts }
+    }
+
+internal fun ProjectionCatalog.protocolHosts(supportsAmap: Boolean, autoLabel: String): List<ProjectionLinkHost> {
+    val normal = defaultLinkHosts
+    if (!supportsAmap) return normal
+    val amap = linkHosts.filter { it.installed && it.id.isAmapProtocol }
+    if (amap.isEmpty()) return normal
+    return normal.ifEmpty { listOf(ProjectionLinkHost("AUTO", autoLabel, false)) } + amap
+}
+
 /** A phone-side CarLife class host the local car link can launch. */
 public data class ProjectionLinkHost(
     val id: String,
@@ -160,7 +181,7 @@ public interface ProjectionDriver {
         ProjectionDriverResult(accepted = false, message = "vehicle_output_unsupported")
     public suspend fun runDynamicTest(request: ProjectionRequest): ProjectionDriverResult =
         ProjectionDriverResult(accepted = false, message = "dynamic_test_unsupported")
-    public suspend fun stop() {}
+    public suspend fun stop(): Boolean = true
 }
 
 public data class ProjectionSnapshot(

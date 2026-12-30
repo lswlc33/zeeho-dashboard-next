@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort
 import io.github.lswlc33.zeehocoui.platform.LocalProjectionHostPort
 import io.github.lswlc33.zeehocoui.platform.ProjectionCapability
@@ -24,7 +25,12 @@ import io.github.lswlc33.zeehocoui.projection.ProjectionMode
 import io.github.lswlc33.zeehocoui.projection.ProjectionRequest
 import io.github.lswlc33.zeehocoui.projection.ProjectionSettings
 import io.github.lswlc33.zeehocoui.projection.ProjectionWifiState
+import io.github.lswlc33.zeehocoui.projection.isAmapProtocol
+import io.github.lswlc33.zeehocoui.projection.protocolHosts
 import io.github.lswlc33.zeehocoui.resources.Res
+import io.github.lswlc33.zeehocoui.resources.proj_log_stop_rejected
+import io.github.lswlc33.zeehocoui.resources.proj_log_stop_stopped
+import io.github.lswlc33.zeehocoui.resources.projection_stop
 import io.github.lswlc33.zeehocoui.resources.projection_connection_category
 import io.github.lswlc33.zeehocoui.resources.projection_logs_copied
 import io.github.lswlc33.zeehocoui.resources.projection_map_driving
@@ -33,6 +39,7 @@ import io.github.lswlc33.zeehocoui.resources.projection_map_motorcycle
 import io.github.lswlc33.zeehocoui.resources.projection_map_type
 import io.github.lswlc33.zeehocoui.resources.projection_map_walking
 import io.github.lswlc33.zeehocoui.resources.projection_protocol
+import io.github.lswlc33.zeehocoui.resources.projection_protocol_auto
 import io.github.lswlc33.zeehocoui.resources.projection_protocol_unavailable
 import io.github.lswlc33.zeehocoui.resources.projection_settings
 import io.github.lswlc33.zeehocoui.resources.projection_settings_auto_p2p
@@ -116,6 +123,37 @@ internal fun ProjectionSettingsPage(
     val copiedText = stringResource(Res.string.projection_settings_wifi_copied)
     val dynamicRunning = stringResource(Res.string.projection_settings_dynamic_running)
     val dynamicFailed = stringResource(Res.string.projection_settings_dynamic_failed)
+    val stopFailed = stringResource(Res.string.proj_log_stop_rejected)
+    val stopDone = stringResource(Res.string.proj_log_stop_stopped)
+    val snapshot by host.snapshot.collectAsState()
+    val testActions = remember(identity) { ProjectionActions(scope) }
+    val testId = "projection-settings-test"
+    val testSession = snapshot.request?.let { it.requestId == testId && it.identity == identity } == true
+    val testing = testSession && snapshot.active || mediaSnapshot.carLife.text("testPattern") == "true"
+    val canStartTest = !snapshot.active && mediaSnapshot.carLife.text("navigationRunning") != "true"
+
+    fun toggleDynamicTest() {
+        if (identity == null) return
+        if (testing) {
+            testActions.stop {
+                val stopped = if (testSession) host.stop() else media.project(identity, "stop")
+                scope.launch { snackbar.showSnackbar(if (stopped) stopDone else stopFailed) }
+            }
+            return
+        }
+        testActions.start {
+            val testProtocol = settings.protocol.takeUnless { it.isAmapProtocol } ?: "AUTO"
+            val request = ProjectionRequest(
+                mode = ProjectionMode.CarLink,
+                content = ProjectionContent.LocalCarLink(testProtocol),
+                settings = settings.copy(protocol = testProtocol),
+                identity = identity,
+                requestId = testId,
+            )
+            val started = host.runDynamicTest(request) && media.snapshot.value.carLife.text("testPattern") == "true"
+            scope.launch { snackbar.showSnackbar(if (started) dynamicRunning else dynamicFailed) }
+        }
+    }
 
     LaunchedEffect(identity, host) {
         if (identity != null) runCatching { media.project(identity, "status") }
@@ -273,26 +311,10 @@ internal fun ProjectionSettingsPage(
                     if (ProjectionCapability.DynamicTest in capabilities) {
                         item {
                             BasicComponent(
-                                title = stringResource(Res.string.projection_settings_dynamic_test),
-                                summary = stringResource(Res.string.projection_settings_dynamic_test_summary),
-                                enabled = identity != null,
-                                onClick = {
-                                    if (identity == null) return@BasicComponent
-                                    scope.launch {
-                                        val request = ProjectionRequest(
-                                            mode = ProjectionMode.CarLink,
-                                            content = ProjectionContent.LocalCarLink(settings.protocol),
-                                            settings = settings,
-                                            identity = identity,
-                                            requestId = "projection-settings-test",
-                                        )
-                                        host.runDynamicTest(request)
-                                        val engine = media.snapshot.value.carLife
-                                        snackbar.showSnackbar(
-                                            if (engine["testPattern"]?.toString() == "true") dynamicRunning else dynamicFailed,
-                                        )
-                                    }
-                                },
+                                title = stringResource(if (testing) Res.string.projection_stop else Res.string.projection_settings_dynamic_test),
+                                summary = stringResource(if (testing) Res.string.projection_settings_dynamic_test else Res.string.projection_settings_dynamic_test_summary),
+                                enabled = identity != null && !testActions.stopping && (testing || canStartTest),
+                                onClick = ::toggleDynamicTest,
                             )
                         }
                     }
@@ -346,7 +368,7 @@ internal fun ProjectionSettingsPage(
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
                     item {
-                        val hosts = catalog.linkHosts.filter { it.installed }.ifEmpty { catalog.linkHosts }
+                        val hosts = catalog.protocolHosts(supportsAmapProjection(), stringResource(Res.string.projection_protocol_auto))
                         if (hosts.isEmpty()) {
                             BasicComponent(
                                 title = stringResource(Res.string.projection_protocol),
@@ -357,6 +379,7 @@ internal fun ProjectionSettingsPage(
                             val index = hosts.indexOfFirst { it.id == settings.protocol }.coerceAtLeast(0)
                             OverlayDropdownPreference(
                                 title = stringResource(Res.string.projection_settings_protocol_host),
+                                enabled = mediaSnapshot.carLife.text("amapProtocol").isEmpty(),
                                 items = hosts.map { it.title },
                                 selectedIndex = index,
                                 onSelectedIndexChange = { selected ->

@@ -83,7 +83,17 @@ assert.doesNotMatch(settings, /FloatingEditToolbar/, 'settings page has no float
 assert.match(settings, /media\.connectProjection\(/);
 assert.match(settings, /media\.openProjectionWifiSettings\(/);
 assert.match(settings, /host\.runDynamicTest\(/);
+assert.ok(settings.includes('it.requestId == testId && it.identity == identity'));
+assert.ok(settings.includes('testSession && snapshot.active || mediaSnapshot.carLife.text("testPattern") == "true"'));
+assert.ok(settings.includes('if (testing) Res.string.projection_stop else Res.string.projection_settings_dynamic_test'));
+assert.ok(settings.includes('val canStartTest = !snapshot.active && mediaSnapshot.carLife.text("navigationRunning") != "true"'));
+assert.ok(settings.includes('onClick = ::toggleDynamicTest'));
+assert.ok(settings.includes('if (testSession) host.stop() else media.project(identity, "stop")'));
 assert.match(settings, /host\.saveSettings\(/);
+for (const page of [workspace, settings]) assert.ok(page.includes('catalog.protocolHosts('));
+assert.ok(workspace.includes('settings.protocol.takeIf { value -> protocolHosts.any { it.id == value } }'));
+assert.match(workspace, /copy\(protocol = protocolHosts\[index\]\.id\)\s+host\.saveSettings\(settings\)/);
+assert.ok(settings.includes('settings.protocol.takeUnless { it.isAmapProtocol } ?: "AUTO"'));
 for (const key of ['projection_settings_vehicle_target', 'projection_settings_wifi_name', 'projection_settings_wifi_password',
   'projection_settings_connect_mode', 'projection_settings_dynamic_test', 'projection_settings_nav_map_kind',
   'projection_settings_ios_no_p2p']) {

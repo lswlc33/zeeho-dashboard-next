@@ -14,9 +14,10 @@ import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -58,6 +59,7 @@ internal class AndroidMediaSession(
     private var busyKeys by mutableStateOf<Set<String>>(emptySet())
     val busy: Boolean get() = busyKeys.isNotEmpty()
     fun isBusy(key: String): Boolean = key in busyKeys
+    suspend fun cancelOperation(key: String) { operations[key]?.cancelAndJoin() }
     var unconfirmed by mutableStateOf(false); private set
     private var confirmingReview = false
     var review by mutableStateOf<AndroidMediaReview?>(null); private set
@@ -120,12 +122,13 @@ internal class AndroidMediaSession(
     fun launch(key: String = "global", block: suspend AndroidMediaSession.() -> Unit) {
         if (!current() || key in busyKeys || (key == "global" && busy) || (key != "global" && "global" in busyKeys)) return
         busyKeys = busyKeys + key
-        operations[key] = scope.launch {
+        val job = scope.launch {
             try { requireCurrent(); block(); requireCurrent() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { feedback(Res.string.media_host_failed) }
-            finally { busyKeys = busyKeys - key; operations.remove(key) }
         }
+        operations[key] = job
+        job.invokeOnCompletion { busyKeys = busyKeys - key; operations.remove(key) }
     }
     suspend fun read(id: String, params: Map<String, String> = emptyMap(), body: JsonObject? = null): AppReply {
         requireCurrent()
@@ -189,7 +192,7 @@ internal class AndroidMediaSession(
         open = false
         unconfirmed = false
         feedbackEvents.cancel(); feedbackJob.cancel(); identityJob?.cancel()
-        dismissReview(); operations.values.forEach { it.cancel() }; operations.clear(); busyKeys = emptySet(); host.cancel(); client?.close()
+        dismissReview(); operations.values.toList().forEach { it.cancel() }; operations.clear(); busyKeys = emptySet(); host.cancel(); client?.close()
     }
 }
 

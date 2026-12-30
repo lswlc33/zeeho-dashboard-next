@@ -1,27 +1,34 @@
 package com.example.carwithin
 
 import io.github.lswlc33.zeehocoui.ui.ProjectionHudState
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavFix
+import android.Manifest
 import android.app.Notification
 import io.github.lswlc33.zeehowebnext.AppLog
+import io.github.lswlc33.zeehowebnext.R
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.location.LocationManager
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.wifi.WifiManager
 import android.net.wifi.p2p.WifiP2pDevice
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Display
@@ -29,6 +36,7 @@ import android.view.Surface
 import com.example.carwithin.vendor.carlife.CarLifeLink
 import com.example.carwithin.vendor.media.H264Decoder
 import io.github.lswlc33.zeehowebnext.vehiclelink.CastP2pLink
+import io.github.lswlc33.zeehowebnext.vehiclelink.CastProfile
 import io.github.lswlc33.zeehowebnext.CouiMainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,8 +66,13 @@ internal data class ProjectionState(
     val connected: Boolean = false,
     val connecting: Boolean = false,
     val carLifeRunning: Boolean = false,
+    val amapProtocol: String = "",
+    val amapError: String = "",
+    val linkError: String = "",
+    val outputError: String = "",
     val localScreenRunning: Boolean = false,
     val navigationRunning: Boolean = false,
+    val navigationFix: ProjectionNavFix? = null,
     val width: Int = InstrumentOutput.WIDTH,
     val height: Int = InstrumentOutput.HEIGHT,
     val outputRunning: Boolean = false,
@@ -126,6 +139,7 @@ class ProjectionService : Service() {
     private lateinit var p2p: P2pController
     private var route: P2pController.Route? = null
     private var source: CarLifeSession? = null
+    private var amap: AmapSession? = null
     private var localScreenCapture: LocalScreenCapture? = null
     private val resizeLocalScreenRunnable = Runnable { resizeLocalScreenCapture() }
     private val closeRetiredLocalReadersRunnable = Runnable { closeRetiredLocalReaders() }
@@ -138,7 +152,10 @@ class ProjectionService : Service() {
         }
     }
     private var navigationRenderer: ProjectionNavigationRenderer? = null
+    private var navigationGps: ProjectionNavigationGps? = null
     private var output: InstrumentOutput? = null
+    private var cpuLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var foreground = false
     private var mediaProjectionForeground = false
     private var autoOutput = false
@@ -195,8 +212,9 @@ class ProjectionService : Service() {
             override fun log(message: String) = record(message)
             override fun peers(peers: List<WifiP2pDevice>) = mutableState.update { it.copy(peers = peers) }
             override fun route(next: P2pController.Route?) {
-                if (next != route) {
-                    if (navigationRenderer != null) stopNavigation("仪表连接已断开") else stopOutput()
+                if (next != route && next?.refines(route) != true) {
+                    if (navigationRenderer != null) stopNavigation("仪表连接已断开")
+                    else stopOutput(error = if (next == null) getString(R.string.cl_instrument_link_lost) else "")
                     mutableState.update { it.copy(highRateSupported = false) }
                 }
                 route = next
@@ -204,16 +222,17 @@ class ProjectionService : Service() {
                 if (next == null && navigationRenderer != null) stopNavigation("仪表连接已断开")
                 mutableState.update { it.copy(
                     connected = next != null,
+                    linkError = if (next != null) "" else it.linkError,
                     connecting = false,
                     connection = next?.let { "已连接 " + it.target().name() } ?: it.connection,
                     output = if (next == null && autoOutput) "等待连接仪表" else it.output,
                 ) }
-                if (next != null) {
+                if (next != null && !p2p.usingWifi()) {
                     val key = state.value.model.name
                     settings.edit().putString("target_name_" + key, next.target().name())
                         .putString("target_mac_" + key, next.target().mac()).apply()
-                    if (autoOutput) startOutput(false)
                 }
+                if (next != null && autoOutput && output == null) startOutput(false)
             }
             override fun connectionStatus(message: String, connecting: Boolean) {
                 mutableState.update { it.copy(connection = message, connecting = connecting) }
@@ -253,22 +272,22 @@ class ProjectionService : Service() {
             .onFailure { record("设备缺少完整名称或地址") }
     }
 
-    /** Selects the first peer matching the selected instrument family after a scan. */
-    internal fun connectDiscoveredTarget(): Boolean {
+    private fun savedInstrument(): Target? {
+        val key = state.value.model.name
+        val name = settings.getString("target_name_" + key, null) ?: return null
+        val mac = settings.getString("target_mac_" + key, null) ?: return null
+        return runCatching { Target(name, mac) }.getOrNull()
+    }
+
+    private fun connectDiscoveredTarget(pairedMac: String?): Boolean {
         if (state.value.connected || state.value.connecting) return state.value.connected
-        // Keep retries pinned to the last verified instrument when one exists. A
-        // model-only match can otherwise jump to a different nearby vehicle during
-        // navigation's automatic P2P fallback.
-        val savedTarget = runCatching {
-            val key = state.value.model.name
-            val name = settings.getString("target_name_" + key, null)
-            val mac = settings.getString("target_mac_" + key, null)
-            if (name.isNullOrBlank() || mac.isNullOrBlank()) null else Target(name, mac)
-        }.getOrNull()
-        val device = if (savedTarget != null) {
-            state.value.peers.firstOrNull { savedTarget.matches(it.deviceName, it.deviceAddress) }
-        } else {
-            state.value.peers.firstOrNull { state.value.model.matches(it.deviceName) }
+        val saved = savedInstrument()
+        val device = state.value.peers.firstOrNull { peer ->
+            state.value.model.matches(peer.deviceName) && when {
+                pairedMac != null -> pairedMac.equals(peer.deviceAddress, ignoreCase = true)
+                saved != null -> saved.matches(peer.deviceName, peer.deviceAddress)
+                else -> true
+            }
         } ?: return false
         connect(device)
         return true
@@ -290,7 +309,7 @@ class ProjectionService : Service() {
     }
 
     internal fun selectHostMode(mode: String) {
-        if (source != null || localScreenCapture != null) return
+        if (amap != null || source != null || localScreenCapture != null) return
         val normalized = if (mode == LocalCarLifeHost.MODE_AUTO) LocalCarLifeHost.MODE_AUTO
             else LocalCarLifeHost.parseMode(mode)?.name ?: LocalCarLifeHost.MODE_AUTO
         settings.edit().putString("carlife_host_mode", normalized).apply()
@@ -337,7 +356,7 @@ class ProjectionService : Service() {
     }
 
     internal fun startCarLife(withInstrument: Boolean = false, canReconnect: Boolean = false, requestedFps: Int = state.value.fps) {
-        if (source != null || localScreenCapture != null) return
+        if (amap != null || source != null || localScreenCapture != null) return
         if (state.value.testPattern) stopOutput()
         keepRunning()
         val host = resolvedHost()
@@ -382,8 +401,6 @@ class ProjectionService : Service() {
         return true
     }
 
-    /** A validated vehicle Wi-Fi route is preferred before starting the P2P discovery fallback. */
-    internal fun connectedVehicleWifi(): Boolean = CastP2pLink.hasConnectedVehicleWifi(this)
 
     private fun prepareInstrument(canReconnect: Boolean) {
         if (route != null) {
@@ -409,6 +426,7 @@ class ProjectionService : Service() {
     }
 
     internal fun stopCarLife() {
+        stopAmap()
         source?.let { finishSource(it, "CarLife 已停止") }
     }
 
@@ -443,16 +461,24 @@ class ProjectionService : Service() {
         releaseForegroundIfIdle()
     }
 
-    /**
-     * Brings the phone onto the instrument route. A validated vehicle Wi-Fi route is
-     * preferred; bounded P2P discovery remains the fallback. Nothing is rendered yet.
-     * Returns false when the route is not up when the bounded wait expires.
-     */
-    internal suspend fun connectVehicle(): Boolean {
+    internal fun linkFailed(message: Int): Boolean {
+        val reason = getString(message)
+        mutableState.update { it.copy(linkError = reason, connection = reason) }
+        return false
+    }
+
+    /** Only a paired SSID on its exact Android Network can become a manual instrument route. */
+    internal fun useVehicleWifi(profile: CastProfile): Boolean {
+        val wifi = CastP2pLink.targetWifiRoute(this, profile) ?: return false
+        val target = Target.pairedWifi(profile.ssid, profile.p2pMac, savedInstrument()) ?: return false
+        p2p.useWifi(P2pController.Route(target, wifi.iface, wifi.local, wifi.remote, wifi.network))
+        return true
+    }
+
+    /** Bounded Wi-Fi Direct discovery after the explicit connection request. */
+    internal suspend fun connectVehicle(pairedMac: String? = null): Boolean {
         if (route != null) return true
-        val vehicleWifi = connectedVehicleWifi()
-        record(if (vehicleWifi) "已检测到车辆 Wi-Fi，开始连接仪表" else "未检测到车辆 Wi-Fi，开始 P2P 扫描")
-        if (!vehicleWifi) scan()
+        mutableState.update { it.copy(linkError = "") }
         val ready = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
             var nextScanAt = 0L
             while (!state.value.connected) {
@@ -462,13 +488,14 @@ class ProjectionService : Service() {
                     scan()
                     nextScanAt = now + RESCAN_INTERVAL_MS
                 }
-                connectDiscoveredTarget()
+                connectDiscoveredTarget(pairedMac)
                 delay(300)
             }
             true
         } != null
-        if (ready) record("仪表路由已连接") else record("未找到仪表，请确认仪表已进入投屏模式")
-        return ready
+        if (!ready) return linkFailed(R.string.cl_instrument_not_found)
+        record("仪表路由已连接")
+        return true
     }
 
     /**
@@ -477,12 +504,18 @@ class ProjectionService : Service() {
      * encoder session and reports every stage through [record].
      */
     internal suspend fun project(content: ProjectionContent): Boolean {
-        if (route == null && connectVehicle().not()) return false
-        if (!state.value.connected) { record("仪表路由未连接，无法开始投送"); return false }
+        if (route == null || !state.value.connected) return linkFailed(R.string.cl_instrument_link_lost)
         // One content at a time: switching content replaces the previous frame source
         // instead of stacking a second encoder on the same instrument output. CarLink is
         // the exception: step 1 may already have started its local source, and step 2
         // only starts the instrument output on top of it.
+        val mapAccess = (content as? ProjectionContent.CarLink)?.let { AmapAccess.forProtocol(it.hostMode) }
+        if (mapAccess != null) {
+            if (amap?.access != mapAccess || !state.value.carLifeRunning) return false
+            startOutput(false)
+            return state.value.outputRunning
+        }
+        if (amap != null) return false
         return when (content) {
             is ProjectionContent.Screen -> {
                 if (source != null || navigationRenderer != null) {
@@ -528,6 +561,8 @@ class ProjectionService : Service() {
      * link) without starting the instrument output. Idempotent while the source is alive.
      */
     internal fun startCarLinkSource(hostMode: String): Boolean {
+        AmapAccess.forProtocol(hostMode)?.let { return startAmap(it) }
+        if (amap != null) return false
         if (route == null || !state.value.connected) { record("仪表路由未连接，无法启动本机车联"); return false }
         if (source != null) return true
         if (localScreenCapture != null || navigationRenderer != null) { record("已有投送内容在运行，请先停止"); return false }
@@ -535,6 +570,51 @@ class ProjectionService : Service() {
         startCarLife(withInstrument = false, canReconnect = true)
         launchHost(this)
         return source != null
+    }
+
+    private fun startAmap(access: AmapAccess): Boolean {
+        amap?.let { return it.access == access }
+        if (Build.VERSION.SDK_INT < 29 || source != null || output != null || localScreenCapture != null || navigationRenderer != null) return false
+        if (packageManager.getLaunchIntentForPackage(AMAP_PACKAGE) == null) {
+            val message = getString(R.string.cl_amap_missing)
+            mutableState.update { it.copy(amapError = message, source = message) }
+            return false
+        }
+        val session = AmapSession(this, access, ::amapReady, ::amapFailed)
+        amap = session
+        autoOutput = false
+        keepRunning()
+        mutableState.update { it.copy(
+            amapProtocol = access.name, amapError = "", linkError = "", outputError = "", carLifeRunning = false,
+            source = getString(R.string.cl_amap_request), width = AMAP_WIDTH, height = AMAP_HEIGHT,
+        ) }
+        session.start()
+        return true
+    }
+
+    private fun amapReady(session: AmapSession) {
+        if (session !== amap) return
+        mutableState.update { it.copy(carLifeRunning = true, source = getString(R.string.cl_amap_ready)) }
+        session.attach(previewSurface)
+    }
+
+    private fun amapFailed(session: AmapSession, error: Int) {
+        if (session === amap) stopAmap(getString(error))
+    }
+
+    private fun stopAmap(error: String = "") {
+        val session = amap ?: return
+        autoOutput = false
+        stopOutput()
+        amap = null
+        session.close()
+        val message = error.ifBlank { getString(R.string.cl_amap_stopped) }
+        mutableState.update { it.copy(
+            amapProtocol = "", amapError = error, carLifeRunning = false, source = message,
+            width = InstrumentOutput.WIDTH, height = InstrumentOutput.HEIGHT,
+        ) }
+        record(message)
+        releaseForegroundIfIdle()
     }
 
     /** Copies the latest mirrored or car link frame into [target] for the Compose preview. */
@@ -547,7 +627,7 @@ class ProjectionService : Service() {
 
     /** Sends the animated test pattern on the same instrument output as real content. */
     internal fun runDynamicTest(): Boolean {
-        if (route == null || !state.value.connected) return false
+        if (amap != null || route == null || !state.value.connected) return false
         if (source != null || localScreenCapture != null || navigationRenderer != null) stopOutput("切换到动态测试图")
         startOutput(true)
         return state.value.testPattern
@@ -582,7 +662,7 @@ class ProjectionService : Service() {
         requestedSize: Pair<Int, Int>?,
         previewOnly: Boolean = false,
     ): Boolean {
-        if (source != null || output != null || localScreenCapture != null) return false
+        if (amap != null || source != null || output != null || localScreenCapture != null) return false
         if (!previewOnly && (route == null || !state.value.connected)) return false
         main.removeCallbacks(resizeLocalScreenRunnable)
         closeRetiredLocalReaders()
@@ -820,29 +900,46 @@ class ProjectionService : Service() {
         closeRetiredLocalReaders()
     }
 
+    private fun navigationUnavailable(): Boolean {
+        val reason = getString(R.string.cl_navigation_gps_unavailable)
+        mutableState.update { it.copy(outputError = reason, output = reason) }
+        record(reason)
+        return false
+    }
+
     internal fun startNavigation(args: JsonObject): Boolean {
         // Cruise mode renders the current vehicle position without a planned
         // destination. Destination mode still requires a validated route.
         val cruise = (args["cruise"] as? JsonPrimitive)?.contentOrNull == "true"
-        // Location privacy (zeeho.map-visibility.v1): with the map hidden the shared page
-        // sends no coordinates and this frame producer must not build any map geometry.
+        // The shared navigation page reports whether it has a phone fix, not the Home card preference.
         val mapVisible = (args["mapVisible"] as? JsonPrimitive)?.contentOrNull != "false"
         val hasOrigin = args["origin"] is JsonObject
-        if (!mapVisible || (!cruise && !hasOrigin) || (route == null && !cruise) || !state.value.connected || localScreenCapture != null || navigationRenderer != null) return false
+        if (amap != null || source != null || !mapVisible || !hasOrigin || (route == null && !cruise) || !state.value.connected || localScreenCapture != null || navigationRenderer != null) return false
+        val manager = getSystemService(LocationManager::class.java)
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED ||
+            !manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) return navigationUnavailable()
         if (output != null) stopOutput("切换到导航帧")
-        keepRunning()
+        val gps = ProjectionNavigationGps(manager, main) { fix ->
+            mutableState.update { it.copy(navigationFix = fix) }
+        }
+        try {
+            keepRunning(navigation = true)
+            gps.start()
+        } catch (_: SecurityException) {
+            if (foreground) releaseForegroundIfIdle() else stopSelf()
+            return navigationUnavailable()
+        }
+        navigationGps = gps
         val renderer = ProjectionNavigationRenderer(this, main, args) { message ->
             record(message)
             mutableState.update { it.copy(output = message) }
         }
         navigationRenderer = renderer
-        mutableState.update { it.copy(navigationRunning = true, source = "导航帧准备中") }
         if (!renderer.start(state.value.model.profile, state.value.displayArea)) {
-            navigationRenderer = null
-            mutableState.update { it.copy(navigationRunning = false, source = "导航帧启动失败") }
-            releaseForegroundIfIdle()
+            stopNavigation("导航帧启动失败")
             return false
         }
+        mutableState.update { it.copy(navigationRunning = true, source = "导航帧准备中") }
         startOutput(false)
         if (output == null) {
             stopNavigation("导航帧投放启动失败")
@@ -859,25 +956,28 @@ class ProjectionService : Service() {
     internal fun stopNavigation(message: String = "导航帧投放已停止") {
         val renderer = navigationRenderer ?: return
         navigationRenderer = null
+        navigationGps?.close()
+        navigationGps = null
         renderer.stop()
         stopOutput(message)
-        mutableState.update { it.copy(navigationRunning = false, source = message, output = message) }
+        mutableState.update { it.copy(navigationRunning = false, navigationFix = null, source = message, output = message) }
         record(message)
         releaseForegroundIfIdle()
     }
 
     internal fun startOutput(testPattern: Boolean) {
         val target = route ?: return
-        if ((!testPattern && source == null && localScreenCapture == null && navigationRenderer == null) || (testPattern && (localScreenCapture != null || navigationRenderer != null)) || output != null) return
+        if (amap != null && (testPattern || !state.value.carLifeRunning)) return
+        if ((!testPattern && amap == null && source == null && localScreenCapture == null && navigationRenderer == null) || (testPattern && (localScreenCapture != null || navigationRenderer != null)) || output != null) return
         keepRunning()
         lateinit var session: InstrumentOutput
         val settings = state.value
         var failed: String? = null
-        val framePreview = if (testPattern) null else navigationRenderer?.preview ?: preview
+        val framePreview = if (testPattern) null else amap?.preview ?: navigationRenderer?.preview ?: preview
         session = InstrumentOutput(
             this, target, settings.model.profile.withBitrate(if (settings.highQuality) maxOf(settings.model.profile.bitrate(), 6_291_456) else settings.model.profile.bitrate()), settings.displayArea, framePreview,
-            requestedFps = minOf(settings.fps, source?.fallback?.fps() ?: if (localScreenCapture != null || navigationRenderer != null) 30 else settings.fps),
-            preserveSourceAspect = localScreenCapture != null,
+            requestedFps = minOf(settings.fps, source?.fallback?.fps() ?: if (amap != null || localScreenCapture != null || navigationRenderer != null) 30 else settings.fps),
+            preserveSourceAspect = localScreenCapture != null || amap != null,
             displayMode = settings.displayMode,
             onKey = { code, type ->
                 val now = SystemClock.uptimeMillis()
@@ -885,7 +985,7 @@ class ProjectionService : Service() {
             },
             onHighRate = { supported ->
                 main.post {
-                    if (output === session && route == target) {
+                    if (output === session) {
                         mutableState.update {
                             it.copy(highRateSupported = supported)
                         }
@@ -900,7 +1000,14 @@ class ProjectionService : Service() {
             onLog = { message ->
                 main.post {
                     if (output === session) {
-                        if (message.contains("失败")) failed = message
+                        record(message)
+                    }
+                }
+            },
+            onFailure = { message ->
+                main.post {
+                    if (output === session) {
+                        failed = message
                         record(message)
                     }
                 }
@@ -909,25 +1016,37 @@ class ProjectionService : Service() {
                 main.post {
                     if (output === session) {
                         if (navigationRenderer != null) stopNavigation(failed ?: "导航帧投放会话已结束")
-                        else stopOutput(failed ?: "仪表投屏会话已结束")
+                        else stopOutput(failed ?: "仪表投屏会话已结束", failed.orEmpty())
                     }
                 }
             },
             onFirstFrame = {
                 main.post {
                     if (output === session) {
-                        mutableState.update { it.copy(firstFrameSent = true, output = "首帧已送达仪表") }
-                        record("首帧已送达仪表")
+                        mutableState.update { it.copy(firstFrameSent = true, output = "已向仪表发送首帧") }
+                        record("已向仪表发送首帧")
                     }
                 }
             },
         )
+        // Only instrument transmission needs power; preview, pairing and MediaProjection do not.
+        if (localScreenCapture == null) {
+            cpuLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CarWithin:Output").apply { acquire() }
+            @Suppress("DEPRECATION")
+            wifiLock = applicationContext.getSystemService(WifiManager::class.java)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "CarWithin:Output").apply { acquire() }
+        }
         output = session
         if (!testPattern) source?.enableInstrument(true)
         mutableState.update { it.copy(
-            outputRunning = true,
+            outputRunning = true, outputError = "",
             testPattern = testPattern,
-            output = if (testPattern) "正在发送动态测试图" else "等待 CarLife 画面",
+            output = when {
+                testPattern -> "正在发送动态测试图"
+                amap != null -> getString(R.string.cl_amap_output)
+                else -> "等待 CarLife 画面"
+            },
         ) }
         sender.execute { session.run() }
     }
@@ -945,18 +1064,23 @@ class ProjectionService : Service() {
         stopOutput()
     }
 
-    private fun stopOutput(message: String = "投屏已停止") {
+    private fun stopOutput(message: String = "投屏已停止", error: String = "") {
         val session = output ?: return
         output = null
+        wifiLock?.release()
+        wifiLock = null
+        cpuLock?.release()
+        cpuLock = null
         keys.reset()
         session.stop()
         source?.enableInstrument(false)
-        mutableState.update { it.copy(outputRunning = false, firstFrameSent = false, testPattern = false, output = message) }
+        mutableState.update { it.copy(outputRunning = false, firstFrameSent = false, testPattern = false, output = message, outputError = error) }
         releaseForegroundIfIdle()
     }
 
     internal fun attachPreview(surface: Surface) {
         previewSurface = surface
+        amap?.attach(surface)
         source?.let { session ->
             session.attach(surface)
             receiver.execute { session.requestFrame() }
@@ -966,10 +1090,12 @@ class ProjectionService : Service() {
     internal fun detachPreview(surface: Surface) {
         if (previewSurface !== surface) return
         previewSurface = null
+        amap?.attach(null)
         source?.attach(null)
     }
 
     internal fun touch(action: Int, x: Float, y: Float): Boolean {
+        amap?.let { return state.value.carLifeRunning && it.touch(action, x, y) }
         val session = source ?: return false
         val width = session.link.canvasWidth
         val height = session.link.canvasHeight
@@ -983,26 +1109,28 @@ class ProjectionService : Service() {
         mutableState.update { it.copy(logs = (listOf(message) + it.logs).take(30)) }
     }
 
-    private fun keepRunning(mediaProjection: Boolean = false) {
-        if (foreground && (!mediaProjection || mediaProjectionForeground)) return
+    private fun keepRunning(mediaProjection: Boolean = false, navigation: Boolean = false) {
+        if (foreground && !navigation && (!mediaProjection || mediaProjectionForeground)) return
         if (!foreground) startService(Intent(this, ProjectionService::class.java))
         val open = PendingIntent.getActivity(this, 0, Intent(this, CouiMainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 0, Intent(this, ProjectionService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_slideshow)
-            .setContentTitle("CarLife")
-            .setContentText("车联会话运行中")
+            .setContentTitle(amap?.let { getString(it.access.title) } ?: "CarLife")
+            .setContentText(if (navigation) getString(R.string.cl_navigation_active) else "车联会话运行中")
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "停止", stop).build())
             .build()
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                    (if (mediaProjection) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
-                startForeground(1, notification, type)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(1, notification, if (mediaProjection) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val base = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+                val type = when {
+                    navigation -> ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                    mediaProjection -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    else -> 0
+                }
+                startForeground(1, notification, base or type)
             } else {
                 startForeground(1, notification)
             }
@@ -1016,7 +1144,7 @@ class ProjectionService : Service() {
     }
 
     private fun releaseForegroundIfIdle() {
-        if (source == null && localScreenCapture == null && navigationRenderer == null && output == null && foreground) {
+        if (amap == null && source == null && localScreenCapture == null && navigationRenderer == null && output == null && foreground) {
             foreground = false
             mediaProjectionForeground = false
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -1026,10 +1154,10 @@ class ProjectionService : Service() {
 
     override fun onDestroy() {
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
-        navigationRenderer?.stop()
-        navigationRenderer = null
-        output?.stop()
-        output = null
+        stopNavigation()
+        stopOutput()
+        amap?.close()
+        amap = null
         localScreenCapture?.let { capture ->
             localScreenCapture = null
             releaseLocalScreenCapture(capture)

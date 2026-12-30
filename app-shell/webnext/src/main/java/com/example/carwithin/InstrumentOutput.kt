@@ -122,6 +122,7 @@ internal class InstrumentOutput(
     onHighRate: (Boolean) -> Unit,
     onStatus: (String) -> Unit,
     onLog: (String) -> Unit,
+    onFailure: (String) -> Unit,
     onFinished: () -> Unit,
     onFirstFrame: () -> Unit = {},
     preserveSourceAspect: Boolean = false,
@@ -151,6 +152,7 @@ internal class InstrumentOutput(
                 !message.startsWith("KCP待确认")) onLog(message)
         }
         override fun stats(message: String) = onStatus(message)
+        override fun failed(reason: Int) = onFailure(context.getString(reason))
         override fun finished() = onFinished()
         override fun highRateSupported(supported: Boolean) = onHighRate(supported)
         override fun requestedFps() = requestedFps

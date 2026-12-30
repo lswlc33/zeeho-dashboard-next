@@ -39,6 +39,13 @@ public class ProjectionEngineContract {
             .putInt(fps).putInt(2).putLong(0).putInt(bitrate).array();
     }
     public static void main(String[] args) throws Exception {
+        // Synthetic paired SSIDs must preserve the full HUName and the paired MAC.
+        var saved = new Target("ZEEHO-1A2B3C", "02:00:00:00:00:01");
+        check(saved.equals(Target.pairedWifi("DIRECT-X1-ZEEHO-1A2B3C", saved.mac(), null)));
+        check(saved.equals(Target.pairedWifi(saved.name(), saved.mac(), null)));
+        check(saved.equals(Target.pairedWifi("custom", saved.mac(), saved)));
+        check(Target.pairedWifi("custom", "02:00:00:00:00:02", saved) == null);
+        check(Target.pairedWifi("unrelated-ZEEHO-1A2B3C", saved.mac(), null) == null);
         // Instrument class table fixes the output geometry.
         check(StreamProfile.zeeho62().width() == 1024 && StreamProfile.zeeho62().height() == 480 && StreamProfile.zeeho62().fps() == 25);
         check(StreamProfile.zeehoAe5i().width() == 1024 && StreamProfile.zeehoAe5i().height() == 600);
@@ -111,6 +118,7 @@ public class ProjectionEngineContract {
     path.join(engine, 'StreamProfile.java'), path.join(engine, 'DisplayArea.java'),
     path.join(engine, 'ProjectionRateFallback.java'), path.join(engine, 'FramePacing.java'),
     path.join(engine, 'LocalScreenFrame.java'),
+    path.join(engine, 'Target.java'), path.join(engine, 'DeviceCatalog.java'),
     path.join(vehiclelink, 'PxcWire.java'), contract]);
   run(exe('java'), ['-cp', classes, 'com.example.carwithin.ProjectionEngineContract']);
 } finally {

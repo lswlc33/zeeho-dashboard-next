@@ -1,13 +1,19 @@
 package io.github.lswlc33.zeehocoui.platform
 
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
+import io.github.lswlc33.zeehocoui.projection.ProjectionCatalog
 import io.github.lswlc33.zeehocoui.projection.ProjectionConnectionMode
 import io.github.lswlc33.zeehocoui.projection.ProjectionContent
+import io.github.lswlc33.zeehocoui.projection.ProjectionLinkHost
 import io.github.lswlc33.zeehocoui.projection.ProjectionMode
 import io.github.lswlc33.zeehocoui.projection.ProjectionPhase
 import io.github.lswlc33.zeehocoui.projection.ProjectionRequest
 import io.github.lswlc33.zeehocoui.projection.ProjectionSettings
 import io.github.lswlc33.zeehocoui.projection.ProjectionStep
+import io.github.lswlc33.zeehocoui.projection.protocolHosts
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -180,6 +186,10 @@ class ProjectionHostPortContractTest {
         val media = IosMedia().apply { cast("idle") }
         val bridge = CarPlay()
         val host = MediaProjectionHostAdapter(media, bridge)
+        assertEquals(
+            listOf(ProjectionLinkHost("CARPLAY", "CarPlay", installed = true)),
+            host.catalog().protocolHosts(supportsAmap = false, autoLabel = "Auto"),
+        )
         val link = request(ProjectionMode.CarLink)
         assertFalse(host.startLocalSource(link))
         assertTrue(bridge.actions.isEmpty())
@@ -212,6 +222,198 @@ class ProjectionHostPortContractTest {
         assertEquals("11", bridge.starts.last()["channel"])
         assertFalse(host.snapshot.value.firstFrame)
         host.close()
+    }
+
+    @Test
+    fun explicitLinkProtocolSurvivesHostRecreationWithoutStartingAProjection() {
+        val saved = mutableMapOf<String, String>()
+        val media = object : MediaHostPort {
+            override val capabilities = setOf(MediaCapability.CarLife)
+            override val snapshot = MutableStateFlow(MediaHostSnapshot(carLife = buildJsonObject {
+                put("hostMode", "XIAOMI")
+            }))
+            override fun castSettings() = saved
+            override fun saveCastSettings(options: Map<String, String>) { saved.putAll(options) }
+        }
+        val host = MediaProjectionHostAdapter(media)
+        assertEquals("XIAOMI", host.settings().protocol)
+        for (protocol in listOf("AMAP_SHIZUKU", "AMAP_ROOT", "OPPO")) {
+            host.saveSettings(host.settings().copy(protocol = protocol))
+            val reopened = MediaProjectionHostAdapter(media)
+            assertEquals(protocol, reopened.settings().protocol)
+            assertEquals(ProjectionPhase.Idle, reopened.snapshot.value.phase)
+            reopened.close()
+        }
+        host.close()
+    }
+
+    @Test
+    fun amapOptionsRequirePlatformSupportAndInstallationAndAreNeverTheDefault() {
+        val normal = ProjectionLinkHost("XIAOMI", "CarWith", installed = true)
+        val amap = ProjectionLinkHost("AMAP_ROOT", "Root", installed = true)
+        val catalog = ProjectionCatalog(linkHosts = listOf(amap, normal))
+        assertEquals(listOf(normal), catalog.protocolHosts(false, "Auto"))
+        assertEquals(listOf(normal, amap), catalog.protocolHosts(true, "Auto"))
+        val unavailable = catalog.copy(linkHosts = listOf(amap.copy(installed = false), normal))
+        assertEquals(listOf(normal), unavailable.protocolHosts(true, "Auto"))
+        val onlyAmap = catalog.copy(linkHosts = listOf(amap))
+        assertEquals(listOf("AUTO", amap.id), onlyAmap.protocolHosts(true, "Auto").map { it.id })
+    }
+
+    @Test
+    fun amapShortcutWaitsForPreviewAndRetriesOutputWithoutRelaunching() = runTest {
+        val protocol = "AMAP_SHIZUKU"
+        val link = request(ProjectionMode.CarLink).copy(
+            content = ProjectionContent.LocalCarLink(protocol), settings = ProjectionSettings(protocol = protocol),
+        )
+        val actions = mutableListOf<String>()
+        val media = object : MediaHostPort {
+            override val capabilities = setOf(MediaCapability.ScreenCast, MediaCapability.CarLife)
+            override val snapshot = MutableStateFlow(MediaHostSnapshot())
+
+            override suspend fun configureProjection(identity: AppFeatureIdentity, key: String, args: JsonObject): Boolean {
+                if (key == "host") actions += "configure-host"
+                return true
+            }
+
+            fun publish(ready: Boolean, connected: Boolean = false, sending: Boolean = false, error: String = "") {
+                snapshot.value = MediaHostSnapshot(carLife = buildJsonObject {
+                    put("amapProtocol", protocol)
+                    put("carLifeRunning", ready)
+                    put("connected", connected)
+                    put("outputRunning", sending)
+                    put("outputError", error)
+                })
+            }
+
+            override suspend fun connectProjection(identity: AppFeatureIdentity, manual: Boolean): Boolean {
+                actions += "connect"
+                publish(ready = true, connected = true)
+                return true
+            }
+
+            override suspend fun project(
+                identity: AppFeatureIdentity, action: String, content: ProjectionContent?, args: JsonObject,
+            ): Boolean {
+                if (action == "status") return true
+                actions += action
+                when (action) {
+                    "start-source" -> publish(ready = false)
+                    "start" -> publish(ready = true, connected = true, sending = true)
+                    "stop" -> snapshot.value = MediaHostSnapshot()
+                }
+                return true
+            }
+        }
+        val host = MediaProjectionHostAdapter(media, NoIosCarPlayBridge)
+        try {
+            host.saveSettings(link.settings)
+            val cancelled = async(start = CoroutineStart.UNDISPATCHED) { host.startAmapOneTap(link) }
+            assertEquals(ProjectionPhase.SourceStarting, host.snapshot.value.phase)
+            assertTrue(host.stop())
+            assertFalse(cancelled.await())
+            assertEquals(listOf("start-source", "stop"), actions)
+            actions.clear()
+
+            val launch = async(start = CoroutineStart.UNDISPATCHED) { host.startAmapOneTap(link) }
+            assertEquals(listOf("start-source"), actions)
+            media.publish(ready = true)
+            assertFalse(launch.await())
+            assertEquals(listOf("start-source", "connect", "start"), actions)
+            assertEquals(ProjectionPhase.WaitingFirstFrame, host.snapshot.value.phase)
+            assertFalse(host.snapshot.value.firstFrame)
+            media.publish(ready = true, connected = true, error = "Handshake failed")
+            val failed = host.snapshot.first { it.phase == ProjectionPhase.Failed }
+            assertEquals("Handshake failed", failed.message)
+            assertTrue(failed.previewAvailable)
+            assertFalse(host.startAmapOneTap(link.copy()))
+            assertEquals(listOf("start-source", "connect", "start", "start"), actions)
+            assertEquals(ProjectionPhase.WaitingFirstFrame, host.snapshot.value.phase)
+            assertFalse(host.snapshot.value.firstFrame)
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
+    fun stoppedDynamicTestIgnoresALateVehicleConnection() = runTest {
+        val connected = CompletableDeferred<Unit>()
+        val actions = mutableListOf<String>()
+        val media = object : MediaHostPort {
+            override val capabilities = setOf(MediaCapability.CarLife)
+            override val snapshot = MutableStateFlow(MediaHostSnapshot())
+
+            override suspend fun connectProjection(identity: AppFeatureIdentity, manual: Boolean): Boolean {
+                actions += "connect"
+                connected.await()
+                snapshot.value = MediaHostSnapshot(carLife = buildJsonObject { put("connected", true) })
+                return true
+            }
+
+            override suspend fun project(
+                identity: AppFeatureIdentity, action: String, content: ProjectionContent?, args: JsonObject,
+            ): Boolean {
+                if (action != "status") actions += action
+                return true
+            }
+        }
+        val host = MediaProjectionHostAdapter(media)
+        try {
+            val link = request(ProjectionMode.CarLink)
+            val test = link.copy(requestId = "projection-settings-test")
+            val pending = async(start = CoroutineStart.UNDISPATCHED) { host.runDynamicTest(test) }
+            assertEquals(ProjectionPhase.Connecting, host.snapshot.value.phase)
+            assertFalse(host.start(link))
+            assertTrue(host.stop())
+            connected.complete(Unit)
+            assertFalse(pending.await())
+            assertEquals(listOf("connect", "stop"), actions)
+            assertEquals(ProjectionPhase.Idle, host.snapshot.value.phase)
+            assertEquals(null, host.snapshot.value.request)
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
+    fun androidMirrorPreviewCanStopBeforeOutputAndRetryARejectedStop() = runTest {
+        val media = object : MediaHostPort {
+            override val capabilities = setOf(MediaCapability.ScreenCast, MediaCapability.CarLife)
+            override val snapshot = MutableStateFlow(MediaHostSnapshot())
+            var acceptStop = false
+            val actions = mutableListOf<String>()
+
+            override suspend fun project(
+                identity: AppFeatureIdentity, action: String, content: ProjectionContent?, args: JsonObject,
+            ): Boolean {
+                actions += action
+                if (action == "request-permission") snapshot.value = MediaHostSnapshot(carLife = buildJsonObject {
+                    put("localScreenRunning", true)
+                    put("previewAvailable", true)
+                })
+                if (action != "stop") return true
+                if (acceptStop) snapshot.value = MediaHostSnapshot()
+                return acceptStop
+            }
+        }
+        val host = MediaProjectionHostAdapter(media)
+        try {
+            val mirror = request()
+            assertTrue(host.requestScreenCapturePermission(mirror))
+            val preview = host.snapshot.value
+            assertEquals(ProjectionPhase.SourceReady, preview.phase)
+            assertTrue(preview.active && preview.previewAvailable && !preview.firstFrame)
+            assertFalse(host.stop())
+            assertEquals(preview, host.snapshot.value)
+            assertFalse(host.start(request(ProjectionMode.CarLink)))
+            media.acceptStop = true
+            assertTrue(host.stop())
+            assertEquals(ProjectionPhase.Idle, host.snapshot.value.phase)
+            assertEquals(null, host.snapshot.value.request)
+            assertEquals(listOf("request-permission", "status", "stop", "stop"), media.actions)
+        } finally {
+            host.close()
+        }
     }
 
     @Test

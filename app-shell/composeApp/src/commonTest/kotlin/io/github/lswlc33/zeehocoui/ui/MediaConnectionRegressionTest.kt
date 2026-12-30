@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehocoui.ui
 
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.platform.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
@@ -37,6 +38,48 @@ class MediaConnectionRegressionTest {
             }
             snapshot.value = MediaHostSnapshot(wallpaper = status)
             return true
+        }
+    }
+
+    @Test fun stopCancelsTheConnectionBeforeSendingAndAllowsRestart() = runTest {
+        val actions = ProjectionActions(backgroundScope)
+        val connected = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        actions.start {
+            try { connected.await() } finally { events += "connection-ended" }
+            events += "sent"
+        }
+        runCurrent()
+        assertTrue(actions.busy)
+        actions.stop { events += "stop" }
+        actions.stop { events += "duplicate" }
+        runCurrent()
+        connected.complete(Unit)
+        actions.start { events += "restart" }
+        runCurrent()
+        assertFalse(actions.busy)
+        assertEquals(listOf("connection-ended", "stop", "restart"), events)
+    }
+
+    @Test fun navigationStopCancelsOnlyThePendingStart() = runTest {
+        val session = AndroidMediaSession(null, Host(), backgroundScope)
+        val connected = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        try {
+            session.launch("navigation-start") { connected.await(); events += "sent" }
+            runCurrent()
+            assertTrue(session.isBusy("navigation-start"))
+            session.launch("navigation-stop") {
+                cancelOperation("navigation-start")
+                events += "stop"
+            }
+            runCurrent()
+            connected.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("stop"), events)
+            assertFalse(session.busy)
+        } finally {
+            session.close()
         }
     }
 

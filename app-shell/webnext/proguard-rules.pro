@@ -19,6 +19,10 @@
 # app_process 按固定类名进入 root 监督器，不能改名或摇掉 main。
 -keep class io.github.lswlc33.zeehowebnext.RootSupervisorDaemon { public static void main(java.lang.String[]); }
 
+# These entry points are instantiated by the selected privileged service process.
+-keep class com.example.carwithin.AmapDisplay { public <init>(android.content.Context); }
+-keep class com.example.carwithin.AmapRootService { public <init>(); }
+
 # ---------------- 3. RemoteViews 用到的资源 id 与布局 ----------------
 # RemoteViews 是跨进程（桌面进程）反序列化的：宿主按资源 id 找 View 并 setText。
 # 这些 id 都被 -shrinkResources 当作"可能没用到"删掉过（历史上踩过：布局里有、代码里没直接引用）。

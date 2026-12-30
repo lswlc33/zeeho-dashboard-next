@@ -14,7 +14,14 @@ import java.util.*;
 /** All manager callbacks and state live on the main thread. Never expose a route before owner validation. */
 @SuppressLint("MissingPermission")
 public final class P2pController {
-    public record Route(Target target, String iface, Inet4Address local, Inet4Address remote, Network network) {}
+    public record Route(Target target, String iface, Inet4Address local, Inet4Address remote, Network network) {
+        // Android can publish the Network handle after the same P2P link is already in use.
+        boolean refines(Route previous) {
+            return previous != null && previous.network == null && network != null
+                    && target.equals(previous.target) && iface.equals(previous.iface)
+                    && local.equals(previous.local) && remote.equals(previous.remote);
+        }
+    }
     public interface Listener {
         void log(String message);
         void peers(List<WifiP2pDevice> peers);
@@ -28,10 +35,12 @@ public final class P2pController {
     private WifiP2pManager.Channel channel;
     private Target target;
     private Route route;
+    private ConnectivityManager.NetworkCallback wifiCallback;
     private int generation, verification;
     private boolean closed, connecting, awaitingGroup;
     private final BroadcastReceiver receiver=new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
+            if (wifiCallback != null) return;
             String a=i.getAction();
             if(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION.equals(a)) {
                 boolean enabled=i.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE,-1)==WifiP2pManager.WIFI_P2P_STATE_ENABLED;
@@ -51,7 +60,7 @@ public final class P2pController {
         this.context=context;this.listener=listener;
         manager=(WifiP2pManager)context.getSystemService(Context.WIFI_P2P_SERVICE);
         if(manager!=null)channel=manager.initialize(context,Looper.getMainLooper(),()->{
-            channel=null;fail("P2P 系统通道已关闭，请重新打开 App");
+            channel=null;if(wifiCallback==null)fail("P2P 系统通道已关闭，请重新打开 App");
         });
         IntentFilter f=new IntentFilter();
         f.addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION);
@@ -86,6 +95,30 @@ public final class P2pController {
             if(!connecting && route==null)listener.connectionStatus(
                     list.getDeviceList().isEmpty()?"正在查找设备，请确认仪表已开启投屏":"请选择要连接的仪表",false);
         });
+    }
+
+    boolean usingWifi() { return wifiCallback != null; }
+
+    void useWifi(Route next) {
+        int gen = ++generation;
+        connecting = awaitingGroup = false;
+        target = null;
+        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onLost(Network network) {
+                if (current(gen) && next.network().equals(network)) fail("车机 Wi-Fi 已断开");
+            }
+            @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
+                if (!current(gen) || !next.network().equals(network)) return;
+                if (!next.iface().equals(properties.getInterfaceName()) || properties.getLinkAddresses().stream()
+                        .noneMatch(address -> next.local().equals(address.getAddress())) || properties.getRoutes().stream()
+                        .noneMatch(r -> r.isDefaultRoute() && next.remote().equals(r.getGateway()))) fail("车机 Wi-Fi 路由已改变");
+            }
+        };
+        cm.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback, main);
+        wifiCallback = callback;
+        route = next;
+        listener.route(next);
     }
 
     public void connect(Target wanted, boolean automatic) {
@@ -214,8 +247,9 @@ public final class P2pController {
                     Route next=new Route(target,iface,local,remote,network);
                     connecting=false;
                     if(route!=null && route.equals(next))return;
-                    if(route!=null)invalidate();route=next;
-                    listener.log("身份已核对："+target.mac()+"，"+iface+" "+local.getHostAddress()+" → "+next.remote().getHostAddress());
+                    if(route!=null && !next.refines(route))invalidate();
+                    route=next;
+                    listener.log("已核对仪表身份和 P2P 路由");
                     listener.route(next);
                 } catch(Exception e){
                     if(connecting)retryVerification(gen,check);
@@ -233,8 +267,15 @@ public final class P2pController {
             @Override public void onFailure(int reason){if(current(gen))fail(name+"失败（"+reason+"），请检查 Wi-Fi 和仪表状态");}
         };
     }
-    private void invalidate(){verification++;route=null;listener.route(null);}
+    private void invalidate(){
+        if(wifiCallback!=null){
+            context.getSystemService(ConnectivityManager.class).unregisterNetworkCallback(wifiCallback);
+            wifiCallback=null;
+        }
+        verification++;route=null;listener.route(null);
+    }
     public void disconnect() {
+        if(usingWifi()){fail("已停止使用车机 Wi-Fi");return;}
         fail("已断开 P2P");
         if(ready()){
             manager.cancelConnect(channel,null);

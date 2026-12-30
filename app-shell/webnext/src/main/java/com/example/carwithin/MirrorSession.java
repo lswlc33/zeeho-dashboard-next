@@ -3,6 +3,7 @@ package com.example.carwithin;
 import android.graphics.*;
 import android.media.*;
 import android.os.*;
+import io.github.lswlc33.zeehowebnext.R;
 import java.io.*;
 import java.net.*;
 import java.nio.*;
@@ -17,6 +18,7 @@ public final class MirrorSession {
         default void key(int code, int type) {}
         /** Called after a real encoded frame has been written to the instrument link. */
         default void frameSent(long totalFrames) {}
+        default void failed(int reason) {}
     }
     public interface FrameSource {
         boolean draw(Canvas canvas, Paint paint, int frame);
@@ -86,6 +88,7 @@ public final class MirrorSession {
         long[] packets={0},bytes={0};int frames=0,replies=0,counter=0;long lastReply=0;
         int activeFps = 0;
         int failedFps = 0;
+        int stage = R.string.cl_instrument_handshake;
         try {
             if(stopped)return 0;
             StreamProfile profile = this.profile;
@@ -102,6 +105,7 @@ public final class MirrorSession {
                     (route.network()==null?"（P2P 本地地址绑定）":"（P2P Network 绑定）"));
             }
             if(capture!=null)saved=new FileOutputStream(capture);
+            stage = R.string.cl_instrument_encode;
             activeFps = profile.fps();
             int width=profile.width(),height=profile.height();
             MediaFormat format=MediaFormat.createVideoFormat("video/avc",width,height);
@@ -229,7 +233,9 @@ public final class MirrorSession {
                     if(saved!=null)saved.write(data);
                     long sendStartedNs=SystemClock.elapsedRealtimeNanos();
                     if(pxc!=null) {
+                        stage = R.string.cl_instrument_send;
                         pxc.sendAvc(data);
+                        stage = R.string.cl_instrument_encode;
                         packets[0]++;
                         bytes[0]+=data.length;
                     } else protocol.sendFrame(data,timestamp,key,repeatKey,p->{
@@ -303,7 +309,9 @@ public final class MirrorSession {
         } catch(Exception e) {
             if(!stopped) {
                 failedFps = activeFps;
-                listener.log("会话失败："+e.getClass().getSimpleName()+" / "+e.getMessage());
+                if (e instanceof BindException || e.getCause() instanceof BindException) stage = R.string.cl_instrument_port_busy;
+                if (e instanceof ConnectException || e instanceof NoRouteToHostException) stage = R.string.cl_instrument_unreachable;
+                listener.failed(stage);
             }
         }
         finally {

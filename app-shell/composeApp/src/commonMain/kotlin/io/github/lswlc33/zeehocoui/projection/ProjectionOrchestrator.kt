@@ -110,8 +110,17 @@ public class ProjectionOrchestrator(
                 fail(request, serial, prepared.message.ifBlank { "准备失败" })
                 return false
             }
+            // Step two must never launch or re-authorize a missing virtual display.
+            val amapOutput = request.amapProtocol != null
+            if (amapOutput && !prepared.sourceReady) {
+                fail(request, serial, prepared.message.ifBlank { "amap · disconnected" })
+                return false
+            }
             val preparedSnapshot = mutableSnapshot.value.copy(
-                previewAvailable = prepared.previewAvailable,
+                step = if (amapOutput) ProjectionStep.VehicleOutput else stepFor(request.mode),
+                completedSteps = if (amapOutput) setOf(ProjectionStep.LocalSource) else mutableSnapshot.value.completedSteps,
+                sourceReady = amapOutput || mutableSnapshot.value.sourceReady,
+                previewAvailable = amapOutput || prepared.previewAvailable,
                 message = prepared.message,
                 wifi = prepared.wifi,
             )
@@ -176,9 +185,10 @@ public class ProjectionOrchestrator(
                     false
                 }
                 else -> {
+                    val preview = result.sourceReady || result.previewAvailable
                     mutableSnapshot.value = mutableSnapshot.value.copy(
-                        phase = ProjectionPhase.Idle,
-                        step = ProjectionStep.LocalSource,
+                        phase = if (preview) ProjectionPhase.SourceReady else ProjectionPhase.Idle,
+                        step = if (preview) ProjectionStep.VehicleOutput else ProjectionStep.LocalSource,
                         completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.Permission,
                         sourceReady = mutableSnapshot.value.sourceReady || result.sourceReady,
                         previewAvailable = mutableSnapshot.value.previewAvailable || result.previewAvailable,
@@ -244,9 +254,8 @@ public class ProjectionOrchestrator(
     }
 
     /**
-     * Phone link step 1: brings the vehicle network up and starts the local car link
-     * source (host app + link) without starting the instrument output. A source that is
-     * not ready yet stays in [ProjectionPhase.SourceStarting] and is reported honestly.
+     * Only an AMap virtual display can start offline. A pending launch stays in
+     * [ProjectionPhase.SourceStarting] until the host reports a real preview frame.
      */
     public suspend fun startLocalSource(request: ProjectionRequest): Boolean {
         if (request.mode != ProjectionMode.CarLink || busy) return false
@@ -263,7 +272,7 @@ public class ProjectionOrchestrator(
                 return false
             }
             mutableSnapshot.value = mutableSnapshot.value.copy(wifi = prepared.wifi)
-            if (!prepared.connected) {
+            if (!prepared.connected && request.amapProtocol == null) {
                 mutableSnapshot.value = mutableSnapshot.value.copy(phase = ProjectionPhase.Connecting, message = "正在连接车机网络")
                 appendLog("连接车机网络")
                 val link = driver.connectVehicle(request)
@@ -280,6 +289,7 @@ public class ProjectionOrchestrator(
                     phase = ProjectionPhase.SourceReady,
                     step = ProjectionStep.VehicleOutput,
                     sourceReady = true,
+                    previewAvailable = request.amapProtocol != null || mutableSnapshot.value.previewAvailable,
                     completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.LocalSource,
                     message = prepared.message.ifBlank { "本机车联画面已就绪" },
                 )
@@ -310,6 +320,7 @@ public class ProjectionOrchestrator(
                 phase = ProjectionPhase.SourceReady,
                 step = ProjectionStep.VehicleOutput,
                 sourceReady = true,
+                previewAvailable = request.amapProtocol != null || mutableSnapshot.value.previewAvailable,
                 completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.LocalSource,
                 message = source.message.ifBlank { "本机车联画面已就绪" },
             )
@@ -317,6 +328,39 @@ public class ProjectionOrchestrator(
             true
         } finally {
             busy = false
+        }
+    }
+
+    /** Match the live source and the instrument independently; a preview is not a sent frame. */
+    internal fun observeAmap(request: ProjectionRequest, native: ProjectionDriverResult, outputRunning: Boolean) {
+        mutableSnapshot.update { current ->
+            if (busy || current.request !== request || current.phase == ProjectionPhase.Stopping) return@update current
+            val output = current.phase == ProjectionPhase.WaitingFirstFrame || current.phase == ProjectionPhase.Streaming
+            val ready = native.sourceReady
+            val (phase, event) = when {
+                !native.accepted || current.sourceReady && !ready ->
+                    ProjectionPhase.Failed to native.message.ifBlank { "amap · disconnected" }
+                output && !native.connected -> ProjectionPhase.Failed to "amap · link-lost"
+                output && !outputRunning -> ProjectionPhase.Failed to native.message.ifBlank { "amap · output-failed" }
+                output && native.firstFrame && !current.firstFrame -> ProjectionPhase.Streaming to "output · sent"
+                ready && !current.sourceReady -> ProjectionPhase.SourceReady to "output · source-ready"
+                else -> return@update current
+            }
+            val sent = phase == ProjectionPhase.Streaming
+            current.copy(
+                phase = phase,
+                step = if (ready) ProjectionStep.VehicleOutput else ProjectionStep.LocalSource,
+                completedSteps = buildSet {
+                    if (ready) add(ProjectionStep.LocalSource)
+                    if (sent) add(ProjectionStep.VehicleOutput)
+                },
+                sourceReady = ready,
+                previewAvailable = ready,
+                connected = sent || ready && native.connected,
+                firstFrame = sent,
+                message = event,
+                logs = (current.logs + ProjectionLogEntry(nowMillis(), event)).takeLast(100),
+            )
         }
     }
 
@@ -367,7 +411,7 @@ public class ProjectionOrchestrator(
         return state
     }
 
-    public suspend fun stop(): Boolean = stopWith { driver.stop(); true }
+    public suspend fun stop(): Boolean = stopWith { driver.stop() }
 
     internal suspend fun stopWith(command: suspend () -> Boolean): Boolean {
         val previous = mutableSnapshot.value

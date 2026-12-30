@@ -13,11 +13,17 @@ class ProjectionOrchestratorTest {
         var output = ProjectionDriverResult(connected = true, firstFrame = true, previewAvailable = true)
         var stopped = 0
         var vehicleConnected = true
+        var connectionAttempts = 0
         var sourceStarts = 0
         var outputStarts = 0
 
         override suspend fun prepare(request: ProjectionRequest): ProjectionDriverResult =
             ProjectionDriverResult(permissionGranted = permission, sourceReady = source, mapReady = true, previewAvailable = true, connected = vehicleConnected)
+
+        override suspend fun connectVehicle(request: ProjectionRequest): ProjectionDriverResult {
+            connectionAttempts++
+            return ProjectionDriverResult(connected = true)
+        }
 
         override suspend fun requestScreenCapturePermission(request: ProjectionRequest): ProjectionDriverResult =
             ProjectionDriverResult(permissionGranted = permission)
@@ -34,7 +40,7 @@ class ProjectionOrchestratorTest {
             return output
         }
 
-        override suspend fun stop() { stopped++ }
+        override suspend fun stop(): Boolean { stopped++; return true }
     }
 
     @Test
@@ -76,6 +82,53 @@ class ProjectionOrchestratorTest {
         assertTrue(orchestrator.start(request))
         assertEquals(1, driver.outputStarts)
         assertEquals(ProjectionPhase.Streaming, orchestrator.snapshot.value.phase)
+    }
+
+    @Test
+    fun onlyExplicitAmapPreviewsSkipVehicleConnection() = runTest {
+        for (protocol in listOf("AMAP_SHIZUKU", "AMAP_ROOT", "CARWITH", "AMAP_AUTO")) {
+            val driver = Driver().apply {
+                vehicleConnected = false
+                source = false
+                output = ProjectionDriverResult(connected = true, previewAvailable = true)
+            }
+            val orchestrator = ProjectionOrchestrator(driver)
+            val request = ProjectionRequest(
+                ProjectionMode.CarLink, ProjectionContent.LocalCarLink(protocol), ProjectionSettings(protocol = protocol),
+            )
+            val offline = protocol == "AMAP_SHIZUKU" || protocol == "AMAP_ROOT"
+            if (offline) {
+                assertFalse(orchestrator.start(request), "output must not request authorization")
+                assertEquals(0, driver.sourceStarts)
+            }
+            assertTrue(orchestrator.startLocalSource(request))
+            assertEquals(if (offline) 0 else 1, driver.connectionAttempts)
+            assertEquals(0, driver.outputStarts)
+            assertFalse(orchestrator.snapshot.value.firstFrame)
+            if (!offline) continue
+            assertTrue(orchestrator.snapshot.value.previewAvailable)
+            assertFalse(orchestrator.start(request))
+            assertEquals(1, driver.connectionAttempts)
+            assertEquals(1, driver.outputStarts)
+            assertEquals(ProjectionPhase.WaitingFirstFrame, orchestrator.snapshot.value.phase)
+            assertFalse(orchestrator.snapshot.value.firstFrame)
+            assertTrue(orchestrator.snapshot.value.previewAvailable)
+
+            val sent = ProjectionDriverResult(sourceReady = true, connected = true, firstFrame = true)
+            orchestrator.observeAmap(request, sent, outputRunning = true)
+            assertEquals(ProjectionPhase.Streaming, orchestrator.snapshot.value.phase)
+            assertTrue(orchestrator.snapshot.value.firstFrame)
+            orchestrator.observeAmap(request, sent.copy(connected = false), outputRunning = false)
+            assertEquals(ProjectionPhase.Failed, orchestrator.snapshot.value.phase)
+            assertEquals("amap · link-lost", orchestrator.snapshot.value.message)
+            assertFalse(orchestrator.snapshot.value.firstFrame)
+            assertTrue(orchestrator.snapshot.value.previewAvailable)
+            orchestrator.observeAmap(request, ProjectionDriverResult(accepted = false), outputRunning = false)
+            assertFalse(orchestrator.snapshot.value.previewAvailable)
+            assertTrue(orchestrator.stop())
+            orchestrator.observeAmap(request, sent, outputRunning = true)
+            assertEquals(ProjectionPhase.Idle, orchestrator.snapshot.value.phase)
+        }
     }
 
     @Test

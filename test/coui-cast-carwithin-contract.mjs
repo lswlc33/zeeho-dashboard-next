@@ -23,10 +23,33 @@ assert.match(projection, /data class Screen\(/);
 assert.match(projection, /data class CarLink\(/);
 assert.match(projection, /data class Navigation\(/);
 assert.match(projection, /internal suspend fun project\(content: ProjectionContent\): Boolean/);
-assert.match(projection, /internal suspend fun connectVehicle\(\): Boolean/);
+assert.match(projection, /internal suspend fun connectVehicle\(pairedMac: String\? = null\): Boolean/);
+const port = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/AndroidMediaHostPort.kt');
+const p2p = read('app-shell/webnext/src/main/java/com/example/carwithin/P2pController.java');
+assert.match(port, /VehicleLinkPermissions\.nearbyDevicesPermissions\(\)/);
+assert.match(port, /service\.useVehicleWifi\(pairing\)/);
+assert.doesNotMatch(port, /manualReady \|\||hasConnectedVehicleWifi\(app\)/);
+assert.match(projection, /targetWifiRoute\(this, profile\)[\s\S]*p2p\.useWifi\(P2pController\.Route\(target, wifi\.iface, wifi\.local, wifi\.remote, wifi\.network\)\)/);
+assert.match(p2p, /!next\.refines\(route\)\)invalidate\(\)/);
+assert.match(projection, /next\?\.refines\(route\) != true/);
+assert.match(projection, /amap\?\.preview \?: navigationRenderer/);
+assert.match(session, /listener\.failed\(stage\)/);
+assert.match(adapter, /engine\.text\("linkError", "outputError"\)/);
 assert.match(projection, /internal fun runDynamicTest\(\): Boolean/);
 assert.match(projection, /internal fun stopProjection\(\)/);
 assert.match(projection, /session\.link\.configureHost\(host\.protocolMinor, host\.defersChannels, host\.officialDeviceInfo\)/);
+
+// The same instrument path carries CarLife, AMap, navigation and the animated test.
+const startOutput = projection.slice(projection.indexOf('internal fun startOutput('), projection.indexOf('internal fun pauseOutput('));
+const stopOutput = projection.slice(projection.indexOf('private fun stopOutput('), projection.indexOf('internal fun attachPreview('));
+assert.match(startOutput, /if \(localScreenCapture == null\) \{[^}]*PowerManager\.PARTIAL_WAKE_LOCK[\s\S]*?WifiManager\.WIFI_MODE_FULL_HIGH_PERF[\s\S]*?output = session/);
+assert.doesNotMatch(startOutput, /Shizuku|SCREEN_BRIGHT_WAKE_LOCK|ACQUIRE_CAUSES_WAKEUP/);
+for (const lock of ['cpuLock', 'wifiLock']) {
+  assert.ok(stopOutput.includes(`${lock}?.release()`));
+  assert.ok(stopOutput.includes(`${lock} = null`));
+}
+assert.match(projection, /override fun onDestroy\(\)[\s\S]*?stopNavigation\(\)\s+stopOutput\(\)/);
+assert.match(startOutput, /onFinished = [\s\S]*?stopNavigation\([\s\S]*?stopOutput\(/);
 
 // Car link hosts keep the protocol features each vendor requires.
 assert.ok(host.includes('XIAOMI("小米 CarWith", "com.miui.carlink", protocolMinor = 1, defersChannels = true, officialDeviceInfo = true)'));

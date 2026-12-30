@@ -37,10 +37,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.text
+import io.github.lswlc33.zeehocoui.platform.LocalAppHostCapabilities
 import io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort
 import io.github.lswlc33.zeehocoui.platform.LocalProjectionHostPort
 import io.github.lswlc33.zeehocoui.platform.ProjectionCapability
-import io.github.lswlc33.zeehocoui.projection.ProjectionCatalog
+import io.github.lswlc33.zeehocoui.platform.startAmapOneTap
+import io.github.lswlc33.zeehocoui.projection.ProjectionLinkHost
+import io.github.lswlc33.zeehocoui.projection.ProjectionPhase
+import io.github.lswlc33.zeehocoui.projection.amapProtocol
+import io.github.lswlc33.zeehocoui.projection.protocolHosts
+import io.github.lswlc33.zeehocoui.projection.isAmapProtocol
 import io.github.lswlc33.zeehocoui.projection.ProjectionContent
 import io.github.lswlc33.zeehocoui.projection.ProjectionLogEntry
 import io.github.lswlc33.zeehocoui.projection.ProjectionMode
@@ -49,11 +55,15 @@ import io.github.lswlc33.zeehocoui.projection.ProjectionSettings
 import io.github.lswlc33.zeehocoui.projection.ProjectionStep
 import io.github.lswlc33.zeehocoui.resources.Res
 import io.github.lswlc33.zeehocoui.resources.projection_action_failed
+import io.github.lswlc33.zeehocoui.resources.projection_amap_start
+import io.github.lswlc33.zeehocoui.resources.projection_amap_send
+import io.github.lswlc33.zeehocoui.resources.projection_amap_link_lost
+import io.github.lswlc33.zeehocoui.resources.projection_amap_output_failed
+import io.github.lswlc33.zeehocoui.resources.projection_amap_disconnected
 import io.github.lswlc33.zeehocoui.resources.projection_car_link_title
 import io.github.lswlc33.zeehocoui.resources.projection_connection_category
 import io.github.lswlc33.zeehocoui.resources.projection_copy_logs
 import io.github.lswlc33.zeehocoui.resources.projection_hero_car_link
-import io.github.lswlc33.zeehocoui.resources.projection_hero_connecting
 import io.github.lswlc33.zeehocoui.resources.projection_hero_failed
 import io.github.lswlc33.zeehocoui.resources.projection_hero_idle
 import io.github.lswlc33.zeehocoui.resources.projection_hero_mirror
@@ -65,7 +75,6 @@ import io.github.lswlc33.zeehocoui.resources.projection_hero_source_ready
 import io.github.lswlc33.zeehocoui.resources.projection_hero_source_starting
 import io.github.lswlc33.zeehocoui.resources.projection_hero_stopping
 import io.github.lswlc33.zeehocoui.resources.projection_hero_streaming
-import io.github.lswlc33.zeehocoui.resources.projection_hero_waiting_frame
 import io.github.lswlc33.zeehocoui.resources.projection_landscape_close
 import io.github.lswlc33.zeehocoui.resources.projection_landscape_title
 import io.github.lswlc33.zeehocoui.resources.projection_logs_copied
@@ -150,9 +159,47 @@ import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+
+/** A stop must interrupt the pending start, including the wait for Wi-Fi or a preview. */
+internal class ProjectionActions(private val scope: CoroutineScope) {
+    private var startJob by mutableStateOf<Job?>(null)
+    var stopping by mutableStateOf(false)
+        private set
+    val busy: Boolean get() = startJob != null || stopping
+
+    fun start(block: suspend () -> Unit) {
+        if (busy) return
+        val job = scope.launch { block() }
+        startJob = job
+        job.invokeOnCompletion { startJob = null }
+    }
+
+    fun stop(block: suspend () -> Unit) {
+        if (stopping) return
+        stopping = true
+        scope.launch {
+            try {
+                startJob?.cancelAndJoin()
+                block()
+            } finally {
+                stopping = false
+            }
+        }
+    }
+}
+
+@Composable
+internal fun supportsAmapProjection(): Boolean {
+    val capabilities = LocalAppHostCapabilities.current
+    return capabilities.androidSystem && capabilities.androidProjection &&
+        ProjectionCapability.CarLink in LocalProjectionHostPort.current.capabilities
+}
 
 /**
  * Unified projection workspace for the whole-phone mirror and the local car link.
@@ -175,30 +222,45 @@ internal fun ProjectionWorkspacePage(
     val historyHost = LocalHistoryHostPort.current
     val copiedText = stringResource(Res.string.projection_logs_copied)
     val actionFailed = stringResource(Res.string.projection_action_failed)
-    var actionRunning by rememberSaveable(mode) { mutableStateOf(false) }
+    val stopFailed = stringResource(Res.string.proj_log_stop_rejected)
     var viewer by rememberSaveable(mode) { mutableStateOf(false) }
-    var protocolIndex by rememberSaveable(mode) { mutableStateOf(-1) }
     val identity = state.historyIdentity()
+    val actions = remember(mode, identity) { ProjectionActions(scope) }
+    val actionRunning = actions.busy
     var actualPreviewFrame by remember(mode, identity) { mutableStateOf(false) }
-    val pageSnapshot = snapshot.request?.takeIf { it.mode == mode && it.identity == identity }?.let { snapshot }
+    val requestId = "projection-${mode.name.lowercase()}"
+    val pageSnapshot = snapshot.request?.takeIf { it.requestId == requestId && it.identity == identity }?.let { snapshot }
     val usePicker = mode == ProjectionMode.Mirror && media.usesSystemScreenCastPicker
     val iosOutput = usePicker || mode == ProjectionMode.CarLink && ProjectionCapability.CarPlay in host.capabilities
     val castMirror = usePicker && identity != null && (snapshot.request == null || pageSnapshot != null)
     val castPreviewReady = castMirror && mediaSnapshot.cast.text("previewReady") == "true"
     val castSessionActive = castMirror && mediaSnapshot.cast.text("sessionActive") == "true"
-    val previewReady = if (usePicker) castPreviewReady else pageSnapshot?.previewAvailable == true
-    val frameReady = if (iosOutput) previewReady else pageSnapshot?.firstFrame == true || actualPreviewFrame
     val catalog = remember(mediaSnapshot, host) { host.catalog() }
-    val settings = remember(mediaSnapshot, host) { host.settings() }
-    val protocolHosts = remember(catalog) {
-        catalog.linkHosts.filter { it.installed }.ifEmpty { catalog.linkHosts }
-    }
-    val selectedProtocol = protocolIndex
-        .takeIf { it in protocolHosts.indices }
-        ?.let { protocolHosts[it].id }
+    var settings by remember(mediaSnapshot, host) { mutableStateOf(host.settings()) }
+    val supportsAmap = mode == ProjectionMode.CarLink && supportsAmapProjection()
+    val autoLabel = stringResource(Res.string.projection_protocol_auto)
+    val protocolHosts = remember(catalog, supportsAmap, autoLabel) { catalog.protocolHosts(supportsAmap, autoLabel) }
+    val amapSession = pageSnapshot?.request?.amapProtocol
+    val selectedProtocol = amapSession
         ?: settings.protocol.takeIf { value -> protocolHosts.any { it.id == value } }
         ?: protocolHosts.firstOrNull()?.id
         ?: "AUTO"
+    val amap = selectedProtocol.isAmapProtocol
+    val amapAllowed = supportsAmap && identity != null
+    val amapPreview = amapAllowed && amapSession != null && pageSnapshot?.previewAvailable == true &&
+        mediaSnapshot.carLife.text("amapProtocol") == amapSession && mediaSnapshot.carLife.text("carLifeRunning") == "true"
+    val previewReady = if (usePicker) castPreviewReady else pageSnapshot?.previewAvailable == true
+    val frameReady = if (iosOutput) previewReady else pageSnapshot?.firstFrame == true || actualPreviewFrame || amapPreview
+    val failed = pageSnapshot?.phase == ProjectionPhase.Failed
+    val nativeSource = identity != null && when (mode) {
+        ProjectionMode.Mirror -> mediaSnapshot.carLife.text("localScreenRunning") == "true"
+        ProjectionMode.CarLink -> mediaSnapshot.carLife.text("carLifeRunning") == "true" ||
+            mediaSnapshot.carLife.text("amapProtocol").isNotEmpty()
+        ProjectionMode.Navigation -> false
+    }
+    val stopAvailable = pageSnapshot?.active == true || amapSession != null || nativeSource
+    val amapStart = amapAllowed && !amapPreview && (amapSession == null || failed)
+    val amapOutput = amapPreview && (pageSnapshot?.phase == ProjectionPhase.SourceReady || failed)
     val request = remember(mode, identity, settings, selectedProtocol) {
         ProjectionRequest(
             mode = mode,
@@ -209,7 +271,7 @@ internal fun ProjectionWorkspacePage(
             },
             settings = settings.copy(protocol = selectedProtocol),
             identity = identity,
-            requestId = "projection-${mode.name.lowercase()}",
+            requestId = requestId,
         )
     }
     val title = stringResource(
@@ -233,17 +295,11 @@ internal fun ProjectionWorkspacePage(
     }
 
     fun runAction(block: suspend () -> Boolean) {
-        if (actionRunning) return
-        actionRunning = true
-        scope.launch {
-            val ok = try {
-                block()
-            } finally {
-                actionRunning = false
-            }
-            if (!ok && !(iosOutput && host.snapshot.value.active)) {
+        actions.start {
+            val ok = block()
+            if (!ok && !amap && !(iosOutput && host.snapshot.value.active)) {
                 val message = host.snapshot.value.message
-                snackbar.showSnackbar(if (iosOutput) actionFailed else message.ifBlank { actionFailed })
+                scope.launch { snackbar.showSnackbar(if (iosOutput) actionFailed else message.ifBlank { actionFailed }) }
             }
         }
     }
@@ -254,7 +310,15 @@ internal fun ProjectionWorkspacePage(
         return true
     }
 
-    if (viewer) {
+    if (viewer && amap && !amapPreview) LaunchedEffect(Unit) { viewer = false }
+    if (viewer && (!amap || amapPreview)) {
+        if (amap) {
+            val registerBack = LocalRideBackHandler.current
+            DisposableEffect(registerBack) {
+                registerBack { viewer = false }
+                onDispose { registerBack(null) }
+            }
+        }
         DisposableEffect(historyHost) {
             historyHost?.setProjectionFullscreen(true, "landscape")
             onDispose { historyHost?.setProjectionFullscreen(false) }
@@ -272,25 +336,22 @@ internal fun ProjectionWorkspacePage(
         return
     }
 
-    fun leaveWorkspace() {
-        val current = host.snapshot.value
-        if (mode != ProjectionMode.Mirror || identity == null) {
-            onBack()
-            return
-        }
-        if (actionRunning) return
-        actionRunning = true
-        scope.launch {
-            try {
-                if (current.request?.let { it.mode == ProjectionMode.Mirror && it.identity == identity } == true) host.stop()
-                else if (media.snapshot.value.carLife.text("localScreenRunning") == "true") media.project(identity, "stop")
-            } finally { actionRunning = false; onBack() }
+    fun stopProjection(leave: Boolean = false) {
+        actions.stop {
+            val current = host.snapshot.value.request
+            val stopped = when {
+                current?.requestId == requestId && current.identity == identity -> host.stop()
+                nativeSource -> media.project(identity, "stop")
+                else -> true
+            }
+            if (!stopped) scope.launch { snackbar.showSnackbar(stopFailed) }
+            if (stopped && leave) onBack()
         }
     }
 
     CouiPage(
         title = title,
-        onBack = ::leaveWorkspace,
+        onBack = { if (mode == ProjectionMode.Mirror && (stopAvailable || actionRunning)) stopProjection(leave = true) else onBack() },
         modifier = modifier,
         wide = isWideWindow(),
         snackbarHostState = snackbar,
@@ -302,29 +363,35 @@ internal fun ProjectionWorkspacePage(
                         icon = COUIIcons.Settings,
                         label = stringResource(Res.string.projection_settings),
                     )
-                    FloatingEditToolbarItem(
-                        onClick = {
-                            runAction {
-                                if (pageSnapshot?.active == true) host.stop()
-                                else if (prepareRequest()) host.start(request)
-                                else false
-                            }
-                        },
-                        icon = COUIIcons.Send,
-                        label = stringResource(when {
-                            pageSnapshot?.active == true -> Res.string.projection_stop
-                            usePicker -> Res.string.projection_prepare_picker
-                            else -> Res.string.projection_one_tap
-                        }),
-                        enabled = host.capabilities.isNotEmpty() && !actionRunning,
-                    )
+                    if (!stopAvailable || amap && (amapStart || amapOutput)) {
+                        FloatingEditToolbarItem(
+                            onClick = {
+                                runAction {
+                                    if (!prepareRequest()) return@runAction false
+                                    if (amap) host.startAmapOneTap(request) else host.start(request)
+                                }
+                            },
+                            icon = COUIIcons.Send,
+                            label = stringResource(if (usePicker) Res.string.projection_prepare_picker else Res.string.projection_one_tap),
+                            enabled = host.capabilities.isNotEmpty() && !actionRunning && (!amap || amapAllowed),
+                        )
+                    }
+                    if (stopAvailable) {
+                        FloatingEditToolbarItem(
+                            onClick = { stopProjection() },
+                            icon = COUIIcons.Close,
+                            label = stringResource(Res.string.projection_stop),
+                            enabled = !actions.stopping && pageSnapshot?.phase != ProjectionPhase.Stopping,
+                        )
+                    }
                 }
         },
         content = {
             item("projection-preview") {
                 ProjectionPreviewCard(
-                    localPreview = iosOutput,
-                    previewAvailable = pageSnapshot?.previewAvailable == true || castSessionActive || castPreviewReady ||
+                    localPreview = iosOutput || amap,
+                    interactive = amap,
+                    previewAvailable = if (amap) amapPreview else previewReady || castSessionActive || castPreviewReady ||
                         iosOutput && pageSnapshot?.sourceReady == true,
                     frameReady = frameReady,
                     onOpenViewer = { if (frameReady) viewer = true },
@@ -343,15 +410,15 @@ internal fun ProjectionWorkspacePage(
                     )
                     ProjectionMode.CarLink -> CarLinkControls(
                         host = host,
-                        catalog = catalog,
                         protocolHosts = protocolHosts,
                         selectedProtocol = selectedProtocol,
                         onProtocol = { index ->
-                            protocolIndex = index
-                            val next = protocolHosts.getOrNull(index)?.id ?: return@CarLinkControls
-                            host.saveSettings(host.settings().copy(protocol = next))
+                            settings = host.settings().copy(protocol = protocolHosts[index].id)
+                            host.saveSettings(settings)
                         },
-                        actionRunning = actionRunning,
+                        protocolEnabled = !supportsAmap || !actionRunning && !stopAvailable,
+                        sourceEnabled = !actionRunning && (!amap || amapStart),
+                        outputEnabled = !actionRunning && (!amap || amapOutput),
                         onStartLocalSource = { runAction { if (prepareRequest()) host.startLocalSource(request) else false } },
                         onStart = { runAction { if (prepareRequest()) host.start(request) else false } },
                     )
@@ -417,45 +484,42 @@ private fun MirrorControls(
 @Composable
 private fun CarLinkControls(
     host: io.github.lswlc33.zeehocoui.platform.ProjectionHostPort,
-    catalog: ProjectionCatalog,
-    protocolHosts: List<io.github.lswlc33.zeehocoui.projection.ProjectionLinkHost>,
+    protocolHosts: List<ProjectionLinkHost>,
     selectedProtocol: String,
     onProtocol: (Int) -> Unit,
-    actionRunning: Boolean,
+    protocolEnabled: Boolean,
+    sourceEnabled: Boolean,
+    outputEnabled: Boolean,
     onStartLocalSource: () -> Unit,
     onStart: () -> Unit,
 ) {
+    val amap = selectedProtocol.isAmapProtocol
     PreferenceCategory(title = stringResource(Res.string.projection_connection_category))
-    if (protocolHosts.isEmpty()) {
-        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-            CardListGroup { item { BasicComponent(title = stringResource(Res.string.projection_protocol_unavailable), enabled = false) } }
-        }
-    } else {
-        val labels = protocolHosts.map { it.title }
-        val index = protocolHosts.indexOfFirst { it.id == selectedProtocol }.coerceAtLeast(0)
-        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-            CardListGroup {
-                item {
-                    OverlayDropdownPreference(
-                        title = stringResource(Res.string.projection_protocol),
-                        items = labels,
-                        selectedIndex = index,
-                        onSelectedIndexChange = onProtocol,
-                    )
-                }
+    RowsCard {
+        item {
+            if (protocolHosts.isEmpty()) {
+                BasicComponent(title = stringResource(Res.string.projection_protocol_unavailable), enabled = false)
+            } else CouiOverlayLifetime {
+                OverlayDropdownPreference(
+                    title = stringResource(Res.string.projection_protocol),
+                    items = protocolHosts.map { it.title },
+                    selectedIndex = protocolHosts.indexOfFirst { it.id == selectedProtocol }.coerceAtLeast(0),
+                    enabled = protocolEnabled,
+                    onSelectedIndexChange = onProtocol,
+                )
             }
         }
     }
     ProjectionStepCard(
         category = stringResource(Res.string.projection_step_source),
-        title = stringResource(Res.string.projection_start_source),
-        enabled = ProjectionCapability.CarLink in host.capabilities && !actionRunning,
+        title = stringResource(if (amap) Res.string.projection_amap_start else Res.string.projection_start_source),
+        enabled = ProjectionCapability.CarLink in host.capabilities && sourceEnabled,
         onClick = onStartLocalSource,
     )
     ProjectionStepCard(
         category = stringResource(Res.string.projection_step_output),
-        title = stringResource(Res.string.projection_start_output),
-        enabled = ProjectionCapability.CarLink in host.capabilities && !actionRunning,
+        title = stringResource(if (amap) Res.string.projection_amap_send else Res.string.projection_start_output),
+        enabled = ProjectionCapability.CarLink in host.capabilities && outputEnabled,
         onClick = onStart,
     )
 }
@@ -471,6 +535,7 @@ private fun ProjectionStepCard(category: String, title: String, enabled: Boolean
 @Composable
 private fun ProjectionPreviewCard(
     localPreview: Boolean,
+    interactive: Boolean,
     previewAvailable: Boolean,
     frameReady: Boolean,
     onOpenViewer: () -> Unit,
@@ -478,7 +543,8 @@ private fun ProjectionPreviewCard(
 ) {
     PreferenceCategory(title = stringResource(if (localPreview) Res.string.projection_preview_local else Res.string.projection_preview_title))
     Card(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).clickable(onClick = onOpenViewer),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)
+            .then(if (interactive) Modifier else Modifier.clickable(onClick = onOpenViewer)),
         cornerRadius = PREVIEW_CORNER_RADIUS,
     ) {
         // 占位与画面共用同一个圆角容器：未出帧时显示占位，出帧后在原位被画面替换，圆角不变。
@@ -495,6 +561,11 @@ private fun ProjectionPreviewCard(
                     Text(stringResource(Res.string.projection_preview_empty), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                 }
             }
+        }
+    }
+    if (interactive && previewAvailable) {
+        RowsCard {
+            item { BasicComponent(title = stringResource(Res.string.projection_preview_open), onClick = onOpenViewer) }
         }
     }
 }
@@ -540,6 +611,9 @@ internal fun ProjectionLogCard(lines: List<String>, onCopy: () -> Unit, modifier
 private fun projectionLogText(line: String, time: String?): String {
     val body = if (time == null) line else line.drop(23).trim()
     val key = when (body) {
+        "amap · disconnected" -> Res.string.projection_amap_disconnected
+        "amap · link-lost" -> Res.string.projection_amap_link_lost
+        "amap · output-failed" -> Res.string.projection_amap_output_failed
         "output · preparing" -> Res.string.projection_hero_preparing
         "output · picker" -> Res.string.projection_output_picker
         "output · source-starting" -> Res.string.projection_hero_source_starting
