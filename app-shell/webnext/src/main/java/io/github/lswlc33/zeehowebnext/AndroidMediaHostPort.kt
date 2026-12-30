@@ -20,6 +20,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -424,22 +428,33 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     }
 
     @Composable
-    override fun ProjectionNavigationPreview(identity: AppFeatureIdentity?, modifier: Modifier) {
+    override fun ProjectionNavigationPreview(identity: AppFeatureIdentity?, modifier: Modifier, interactive: Boolean) {
         val status by snapshot.collectAsState()
         val held = projection
         val active = identity != null && current(identity) && carLifeOwner == identity &&
             status.carLife["navigationRunning"]?.jsonPrimitive?.booleanOrNull == true
-        key(identity, held, active) {
-            if (active && held != null) ProjectionFramePreview(held, { foreground && current(requireNotNull(identity)) }, modifier, navigation = true)
-            else Box(modifier)
+        if (!active || held == null) {
+            Box(modifier)
+        } else {
+            key(identity, held) {
+                val owned = { foreground && projection === held && carLifeOwner == identity && current(identity) }
+                val surface = if (!interactive) modifier else modifier
+                    .pointerInput(held, identity) {
+                        detectTapGestures(onDoubleTap = { p ->
+                            if (owned()) held.transformNavigation(size, p, Offset.Zero, 2f, 0f)
+                        })
+                    }
+                    .pointerInput(held, identity) {
+                        detectTransformGestures { focus, pan, factor, rotation ->
+                            if (owned()) held.transformNavigation(size, focus, pan, factor, rotation)
+                        }
+                    }
+                ProjectionFramePreview(held, owned, surface, navigation = true)
+            }
         }
     }
 
-    /**
-     * Read-only mirror frame preview. Polls the engine's latest frame into one reusable
-     * buffer (no per-poll screen copy) and only takes a new Compose bitmap when the engine
-     * serial changed. It never forwards touches: the preview card is view-only.
-     */
+    /** Polls only published frames. Navigation gestures belong to the fullscreen parent, never the card. */
     @Composable
     private fun ProjectionFramePreview(
         service: ProjectionService,
