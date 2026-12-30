@@ -36,6 +36,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+internal fun projectionConnectionMode(value: String?): ProjectionConnectionMode = when (value?.uppercase()) {
+    "MANUAL", "MANUAL_WIFI", "MANUALWIFI", "WIFI" -> ProjectionConnectionMode.ManualWifi
+    "CARPLAY" -> ProjectionConnectionMode.CarPlay
+    "CARLIFE", "CAR_WITH" -> ProjectionConnectionMode.CarLife
+    else -> ProjectionConnectionMode.AutomaticP2p
+}
+
 /**
  * The unified projection host.
  *
@@ -102,12 +109,7 @@ public class MediaProjectionHostAdapter(
             targetModel = savedModel.ifBlank { DEFAULT_INSTRUMENT },
             targetWidth = savedInstrument?.width ?: raw["targetWidth"]?.toIntOrNull()?.coerceIn(1, 8192) ?: 1024,
             targetHeight = savedInstrument?.height ?: raw["targetHeight"]?.toIntOrNull()?.coerceIn(1, 8192) ?: 480,
-            connectionMode = when (raw["connectionMode"]?.uppercase()) {
-                "MANUAL", "MANUAL_WIFI", "WIFI" -> ProjectionConnectionMode.ManualWifi
-                "CARPLAY" -> ProjectionConnectionMode.CarPlay
-                "CARLIFE", "CAR_WITH" -> ProjectionConnectionMode.CarLife
-                else -> ProjectionConnectionMode.AutomaticP2p
-            },
+            connectionMode = projectionConnectionMode(raw["connectionMode"]),
             rememberConnection = raw["rememberConnection"]?.toBooleanStrictOrNull() ?: true,
             protocol = savedHost.ifBlank { HOST_AUTO },
             fps = raw["fps"]?.toIntOrNull()?.coerceIn(1, 120) ?: 30,
@@ -176,6 +178,18 @@ public class MediaProjectionHostAdapter(
     /** Environment facts only. It never joins a network, requests a permission or starts output. */
     private fun wifiState(): ProjectionWifiState {
         val engine = media.snapshot.value.carLife
+        if (media.usesSystemScreenCastPicker || carPlay.available) {
+            val cast = media.snapshot.value.cast
+            val verified = cast.text("wifiVerified") == "true"
+            return ProjectionWifiState(
+                wifiConnected = verified,
+                vehicleConnected = verified,
+                permissionGranted = true,
+                credentialsAvailable = cast.text("profileAvailable") == "true",
+                ssid = cast.text("ssid"),
+                password = cast.text("password"),
+            )
+        }
         val environment = engine.text("environmentError")
         val vehicleConnected = engine.text("connected") == "true" || engine.text("vehicleWifiRoute") == "true"
         return ProjectionWifiState(
@@ -195,6 +209,11 @@ public class MediaProjectionHostAdapter(
     /* ------------------------------------------------------------------ actions */
 
     override suspend fun connectVehicle(request: ProjectionRequest): Boolean {
+        if (useReplayKit(request) || useCarPlay(request)) {
+            if (closed) return false
+            val manual = !request.settings.rememberConnection || request.settings.connectionMode == ProjectionConnectionMode.ManualWifi
+            return media.connectProjection(request.identity ?: return false, manual)
+        }
         if (!begin(request)) return false
         return orchestrator.connectVehicle(request)
     }
@@ -206,25 +225,36 @@ public class MediaProjectionHostAdapter(
 
     override suspend fun requestScreenCapturePermission(request: ProjectionRequest): Boolean {
         if (!begin(request) || request.mode != ProjectionMode.Mirror) return false
+        if (useReplayKit(request)) return startIos(request, sourceOnly = true)
         return orchestrator.requestScreenCapturePermission(request)
     }
 
     override suspend fun startLocalSource(request: ProjectionRequest): Boolean {
         if (!begin(request)) return false
+        if (useCarPlay(request)) return startIos(request, sourceOnly = true)
         return orchestrator.startLocalSource(request)
     }
 
     override suspend fun start(request: ProjectionRequest): Boolean {
         if (!begin(request)) return false
+        if (useReplayKit(request) || useCarPlay(request)) return startIos(request)
         return orchestrator.start(request)
     }
 
     override suspend fun stop(): Boolean {
         if (closed) return true
-        val result = orchestrator.stop()
+        val request = currentRequest
+        val stopped = when {
+            request != null && useReplayKit(request) -> orchestrator.stopWith {
+                media.project(request.identity ?: return@stopWith false, "stop", engineContent(request))
+            }
+            request != null && useCarPlay(request) -> orchestrator.stopWith { carPlay.stop() }
+            else -> orchestrator.stop()
+        }
+        if (!stopped) return false
         currentRequest = null
         currentIdentity = null
-        return result
+        return true
     }
 
     override suspend fun runDynamicTest(request: ProjectionRequest): Boolean {
@@ -292,7 +322,7 @@ public class MediaProjectionHostAdapter(
     private fun begin(request: ProjectionRequest): Boolean {
         if (closed || request.identity == null) return false
         val active = snapshot.value
-        if (active.active && active.request?.requestId != request.requestId) return false
+        if (active.active && active.request?.let { it.requestId != request.requestId || it.identity != request.identity } == true) return false
         currentRequest = request
         currentIdentity = request.identity
         return true
@@ -339,6 +369,49 @@ public class MediaProjectionHostAdapter(
         return MediaCapability.CarLife !in media.capabilities
     }
 
+    private fun useReplayKit(request: ProjectionRequest): Boolean =
+        request.mode == ProjectionMode.Mirror && media.usesSystemScreenCastPicker
+
+    private suspend fun startIos(request: ProjectionRequest, sourceOnly: Boolean = false): Boolean {
+        val identity = request.identity ?: return false
+        val accepted = orchestrator.startExternal(request) {
+            if (useReplayKit(request)) {
+                if (media.snapshot.value.cast.text("phase") == "stopping") return@startExternal "output · stopping"
+                val active = media.snapshot.value.cast.text("sessionActive") == "true"
+                val action = if (active) "status" else "start"
+                return@startExternal if (media.project(identity, action, engineContent(request))) null else "output · failed"
+            }
+            // Refresh the vehicle profile for this identity before passing it to the accessory.
+            if (!media.project(identity, "status") || currentRequest != request || snapshot.value.phase != ProjectionPhase.Preparing) {
+                return@startExternal "output · failed"
+            }
+            val phase = carPlay.state.value.phase
+            if (phase != IosCarPlayPhase.Starting && phase != IosCarPlayPhase.Connected && phase != IosCarPlayPhase.Streaming) {
+                val saved = carPlay.projectionSettings()
+                val custom = saved["wifiMode"].equals("custom", ignoreCase = true)
+                val cast = media.snapshot.value.cast
+                val ssid = if (custom) saved["customSsid"] ?: saved["ssid"].orEmpty() else cast.text("ssid")
+                if (ssid.isBlank()) return@startExternal "output · wifi-missing"
+                val channel = if (custom) saved["customChannel"] ?: saved["channel"] else cast.text("channel")
+                val options = mapOf(
+                    "model" to request.settings.targetModel,
+                    "width" to request.settings.targetWidth.toString(),
+                    "height" to request.settings.targetHeight.toString(),
+                    "fps" to request.settings.fps.toString(),
+                    "ssid" to ssid,
+                    "password" to if (custom) carPlay.wifiPassword(ssid) else cast.text("password"),
+                    "channel" to channel.orEmpty().ifBlank { "36" },
+                )
+                if (!carPlay.start(options)) return@startExternal "output · failed"
+            }
+            if (!sourceOnly && !carPlay.action("start-output")) return@startExternal "output · failed"
+            null
+        }
+        if (!accepted) return false
+        syncNativeState()
+        return if (sourceOnly) snapshot.value.sourceReady else snapshot.value.firstFrame
+    }
+
     private fun navigationArgs(request: ProjectionRequest): JsonObject {
         val content = request.content as? io.github.lswlc33.zeehocoui.projection.ProjectionContent.NavigationMap
         val base = buildJsonObject {
@@ -365,7 +438,6 @@ public class MediaProjectionHostAdapter(
     private suspend fun pollNative(request: ProjectionRequest) {
         val identity = request.identity ?: return
         try {
-            if (useCarPlay(request)) return
             media.project(identity, "status", args = buildJsonObject { put("mode", request.mode.name) })
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -378,12 +450,47 @@ public class MediaProjectionHostAdapter(
         val request = currentRequest ?: return
         val current = snapshot.value
         if (current.phase in setOf(ProjectionPhase.Idle, ProjectionPhase.Failed, ProjectionPhase.Stopping)) return
+        if (useReplayKit(request)) {
+            val cast = media.snapshot.value.cast
+            val source = when (cast.text("phase")) {
+                "active" -> ProjectionPhase.SourceReady
+                "starting", "paused" -> ProjectionPhase.SourceStarting
+                "failed" -> ProjectionPhase.Failed
+                else -> if (current.phase == ProjectionPhase.AwaitingPermission) ProjectionPhase.AwaitingPermission else ProjectionPhase.Idle
+            }
+            orchestrator.observeExternal(
+                request, source, previewReady = cast.text("previewReady") == "true",
+                listening = cast.text("outputListening") == "true",
+                pulled = cast.text("outputConnected") == "true",
+                started = cast.text("outputStarted") == "true",
+                sent = cast.text("firstFrame") == "true",
+                outputFailed = cast.text("outputFailed") == "true",
+                wifi = wifiState(),
+            )
+            return
+        }
+        if (useCarPlay(request)) {
+            val state = carPlay.state.value
+            val source = when (state.phase) {
+                IosCarPlayPhase.Streaming -> ProjectionPhase.SourceReady
+                IosCarPlayPhase.Starting, IosCarPlayPhase.Connected -> ProjectionPhase.SourceStarting
+                IosCarPlayPhase.Failed -> ProjectionPhase.Failed
+                IosCarPlayPhase.Idle, IosCarPlayPhase.Stopping -> ProjectionPhase.Idle
+            }
+            orchestrator.observeExternal(
+                request, source, previewReady = state.previewReady,
+                listening = state.outputListening, pulled = state.outputConnected,
+                started = state.outputStarted, sent = state.firstFrame,
+                outputFailed = state.outputFailed, wifi = wifiState(),
+            )
+            return
+        }
         val native = nativeState(request)
         if (request.mode == ProjectionMode.CarLink && native.sourceReady && ProjectionStep.LocalSource !in current.completedSteps) {
             orchestrator.notifySourceReady(request.requestId, native.message.ifBlank { "本机车联画面已就绪" })
         }
         val afterSource = snapshot.value
-        if (native.connected && afterSource.phase !in setOf(ProjectionPhase.Streaming, ProjectionPhase.Stopping, ProjectionPhase.Failed)) {
+        if (native.connected && !afterSource.connected && afterSource.phase !in setOf(ProjectionPhase.Streaming, ProjectionPhase.Stopping, ProjectionPhase.Failed)) {
             orchestrator.notifyConnected(request.requestId, native.message.ifBlank { "车机连接已建立" })
         }
         if (native.firstFrame && snapshot.value.phase != ProjectionPhase.Streaming) {
@@ -393,50 +500,24 @@ public class MediaProjectionHostAdapter(
 
     private fun nativeState(request: ProjectionRequest): NativeState = when (request.mode) {
         ProjectionMode.Mirror -> engineNativeState(sourceReady = { it.text("localScreenRunning") == "true" })
-        ProjectionMode.CarLink -> if (useCarPlay(request)) carPlayNativeState()
-        else engineNativeState(sourceReady = { it.text("carLifeRunning") == "true" })
-        ProjectionMode.Navigation -> engineNativeState(
-            sourceReady = { it.text("navigationRunning") == "true" },
-            navigation = true,
-        )
+        ProjectionMode.CarLink -> engineNativeState(sourceReady = { it.text("carLifeRunning") == "true" })
+        ProjectionMode.Navigation -> engineNativeState(sourceReady = { it.text("navigationRunning") == "true" })
     }
 
-    private fun engineNativeState(sourceReady: (JsonObject) -> Boolean, navigation: Boolean = false): NativeState {
+    private fun engineNativeState(sourceReady: (JsonObject) -> Boolean): NativeState {
         val engine = media.snapshot.value.carLife
-        // iOS ReplayKit mirror state lives in the `cast` map; Android's engine owns `carLife`.
-        val cast = media.snapshot.value.cast
-        val outputRunning = engine.text("outputRunning") == "true"
-        val testPattern = engine.text("testPattern") == "true"
-        val castSession = cast.text("sessionActive") == "true"
-        val castPreviewReady = cast.text("previewReady") == "true"
         return NativeState(
             accepted = true,
             permissionGranted = engine.text("permissionGranted") == "true" ||
-                engine.text("localScreenRunning") == "true" || castSession,
-            sourceReady = sourceReady(engine) || (navigation && castSession),
-            connected = engine.text("connected") == "true" || cast.text("wifiVerified") == "true",
-            firstFrame = engine.text("firstFrame") == "true" || castPreviewReady,
-            previewAvailable = engine.text("previewAvailable") == "true" || castSession || castPreviewReady,
-            outputStarted = outputRunning || castSession,
-            message = engine.text("error", "connection", "output", fallback = engine.text("source"))
-                .ifBlank { cast.text("reason", fallback = cast.text("phase")) },
+                engine.text("localScreenRunning") == "true",
+            sourceReady = sourceReady(engine),
+            connected = engine.text("connected") == "true",
+            firstFrame = engine.text("firstFrame") == "true",
+            previewAvailable = engine.text("previewAvailable") == "true",
+            outputStarted = engine.text("outputRunning") == "true",
+            message = engine.text("error", "connection", "output", fallback = engine.text("source")),
             wifi = wifiState(),
-            testPattern = testPattern,
-        )
-    }
-
-    private fun carPlayNativeState(): NativeState {
-        val state = carPlay.state.value
-        val connected = state.phase in setOf(IosCarPlayPhase.Connected, IosCarPlayPhase.Streaming)
-        val firstFrame = connected && state.previewReady
-        return NativeState(
-            accepted = carPlay.available,
-            sourceReady = connected,
-            connected = connected,
-            firstFrame = firstFrame,
-            previewAvailable = firstFrame,
-            outputStarted = connected,
-            message = state.message,
+            testPattern = engine.text("testPattern") == "true",
         )
     }
 
@@ -470,9 +551,6 @@ public class MediaProjectionHostAdapter(
          */
         override suspend fun connectVehicle(request: ProjectionRequest): ProjectionDriverResult {
             val identity = request.identity ?: return ProjectionDriverResult(accepted = false, message = "需要账号与车辆信息")
-            if (request.mode == ProjectionMode.CarLink && useCarPlay(request)) {
-                return ProjectionDriverResult(accepted = true, connected = true, message = "CarPlay 会话由启动步骤建立")
-            }
             pollNative(request)
             nativeState(request).takeIf { it.connected }?.let { return it.result() }
             // "Reconnect automatically" off means the user joins the vehicle Wi-Fi by hand:
@@ -528,15 +606,7 @@ public class MediaProjectionHostAdapter(
             if (ProjectionCapability.CarLink !in capabilities) {
                 return ProjectionDriverResult(accepted = false, message = "此设备不支持手机互联")
             }
-            val accepted = if (useCarPlay(request)) {
-                runCatching { carPlay.start(mapOf("model" to request.settings.targetModel)) }
-                    .onFailure { if (it is CancellationException) throw it }
-                    .getOrDefault(false)
-            } else {
-                // Step 1 only starts the local car link source (host app + link); the
-                // instrument output is started separately by the second step.
-                command(request) { media.project(it, "start-source", engineContent(request)) }
-            }
+            val accepted = command(request) { media.project(it, "start-source", engineContent(request)) }
             pollNative(request)
             val state = nativeState(request)
             return state.result(
@@ -547,15 +617,7 @@ public class MediaProjectionHostAdapter(
 
         override suspend fun startVehicleOutput(request: ProjectionRequest): ProjectionDriverResult {
             nativeState(request).takeIf { it.outputStarted }?.let { return it.result() }
-            val accepted = when (request.mode) {
-                ProjectionMode.CarLink -> if (useCarPlay(request)) {
-                    nativeState(request).connected
-                } else {
-                    command(request) { media.project(it, "start", engineContent(request)) }
-                }
-                ProjectionMode.Mirror, ProjectionMode.Navigation ->
-                    command(request) { media.project(it, "start", engineContent(request)) }
-            }
+            val accepted = command(request) { media.project(it, "start", engineContent(request)) }
             pollNative(request)
             val state = nativeState(request)
             return state.result(
@@ -585,8 +647,7 @@ public class MediaProjectionHostAdapter(
             val request = currentRequest ?: return
             val identity = request.identity ?: return
             try {
-                if (request.mode == ProjectionMode.CarLink && useCarPlay(request)) carPlay.stop()
-                else media.project(identity, "stop")
+                media.project(identity, "stop")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

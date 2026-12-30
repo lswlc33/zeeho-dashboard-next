@@ -56,6 +56,54 @@ has(bridge,'errorType: String(describing: type(of: error))');
 for(const m of ['fileprivate struct IosKeepAliveTick','pendingRefreshTicks','"id": pending.id','"epoch": pending.epoch','UUID().uuidString','expiresAt: createdAt + 60_000','pendingRefreshTicks.removeAll','startUpdatingLocation','allowsBackgroundLocationUpdates = true','runtimeStatusValue = "system_error"'])has(bridge,m);
 const controller=read('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/surfaces/SystemSurfacesController.kt');
 for(const m of ['json.text("ownerID") != ownerID(f)','epoch != expectedOwner.text("scopeID")','expires<=now','val result=refresh()','identity != f || !current(f)'])has(controller,m);
+// Runtime reads must never requeue an activity, export a credential or request location access.
+const appSourcesRoot='../app-shell/composeApp/src/';
+const common=appSourcesRoot+'commonMain/kotlin/io/github/lswlc33/zeehocoui/';
+const surfacePage=read(common+'ui/SystemSurfacesPage.kt');
+has(read(appSourcesRoot+'iosMain/kotlin/io/github/lswlc33/zeehocoui/surfaces/IosSystemSurfaces.kt'),'withContext(Dispatchers.Main.immediate)');
+function ordered(source,...steps){
+  let cursor=0;
+  for(const step of steps){
+    const position=source.indexOf(step,cursor);
+    assert.ok(position>=cursor,'missing or out of order: '+step);assertions++;
+    cursor=position+step.length;
+  }
+}
+ordered(bridge,'if envelope.readOnly == true { return response(true, "configuration") }','if envelope.revokeCredential == true',
+  'if mode == .off','owner.ownerIdentifierString == envelope.ownerID','setMode(mode, charging: charging, requestPermission: mode != .off)',
+  'guard envelope.clear != true','setMode(.off, charging: false, requestPermission: false)','try revoke()','queueActivity(nil, kind: nil)');
+const stopping=bridge.split('private func stopOnMain(')[1].split('func locationManagerDidChangeAuthorization')[0];
+ordered(stopping,'stopUpdatingLocation()','activeFlag = false','pendingRefreshTicks.removeAll','persistPendingLocked()','refreshTimer?.cancel()','refreshTimer = nil');
+has(bridge,'guard mode != .off, (try? SystemSnapshotStore.currentOwner()) != nil');
+has(surfacePage,'mode == "off" || (state.enabled && app.account != null && app.vehicle != null)');
+const readback=controller.split('public suspend fun readRuntime()')[1].split('private suspend fun transition(')[0];
+ordered(readback,'captureFeatureIdentity()','mutex.withLock','identity != f','put("readOnly", true)','reply["owner"] != owner(f)','updated.liveActivityGeneration == generation');
+for(const m of ['publish(', 'bootstrap(', 'transition(', 'credentialApproved'])not(readback,m);
+has(surfacePage,'controller.readRuntime()');
+const runtimeOutcome=bridge.split('func outcome(for ownerID:')[1].split('func isCurrent(')[0];
+ordered(runtimeOutcome,'latest.generation == generation, latest.ownerID == ownerID','latest.outcome == .started || latest.outcome == .updated',
+  'Activity<ZeehoActivityAttributes>.activities','$0.id == latest.activityID','$0.attributes.owner.ownerIdentifierString == ownerID',
+  '$0.attributes.kind.rawValue == latest.kind','activity.activityState','state == .stale','sourceStale.rawValue','state == .active','ended.rawValue');
+for(const m of ['Activity.request','queueActivity(','activity.update('])not(runtimeOutcome,m);
+ordered(read('../app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/MainViewController.kt'),
+  'val activeObserver =','UIApplicationDidBecomeActiveNotification','surfaces.readRuntime()','val unlockObserver =');
+const activityQueue=bridge.split('private func queueActivity(')[1].split('// MARK: - Background Location')[0];
+ordered(activityQueue,'generation &+= 1','let ticket = generation','let queued =','CouiLiveActivityStatusStore.shared.record','outcome: queued ? .queued : .disabled','Task { await CouiLiveActivities.shared.synchronize');
+for(const m of ['"liveActivityGeneration": generation','latest.generation == generation, latest.ownerID == ownerID','status.generation >= latest.generation',
+  'latest.ownerID == status.ownerID, latest.kind == status.kind','status.outcome != .queued','latest.outcome == .queued'])has(bridge,m);
+const liveActor=bridge.split('private actor CouiLiveActivities')[1];
+ordered(liveActor,'await gate.acquire(activity.id)','guard status.isCurrent(ticket)','content(next, kind: kind, previousStart: previous.chargeStartedAt)',
+  'await MainActor.run','guard status.isCurrent(ticket)','content(snapshot, kind: kind, previousStart: nil)','try Activity.request');
+has(bridge,'compactLeading: compactLeading ?? .soc, compactTrailing: compactTrailing ?? .range');
+ordered(liveActor,'let settings = try? SystemSnapshotStore.widgetSettings(expectedOwner: snapshot.owner)','settings?.chargingStats : settings?.stats',
+  'compactLeading: settings?.compactLeading, compactTrailing: settings?.compactTrailing','stats: stats?.isEmpty == false ? stats : nil');
+for(const [outcome,key] of Object.entries({queued:'queued',request_failed:'failed',source_stale:'stale',requires_foreground:'foreground',unavailable:'unavailable',ended:'ended'})){
+  has(surfacePage,'"'+outcome+'"');has(surfacePage,'Res.string.widget_status_live_'+key);
+  for(const locale of ['values','values-zh']){
+    const strings=read(appSourcesRoot+'commonMain/composeResources/'+locale+'/strings_widgets.xml');
+    has(strings,'name="widget_status_live_'+key+'"');
+  }
+}
 // Synthetic race model: two valid ticks refresh twice; foreign, expired and duplicate IDs never refresh.
 const tick=(id,ownerID,epoch,createdAt,expiresAt)=>({id,ownerID,epoch,createdAt,expiresAt});
 const active={ownerID:'anon-owner',epoch:'epoch-a'};
@@ -114,7 +162,7 @@ has(timelineGate,'stale_authorization');has(timelineGate,'Timeline(entries: chec
 const deliveryReader=layout.split('static func validatedForDelivery(')[1].split('static func read(')[0];
 for(const m of ['SystemSnapshotStore.currentOwner()','owner == snapshot.owner','entry.origin == .live || entry.origin == .cache','WidgetCredentialStore.read()','credential?.ownerID == owner.ownerIdentifierString','SystemSnapshotStore.currentOwner()) == owner','snapshot: nil','stale_authorization'])has(deliveryReader,m);
 // Credential-only restart transaction preserves presentation and snapshot sharing.
-const credentialOnly=bridge.split('if envelope.revokeCredential == true {')[1].split('if envelope.readOnly == true')[0];
+const credentialOnly=bridge.split('if envelope.revokeCredential == true {')[1].split('if envelope.clear != true')[0];
 for(const m of ['guard WidgetCredentialStore.clear() else','credential_revocation_failed','var configuration = configurationObject','configuration["independentRefreshEnabled"] = false','JSONSerialization.data(withJSONObject: configuration)','enabled = configuration["enabled"] as? Bool ?? false','response(true, "credential_revoked")'])has(credentialOnly,m);
 for(const m of ['SystemSnapshotStore.activate','SystemSnapshotStore.resetAll','SystemSnapshotStore.clearAccount','removeObject','queueActivity'])not(credentialOnly,m);
 has(bridge,'object["owner"] = ownerObject');
@@ -164,7 +212,7 @@ assert.equal(proof({...original}),oldProof);assertions++;
 const iosPlatform='../app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/';
 const logs=read(iosPlatform+'IosAppLog.kt');
 const host=read(iosPlatform+'IosSystemHostPort.kt');
-const replay=read('BroadcastUpload/SampleHandler.swift');
+const replay=read('BroadcastUpload/SampleHandler.swift')+read('ZeehoCouiApp/Cast/InstrumentCastServer.swift');
 for(const m of ['"logs.export"','files.exportLog','IosAppLog.export(group)','IosAppLog.page(group'])has(host,m);
 for(const [file,source] of [['IosCarPlayBridge.kt','carplay'],['IosDeviceHostPort.kt','meter-pack-push'],['IosMediaHostPort.kt','screen-cast']]){
     const code=read(iosPlatform+file);

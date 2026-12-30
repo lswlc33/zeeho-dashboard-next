@@ -1,4 +1,5 @@
-// Offline source contract and wire golden vectors; does not execute Swift or Xcode.
+// Offline vectors plus a native packet-boundary regression where the Swift interpreter is available.
+import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -15,4 +16,30 @@ const media=Buffer.from('1100090021436587020000002003e00101','hex'); assert.equa
 const idr=Buffer.from([0,0,0,1,0x65,42]);const raw=Buffer.alloc(14);i32(raw,0,10);i32(raw,4,9);idr.copy(raw,8);assert.equal(raw.toString('hex'),'0a0000000900000000000001652a');
 const config=Buffer.alloc(30);config.writeUInt16LE(800,0);config.writeUInt16LE(480,2);i32(config,4,30);i32(config,8,0);i32(config,20,2097152);config[29]=1;assert.equal(config.readUInt16LE(0),800);assert.equal(config.readUInt16LE(2),480);assert.equal(config.readInt32LE(20),2097152);
 const ack=Buffer.alloc(9);i32(ack,0,2);ack.writeUInt16LE(800,4);ack.writeUInt16LE(480,6);ack[8]=1;assert.equal(ack.toString('hex'),'020000002003e00101');
-console.log(JSON.stringify({ok:true,checks:5,scope:'Swift source contract and Node golden vectors; Swift/Xcode compilation not verified'}));
+assert.match(source,/while bytes.endIndex - start >= header[\s\S]*start \+= size[\s\S]*return Data\(bytes\[start\.\.\.\]\)/);
+const cases = [
+  "for control in [true, false] {",
+  "    let packet: Data",
+  "    if control {",
+  "        packet = try CastWire.ControlFrame(type: 16, body: Data([7, 8, 9])).encoded()",
+  "    } else {",
+  "        packet = try CastWire.MediaFrame(command: CastWire.cmdPullFrame, serial: 1, body: Data([7, 8, 9])).encoded()",
+  "    }",
+  "    let bytes = packet + packet + packet",
+  "    for split in 0...bytes.count {",
+  "        var packets: [Data] = []",
+  "        let rest = try CastWire.drain(bytes.prefix(split), control: control) { packets.append($0) }",
+  "        precondition(rest.count == split % packet.count)",
+  "        let end = try CastWire.drain(rest + bytes.dropFirst(split), control: control) { packets.append($0) }",
+  "        precondition(end.isEmpty && packets == [packet, packet, packet])",
+  "    }",
+  "}",
+  "do {",
+  "    _ = try CastWire.drain(Data(repeating: 0, count: 16), control: true) { _ in fatalError() }",
+  "    fatalError(\"invalid control size accepted\")",
+  "} catch CastWire.CodecError.invalidControlLength(0) {}",
+].join('\n');
+const swift = spawnSync('swift', ['-'], { input: source + '\n' + cases, encoding: 'utf8' });
+const skipped = swift.error?.code === 'ENOENT';
+if (!skipped) assert.equal(swift.status, 0, swift.stderr || String(swift.error));
+console.log(JSON.stringify({ok:true, vectors:5, swiftPacketBoundaries:skipped ? 'skipped: no swift' : 'passed', scope:'No Xcode or network execution'}));

@@ -15,6 +15,11 @@ public data class IosCarPlayState(
     val message: String = "",
     val logs: List<String> = emptyList(),
     val previewReady: Boolean = false,
+    val outputListening: Boolean = false,
+    val outputConnected: Boolean = false,
+    val outputStarted: Boolean = false,
+    val firstFrame: Boolean = false,
+    val outputFailed: Boolean = false,
 )
 
 /** iOS CarPlay transport boundary. Android deliberately uses this unavailable implementation. */

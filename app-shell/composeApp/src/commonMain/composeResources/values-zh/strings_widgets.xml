@@ -75,6 +75,14 @@
     <string name="widget_status_live">实时活动</string>
     <string name="widget_status_live_active">运行中</string>
     <string name="widget_status_live_ready">已就绪</string>
+    <string name="widget_status_live_queued">等待系统处理</string>
+    <string name="widget_status_live_failed">启动失败</string>
+    <string name="widget_status_live_stale">车况数据已过期</string>
+    <string name="widget_status_live_foreground">需在前台启动</string>
+    <string name="widget_status_live_unavailable">系统不支持</string>
+    <string name="widget_status_live_ended">已结束</string>
+    <string name="widget_status_live_inactive">未运行</string>
+    <string name="widget_keepalive_error">后台定位出错</string>
     <string name="widget_status_live_denied">系统未开启实时活动权限</string>
     <string name="widget_status_live_off">未开启</string>
     <string name="widget_keepalive_off">不保活</string>

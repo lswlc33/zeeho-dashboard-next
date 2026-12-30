@@ -19,6 +19,15 @@
     <string name="projection_step_permission">获取投屏权限</string>
     <string name="projection_step_source">启动本机内容</string>
     <string name="projection_step_output">开始投放到车机</string>
+    <string name="projection_preview_local">本机预览</string>
+    <string name="projection_prepare_picker">准备屏幕广播</string>
+    <string name="projection_output_picker">请点系统广播按钮，选择“开始直播”。</string>
+    <string name="projection_output_listening">等待仪表请求画面</string>
+    <string name="projection_output_pulled">仪表已请求画面，等待媒体启动</string>
+    <string name="projection_output_sending">仪表已请求画面，等待首帧发送完成</string>
+    <string name="projection_output_sent">首帧已发送，仪表是否显示尚未确认。</string>
+    <string name="projection_output_stopped">投送已停止</string>
+    <string name="projection_output_wifi_missing">未找到 Wi-Fi 名称，请检查车辆热点信息或自定义网络设置。</string>
     <string name="projection_preview_title">车机预览</string>
     <string name="projection_preview_empty">横屏投送预览会显示在这里</string>
     <string name="projection_preview_open">打开横屏视图</string>

@@ -100,6 +100,13 @@ private fun createMainViewController(
             SystemSurfacesController(repository, IosPlatformSystemSurfaces(it), platform, generatedProtocolCredentials(),
                 syncWidgetsByDefault = true)
         } }
+        LaunchedEffect(repository, projectionHost) {
+            repository.state.collect {
+                val session = projectionHost.snapshot.value
+                val owner = session.request?.identity ?: return@collect
+                if (session.active && !repository.featureIdentityCurrent(owner)) projectionHost.stop()
+            }
+        }
         LaunchedEffect(repository, historyPort) {
             repository.state.collect { state ->
                 // Ledger parsing and NSUserDefaults.synchronize() are synchronous; keep them
@@ -121,7 +128,7 @@ private fun createMainViewController(
                 }
             }
         }
-        DisposableEffect(repository, scope) {
+        DisposableEffect(repository, scope, surfaces) {
             val center = NSNotificationCenter.defaultCenter
             val retryIfStorageBlocked: (platform.Foundation.NSNotification?) -> Unit = {
                 val cur = repository.state.value
@@ -133,7 +140,10 @@ private fun createMainViewController(
                 name = UIApplicationDidBecomeActiveNotification,
                 `object` = null,
                 queue = NSOperationQueue.mainQueue,
-                usingBlock = retryIfStorageBlocked,
+                usingBlock = { notification ->
+                    retryIfStorageBlocked(notification)
+                    if (surfaces != null) scope.launch { surfaces.readRuntime() }
+                },
             )
             val unlockObserver = center.addObserverForName(
                 name = UIApplicationProtectedDataDidBecomeAvailable,

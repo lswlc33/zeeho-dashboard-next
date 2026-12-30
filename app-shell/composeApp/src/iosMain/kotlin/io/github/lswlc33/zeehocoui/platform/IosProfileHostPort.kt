@@ -160,15 +160,13 @@ public class IosProfileHostPort(
 
     /** 正式通道：app/version2.json 的本应用条目构建号必须严格大于已安装版本。 */
     private suspend fun stableStatus(base: ProfileUpdateModel, current: CiMetadata): ProfileUpdateModel {
-        val record = try {
-            findNewestStable()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
+        val record = findNewestStable()
+        currentCoroutineContext().ensureActive()
+        if (record == null) {
             latestStable = null
             return base.copy(phase = ProfileUpdatePhase.FAILED, error = "STABLE_RELEASE_CHECK_FAILED")
         }
-        val available = record?.takeIf { StableReleasePolicy.isNewer(it, current.versionCode) }
+        val available = record.takeIf { StableReleasePolicy.isNewer(it, current.versionCode) }
         latestStable = available
         return if (available == null) {
             base.copy(phase = ProfileUpdatePhase.LATEST)
@@ -185,14 +183,20 @@ public class IosProfileHostPort(
     /** Mirrors are tried in order; a manifest that fails validation is skipped, never trusted. */
     private suspend fun findNewestStable(): StableReleaseRecord? {
         for (manifestUrl in StableReleasePolicy.MANIFESTS) {
-            val body = client.prepareGet(manifestUrl) {
-                header(HttpHeaders.Accept, "application/json")
-                header(HttpHeaders.UserAgent, "zeeho-coui-ios")
-            }.execute { response ->
-                if (response.status.value !in 200..299) null else readPage(response)
-            } ?: continue
-            val record = runCatching { StableReleasePolicy.parse(body) }.getOrNull() ?: continue
-            return record
+            currentCoroutineContext().ensureActive()
+            try {
+                val record = client.prepareGet(manifestUrl) {
+                    header(HttpHeaders.Accept, "application/json")
+                    header(HttpHeaders.UserAgent, "zeeho-coui-ios")
+                }.execute { response ->
+                    if (response.status.value !in 200..299) null else StableReleasePolicy.parse(readPage(response))
+                }
+                if (record != null) return record
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                continue
+            }
         }
         return null
     }

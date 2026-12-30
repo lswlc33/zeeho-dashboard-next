@@ -38,7 +38,11 @@ internal object SurfaceSnapshotSanitizer {
             }
         }
         fun state(key: String, src: Source?, vararg aliases: String) {
-            number(src,*aliases)?.takeIf { it==0.0 || it==1.0 }?.let { put(key,it.toInt()) }
+            if (src == null) return
+            number(src, *aliases)?.takeIf { it == 0.0 || it == 1.0 }?.let {
+                put(key, it.toInt())
+                statsTimes += src.time
+            }
         }
         put("updatedAt",at)
         val name=home?.data?.text("vehicleType")?.takeIf { it.isNotBlank() } ?: s.vehicle?.name

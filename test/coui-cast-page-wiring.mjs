@@ -63,7 +63,8 @@ assert.match(host, /PREVIEW_CORNER_RADIUS: androidx\.compose\.ui\.unit\.Dp = 22\
 assert.match(workspace, /cornerRadius = PREVIEW_CORNER_RADIUS/);
 assert.match(workspace, /clip\(RoundedCornerShape\(PREVIEW_CORNER_RADIUS\)\)/);
 assert.match(workspace, /if \(!previewAvailable \|\| !frameReady\)/);
-assert.ok(workspace.includes('frameReady = pageSnapshot?.firstFrame == true || castPreviewReady || actualPreviewFrame'));
+assert.ok(workspace.includes('val frameReady = if (iosOutput) previewReady else pageSnapshot?.firstFrame == true || actualPreviewFrame'));
+assert.ok(workspace.includes('frameReady = frameReady,'));
 assert.match(workspace, /labelPrimary\.copy\(alpha = 0\.05f\)/);
 assert.doesNotMatch(workspace, /backgroundWithCard/);
 assert.match(androidHost, /clipToOutline = true/);

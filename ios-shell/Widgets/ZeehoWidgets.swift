@@ -20,6 +20,8 @@ struct ZeehoVehicleEntry: TimelineEntry {
     var stats: [WidgetStatField] = []
     /// 4×2 两格统计；与大号各存一份，空数组表示用中号默认顺序。
     var mediumStats: [WidgetStatField] = []
+    var chargingStats: [WidgetStatField] = []
+    var mediumChargingStats: [WidgetStatField] = []
     /// 原生编辑面板里「隐藏统计」开关；true 时 4×4/4×2 的统计块整块不占位。
     var statsHidden = false
     /// 这一帧的数据来源（诊断用，也决定「打开面板同步」那句提示要不要出现）。
@@ -30,12 +32,16 @@ struct ZeehoVehicleEntry: TimelineEntry {
     var authorizationProof: String? = nil
 
     var presentation: WidgetVehiclePresentation {
-        // 桌面小组件过期后保留最后已知电量/充电状态，只把时间标注成过期，
-        // 与 Android 小组件「更新时间 + 可能已过期」口径一致。
+        // 过期标记以真实来源时间为准，各展示字段按同一窗口独立判断。
         var value = WidgetVehiclePresentation(snapshot: snapshot, date: date, requiresRefresh: requiresRefresh)
         value.keepsLastKnown = true
         value.freshWindow = WidgetRefreshPolicy.displayMaxAgeSeconds
         return value
+    }
+
+    /// 数字与进度条始终使用同一个可见值。
+    var visibleSOC: Double? {
+        snapshot?.vehicle?.visibleSOCPercent(at: date, maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)
     }
 
     /// 解析实际生效的深浅色。
@@ -49,11 +55,17 @@ struct ZeehoVehicleEntry: TimelineEntry {
 
     /// 该档位实际使用的统计指标：4×2 只读中号列表、4×4 只读大号列表，空则用该档默认。
     func statFields(for family: WidgetFamily) -> [WidgetStatField] {
+        // 按这一帧的时间选择，避免充电状态过期后仍沿用充电布局。
+        let charging = snapshot?.vehicle?.visibleCharging(at: date, maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds) == true
         let configured: [WidgetStatField]
         let defaults: [WidgetStatField]
         switch family {
-        case .systemLarge: configured = stats; defaults = WidgetStatField.defaultLarge
-        case .systemMedium: configured = mediumStats; defaults = WidgetStatField.defaultMedium
+        case .systemLarge:
+            configured = charging && !chargingStats.isEmpty ? chargingStats : stats
+            defaults = WidgetStatField.defaultLarge
+        case .systemMedium:
+            configured = charging && !mediumChargingStats.isEmpty ? mediumChargingStats : mediumStats
+            defaults = WidgetStatField.defaultMedium
         default: return []
         }
         let resolved = configured.filter { WidgetStatField.selectable.contains($0) }
@@ -257,19 +269,21 @@ struct ZeehoVehicleProvider: TimelineProvider {
         let interval = refresh.isValid ? TimeInterval(refresh.intervalSeconds) : refreshInterval
         let refreshAfter = now.addingTimeInterval(interval + Self.jitter(entry.snapshot?.owner.accountVINHash))
         var entries = [entry]
-        if let snapshot = entry.snapshot, let source = entry.presentation.updatedAt,
-           !entry.presentation.isStale {
-            // 未来 entry 只把数值标成「可能已过期」，不再抹掉电量/充电状态：
-            // 过期后保留最后同步值 + 更新时间，和 Android 小组件同一口径。
-            // 期限按小组件自己的展示窗口算，不能用 180 秒的会话级 expiresAt——
-            // 那会让小组件刚加上 3 分钟就显示「可能已过期」。
-            let deadline = Date(timeIntervalSince1970: Double(source) / 1000)
-                .addingTimeInterval(WidgetRefreshPolicy.displayMaxAgeSeconds)
-            if deadline > now && deadline <= refreshAfter {
-                entries.append(ZeehoVehicleEntry(date: deadline, snapshot: snapshot, requiresRefresh: true,
+        if let snapshot = entry.snapshot, let vehicle = snapshot.vehicle {
+            // 系统可能推迟或停用刷新。预排各来源的过期帧，无需再联网才能撤掉过期值。
+            let source = entry.presentation.updatedAt
+            let times = [source, vehicle.socUpdatedAt, vehicle.chargingUpdatedAt, vehicle.statsUpdatedAt]
+            for time in Set(times.compactMap { $0 }).sorted() {
+                let deadline = Date(timeIntervalSince1970: Double(time) / 1000)
+                    .addingTimeInterval(WidgetRefreshPolicy.displayMaxAgeSeconds)
+                guard deadline > now else { continue }
+                let stale = !SystemSnapshotFreshness.isFresh(source, at: deadline,
+                    maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)
+                entries.append(ZeehoVehicleEntry(date: deadline, snapshot: snapshot, requiresRefresh: stale,
                     showName: entry.showName, showTime: entry.showTime, darkMode: entry.darkMode,
-                    stats: entry.stats, mediumStats: entry.mediumStats, statsHidden: entry.statsHidden,
-                    origin: entry.origin, authorizationProof: entry.authorizationProof))
+                    stats: entry.stats, mediumStats: entry.mediumStats,
+                    chargingStats: entry.chargingStats, mediumChargingStats: entry.mediumChargingStats,
+                    statsHidden: entry.statsHidden, origin: entry.origin, authorizationProof: entry.authorizationProof))
             }
         }
         // 这是刷新请求，不是系统保证；扩展自取到新数据时会另外请求一次 reload
@@ -339,20 +353,12 @@ enum ZeehoWidgetReader {
         if let owner = owner, let value = snapshot, value.owner == owner { currentSnapshot = value }
         else { currentSnapshot = nil }
         let projected = SystemSnapshotStore.applyingDualDisplay(currentSnapshot)
-        // 充电时优先用对应尺寸的独立充电统计集；未配置则回落到该尺寸日常集合（不猜指标）。
-        // 4×4 与 4×2 各取一份顺序，尺寸之间不共享。
-        let charging = projected?.vehicle?.visibleCharging(at: date) == true
-        let dailyLarge = settings?.stats ?? []
-        let dailyMedium = settings?.mediumStats ?? []
-        let chargingLarge = settings?.chargingStats ?? []
-        let chargingMedium = settings?.mediumChargingStats ?? []
-        let preferredStats = charging && !chargingLarge.isEmpty ? chargingLarge : dailyLarge
-        let preferredMediumStats = charging && !chargingMedium.isEmpty ? chargingMedium : dailyMedium
         return ZeehoVehicleEntry(date: date, snapshot: projected, requiresRefresh: false,
             showName: showName ?? settings?.showName ?? true,
             showTime: showTime ?? settings?.showTime ?? true,
             darkMode: settings?.darkMode ?? -1,
-            stats: preferredStats, mediumStats: preferredMediumStats,
+            stats: settings?.stats ?? [], mediumStats: settings?.mediumStats ?? [],
+            chargingStats: settings?.chargingStats ?? [], mediumChargingStats: settings?.mediumChargingStats ?? [],
             statsHidden: settings?.statsHidden ?? false, origin: origin)
     }
 
@@ -532,7 +538,7 @@ struct ZeehoVehicleWidgetView: View {
                 }
                 Spacer(minLength: 4)
                 if entry.showTime {
-                    Text(WidgetStatusText.updated(v?.updatedAt, stale: presentation.isStale, now: now))
+                    Text(WidgetStatusText.updated(presentation.updatedAt, stale: presentation.isStale, now: now))
                         .font(.system(size: WidgetFont.s2Updated))
                         .foregroundColor(colors.muted)
                         .lineLimit(1)
@@ -544,7 +550,7 @@ struct ZeehoVehicleWidgetView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Spacer(minLength: 0)
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text(WidgetStatusText.soc(v, date: now))
+                    Text(WidgetStatusText.soc(entry.visibleSOC))
                         .font(.system(size: WidgetFont.s2Soc, weight: .medium))
                         .foregroundColor(colors.text)
                         .lineLimit(1)
@@ -563,7 +569,7 @@ struct ZeehoVehicleWidgetView: View {
                             .lineLimit(1)
                     }
                 }
-                SOCProgress(percent: v?.visibleSOCPercent(at: now), height: WidgetMetrics.progressHeightSmall, colors: colors)
+                SOCProgress(percent: entry.visibleSOC, height: WidgetMetrics.progressHeightSmall, colors: colors)
                     .padding(.top, 3)
                 Spacer(minLength: 0)
             }
@@ -623,7 +629,7 @@ struct ZeehoVehicleWidgetView: View {
                 }
                 Spacer(minLength: 4)
                 if entry.showTime {
-                    Text(WidgetStatusText.updated(v?.updatedAt, stale: presentation.isStale, now: now))
+                    Text(WidgetStatusText.updated(presentation.updatedAt, stale: presentation.isStale, now: now))
                         .font(.system(size: WidgetFont.mUpdated))
                         .foregroundColor(colors.muted)
                         .lineLimit(1)
@@ -641,7 +647,7 @@ struct ZeehoVehicleWidgetView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Spacer(minLength: 0)
                     HStack(alignment: .firstTextBaseline, spacing: 0) {
-                        Text(WidgetStatusText.soc(v, date: now))
+                        Text(WidgetStatusText.soc(entry.visibleSOC))
                             .font(.system(size: WidgetFont.mSoc, weight: .medium))
                             .foregroundColor(colors.text)
                             .lineLimit(1)
@@ -654,7 +660,7 @@ struct ZeehoVehicleWidgetView: View {
                     }
                     // 4×2 的电压并入状态行（Android：w_voltage GONE，拼进 w_charge）
                     chargeLine(fontSize: WidgetFont.mCharge, appendVoltage: WidgetStatusText.voltageTail(v, date: now))
-                    SOCProgress(percent: v?.visibleSOCPercent(at: now), height: WidgetMetrics.progressHeightSmall, colors: colors)
+                    SOCProgress(percent: entry.visibleSOC, height: WidgetMetrics.progressHeightSmall, colors: colors)
                         .padding(.top, 2)
                     Spacer(minLength: 0)
                 }
@@ -715,7 +721,7 @@ struct ZeehoVehicleWidgetView: View {
                 }
                 Spacer(minLength: 4)
                 if entry.showTime {
-                    Text(WidgetStatusText.updated(v?.updatedAt, stale: presentation.isStale, now: now))
+                    Text(WidgetStatusText.updated(presentation.updatedAt, stale: presentation.isStale, now: now))
                         .font(.system(size: WidgetFont.lUpdated))
                         .foregroundColor(colors.muted)
                         .lineLimit(1)
@@ -737,13 +743,14 @@ struct ZeehoVehicleWidgetView: View {
                         .padding(.leading, 4)
                 }
                 Spacer(minLength: 0)
-                if WidgetStatusText.outageDot(vehicle: v, date: now) {
+                let online = WidgetStatusText.onlineStatus(vehicle: v, date: now)
+                if online.isOnline {
                     Circle()
                         .fill(colors.dot)
                         .frame(width: 4, height: 4)
                         .padding(.trailing, 4)
                 }
-                Text(WidgetStatusText.onlineText(vehicle: v, date: now))
+                Text(online.text)
                     .font(.system(size: WidgetFont.lPill))
                     .foregroundColor(colors.muted)
             }
@@ -762,7 +769,7 @@ struct ZeehoVehicleWidgetView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Spacer(minLength: 0)
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
-                            Text(WidgetStatusText.soc(v, date: now))
+                            Text(WidgetStatusText.soc(entry.visibleSOC))
                                 .font(.system(size: WidgetFont.lSoc, weight: .medium))
                                 .foregroundColor(colors.text)
                                 .lineLimit(1)
@@ -775,7 +782,7 @@ struct ZeehoVehicleWidgetView: View {
                         }
                         chargeLine(fontSize: WidgetFont.lCharge)
                             .padding(.top, 2)
-                        SOCProgress(percent: v?.visibleSOCPercent(at: now), height: WidgetMetrics.progressHeightLarge, colors: colors)
+                        SOCProgress(percent: entry.visibleSOC, height: WidgetMetrics.progressHeightLarge, colors: colors)
                             .padding(.top, 4)
                         // 4×4 电压独立一行
                         if let tail = WidgetStatusText.voltageTail(v, date: now) {
@@ -859,7 +866,8 @@ struct ZeehoVehicleWidgetView: View {
                           valueFont: CGFloat, labelFont: CGFloat,
                           unitFont: CGFloat? = nil, color: WidgetPalette.Colors,
                           now: Date, alignedLeading: Bool = false) -> some View {
-        let value = WidgetStatValue.resolve(field, vehicle: vehicle, date: now)
+        let value = WidgetStatValue.resolve(field, vehicle: vehicle, date: now,
+            maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)
         return VStack(alignment: alignedLeading ? .leading : .center, spacing: 0) {
             Text(value.label)
                 .font(.system(size: labelFont))

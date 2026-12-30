@@ -7,6 +7,7 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import platform.CoreBluetooth.*
@@ -56,16 +57,17 @@ internal data class IosBleCharacteristicInfo(
  */
 internal class IosBleTransport {
     private val delegate = CentralDelegate()
-    private val peripheralDelegate = PeripheralDelegate()
+    private var peripheralDelegate: PeripheralDelegate? = null
     private var central: CBCentralManager? = null
     private var connectedPeripheral: CBPeripheral? = null
     private val discoveredPeripherals = LinkedHashMap<String, IosBleScannedDevice>()
     private val characteristics = LinkedHashMap<String, IosBleCharacteristicInfo>()
 
     private var onScanDevice: ((IosBleScannedDevice) -> Unit)? = null
+    private var onScanInterrupted: (() -> Unit)? = null
     private var onNotifyData: ((String, ByteArray) -> Unit)? = null
     private var onDisconnected: ((String?) -> Unit)? = null
-    private var pendingPowerOn: CancellableContinuation<Boolean>? = null
+    private var pendingPowerOn: CompletableDeferred<Boolean>? = null
     private var pendingConnect: CancellableContinuation<Boolean>? = null
     private var pendingDiscover: CancellableContinuation<List<IosBleCharacteristicInfo>>? = null
     private var pendingWrite: CancellableContinuation<Boolean>? = null
@@ -75,7 +77,9 @@ internal class IosBleTransport {
     private var pendingDiscoverPeripheral: CBPeripheral? = null
     private var pendingWriteCharacteristic: CBCharacteristic? = null
     private var pendingNotifyCharacteristic: CBCharacteristic? = null
-    private var discoverGeneration = 0
+    private var generation = 0L
+    // Central callbacks carry no attempt ID. Drain cancellation before reusing the same UUID.
+    private val disconnecting = mutableMapOf<String, CompletableDeferred<Unit>>()
 
     fun ensureCentral(): CBCentralManager {
         return central ?: CBCentralManager(delegate = delegate, queue = dispatch_get_main_queue()).also {
@@ -106,22 +110,20 @@ internal class IosBleTransport {
         val mgr = ensureCentral()
         if (mgr.state == CBManagerStatePoweredOn) return true
         if (mgr.state == CBManagerStateUnsupported || mgr.state == CBManagerStateUnauthorized) return false
-        return withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine { cont ->
-                pendingPowerOn = cont
-                cont.invokeOnCancellation { pendingPowerOn = null }
-            }
-        } ?: (mgr.state == CBManagerStatePoweredOn)
+        val power = pendingPowerOn ?: CompletableDeferred<Boolean>().also { pendingPowerOn = it }
+        return withTimeoutOrNull(timeoutMs) { power.await() } ?: (mgr.state == CBManagerStatePoweredOn)
     }
 
     fun startScan(
         serviceUuids: List<String> = emptyList(),
+        onInterrupted: () -> Unit = {},
         onDevice: (IosBleScannedDevice) -> Unit,
     ): Boolean {
         val mgr = ensureCentral()
         if (mgr.state != CBManagerStatePoweredOn) return false
         discoveredPeripherals.clear()
         onScanDevice = onDevice
+        onScanInterrupted = onInterrupted
         val uuids = serviceUuids.takeIf { it.isNotEmpty() }?.map { CBUUID.UUIDWithString(it) }
         mgr.scanForPeripheralsWithServices(
             serviceUUIDs = uuids,
@@ -131,8 +133,9 @@ internal class IosBleTransport {
     }
 
     fun stopScan() {
-        central?.stopScan()
+        if (onScanDevice != null && isPoweredOn()) central?.stopScan()
         onScanDevice = null
+        onScanInterrupted = null
     }
 
     fun scannedDevices(): List<IosBleScannedDevice> = discoveredPeripherals.values.toList()
@@ -162,40 +165,36 @@ internal class IosBleTransport {
         val mgr = ensureCentral()
         if (mgr.state != CBManagerStatePoweredOn) return null
         disconnect()
-        onNotifyData = onNotify
-        onDisconnected = onDisconnect
-        val connected = withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine { cont ->
-                pendingConnect = cont
-                pendingConnectPeripheral = peripheral
-                cont.invokeOnCancellation {
-                    if (pendingConnect === cont) { pendingConnect = null; pendingConnectPeripheral = null }
+        val attempt = generation
+        var ready = false
+        try {
+            val draining = disconnecting[peripheral.identifier.UUIDString]
+            if (draining != null && withTimeoutOrNull(timeoutMs) { draining.await() } == null) return null
+            if (attempt != generation || !isPoweredOn()) return null
+            onNotifyData = onNotify
+            onDisconnected = onDisconnect
+            val connected = withTimeoutOrNull(timeoutMs) {
+                suspendCancellableCoroutine<Boolean> { cont ->
+                    pendingConnect = cont
+                    pendingConnectPeripheral = peripheral
+                    mgr.connectPeripheral(peripheral, options = null)
                 }
-                mgr.connectPeripheral(peripheral, options = null)
             }
-        } ?: false
-        if (!connected) {
-            mgr.cancelPeripheralConnection(peripheral)
-            return null
-        }
-        connectedPeripheral = peripheral
-        peripheral.delegate = peripheralDelegate
-        characteristics.clear()
-        discoverGeneration++
-        pendingServicesCount = 0
-        return withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine { cont ->
-                pendingDiscover = cont
-                pendingDiscoverPeripheral = peripheral
-                cont.invokeOnCancellation {
-                    if (pendingDiscover === cont) {
-                        pendingDiscover = null
-                        pendingDiscoverPeripheral = null
-                        discoverGeneration++
-                    }
+            if (attempt != generation || connected != true) return null
+            peripheralDelegate = PeripheralDelegate(attempt)
+            peripheral.delegate = peripheralDelegate
+            val found = withTimeoutOrNull(timeoutMs) {
+                suspendCancellableCoroutine<List<IosBleCharacteristicInfo>> { cont ->
+                    pendingDiscover = cont
+                    pendingDiscoverPeripheral = peripheral
+                    peripheral.discoverServices(null)
                 }
-                peripheral.discoverServices(null)
             }
+            if (attempt != generation || found.isNullOrEmpty()) return null
+            ready = true
+            return found
+        } finally {
+            if (!ready && attempt == generation) disconnect()
         }
     }
 
@@ -249,6 +248,7 @@ internal class IosBleTransport {
     ): Boolean {
         val peripheral = connectedPeripheral ?: return false
         val target = findCharacteristic(characteristicUuid, serviceUuid) ?: return false
+        val attempt = generation
         val useWithResponse = when {
             withResponse && target.supportsWriteWithResponse -> true
             !withResponse && target.supportsWriteWithoutResponse -> false
@@ -277,7 +277,7 @@ internal class IosBleTransport {
                         peripheral.writeValue(nsData, forCharacteristic = target.characteristic, type = writeType)
                     }
                 } ?: false
-                if (!ok) return false
+                if (!ok || attempt != generation) return false
             }
             if (payload.isEmpty()) break
             offset = end
@@ -291,39 +291,68 @@ internal class IosBleTransport {
         return peripheral.maximumWriteValueLengthForType(type).toInt().coerceAtLeast(20)
     }
 
-    fun disconnect() {
-        val mgr = central
-        val p = connectedPeripheral
+    fun disconnect() = finishConnection(cancelPeripheral = true)
+
+    private fun finishConnection(cancelPeripheral: Boolean, reason: String? = null) {
+        generation++
+        val peripheral = connectedPeripheral ?: pendingConnectPeripheral
+        val disconnected = onDisconnected
+        val connect = pendingConnect
+        val discover = pendingDiscover
+        val write = pendingWrite
+        val notify = pendingNotify
+        peripheral?.delegate = null
+        peripheralDelegate = null
         connectedPeripheral = null
         characteristics.clear()
         onNotifyData = null
         onDisconnected = null
-        pendingWrite?.let { if (it.isActive) it.resume(false) }; pendingWrite = null; pendingWriteCharacteristic = null
-        pendingNotify?.let { if (it.isActive) it.resume(false) }; pendingNotify = null; pendingNotifyCharacteristic = null
-        if (mgr != null && p != null) {
-            mgr.cancelPeripheralConnection(p)
+        pendingConnect = null
+        pendingConnectPeripheral = null
+        pendingDiscover = null
+        pendingDiscoverPeripheral = null
+        pendingServicesCount = 0
+        pendingWrite = null
+        pendingWriteCharacteristic = null
+        pendingNotify = null
+        pendingNotifyCharacteristic = null
+        if (cancelPeripheral && peripheral != null && isPoweredOn()) {
+            disconnecting[peripheral.identifier.UUIDString] = CompletableDeferred()
+            central?.cancelPeripheralConnection(peripheral)
         }
+        // Main.immediate can re-enter the host as soon as a waiter resumes.
+        if (!cancelPeripheral) disconnected?.invoke(reason)
+        if (connect?.isActive == true) connect.resume(false)
+        if (discover?.isActive == true) discover.resume(emptyList())
+        if (write?.isActive == true) write.resume(false)
+        if (notify?.isActive == true) notify.resume(false)
     }
 
     fun close() {
         stopScan()
         disconnect()
-        pendingPowerOn?.let { if (it.isActive) it.resume(false) }; pendingPowerOn = null
-        pendingConnect?.let { if (it.isActive) it.resume(false) }; pendingConnect = null
-        pendingDiscover?.let { if (it.isActive) it.resume(emptyList()) }; pendingDiscover = null
-        pendingConnectPeripheral = null
-        pendingDiscoverPeripheral = null
-        discoverGeneration++
+        pendingPowerOn?.complete(false)
+        pendingPowerOn = null
+        disconnecting.values.toList().forEach { it.complete(Unit) }
+        disconnecting.clear()
     }
 
     private inner class CentralDelegate : NSObject(), CBCentralManagerDelegateProtocol {
         override fun centralManagerDidUpdateState(central: CBCentralManager) {
             val state = central.state
-            if (state == CBManagerStatePoweredOn) {
-                pendingPowerOn?.let { if (it.isActive) it.resume(true) }; pendingPowerOn = null
-            } else if (state == CBManagerStateUnsupported || state == CBManagerStateUnauthorized || state == CBManagerStatePoweredOff) {
-                pendingPowerOn?.let { if (it.isActive) it.resume(false) }; pendingPowerOn = null
+            if (state == CBManagerStateUnknown) return
+            val power = pendingPowerOn
+            pendingPowerOn = null
+            if (state != CBManagerStatePoweredOn) {
+                val interrupted = onScanInterrupted
+                stopScan()
+                discoveredPeripherals.clear()
+                finishConnection(cancelPeripheral = false)
+                interrupted?.invoke()
+                disconnecting.values.toList().forEach { it.complete(Unit) }
+                disconnecting.clear()
             }
+            power?.complete(state == CBManagerStatePoweredOn)
         }
 
         override fun centralManager(
@@ -332,6 +361,7 @@ internal class IosBleTransport {
             advertisementData: Map<Any?, *>,
             RSSI: NSNumber,
         ) {
+            if (onScanDevice == null) return
             val id = didDiscoverPeripheral.identifier.UUIDString
             val advName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String).orEmpty().trim()
             val name = advName.ifBlank { didDiscoverPeripheral.name.orEmpty().trim() }.ifBlank { id.take(8) }
@@ -352,10 +382,11 @@ internal class IosBleTransport {
         }
 
         override fun centralManager(central: CBCentralManager, didConnectPeripheral: CBPeripheral) {
-            if (pendingConnectPeripheral?.identifier?.UUIDString != didConnectPeripheral.identifier.UUIDString) return
+            if (pendingConnectPeripheral !== didConnectPeripheral) return
             val cont = pendingConnect ?: return
             pendingConnect = null
             pendingConnectPeripheral = null
+            connectedPeripheral = didConnectPeripheral
             if (cont.isActive) cont.resume(true)
         }
 
@@ -365,7 +396,8 @@ internal class IosBleTransport {
             didFailToConnectPeripheral: CBPeripheral,
             error: NSError?,
         ) {
-            if (pendingConnectPeripheral?.identifier?.UUIDString != didFailToConnectPeripheral.identifier.UUIDString) return
+            disconnecting.remove(didFailToConnectPeripheral.identifier.UUIDString)?.let { it.complete(Unit); return }
+            if (pendingConnectPeripheral !== didFailToConnectPeripheral) return
             val cont = pendingConnect ?: return
             pendingConnect = null
             pendingConnectPeripheral = null
@@ -378,25 +410,20 @@ internal class IosBleTransport {
             didDisconnectPeripheral: CBPeripheral,
             error: NSError?,
         ) {
-            // Ignore stale disconnect callbacks from a previously cancelled peripheral.
-            val activeId = connectedPeripheral?.identifier?.UUIDString ?: return
-            if (activeId != didDisconnectPeripheral.identifier.UUIDString) return
-            connectedPeripheral = null
-            pendingWrite?.let { if (it.isActive) it.resume(false) }; pendingWrite = null; pendingWriteCharacteristic = null
-            pendingNotify?.let { if (it.isActive) it.resume(false) }; pendingNotify = null; pendingNotifyCharacteristic = null
-            onDisconnected?.invoke(error?.localizedDescription)
+            disconnecting.remove(didDisconnectPeripheral.identifier.UUIDString)?.let { it.complete(Unit); return }
+            if (connectedPeripheral !== didDisconnectPeripheral && pendingConnectPeripheral !== didDisconnectPeripheral) return
+            finishConnection(cancelPeripheral = false, reason = error?.localizedDescription)
         }
     }
 
-    private inner class PeripheralDelegate : NSObject(), CBPeripheralDelegateProtocol {
+    private inner class PeripheralDelegate(private val attempt: Long) : NSObject(), CBPeripheralDelegateProtocol {
         override fun peripheral(peripheral: CBPeripheral, didDiscoverServices: NSError?) {
-            if (pendingDiscoverPeripheral?.identifier?.UUIDString != peripheral.identifier.UUIDString) return
+            if (attempt != generation || pendingDiscoverPeripheral !== peripheral) return
             val services = peripheral.services?.mapNotNull { it as? CBService }.orEmpty()
             if (services.isEmpty() || didDiscoverServices != null) {
                 val cont = pendingDiscover ?: return
                 pendingDiscover = null
                 pendingDiscoverPeripheral = null
-                discoverGeneration++
                 if (cont.isActive) cont.resume(emptyList())
                 return
             }
@@ -411,7 +438,7 @@ internal class IosBleTransport {
             didDiscoverCharacteristicsForService: CBService,
             error: NSError?,
         ) {
-            if (pendingDiscoverPeripheral?.identifier?.UUIDString != peripheral.identifier.UUIDString) return
+            if (attempt != generation || pendingDiscoverPeripheral !== peripheral) return
             val svcUuid = didDiscoverCharacteristicsForService.UUID.UUIDString
             val chars = didDiscoverCharacteristicsForService.characteristics?.mapNotNull { it as? CBCharacteristic }.orEmpty()
             for (ch in chars) {
@@ -432,7 +459,7 @@ internal class IosBleTransport {
                 )
             }
             pendingServicesCount = (pendingServicesCount - 1).coerceAtLeast(0)
-            if (pendingServicesCount == 0 && discoverGeneration > 0) {
+            if (pendingServicesCount == 0) {
                 val cont = pendingDiscover ?: return
                 pendingDiscover = null
                 pendingDiscoverPeripheral = null
@@ -446,7 +473,7 @@ internal class IosBleTransport {
             didUpdateValueForCharacteristic: CBCharacteristic,
             error: NSError?,
         ) {
-            if (connectedPeripheral?.identifier?.UUIDString != peripheral.identifier.UUIDString) return
+            if (attempt != generation || connectedPeripheral !== peripheral || error != null) return
             val data = didUpdateValueForCharacteristic.value ?: return
             val bytes = data.toByteArray()
             if (bytes.isNotEmpty()) {
@@ -460,7 +487,7 @@ internal class IosBleTransport {
             didUpdateNotificationStateForCharacteristic: CBCharacteristic,
             error: NSError?,
         ) {
-            if (pendingNotifyCharacteristic !== didUpdateNotificationStateForCharacteristic) return
+            if (attempt != generation || pendingNotifyCharacteristic !== didUpdateNotificationStateForCharacteristic) return
             val cont = pendingNotify ?: return
             pendingNotify = null
             pendingNotifyCharacteristic = null
@@ -473,7 +500,7 @@ internal class IosBleTransport {
             didWriteValueForCharacteristic: CBCharacteristic,
             error: NSError?,
         ) {
-            if (pendingWriteCharacteristic !== didWriteValueForCharacteristic) return
+            if (attempt != generation || pendingWriteCharacteristic !== didWriteValueForCharacteristic) return
             val cont = pendingWrite ?: return
             pendingWrite = null
             pendingWriteCharacteristic = null

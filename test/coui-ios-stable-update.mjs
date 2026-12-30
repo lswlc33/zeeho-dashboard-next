@@ -80,4 +80,57 @@ assert.match(doc, /version2\.json/);
 assert.match(doc, /stage-ios-release\.mjs/);
 assert.match(doc, /产物仓库/);
 
+// Mock only HTTP: use the iOS retry loop, bounded reader, shared model and AltStore policy.
+const { cachedJar, compileKotlinOffline } = await import("./coui-offline-kotlin-runner.mjs");
+const mirrors = compileKotlinOffline({
+  sources: [resolve(root, "app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/updates/StableReleasePolicy.kt")],
+  mainClass: "MirrorsKt",
+  extraClasspath: [
+    ...["client-mock", "client-core", "events", "http", "io", "utils", "websockets", "serialization", "sse", "websocket-serialization"]
+      .map(lib => cachedJar("io.ktor", "ktor-" + lib + "-jvm")),
+    ...["serialization-json", "serialization-core", "io-core", "io-bytestring"].map(lib => cachedJar("org.jetbrains.kotlinx", "kotlinx-" + lib + "-jvm")),
+    cachedJar("org.slf4j", "slf4j-api"),
+  ],
+  generated: { "Mirrors.kt": `
+import io.github.lswlc33.zeehocoui.updates.*
+import io.ktor.client.*
+import io.ktor.client.engine.mock.*
+import io.ktor.client.request.*
+import io.ktor.client.statement.*
+import io.ktor.http.*
+import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.*
+${model.slice(model.indexOf("public enum class ProfileUpdatePhase"), model.indexOf("public class ProfileUpdateActions"))}
+private class CiMetadata(val versionCode: Long)
+private var latestStable: StableReleaseRecord? = null
+private lateinit var client: HttpClient
+private ${ios.match(/const val MAX_PAGE_BYTES = .+/)[0]}
+${ios.slice(ios.indexOf("private suspend fun stableStatus"), ios.indexOf("override suspend fun checkUpdate"))}
+${ios.slice(ios.indexOf("private suspend fun readPage"), ios.indexOf("private fun readMetadata"))}
+fun main() = runBlocking {
+    val urls = mutableListOf<String>()
+    val valid = """{"apps":[{"bundleIdentifier":"\${StableReleasePolicy.PACKAGE_NAME}","version":"1.0","buildVersion":"7",
+        "size":10,"downloadURL":"https://lswlc33.github.io/app/a.ipa?sha256=\${"a".repeat(64)}","localizedDescription":"test"}]}"""
+    suspend fun checkSource(vararg bodies: String, build: Long = 6): ProfileUpdatePhase {
+        urls.clear()
+        client = HttpClient(MockEngine { request ->
+            urls += request.url.toString()
+            when (val source = bodies[urls.lastIndex]) {
+                "cancel" -> throw CancellationException("cancel")
+                "offline" -> throw java.io.IOException("offline")
+                "http" -> respond(valid, HttpStatusCode.NotFound)
+                else -> respond(source)
+            }
+        })
+        try { return stableStatus(ProfileUpdateModel(), CiMetadata(build)).phase } finally { client.close() }
+    }
+    check(checkSource("offline", "{}", valid) == ProfileUpdatePhase.AVAILABLE)
+    check(urls == StableReleasePolicy.MANIFESTS && latestStable?.versionCode == 7L)
+    check(checkSource("http", "bad json", "{}") == ProfileUpdatePhase.FAILED && latestStable == null)
+    check(checkSource("x".repeat(131073), valid, build = 7) == ProfileUpdatePhase.LATEST && urls.size == 2)
+    check(runCatching { checkSource("cancel", valid) }.exceptionOrNull() is CancellationException && urls.size == 1)
+}
+` },
+});
+try { mirrors.run(); } finally { mirrors.dispose(); }
 console.log('PASS ios-stable-update');

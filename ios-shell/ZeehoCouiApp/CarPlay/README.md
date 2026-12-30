@@ -10,7 +10,7 @@ The current chain publishes the iAP2 virtual accessory through DirectAccessoryTr
 - `openPreview() -> UIView` / `previewView`: attach to Compose UIView factory.
 - `onState: ((Phase, String) -> Void)?`, where Phase raw values are `Idle`, `Starting`, `Connected`, `Streaming`, `Stopping`, `Failed`.
 - `onLog: ((String) -> Void)?`
-- `onInstrumentVideo: ((Data, VideoCodec, Bool) -> Void)?`: decoded protocol output is Annex-B access unit, codec, random-access flag.
+- `onInstrumentVideo: ((CMSampleBuffer, Bool) -> Void)?`: compressed H.264 or HEVC sample with its format description and a random-access flag.
 
 ## Xcode integration required
 
@@ -20,4 +20,6 @@ Licensing notices are in `Licenses/`; the media, audio, screen, pairing and capa
 
 Protocol notes: the RTSP listener accepts up to eight control connections; each carries its own pairing parser and media session while sharing AirPlay credentials. Pair-Verify M4 is returned in plaintext; the control cipher is installed only after sending M4. Every subsequent RTSP request and response is framed through ControlCipher. Buffered parser bytes are drained after the cipher switch, and media listeners bind to the RTSP peer IPv4 address. `SETUP` requires an encrypted, authenticated session and handles verified-stream refusal with `455`; `/feedback`, `/command`, `TEARDOWN`, and unknown-method `501` follow the upstream receiver behavior.
 
-The controller invokes `onInstrumentVideo` on the main queue for each access unit; the callback is the integration boundary for the vehicle instrument sink. The CarPlay directory does not invent a vehicle protocol or silently discard frames when no sink is installed.
+`H264Surface.enqueue` builds each sample on the main queue and calls the controller before checking local display readiness. The first keyframe marks the source as streaming; it does not confirm instrument output.
+
+For local preview alone, `NativeCarPlayDelegate` leaves the sender off. Its `start-output` action can be queued before the source is ready. Once both conditions hold, the delegate forwards samples to `InstrumentCastServer` for decoding and re-encoding. A successful first send requires a frame pull, a media start and a successful transport write. It does not confirm display on the instrument.

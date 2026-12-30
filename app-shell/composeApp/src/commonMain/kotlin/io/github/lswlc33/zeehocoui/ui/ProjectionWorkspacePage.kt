@@ -75,6 +75,15 @@ import io.github.lswlc33.zeehocoui.resources.projection_mirror_title
 import io.github.lswlc33.zeehocoui.resources.projection_one_tap
 import io.github.lswlc33.zeehocoui.resources.projection_preview_empty
 import io.github.lswlc33.zeehocoui.resources.projection_preview_open
+import io.github.lswlc33.zeehocoui.resources.projection_preview_local
+import io.github.lswlc33.zeehocoui.resources.projection_prepare_picker
+import io.github.lswlc33.zeehocoui.resources.projection_output_picker
+import io.github.lswlc33.zeehocoui.resources.projection_output_listening
+import io.github.lswlc33.zeehocoui.resources.projection_output_pulled
+import io.github.lswlc33.zeehocoui.resources.projection_output_sending
+import io.github.lswlc33.zeehocoui.resources.projection_output_sent
+import io.github.lswlc33.zeehocoui.resources.projection_output_stopped
+import io.github.lswlc33.zeehocoui.resources.projection_output_wifi_missing
 import io.github.lswlc33.zeehocoui.resources.projection_preview_title
 import io.github.lswlc33.zeehocoui.resources.projection_protocol
 import io.github.lswlc33.zeehocoui.resources.projection_protocol_auto
@@ -172,6 +181,13 @@ internal fun ProjectionWorkspacePage(
     val identity = state.historyIdentity()
     var actualPreviewFrame by remember(mode, identity) { mutableStateOf(false) }
     val pageSnapshot = snapshot.request?.takeIf { it.mode == mode && it.identity == identity }?.let { snapshot }
+    val usePicker = mode == ProjectionMode.Mirror && media.usesSystemScreenCastPicker
+    val iosOutput = usePicker || mode == ProjectionMode.CarLink && ProjectionCapability.CarPlay in host.capabilities
+    val castMirror = usePicker && identity != null && (snapshot.request == null || pageSnapshot != null)
+    val castPreviewReady = castMirror && mediaSnapshot.cast.text("previewReady") == "true"
+    val castSessionActive = castMirror && mediaSnapshot.cast.text("sessionActive") == "true"
+    val previewReady = if (usePicker) castPreviewReady else pageSnapshot?.previewAvailable == true
+    val frameReady = if (iosOutput) previewReady else pageSnapshot?.firstFrame == true || actualPreviewFrame
     val catalog = remember(mediaSnapshot, host) { host.catalog() }
     val settings = remember(mediaSnapshot, host) { host.settings() }
     val protocolHosts = remember(catalog) {
@@ -205,10 +221,10 @@ internal fun ProjectionWorkspacePage(
         },
     )
 
-    LaunchedEffect(identity, mode, media.usesSystemScreenCastPicker) {
+    LaunchedEffect(identity, mode, iosOutput) {
         if (identity == null) return@LaunchedEffect
         runCatching { media.project(identity, "status") }
-        if (mode == ProjectionMode.Mirror && media.usesSystemScreenCastPicker) {
+        if (iosOutput) {
             while (true) {
                 delay(500)
                 runCatching { media.project(identity, "status") }
@@ -225,16 +241,16 @@ internal fun ProjectionWorkspacePage(
             } finally {
                 actionRunning = false
             }
-            if (!ok) {
+            if (!ok && !(iosOutput && host.snapshot.value.active)) {
                 val message = host.snapshot.value.message
-                snackbar.showSnackbar(message.ifBlank { actionFailed })
+                snackbar.showSnackbar(if (iosOutput) actionFailed else message.ifBlank { actionFailed })
             }
         }
     }
 
     suspend fun prepareRequest(): Boolean {
         val current = host.snapshot.value
-        if (current.active && current.request?.requestId != request.requestId) return host.stop()
+        if (current.active && current.request?.let { it.requestId != request.requestId || it.identity != identity } == true) return host.stop()
         return true
     }
 
@@ -244,7 +260,7 @@ internal fun ProjectionWorkspacePage(
             onDispose { historyHost?.setProjectionFullscreen(false) }
         }
         Box(Modifier.fillMaxSize().background(COUITheme.colorScheme.background)) {
-            if (pageSnapshot?.firstFrame == true || mode == ProjectionMode.Mirror && mediaSnapshot.cast.text("previewReady") == "true") {
+            if (frameReady || iosOutput && pageSnapshot?.sourceReady == true) {
                 host.Preview(Modifier.fillMaxSize())
             }
             IconButton(
@@ -295,21 +311,23 @@ internal fun ProjectionWorkspacePage(
                             }
                         },
                         icon = COUIIcons.Send,
-                        label = stringResource(if (pageSnapshot?.active == true) Res.string.projection_stop else Res.string.projection_one_tap),
+                        label = stringResource(when {
+                            pageSnapshot?.active == true -> Res.string.projection_stop
+                            usePicker -> Res.string.projection_prepare_picker
+                            else -> Res.string.projection_one_tap
+                        }),
                         enabled = host.capabilities.isNotEmpty() && !actionRunning,
                     )
                 }
         },
         content = {
             item("projection-preview") {
-                val castMirror = mode == ProjectionMode.Mirror
-                val castPreviewReady = castMirror && mediaSnapshot.cast.text("previewReady") == "true"
-                val castSessionActive = castMirror && mediaSnapshot.cast.text("sessionActive") == "true"
                 ProjectionPreviewCard(
-                    mode = mode,
-                    previewAvailable = pageSnapshot?.previewAvailable == true || castSessionActive || castPreviewReady,
-                    frameReady = pageSnapshot?.firstFrame == true || castPreviewReady || actualPreviewFrame,
-                    onOpenViewer = { if (pageSnapshot?.firstFrame == true || castPreviewReady || actualPreviewFrame) viewer = true },
+                    localPreview = iosOutput,
+                    previewAvailable = pageSnapshot?.previewAvailable == true || castSessionActive || castPreviewReady ||
+                        iosOutput && pageSnapshot?.sourceReady == true,
+                    frameReady = frameReady,
+                    onOpenViewer = { if (frameReady) viewer = true },
                     preview = { modifier -> host.PreviewWithFrameState(modifier) { actualPreviewFrame = it } },
                 )
             }
@@ -318,6 +336,7 @@ internal fun ProjectionWorkspacePage(
                     ProjectionMode.Mirror -> MirrorControls(
                         host = host,
                         media = media,
+                        pickerPrepared = pageSnapshot?.active == true,
                         actionRunning = actionRunning,
                         onRequestPermission = { runAction { if (prepareRequest()) host.requestScreenCapturePermission(request) else false } },
                         onStart = { runAction { if (prepareRequest()) host.start(request) else false } },
@@ -358,6 +377,7 @@ internal fun ProjectionWorkspacePage(
 private fun MirrorControls(
     host: io.github.lswlc33.zeehocoui.platform.ProjectionHostPort,
     media: io.github.lswlc33.zeehocoui.platform.MediaHostPort,
+    pickerPrepared: Boolean,
     actionRunning: Boolean,
     onRequestPermission: () -> Unit,
     onStart: () -> Unit,
@@ -365,9 +385,20 @@ private fun MirrorControls(
     // iOS grants screen capture through the system ReplayKit broadcast picker, which must be
     // embedded so the user can tap it; Android asks via the system consent dialog instead.
     if (media.usesSystemScreenCastPicker) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+        if (!pickerPrepared) {
+            ProjectionStepCard(
+                category = stringResource(Res.string.projection_step_permission),
+                title = stringResource(Res.string.projection_prepare_picker),
+                enabled = ProjectionCapability.ScreenCapture in host.capabilities && !actionRunning,
+                onClick = onRequestPermission,
+            )
+            return
+        }
+        PreferenceCategory(title = stringResource(Res.string.projection_step_permission))
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             media.ScreenCastPicker(Modifier.fillMaxWidth().height(56.dp))
         }
+        return
     }
     ProjectionStepCard(
         category = stringResource(Res.string.projection_step_permission),
@@ -439,13 +470,13 @@ private fun ProjectionStepCard(category: String, title: String, enabled: Boolean
 
 @Composable
 private fun ProjectionPreviewCard(
-    mode: ProjectionMode,
+    localPreview: Boolean,
     previewAvailable: Boolean,
     frameReady: Boolean,
     onOpenViewer: () -> Unit,
     preview: @Composable (Modifier) -> Unit,
 ) {
-    PreferenceCategory(title = stringResource(Res.string.projection_preview_title))
+    PreferenceCategory(title = stringResource(if (localPreview) Res.string.projection_preview_local else Res.string.projection_preview_title))
     Card(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).clickable(onClick = onOpenViewer),
         cornerRadius = PREVIEW_CORNER_RADIUS,
@@ -509,6 +540,17 @@ internal fun ProjectionLogCard(lines: List<String>, onCopy: () -> Unit, modifier
 private fun projectionLogText(line: String, time: String?): String {
     val body = if (time == null) line else line.drop(23).trim()
     val key = when (body) {
+        "output · preparing" -> Res.string.projection_hero_preparing
+        "output · picker" -> Res.string.projection_output_picker
+        "output · source-starting" -> Res.string.projection_hero_source_starting
+        "output · source-ready" -> Res.string.projection_hero_source_ready
+        "output · listening" -> Res.string.projection_output_listening
+        "output · pulled" -> Res.string.projection_output_pulled
+        "output · sending" -> Res.string.projection_output_sending
+        "output · sent" -> Res.string.projection_output_sent
+        "output · stopped" -> Res.string.projection_output_stopped
+        "output · failed" -> Res.string.projection_hero_failed
+        "output · wifi-missing" -> Res.string.projection_output_wifi_missing
         "page-open · opened" -> Res.string.proj_log_page_open
         "device-position · ready" -> Res.string.proj_log_position_ready
         "device-position · missing" -> Res.string.proj_log_position_missing

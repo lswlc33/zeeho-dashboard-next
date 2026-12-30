@@ -15,35 +15,44 @@ class StableReleasePolicyTest {
     private fun manifest(
         code: Long = 65,
         name: String = "0.22.0",
-        platform: String = "ios",
-        channel: String = "release",
         packageName: String = StableReleasePolicy.PACKAGE_NAME,
         url: String = ipa,
         digest: String = sha,
         size: Long = 42_000_000,
         notes: String = "修复地图黑屏。\n新增车机投屏。",
-        schema: Int = 1,
-    ): String = buildJsonObject {
-        put("schema", schema); put("platform", platform); put("channel", channel)
-        put("versionCode", code); put("versionName", name); put("packageName", packageName)
-        put("url", url); put("sha256", digest); put("size", size); put("notes", notes)
-        put("releasedAt", "2026-12-14T00:00:00Z")
-    }.toString()
+        duplicate: Boolean = false,
+        versionSize: Long = size,
+        versionUrl: String = url,
+    ): String {
+        val app = buildJsonObject {
+            put("bundleIdentifier", packageName); put("version", name); put("buildVersion", code.toString())
+            put("downloadURL", "$url?sha256=$digest"); put("size", size)
+            putJsonArray("versions") {
+                addJsonObject {
+                    put("buildVersion", code.toString()); put("localizedDescription", notes)
+                    put("downloadURL", "$versionUrl?sha256=$digest"); put("size", versionSize)
+                }
+            }
+        }
+        return buildJsonObject { putJsonArray("apps") { add(app); if (duplicate) add(app) } }.toString()
+    }
 
     @Test fun validManifestRoundTrips() {
         val record = StableReleasePolicy.parse(manifest())
         assertEquals(65L, record?.versionCode); assertEquals("0.22.0", record?.versionName)
-        assertEquals(ipa, record?.url); assertEquals(sha, record?.sha256); assertEquals(42_000_000L, record?.sizeBytes)
+        assertEquals("$ipa?sha256=$sha", record?.url); assertEquals(sha, record?.sha256); assertEquals(42_000_000L, record?.sizeBytes)
         assertTrue(StableReleasePolicy.isNewer(record!!, 64))
         assertFalse(StableReleasePolicy.isNewer(record, 65))
         assertFalse(StableReleasePolicy.isNewer(record, 66))
     }
 
     @Test fun rejectsManifestThatIsNotTheStableIosSource() {
-        assertNull(StableReleasePolicy.parse(manifest(platform = "android")))
-        assertNull(StableReleasePolicy.parse(manifest(channel = "prerelease")))
+        assertNull(StableReleasePolicy.parse("""{"schema":1,"platform":"ios","channel":"release"}"""))
+        assertNull(StableReleasePolicy.parse(manifest(duplicate = true)))
+        assertNull(StableReleasePolicy.parse(manifest(versionSize = 1)))
+        assertNull(StableReleasePolicy.parse(manifest(versionUrl = ipa.replace("lswlc33.github.io", "cdn.jsdelivr.net"))))
         assertNull(StableReleasePolicy.parse(manifest(packageName = "io.github.lswlc33.zeehocoui")))
-        assertNull(StableReleasePolicy.parse(manifest(schema = 2)))
+        assertNull(StableReleasePolicy.parse("""{"apps":[]}"""))
         assertNull(StableReleasePolicy.parse("[]"))
         assertNull(StableReleasePolicy.parse("not json"))
         assertNull(StableReleasePolicy.parse(manifest(code = 0)))
@@ -66,7 +75,7 @@ class StableReleasePolicyTest {
 
     @Test fun oversizedBodiesAreErrorsNotStaleResults() {
         // 响应体超限是错误，不是“已是最新”；说明超限只是这条清单无效。
-        assertFailsWith<IllegalArgumentException> { StableReleasePolicy.parse(manifest(notes = "x".repeat(70 * 1024))) }
+        assertFailsWith<IllegalArgumentException> { StableReleasePolicy.parse(manifest(notes = "x".repeat(128 * 1024))) }
         assertNull(StableReleasePolicy.parse(manifest(notes = "x".repeat(17 * 1024))))
         assertTrue(StableReleasePolicy.parse(manifest(notes = "x".repeat(16 * 1024))) != null)
     }

@@ -11,9 +11,11 @@ import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesResult
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -94,13 +96,29 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
     }
 
     val chargingStatsActive = statsSegment == WidgetStatsSegment.Charging
-    val displayedStats = remember(state.stats) { visibleWidgetStats(state.stats) }
-    val displayedMediumStats = remember(state.mediumStats) { visibleMediumStats(state.mediumStats) }
-    val displayedChargingStats = remember(state.chargingStats) { visibleChargingStats(state.chargingStats) }
-    val displayedMediumChargingStats = remember(state.mediumChargingStats, state.mediumStats) {
-        visibleMediumChargingStats(state.mediumChargingStats, state.mediumStats)
+    val canEditStats = state.enabled && !pageWideBusy && !actionBusy(SystemSurfaceActionKey.Stats)
+    val displayedStats = remember(state.stats, state.chargingStats, chargingStatsActive) {
+        if (chargingStatsActive) visibleChargingStats(state.chargingStats, state.stats) else visibleWidgetStats(state.stats)
     }
-    LaunchedEffect(controller) { runAction(notifySuccess = false, pageWide = true) { controller.synchronize() } }
+    val displayedMediumStats = remember(state.mediumStats, state.mediumChargingStats, chargingStatsActive) {
+        if (chargingStatsActive) visibleMediumChargingStats(state.mediumChargingStats, state.mediumStats)
+        else visibleMediumStats(state.mediumStats)
+    }
+    LaunchedEffect(controller) {
+        if (!controller.state.value.loaded) runAction(notifySuccess = false, pageWide = true) { controller.synchronize() }
+    }
+    LaunchedEffect(controller, app.accountEpoch, app.vehicleEpoch, state.enabled, state.liveActivityGeneration, state.keepAliveMode) {
+        if (!state.enabled) return@LaunchedEffect
+        while (true) {
+            controller.readRuntime()
+            val latest = controller.state.value
+            when {
+                latest.liveActivityOutcome == "queued" -> delay(750)
+                latest.keepAliveMode != "off" -> delay(4_000)
+                else -> return@LaunchedEffect
+            }
+        }
+    }
     LaunchedEffect(controller, app.accountEpoch, app.vehicleEpoch) {
         inFlightKeys = emptySet()
         editingSlot = null
@@ -133,9 +151,23 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                     chargingStats = chargingStats,
                     mediumStats = mediumStats,
                     mediumChargingStats = mediumChargingStats,
+                    expectedAccountEpoch = app.accountEpoch,
+                    expectedVehicleEpoch = app.vehicleEpoch,
                 )
             }
         }
+    }
+
+    fun selectStat(slot: WidgetStatSlot, field: String) {
+        val key = SystemSurfaceActionKey.Stats
+        if (slot.size == WidgetStatSize.Medium) {
+            val next = replaceMediumWidgetStat(displayedMediumStats, slot.index, field)
+            if (chargingStatsActive) return presentation(key, mediumChargingStats = next)
+            return presentation(key, mediumStats = next)
+        }
+        val next = replaceWidgetStat(displayedStats, slot.index, field)
+        if (chargingStatsActive) return presentation(key, chargingStats = next)
+        presentation(key, stats = next)
     }
 
     val themeValues = listOf(-1, 0, 1)
@@ -152,22 +184,34 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
         else -> stringResource(Res.string.widget_status_sharing_off)
     }
 
-    val liveStatusText = when {
-        !state.liveActivityAuthorized -> stringResource(Res.string.widget_status_live_denied)
-        !state.enabled || (!state.liveVehicle && !state.liveCharging) -> stringResource(Res.string.widget_status_live_off)
-        state.liveActivityOutcome in setOf("started", "updated") -> stringResource(Res.string.widget_status_live_active)
-        else -> stringResource(Res.string.widget_status_live_ready)
+    val liveStatus = when {
+        !state.enabled || (!state.liveVehicle && !state.liveCharging) -> Res.string.widget_status_live_off
+        state.liveActivityOutcome == "unavailable" -> Res.string.widget_status_live_unavailable
+        !state.liveActivityAuthorized -> Res.string.widget_status_live_denied
+        else -> when (state.liveActivityOutcome) {
+            "started", "updated" -> Res.string.widget_status_live_active
+            "queued" -> Res.string.widget_status_live_queued
+            "request_failed" -> Res.string.widget_status_live_failed
+            "source_stale" -> Res.string.widget_status_live_stale
+            "requires_foreground" -> Res.string.widget_status_live_foreground
+            "ended" -> Res.string.widget_status_live_ended
+            "disabled" -> Res.string.widget_status_live_inactive
+            "idle" -> Res.string.widget_status_live_ready
+            else -> Res.string.home_shared_unknown
+        }
     }
+    val liveStatusText = stringResource(liveStatus)
+    val liveError = liveStatus == Res.string.widget_status_live_failed || liveStatus == Res.string.widget_status_live_stale ||
+        liveStatus == Res.string.widget_status_live_denied || liveStatus == Res.string.widget_status_live_unavailable
 
-    val keepAliveStatusText = when (state.keepAliveStatus) {
-        "off" -> stringResource(Res.string.widget_keepalive_off)
-        "permission_required" -> stringResource(Res.string.widget_keepalive_need_perm)
-        "waiting_for_charge" -> stringResource(Res.string.widget_keepalive_waiting_charge)
-        "running" -> if (state.keepAliveActive) stringResource(Res.string.widget_keepalive_running)
-            else stringResource(Res.string.widget_keepalive_need_perm)
-        "system_error" -> stringResource(Res.string.widget_error)
-        else -> if (state.keepAliveMode == "charging") stringResource(Res.string.widget_keepalive_waiting_charge)
-            else stringResource(Res.string.widget_keepalive_need_perm)
+    val keepAliveError = state.keepAliveStatus == "system_error" || state.keepAliveError.isNotEmpty()
+    val keepAliveStatusText = when {
+        keepAliveError -> stringResource(Res.string.widget_keepalive_error)
+        state.keepAliveStatus == "off" -> stringResource(Res.string.widget_keepalive_off)
+        state.keepAliveStatus == "permission_required" -> stringResource(Res.string.widget_keepalive_need_perm)
+        state.keepAliveStatus == "waiting_for_charge" -> stringResource(Res.string.widget_keepalive_waiting_charge)
+        state.keepAliveStatus == "running" && state.keepAliveActive -> stringResource(Res.string.widget_keepalive_running)
+        else -> stringResource(Res.string.widget_keepalive_error)
     }
 
     val locationAuthLabel = when (state.locationAuth) {
@@ -181,6 +225,37 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
         title = stringResource(Res.string.widget_title),
         onBack = onBack,
         snackbarHostState = snackbar,
+        overlays = {
+            val slot = editingSlot
+            val medium = slot?.size == WidgetStatSize.Medium
+            val fields = if (medium) displayedMediumStats else displayedStats
+            val labels = if (medium) mediumSlotLabels else widgetSlotLabels
+            CouiBottomSheet(
+                show = slot != null && canEditStats,
+                title = stringResource(Res.string.widget_statistics),
+                subtitle = slot?.let { stringResource(labels[it.index]) },
+                onDismiss = { editingSlot = null },
+            ) {
+                RowsCard {
+                    widgetStatOptions.forEach { (field, label) ->
+                        // Legacy IDs remain readable, but the widget snapshot has no ETA or elapsed charge time.
+                        if (field == "fullAt" || field == "charged") return@forEach
+                        item(key = field) {
+                            val selected = slot != null && fields[slot.index] == field
+                            RadioButtonPreference(
+                                title = stringResource(label),
+                                selected = selected,
+                                enabled = canEditStats && slot != null,
+                                onClick = {
+                                    editingSlot = null
+                                    if (slot != null && !selected) selectStat(slot, field)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        },
     ) {
         // 1. Status overview
         item(key = "sec-status") {
@@ -208,7 +283,7 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                 item {
                     BasicComponent(
                         title = stringResource(Res.string.widget_status_live),
-                        endActions = { SurfaceTrailingText(liveStatusText, error = !state.liveActivityAuthorized) },
+                        endActions = { SurfaceTrailingText(liveStatusText, error = liveError) },
                     )
                 }
                 item {
@@ -217,7 +292,7 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                         endActions = {
                             SurfaceTrailingText(
                                 keepAliveStatusText,
-                                error = state.keepAliveMode != "off" && state.locationAuth == "denied",
+                                error = keepAliveError || (state.keepAliveMode != "off" && state.locationAuth == "denied"),
                             )
                         },
                     )
@@ -264,17 +339,21 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                 options.forEach { (mode, titleRes, hintRes) ->
                     item {
                         val selected = state.keepAliveMode == mode
+                        val canSelect = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.KeepAliveMode) &&
+                            state.supported && (mode == "off" || (state.enabled && app.account != null && app.vehicle != null))
                         val select = {
-                            if (!selected) runAction(SystemSurfaceActionKey.KeepAliveMode) { controller.setKeepAliveMode(mode) }
+                            if (!selected && canSelect) runAction(SystemSurfaceActionKey.KeepAliveMode) {
+                                controller.setKeepAliveMode(mode, app.accountEpoch, app.vehicleEpoch)
+                            }
                         }
                         BasicComponent(
                             title = stringResource(titleRes),
                             summary = stringResource(hintRes),
-                            enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.KeepAliveMode) && state.supported && state.enabled,
+                            enabled = canSelect,
                             endActions = {
                                 RadioButton(
                                     selected = selected,
-                                    enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.KeepAliveMode) && state.supported && state.enabled,
+                                    enabled = canSelect,
                                     onClick = select,
                                 )
                             },
@@ -362,16 +441,15 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                 PreferenceCategory(title = stringResource(Res.string.widget_stats_medium_title))
             }
             item(key = "card-stats-medium") {
-                val activeStats = if (chargingStatsActive) displayedMediumChargingStats else displayedMediumStats
                 RowsCard {
                     mediumSlotLabels.forEachIndexed { slotIndex, titleRes ->
-                        val fieldKey = activeStats.getOrElse(slotIndex) { widgetStatOptions.first().first }
+                        val fieldKey = displayedMediumStats[slotIndex]
                         val fieldLabel = widgetStatOptions.firstOrNull { it.first == fieldKey }?.second
                             ?: Res.string.widget_stat_total
                         item(key = "medium_$slotIndex") {
                             ArrowPreference(
                                 title = stringResource(titleRes),
-                                enabled = !pageWideBusy,
+                                enabled = canEditStats,
                                 endActions = { SurfaceTrailingText(stringResource(fieldLabel)) },
                                 onClick = { editingSlot = WidgetStatSlot(WidgetStatSize.Medium, slotIndex) },
                             )
@@ -383,16 +461,15 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                 PreferenceCategory(title = stringResource(Res.string.widget_stats_large_title))
             }
             item(key = "card-stats-large") {
-                val activeStats = if (chargingStatsActive) displayedChargingStats else displayedStats
                 RowsCard {
                     widgetSlotLabels.forEachIndexed { slotIndex, titleRes ->
-                        val fieldKey = activeStats.getOrElse(slotIndex) { widgetStatOptions.first().first }
+                        val fieldKey = displayedStats[slotIndex]
                         val fieldLabel = widgetStatOptions.firstOrNull { it.first == fieldKey }?.second
                             ?: Res.string.widget_stat_total
                         item(key = "large_$slotIndex") {
                             ArrowPreference(
                                 title = stringResource(titleRes),
-                                enabled = !pageWideBusy,
+                                enabled = canEditStats,
                                 endActions = { SurfaceTrailingText(stringResource(fieldLabel)) },
                                 onClick = { editingSlot = WidgetStatSlot(WidgetStatSize.Large, slotIndex) },
                             )
@@ -422,6 +499,7 @@ private enum class SystemSurfaceActionKey {
     ShowName,
     ShowTime,
     Theme,
+    Stats,
 }
 
 private enum class WidgetStatsSegment { Default, Charging }
@@ -476,18 +554,11 @@ internal fun visibleMediumStats(stats: List<String>): List<String> {
 }
 
 /** 4×2 充电态两格：空配置时与原生一致，回落到日常中号顺序而不是另造一套默认值。 */
-internal fun visibleMediumChargingStats(stats: List<String>, daily: List<String> = emptyList()): List<String> {
-    val allowed = widgetStatOptions.map { it.first }
-    val fallback = (daily.filter { it in allowed } + mediumStatDefaults + allowed).distinct().take(2)
-    return (stats.filter { it in allowed } + fallback + allowed).distinct().take(2)
-}
+internal fun visibleMediumChargingStats(stats: List<String>, daily: List<String>): List<String> =
+    visibleMediumStats(stats.ifEmpty { daily })
 
-/** Selecting an occupied field swaps slots, keeping the native unique-field contract. */
-internal fun visibleChargingStats(stats: List<String>): List<String> {
-    val allowed = widgetStatOptions.map { it.first }
-    val defaults = listOf("voltage", "current", "power", "soc", "range", "total")
-    return (stats.filter { it in allowed } + defaults + allowed).distinct().take(6)
-}
+internal fun visibleChargingStats(stats: List<String>, daily: List<String>): List<String> =
+    visibleWidgetStats(stats.ifEmpty { daily })
 
 /** 4×2 内选择已在另一格出现的指标时交换两格，和 4×4 的规则一致。 */
 internal fun replaceMediumWidgetStat(stats: List<String>, slot: Int, selected: String): List<String> {

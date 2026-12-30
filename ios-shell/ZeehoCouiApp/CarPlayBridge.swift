@@ -13,11 +13,23 @@ final class NativeCarPlayDelegate: NSObject, IosCarPlayDelegate {
     var onState: ((String, String) -> Void)?
     var onLog: ((String) -> Void)?
     var onPreviewState: ((String) -> Void)?
+    var onOutputState: ((String) -> Void)?
+    private var output: InstrumentCastServer?
+    private var wantsOutput = false
+    private var sourceReady = false
 
     private override init() {
         super.init()
         controller.onState = { [weak self] phase, message in
-            self?.onState?(phase.rawValue, message)
+            guard let self else { return }
+            self.sourceReady = phase == .streaming
+            if phase == .idle || phase == .stopping || phase == .failed { self.wantsOutput = false }
+            if !self.sourceReady { self.closeOutput() }
+            self.onState?(phase.rawValue, message)
+            self.startOutputIfReady()
+        }
+        controller.onInstrumentVideo = { [weak self] sample, keyframe in
+            self?.output?.appendCompressed(sample, keyframe: keyframe)
         }
         controller.onLog = { [weak self] message in
             self?.onLog?(message)
@@ -29,7 +41,10 @@ final class NativeCarPlayDelegate: NSObject, IosCarPlayDelegate {
 
     @discardableResult
     func start(options: [String: String]) -> Bool {
-        controller.start(options: options)
+        wantsOutput = false
+        sourceReady = false
+        closeOutput()
+        return controller.start(options: options)
     }
 
     @discardableResult
@@ -39,7 +54,38 @@ final class NativeCarPlayDelegate: NSObject, IosCarPlayDelegate {
 
     @discardableResult
     func action(action: String) -> Bool {
-        controller.action(action)
+        guard action == "start-output" else { return controller.action(action) }
+        wantsOutput = true
+        startOutputIfReady()
+        return true
+    }
+
+    private func startOutputIfReady() {
+        guard wantsOutput, sourceReady, output == nil else { return }
+        let sender = InstrumentCastServer()
+        output = sender
+        sender.requestKeyframe = { [weak controller] in _ = controller?.action("keyframe") }
+        sender.onOutput = { [weak self, weak sender] flags in
+            DispatchQueue.main.async {
+                guard let self, let sender, self.output === sender else { return }
+                self.onOutputState?(String(flags))
+            }
+        }
+        sender.start { [weak self, weak sender] error in
+            guard error != nil else { return }
+            DispatchQueue.main.async {
+                guard let self, let sender, self.output === sender else { return }
+                self.output = nil
+                self.wantsOutput = false
+                self.onOutputState?("failed")
+            }
+        }
+    }
+
+    private func closeOutput() {
+        output?.stop()
+        output = nil
+        onOutputState?("0")
     }
 
     func wifiPassword(ssid: String) -> String {

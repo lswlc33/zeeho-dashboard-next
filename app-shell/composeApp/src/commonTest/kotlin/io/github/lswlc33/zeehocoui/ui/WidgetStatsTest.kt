@@ -23,6 +23,29 @@ class WidgetStatsTest {
         assertEquals(listOf("tirePair", "total"), next)
         assertFailsWith<IllegalArgumentException> { replaceMediumWidgetStat(emptyList(), 2, "soc") }
     }
+    @Test fun unconfiguredChargingFollowsDailySlotsOfTheSameSize() {
+        val large = listOf("soc", "today", "last", "range", "power", "chargeState")
+        val medium = listOf("unread", "integral")
+        assertEquals(large, visibleChargingStats(emptyList(), large))
+        assertEquals(medium, visibleMediumChargingStats(emptyList(), medium))
+        assertEquals(visibleWidgetStats(emptyList()), visibleChargingStats(emptyList(), emptyList()))
+        assertEquals(visibleMediumStats(emptyList()), visibleMediumChargingStats(emptyList(), emptyList()))
+    }
+    @Test fun editingChargingSwapsInheritedSlotsAndDecouplesThemFromDailyChanges() {
+        val daily = listOf("soc", "today", "last", "range", "power", "chargeState")
+        val dailyMedium = listOf("unread", "integral")
+        val charging = replaceWidgetStat(visibleChargingStats(emptyList(), daily), 0, "chargeState")
+        val chargingMedium = replaceMediumWidgetStat(visibleMediumChargingStats(emptyList(), dailyMedium), 1, "unread")
+        assertEquals("soc", daily.first())
+        assertEquals("unread", dailyMedium.first())
+        assertEquals(listOf("chargeState", "today", "last", "range", "power", "soc"),
+            visibleChargingStats(charging, listOf("current")))
+        assertEquals(listOf("integral", "unread"), visibleMediumChargingStats(chargingMedium, listOf("voltage")))
+    }
+    @Test fun partialChargingSelectionsFillFromNativeSizeDefaultsNotDailyFields() {
+        assertEquals(visibleWidgetStats(listOf("power")), visibleChargingStats(listOf("power"), listOf("soc")))
+        assertEquals(listOf("current", "total"), visibleMediumChargingStats(listOf("current"), listOf("soc")))
+    }
     @Test fun invalidSlotsAndFieldsCannotReachNativeConfiguration() {
         assertEquals(6, visibleWidgetStats(listOf("unknown", "soc", "soc")).size)
         assertFalse("unknown" in visibleWidgetStats(listOf("unknown")))

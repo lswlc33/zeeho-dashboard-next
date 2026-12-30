@@ -107,3 +107,109 @@ assert.doesNotMatch(readFileSync(new URL('HomeEditor.kt', dir), 'utf8'), /Res\.s
 for (const file of ['DashboardPages.kt', 'SharedAndroidRoutes.kt']) {
   assert.match(readFileSync(new URL(file, dir), 'utf8'), /wsFirmware = usesWsFirmware\(state, repository\)/, file);
 }
+
+// Exercise the real iOS frame loop and short-write accounting. In-memory POSIX boundary only.
+const tcp = readFileSync(new URL("IosMeterNetworkClient.kt", new URL("../app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/", import.meta.url)), "utf8");
+const section = (source, start, end) => {
+  const from = source.indexOf(start), to = source.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, start);
+  return source.slice(from, to);
+};
+const push = section(ios, "private suspend fun handleMeterPushOta", "private suspend fun meterDisplayExchange");
+assert.match(ios, /appObservers = if .*route != "ota_push".*UIApplicationWillResignActiveNotification.*it.copy\(foreground = foreground\).*route == "ota_push" && !foreground.*discoveredMeters = emptyList\(\).*phase"\) != "data"\) handleMeterStop\(\)/s);
+assert.match(ios, /foreground = \(route != "gauge" && route != "ota_push"\) \|\|\s*UIApplication.sharedApplication.applicationState/);
+assert.match(ios, /route == "ota_push" && !state.value.foreground\) return DeviceHostResult\("STALE_RESULT"/);
+assert.match(ios, /fun handleMeterStop\(\).*meterRevision\+\+.*selectedMeterHost = null.*connected = false/s);
+for (const [name, next] of [['Scan', 'Stop'], ['Connect', 'Detect'], ['Detect', 'PickPackage']]) {
+  const method = section(ios, 'fun handleMeter' + name + '(', 'fun handleMeter' + next + '(');
+  assert.match(method, /val revision = .*meterRevision.*IosMeterNetworkClient\..*revision != meterRevision.*return DeviceHostResult\("STALE_RESULT"/s);
+}
+assert.match(push, /UIApplicationWillResignActiveNotification.*interrupted = true\s*request.cancel\(\)/s);
+assert.match(push, /withContext\(Dispatchers\.Main\.immediate\)[\s\S]*request\.ensureActive\(\)[\s\S]*withContext\(Dispatchers\.Main\.immediate\) \{\s*checkCurrent\(\)[\s\S]*updateMeterState\(progress = percent\)/);
+assert.match(push, /UIApplicationWillResignActiveNotification[\s\S]*request\.cancel\(\)[\s\S]*withContext\(Dispatchers\.IO\)[\s\S]*sendPhoneOta[\s\S]*checkCurrent\(\)\s*ota.result = "transferred"/);
+assert.match(push, /catch \(cancelled: CancellationException\) \{\s*throw cancelled[\s\S]*if \(ota.result.isEmpty\(\)\) error =[\s\S]*if \(!stale\(\)\) \{\s*if \(interrupted\) handleMeterStop\(\)\s*updateMeterState\(busy = false, phase = "", result = ota.result, error = error\)/);
+assert.match(tcp, /ota.checkCurrent\(\)\s*val rc = poll\(pfd.ptr, 1u, minOf\(remaining, 200\)\)\s*ota.checkCurrent\(\)/);
+assert.match(tcp, /if \(ota != null\) return@withContext IosMeterTcpReply\(false, error = "OUTCOME_UNKNOWN"\)/);
+const { cachedJar, compileKotlinOffline } = await import("./coui-offline-kotlin-runner.mjs");
+const frames = compileKotlinOffline({
+  sources: [], mainClass: "FramesKt", extraClasspath: [cachedJar("com.squareup.okio", "okio-jvm"),
+    ...["core", "json"].map(lib => cachedJar("org.jetbrains.kotlinx", "kotlinx-serialization-" + lib + "-jvm"))],
+  generated: { "Frames.kt": `
+import java.io.*
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import okio.Buffer
+private class AppFailure(code: String) : Exception(code)
+private fun meterOtaMd5(data: ByteArray) = "0".repeat(32)
+private fun meterModel() = "synthetic"
+${section(ios, "private fun meterOtaVersion", "private fun meterOtaMd5")}
+${section(ios, "private suspend fun sendPhoneOta", "private suspend fun handleMeterPushOta")}
+${section(tcp, "internal class IosMeterOtaTransfer", "/**")}
+private object IosMeterNetworkClient {
+    val input = Buffer()
+    val sent = mutableListOf<Int>()
+    var closed = false
+    var startBytes = Int.MAX_VALUE
+    fun openConnectedSocketInternal(host: String, port: Int, timeout: Int, ota: IosMeterOtaTransfer): Int? = 1
+    fun closeInternal(fd: Int) { closed = true }
+    fun readExactInternal(fd: Int, size: Int, timeout: Int, ota: IosMeterOtaTransfer) =
+        if (input.size < size) null else input.readByteArray(size.toLong())
+    const val POLLOUT = 4
+    fun ready(fd: Int, mask: Int, ms: Int, ota: IosMeterOtaTransfer?): Boolean { ota!!.checkCurrent(); return true }
+    inline fun ByteArray.usePinned(body: (ByteArray) -> Unit) = body(this)
+    fun ByteArray.addressOf(offset: Int) = copyOfRange(offset, size)
+    fun Int.convert() = this
+    fun send(fd: Int, bytes: ByteArray, length: Int, flags: Int): Int {
+        if (startBytes == -1) return -1
+        val frame = DataInputStream(bytes.inputStream())
+        val control = frame.readUnsignedShort(); val command = frame.readInt()
+        check(control == when (command) { 0x10000005 -> 0x0100; 0x80000004.toInt() -> 0x0102; else -> 0x0101 })
+        check(frame.readInt() == length - 10)
+        sent += command
+        if (command == 0x10000001 && startBytes < length) return startBytes.also { startBytes = -1 }
+        return length
+    }
+    ${section(tcp, "internal fun writeAllInternal", "internal fun closeInternal")}
+    ${section(tcp, "private fun writeAll(", "private fun readAvailable(")}
+}
+fun main() = runBlocking {
+    val wire = IosMeterNetworkClient
+    val progress = mutableListOf<Int>()
+    val counter = IosMeterOtaTransfer({}) { progress += it }
+    val mb = 1024L * 1024
+    for (i in 1..8192) {
+        counter.progress(i * 4096L, 32 * mb)
+        if (i == 21 * 256) check(progress.last() == 65)
+    }
+    check(progress == (1..100).toList())
+    val payload = ByteArray(4097)
+    "GEMINI".encodeToByteArray().copyInto(payload); payload[64] = 49
+    fun reply(command: Long, body: String) {
+        wire.input.writeShort(0x0102).writeInt(command.toInt()).writeInt(body.length).writeUtf8(body)
+    }
+    val yes = """{"code":"1"}"""
+    suspend fun attempt(verify: String?, startBytes: Int = Int.MAX_VALUE, cancel: Boolean = false,
+                        version: String = """{"code":"1","versionCode":"1.2"}"""): String {
+        wire.sent.clear(); wire.input.clear(); wire.closed = false; wire.startBytes = startBytes
+        reply(0x80000011, version); reply(0x80000001, yes); reply(0x80000002, yes); reply(0x80000003, yes)
+        if (verify != null) reply(0x10000004, verify)
+        val ota = IosMeterOtaTransfer({ if (cancel && wire.sent.size == 3) throw CancellationException() }) {}
+        val failure = runCatching { sendPhoneOta("synthetic", 10950, payload, ota) }.exceptionOrNull()
+        check(wire.closed && (failure is CancellationException) == cancel)
+        if (failure != null) return ota.result.ifBlank { "error" }
+        check(wire.sent == listOf(0x10000011, 0x10000001, 0x10000002, 0x10000005, 0x10000005, 0x10000003, 0x80000004.toInt()))
+        return "confirmed"
+    }
+    check(attempt(yes, version = yes) == "error" && wire.sent.size == 1)
+    check(attempt(yes, startBytes = 0) == "error")
+    check(attempt(yes, startBytes = 1) == "outcome_unknown")
+    check(attempt(yes, cancel = true) == "outcome_unknown" && wire.sent.size == 3)
+    check(attempt(null) == "outcome_unknown")
+    check(attempt("""{"code":1}""") == "outcome_unknown")
+    check(attempt("""{"code":"2"}""") == "error" && wire.sent.size == 6)
+    check(attempt(yes) == "confirmed")
+}
+` },
+});
+try { frames.run(); } finally { frames.dispose(); }
+console.log("PASS offline iOS OTA progress, partial writes, cancellation, rejection and VERIFY exchange");

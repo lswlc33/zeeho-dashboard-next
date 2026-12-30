@@ -36,6 +36,29 @@ class SurfaceSnapshotSanitizerTest {
         assertEquals(now-1_000,v.getValue("chargingUpdatedAt").jsonPrimitive.long)
         assertEquals(now-120_000,v.getValue("statsUpdatedAt").jsonPrimitive.long)
     }
+    @Test fun stateOnlySnapshotsUseTheReportingSourceAndKeepMissingStatesUnknown() {
+        for ((endpoint, key) in listOf("vehicle_home" to "lockState", "vehicle_set_info" to "seatState", "vehicle_home" to "online")) {
+            val v = snapshot(mapOf(endpoint to reply("""{"$key":0}""", 42_000)))
+            assertEquals(0, v.getValue(key).jsonPrimitive.int)
+            assertEquals(now - 42_000, v.getValue("statsUpdatedAt").jsonPrimitive.long)
+            if (key != "online") assertFalse("online" in v)
+        }
+    }
+    @Test fun mixedStateAndMeasurementTimesUseTheOldestValidContribution() {
+        val v = snapshot(mapOf(
+            "vehicle_home" to reply("""{"onlineStatus":1}""", 90_000),
+            "vehicle_set_info" to reply("""{"seatLockState":0}""", 240_000),
+            "battery_info" to reply("""{"voltage":72}""", 1_000),
+        ))
+        assertEquals(now - 240_000, v.getValue("statsUpdatedAt").jsonPrimitive.long)
+        assertEquals(1, v.getValue("online").jsonPrimitive.int)
+        assertEquals(0, v.getValue("seatState").jsonPrimitive.int)
+    }
+    @Test fun invalidStatesDoNotCreateAStatisticsTimestamp() {
+        val v = snapshot(mapOf("vehicle_home" to reply("""{"lockState":2,"seatState":-1,"onlineStatus":9}""")))
+        assertFalse("online" in v)
+        assertFalse("statsUpdatedAt" in v)
+    }
     @Test fun unrelatedFreshReplyCannotRenewExpiredBatteryOrCachedStatus() {
         val v=snapshot(mapOf("battery_info" to reply("""{"bmssoc":90,"voltage":72}""",900_000),
             "user_info" to reply("""{"unread":2}""")),AppVehicleStatus(now,soc=99.0,voltage=80.0))

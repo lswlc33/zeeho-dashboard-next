@@ -13,4 +13,5 @@ public open class IosScreenCastDelegate {
     public open fun stop(): Boolean = false
     public open fun status(): Int = 0
     public open fun hasPreviewFrame(): Boolean = false
+    public open fun outputState(): Int = 0
 }

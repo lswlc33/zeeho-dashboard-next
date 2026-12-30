@@ -4,6 +4,7 @@ import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlin.time.Clock
 
 /** Serializes one projection session and rejects results from an obsolete identity/session. */
@@ -19,6 +20,81 @@ public class ProjectionOrchestrator(
     private var activeSerial: Long = 0L
     private var activeRequest: ProjectionRequest? = null
     private var busy: Boolean = false
+
+    /** ReplayKit and CarPlay start asynchronously. Only native observations can complete a step. */
+    internal suspend fun startExternal(request: ProjectionRequest, command: suspend () -> String?): Boolean {
+        if (busy) return false
+        busy = true
+        val serial = ++operationSerial
+        activeSerial = serial
+        activeRequest = request
+        publish(request, ProjectionPhase.Preparing, stepFor(request.mode), event = "output · preparing")
+        return try {
+            val error = command()
+            if (!isCurrent(request, serial)) return false
+            if (error != null) {
+                fail(request, serial, error)
+                return false
+            }
+            mutableSnapshot.value = mutableSnapshot.value.copy(
+                phase = if (request.mode == ProjectionMode.Mirror) ProjectionPhase.AwaitingPermission else ProjectionPhase.SourceStarting,
+            )
+            true
+        } finally {
+            busy = false
+        }
+    }
+
+    /** Replace, rather than latch, all facts from the current transport. A pull and a media
+     * start can arrive in either order. Sending a frame does not confirm display on the dash. */
+    internal fun observeExternal(
+        request: ProjectionRequest,
+        sourcePhase: ProjectionPhase,
+        previewReady: Boolean,
+        listening: Boolean,
+        pulled: Boolean,
+        started: Boolean,
+        sent: Boolean,
+        outputFailed: Boolean,
+        wifi: ProjectionWifiState,
+    ) {
+        mutableSnapshot.update { current ->
+            if (activeRequest !== request || current.request != request || !current.active || current.phase == ProjectionPhase.Preparing ||
+                current.phase == ProjectionPhase.Stopping) return@update current
+            val ready = sourcePhase == ProjectionPhase.SourceReady
+            val connected = ready && !outputFailed && pulled
+            val firstFrame = connected && started && sent
+            val (phase, event) = when {
+                sourcePhase == ProjectionPhase.Idle -> ProjectionPhase.Idle to "output · stopped"
+                sourcePhase == ProjectionPhase.Failed -> ProjectionPhase.Failed to "output · failed"
+                sourcePhase == ProjectionPhase.AwaitingPermission -> sourcePhase to "output · picker"
+                !ready -> sourcePhase to "output · source-starting"
+                outputFailed -> ProjectionPhase.SourceReady to "output · failed"
+                firstFrame -> ProjectionPhase.Streaming to "output · sent"
+                connected && started -> ProjectionPhase.WaitingFirstFrame to "output · sending"
+                connected -> ProjectionPhase.Handshaking to "output · pulled"
+                started || listening -> ProjectionPhase.Connecting to "output · listening"
+                else -> ProjectionPhase.SourceReady to "output · source-ready"
+            }
+            val log = if (current.message == event) current.logs
+                else (current.logs + ProjectionLogEntry(nowMillis(), event)).takeLast(100)
+            current.copy(
+                phase = phase,
+                step = if (ready) ProjectionStep.VehicleOutput else stepFor(request.mode),
+                completedSteps = buildSet {
+                    if (ready) add(stepFor(request.mode))
+                    if (firstFrame) add(ProjectionStep.VehicleOutput)
+                },
+                sourceReady = ready,
+                previewAvailable = previewReady && (ready || sourcePhase == ProjectionPhase.SourceStarting),
+                connected = connected,
+                firstFrame = firstFrame,
+                message = event,
+                wifi = wifi,
+                logs = log,
+            )
+        }
+    }
 
     public suspend fun start(request: ProjectionRequest): Boolean {
         if (busy) return false
@@ -291,7 +367,11 @@ public class ProjectionOrchestrator(
         return state
     }
 
-    public suspend fun stop(): Boolean {
+    public suspend fun stop(): Boolean = stopWith { driver.stop(); true }
+
+    internal suspend fun stopWith(command: suspend () -> Boolean): Boolean {
+        val previous = mutableSnapshot.value
+        if (previous.phase == ProjectionPhase.Stopping) return false
         if (!busy && mutableSnapshot.value.phase == ProjectionPhase.Idle && activeRequest == null) return true
         busy = true
         val request = activeRequest
@@ -302,7 +382,7 @@ public class ProjectionOrchestrator(
             appendLog("开始停止投送")
         }
         return try {
-            driver.stop()
+            if (!command()) return false
             mutableSnapshot.value = mutableSnapshot.value.copy(
                 request = null,
                 phase = ProjectionPhase.Idle,
@@ -317,6 +397,7 @@ public class ProjectionOrchestrator(
             activeRequest = null
             true
         } finally {
+            if (mutableSnapshot.value.phase == ProjectionPhase.Stopping) mutableSnapshot.value = previous
             busy = false
         }
     }

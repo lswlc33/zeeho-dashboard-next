@@ -146,6 +146,85 @@ class SystemSurfacesControllerTest {
         assertEquals("SURFACE_ACTION_UNSUPPORTED",c.state.value.errorCode)
         c.stop()
     }
+    @Test fun removingLastAccountRevokesKeepAliveButOffNeedsNoOwner() = runTest {
+        val f = SyntheticSurfaceRepo(); val controller = f.ready()
+        controller.start(backgroundScope); runCurrent()
+        f.host.configuration = JsonObject(f.host.configuration + ("keepAliveMode" to JsonPrimitive("always")))
+        assertTrue(controller.setKeepAliveMode("always").ok)
+        assertEquals("always", controller.state.value.keepAliveMode)
+        val start = f.host.payloads.last()
+        assertEquals(Json.parseToJsonElement(f.command("refresh")).jsonObject["ownerID"], start["ownerID"])
+        assertEquals("always", start.getValue("keepAliveMode").jsonPrimitive.content)
+        f.host.payloads.clear()
+        f.repository.removeAccount(syntheticB.id)
+        f.repository.removeAccount(syntheticA.id)
+        runCurrent()
+        assertTrue(f.host.payloads.any { it["clear"] == JsonPrimitive(true) })
+        assertNull(f.host.owner)
+        assertFalse(controller.state.value.enabled)
+        assertEquals("off", controller.state.value.keepAliveMode)
+        f.host.payloads.clear()
+        assertFalse(controller.setKeepAliveMode("charging").ok)
+        assertTrue(controller.setKeepAliveMode("off").ok)
+        assertEquals(buildJsonObject { put("keepAliveMode", "off") }, f.host.payloads.single())
+        controller.stop()
+    }
+
+    @Test fun stalePresentationAndKeepAliveSelectionsNeverReachAnotherAccount() = runTest {
+        val f = SyntheticSurfaceRepo(); val controller = f.ready()
+        val old = f.repository.state.value
+        f.repository.selectAccount(syntheticB.id); f.host.payloads.clear()
+        assertEquals("STALE_RESULT", controller.setKeepAliveMode("always", old.accountEpoch, old.vehicleEpoch).code)
+        assertEquals("STALE_RESULT", controller.setPresentation(true, false, true, true, -1, emptyList(), false,
+            expectedAccountEpoch = old.accountEpoch, expectedVehicleEpoch = old.vehicleEpoch).code)
+        assertTrue(f.host.payloads.isEmpty())
+    }
+
+    @Test fun runtimeReadbackAcceptsOnlyTheCurrentOwnerAndGenerationWithoutPublishing() = runTest {
+        val f = SyntheticSurfaceRepo(); f.repository.load(); f.repository.refresh()
+        var generation = 8L
+        var outcome = "queued"
+        var switchDuringRead = false
+        val host = object : PlatformSystemSurfaces by f.host {
+            override suspend fun synchronize(payload: String): String {
+                val reply = Json.parseToJsonElement(f.host.synchronize(payload)).jsonObject
+                if (switchDuringRead) f.repository.selectAccount(syntheticB.id)
+                return buildJsonObject {
+                    reply.forEach { (key, value) -> put(key, value) }
+                    put("runtime", buildJsonObject {
+                        put("liveActivityGeneration", generation)
+                        put("liveActivityOutcome", outcome)
+                        put("liveActivityAuthorized", true); put("appGroupAvailable", true)
+                        put("keepAliveMode", "always"); put("keepAliveStatus", "system_error")
+                        put("keepAliveError", "synthetic_location_error")
+                    })
+                }.toString()
+            }
+        }
+        val controller = SystemSurfacesController(f.repository, host, f.appPlatform)
+        assertTrue(controller.setEnabled(true).ok)
+        assertEquals("queued", controller.state.value.liveActivityOutcome)
+        f.host.payloads.clear()
+        val owner = assertNotNull(f.host.owner)
+        f.host.owner = JsonObject(owner + ("scopeID" to JsonPrimitive("synthetic_other_scope")))
+        outcome = "started"; controller.readRuntime()
+        assertEquals("queued", controller.state.value.liveActivityOutcome)
+        f.host.owner = owner
+        generation = 7L; controller.readRuntime()
+        assertEquals("queued", controller.state.value.liveActivityOutcome)
+        generation = 8L; outcome = "request_failed"; controller.readRuntime()
+        assertEquals("request_failed", controller.state.value.liveActivityOutcome)
+        assertEquals("synthetic_location_error", controller.state.value.keepAliveError)
+        outcome = "queued"; controller.readRuntime()
+        assertEquals("request_failed", controller.state.value.liveActivityOutcome)
+        switchDuringRead = true; outcome = "updated"; controller.readRuntime()
+        assertEquals("request_failed", controller.state.value.liveActivityOutcome)
+        assertEquals("", controller.state.value.errorCode)
+        assertEquals(List(5) { buildJsonObject { put("readOnly", true) } }, f.host.payloads)
+        controller.readRuntime()
+        assertEquals(5, f.host.payloads.size)
+    }
+
     @Test fun dailyAndChargingStatsRemainFourIndependentGroups() = runTest {
         val f = SyntheticSurfaceRepo(); val first = f.ready()
         val dailyLarge = listOf("soc", "voltage", "power", "current", "range", "total")

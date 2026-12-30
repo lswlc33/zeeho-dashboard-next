@@ -18,6 +18,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitView
 import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.projection.ProjectionConnectionMode
 import io.github.lswlc33.zeehocoui.projection.ProjectionContent
 import io.github.lswlc33.zeehocoui.ui.MediaHomeWallpaperHost
 import io.ktor.client.HttpClient
@@ -101,7 +102,8 @@ public class IosMediaHostPort(
     private var carWithinError = ""
     private var castNetwork = IosCastNetwork("192.168.0.1", "", "", "ZEEHO")
     private var castWifiVerified = false
-    private var castBroadcastProbed = false
+    private var mirrorOwner: AppFeatureIdentity? = null
+    private var castListener = ""
     private var castLastProbeAtMs = 0L
     private val castLogs = mutableListOf<String>()
 
@@ -110,6 +112,7 @@ public class IosMediaHostPort(
         val ssid: String,
         val password: String,
         val modelId: String,
+        val channel: String = "36",
     ) {
         val profileReady: Boolean get() =
             ssid.encodeToByteArray().size in 1..32 && password.encodeToByteArray().size in 8..63 &&
@@ -732,8 +735,9 @@ public class IosMediaHostPort(
         val password = home.text("wifiPassword", "password", "wifiPwd").ifBlank {
             params["pwd"] ?: params["password"] ?: params["pass"] ?: params["psk"] ?: ""
         }
-        val model = params["modelid"] ?: params["channel"] ?: "ZEEHO"
-        return IosCastNetwork(host, ssid, password, model.ifBlank { "ZEEHO" })
+        val model = params["modelid"].orEmpty().ifBlank { "ZEEHO" }
+        val channel = home.text("wifiChannel").ifBlank { params["channel"] ?: "36" }
+        return IosCastNetwork(host, ssid, password, model, channel)
     }
 
     private fun decodeCastValue(value: String): String {
@@ -791,15 +795,28 @@ public class IosMediaHostPort(
         content: ProjectionContent?,
         args: JsonObject,
     ): Boolean {
+        // Only the owner of the previous local session may stop it after an account change.
+        if (content is ProjectionContent.FullScreenMirror && action == "stop") {
+            if (mirrorOwner != identity || screenCast?.stop() != true) return false
+            mirrorOwner = null
+            carWithinSerial++
+            castListener = ""
+            castWifiVerified = false
+            updateCastSnapshot(castNetwork)
+            return true
+        }
         if (!repository.featureIdentityCurrent(identity)) return false
         return when (content) {
             is ProjectionContent.FullScreenMirror -> screenProject(identity, action, args)
             is ProjectionContent.LocalCarLink -> carPlayProject(identity, action, args)
             is ProjectionContent.NavigationMap -> false
             null -> when (action) {
-                "status" -> { updateCarWithin(); refreshCastStatus(args); true }
+                "status" -> { updateCarWithin(); refreshCastStatus(identity, args); true }
                 "request-permission" -> screenProject(identity, "request-permission", args)
-                "stop" -> { screenCast?.stop(); carPlay?.stop(); refreshCastStatus(args); true }
+                "stop" -> {
+                    val stopped = mirrorOwner == null || project(identity, "stop", ProjectionContent.FullScreenMirror)
+                    carPlay?.stop() != false && stopped
+                }
                 "wifi-settings" -> openCastWifiSettings()
                 else -> false
             }
@@ -813,18 +830,22 @@ public class IosMediaHostPort(
         if (network != castNetwork) {
             castNetwork = network
             castWifiVerified = false
-            castBroadcastProbed = false
+            carWithinSerial++
         }
         if (!network.profileReady) {
             addCastLog("Cast Wi-Fi profile is incomplete")
             updateCastSnapshot(network)
             return false
         }
+        val serial = ++carWithinSerial
         if (!manual) {
             addCastLog("Cast Wi-Fi connect requested")
             joinCarWithinHotspot(network.ssid, network.password)
+            if (serial != carWithinSerial || !repository.featureIdentityCurrent(identity)) return false
         }
-        castWifiVerified = probeCast(network, "original")
+        val verified = probeCast(network, "original")
+        if (serial != carWithinSerial || !repository.featureIdentityCurrent(identity)) return false
+        castWifiVerified = verified
         addCastLog(if (castWifiVerified) "Vehicle cast probe succeeded" else "Vehicle cast probe did not answer")
         updateCastSnapshot(network)
         return castWifiVerified
@@ -864,15 +885,8 @@ public class IosMediaHostPort(
 
     private suspend fun screenProject(identity: AppFeatureIdentity, action: String, args: JsonObject): Boolean {
         val delegate = screenCast ?: return false
-        if (!repository.featureIdentityCurrent(identity)) return false
-        val home = repository.state.value.responses["vehicle_home"]?.data as? JsonObject
-        val source = if (args.containsKey("wifiAddress") || args.containsKey("wifiSsid") || args.containsKey("ssid")) args else (home ?: args)
-        val network = parseCastNetwork(source)
-        if (network != castNetwork) {
-            castNetwork = network
-            castWifiVerified = false
-            castBroadcastProbed = false
-        }
+        val state = delegate.status()
+        if (state == 5 || (state in 2..4 && mirrorOwner != null && mirrorOwner != identity)) return false
         val ok = when (action) {
             "status" -> true
             "request-permission", "start" -> {
@@ -882,51 +896,60 @@ public class IosMediaHostPort(
                 if (started) addCastLog("ReplayKit broadcast picker requested")
                 started
             }
-            "stop" -> {
-                val stopped = delegate.stop()
-                if (stopped) addCastLog("Screen broadcast stop requested")
-                stopped
-            }
             else -> false
         }
-        val state = delegate.status()
-        if (state == 3 && !castBroadcastProbed) {
-            castBroadcastProbed = true
-            castWifiVerified = probeCast(network, "original")
-            addCastLog(if (castWifiVerified) "Broadcast is live; vehicle cast probe succeeded" else "Broadcast is live; vehicle cast probe did not answer")
-        }
-        if (state !in setOf(3, 4, 5)) castBroadcastProbed = false
-        updateCastSnapshot(network, state)
-        return ok
+        if (!ok) return false
+        mirrorOwner = identity
+        refreshCastStatus(identity, args)
+        return repository.featureIdentityCurrent(identity)
     }
 
-    private suspend fun refreshCastStatus(args: JsonObject) {
-        val delegate = screenCast ?: return
+    private suspend fun refreshCastStatus(identity: AppFeatureIdentity, args: JsonObject) {
         val home = repository.state.value.responses["vehicle_home"]?.data as? JsonObject
         val source = if (args.containsKey("wifiAddress") || args.containsKey("wifiSsid") || args.containsKey("ssid")) args else home
-        val network = if (source != null) parseCastNetwork(source) else castNetwork
-        if (network != castNetwork && network.host.isNotBlank()) {
+        val network = parseCastNetwork(source ?: JsonObject(emptyMap()))
+        val car = carPlay?.state?.value
+        val mirror = if (mirrorOwner == identity) screenCast?.outputState() ?: 0 else 0
+        val listener = when {
+            car?.outputListening == true -> "carplay"
+            mirror and 1 != 0 -> "mirror"
+            else -> ""
+        }
+        val newListener = listener != castListener || !castNetwork.profileReady
+        if (listener != castListener || network != castNetwork) {
             castNetwork = network
+            castListener = listener
             castWifiVerified = false
-            castBroadcastProbed = false
-        }
-        val state = delegate.status()
-        val nowMs = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
-        if (state == 3 && (!castWifiVerified && (!castBroadcastProbed || nowMs - castLastProbeAtMs >= 4_000L))) {
-            castBroadcastProbed = true
-            castLastProbeAtMs = nowMs
-            castWifiVerified = probeCast(castNetwork, "original")
-            addCastLog(if (castWifiVerified) "Broadcast is live; vehicle cast probe succeeded" else "Broadcast is live; vehicle cast probe did not answer")
-        }
-        if (state !in setOf(3, 4, 5)) {
-            castBroadcastProbed = false
             castLastProbeAtMs = 0L
+            carWithinSerial++
         }
-        updateCastSnapshot(castNetwork, state)
+        val connected = car?.outputConnected == true || mirror and 2 != 0
+        if (connected) castLastProbeAtMs = 0L
+        val nowMs = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
+        val interval = if (castWifiVerified) 20_000L else 4_000L
+        if (listener.isNotEmpty() && !connected && nowMs - castLastProbeAtMs >= interval) {
+            castLastProbeAtMs = nowMs
+            if (newListener && network.profileReady) {
+                val preferences = castSettings()
+                val custom = listener == "carplay" && carPlay?.projectionSettings()?.get("wifiMode").equals("custom", true)
+                if (!custom && preferences["rememberConnection"] != "false" &&
+                    projectionConnectionMode(preferences["connectionMode"]) != ProjectionConnectionMode.ManualWifi) {
+                    connectProjection(identity, manual = false)
+                    return
+                }
+            }
+            val serial = ++carWithinSerial
+            val verified = probeCast(network, "original")
+            if (serial != carWithinSerial || !repository.featureIdentityCurrent(identity)) return
+            castWifiVerified = verified
+            addCastLog(if (verified) "Vehicle cast probe succeeded" else "Vehicle cast probe did not answer")
+        }
+        updateCastSnapshot(network)
     }
 
     private fun updateCastSnapshot(network: IosCastNetwork, state: Int = screenCast?.status() ?: 0) {
         val delegate = screenCast
+        val output = if (state == 3) delegate?.outputState() ?: 0 else 0
         val phase = when (state) {
             2 -> "starting"
             3 -> "active"
@@ -940,6 +963,12 @@ public class IosMediaHostPort(
             put("phase", phase)
             put("sessionActive", state in setOf(2, 3, 4, 5))
             put("previewReady", delegate?.hasPreviewFrame() == true)
+            put("outputListening", output and 1 != 0)
+            put("outputConnected", output and 2 != 0)
+            put("outputStarted", output and 4 != 0)
+            put("firstFrame", output and 8 != 0)
+            put("outputFailed", state == 7)
+            put("channel", network.channel)
             put("targetAvailable", delegate?.targetAvailable == true)
             put("wifiVerified", castWifiVerified)
             put("profileAvailable", delegate?.targetAvailable == true && network.profileReady)
@@ -991,7 +1020,7 @@ public class IosMediaHostPort(
     @Composable
     override fun CarLifePreview(identity: AppFeatureIdentity?, modifier: Modifier) {
         val delegate = screenCast
-        if (delegate == null) {
+        if (delegate == null || identity == null || identity != mirrorOwner) {
             Box(modifier)
             return
         }

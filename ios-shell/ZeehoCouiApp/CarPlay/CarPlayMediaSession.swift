@@ -339,6 +339,7 @@ final class CarPlayMediaSession {
         }
         connection.start()
         flushNightMode()
+        if pendingKeyFrame { _ = requestKeyFrame() }
         armFirstVideoRecovery()
     }
     var hasEventChannel: Bool { event != nil && eventCipher != nil }
@@ -358,6 +359,7 @@ final class CarPlayMediaSession {
         _ = sendCommand(["type": "requestSiri", "params": ["siriAction": 3]], label: "Siri")
     }
     /// Latest wanted day/night state; kept until the event channel can carry it.
+    private var pendingKeyFrame = false
     private var pendingNightMode: Bool?
     func setNightMode(_ night: Bool) {
         pendingNightMode = night
@@ -375,7 +377,10 @@ final class CarPlayMediaSession {
     }
     /// Asks the iPhone to encode an IDR/IRAP picture now. CarPlay only sends one keyframe at stream
     /// start, so every decoder recovery and every late browser viewer depends on this command.
-    func requestKeyFrame() -> Bool { sendCommand(["type": "forceKeyFrame"], label: CWL("关键帧请求")) }
+    func requestKeyFrame() -> Bool {
+        pendingKeyFrame = !sendCommand(["type": "forceKeyFrame"], label: CWL("关键帧请求"))
+        return !pendingKeyFrame
+    }
     /// Car-initiated command on the encrypted event channel (same framing as HID reports).
     private func sendCommand(_ command: [String: Any], label: String) -> Bool {
         guard let event, let eventCipher else { return false }
@@ -393,6 +398,7 @@ final class CarPlayMediaSession {
         }
     }
     func stop() {
+        pendingKeyFrame = false
         guard verifiedStreams == nil || eventListener != nil || timing != nil else { return }
         stopMap(resume: false)
         audio.values.forEach { $0.stop() }; audio.removeAll()

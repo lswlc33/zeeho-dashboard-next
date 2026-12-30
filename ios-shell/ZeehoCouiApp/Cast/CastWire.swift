@@ -139,6 +139,20 @@ public enum CastWire {
         }
     }
 
+    /// Drain every complete packet and normalize the retained slice for the next receive.
+    static func drain(_ bytes: Data, control: Bool, consume: (Data) throws -> Void) throws -> Data {
+        let header = control ? controlHeader : mediaHeader
+        var start = bytes.startIndex
+        while bytes.endIndex - start >= header {
+            let size = control ? Int(bytes.readI32LE(at: start + 4)) : mediaHeader + Int(bytes.readU16LE(at: start + 2))
+            if control, !(controlMin...controlMax).contains(size) { throw CodecError.invalidControlLength(size) }
+            guard bytes.endIndex - start >= size else { break }
+            try consume(bytes.subdata(in: start..<(start + size)))
+            start += size
+        }
+        return Data(bytes[start...])
+    }
+
     public static func encodeControlFrame(_ frame: ControlFrame) throws -> Data {
         let length = frame.body.count + controlHeader
         guard length <= controlMax else { throw CodecError.controlTooLarge }

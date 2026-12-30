@@ -34,11 +34,13 @@ public final class ScreenCastBridge: NSObject {
     private var previewViewHost: ScreenCastPreviewView?
 
     private let stateKey = "zeehocoui.screen-cast.state.v1"
+    private let heartbeatKey = "zeehocoui.screen-cast.heartbeat.v1"
     private let commandKey = "zeehocoui.screen-cast.command.v1"
     private let previewSeqKey = "zeehocoui.screen-cast.preview-seq.v1"
     private let previewFileName = "screen-cast-preview.jpg"
     private let extensionIdentifierKey = "ZeehoScreenCastExtensionBundleIdentifier"
     private let targetOverride: String?
+    private var previousHeartbeat: Double?
 
     @objc public init(targetBundleIdentifier: String? = nil) {
         targetOverride = targetBundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -110,6 +112,8 @@ public final class ScreenCastBridge: NSObject {
             publish(.unavailable)
             return false
         }
+        let last = status()
+        if last == .failed || last == .stopped { previousHeartbeat = sharedDefaults?.double(forKey: heartbeatKey) }
         pickerView.preferredExtension = resolvedTargetBundleIdentifier
         publish(.starting)
         return true
@@ -132,9 +136,23 @@ public final class ScreenCastBridge: NSObject {
     /// Read the extension-owned state from the dynamically resolved App Group.
     @objc public func status() -> ScreenCastBridgeState {
         guard targetAvailable else { return .unavailable }
-        guard let raw = sharedDefaults?.string(forKey: stateKey),
+        guard let defaults = sharedDefaults, let raw = defaults.string(forKey: stateKey),
               let value = State(rawValue: raw) else { return .idle }
+        let heartbeat = defaults.double(forKey: heartbeatKey)
+        if previousHeartbeat == heartbeat && (value == .failed || value == .stopped) { return .idle }
+        if [.starting, .active, .paused, .stopping].contains(value) {
+            let age = Date().timeIntervalSince1970 - heartbeat
+            guard (0...6).contains(age) else { return .stopped }
+            if let data = defaults.data(forKey: commandKey),
+               let command = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               command["action"] as? String == "stop" { return .stopping }
+        }
         return value.bridgeState
+    }
+
+    fileprivate func outputState() -> Int32 {
+        guard status() == .active else { return 0 }
+        return Int32(sharedDefaults?.integer(forKey: InstrumentCastServer.outputKey) ?? 0)
     }
 
     @objc public func refreshStatus() { publishObservedState() }
@@ -185,6 +203,7 @@ final class NativeScreenCastDelegate: IosScreenCastDelegate {
     override func start() -> Bool { bridge.start() }
     override func stop() -> Bool { bridge.stop() }
     override func status() -> Int32 { Int32(bridge.status().rawValue) }
+    override func outputState() -> Int32 { bridge.outputState() }
     override func hasPreviewFrame() -> Bool { bridge.hasPreviewFrame() }
 }
 

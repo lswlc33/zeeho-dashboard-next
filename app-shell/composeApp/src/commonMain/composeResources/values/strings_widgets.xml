@@ -75,6 +75,14 @@
     <string name="widget_status_live">Live Activities</string>
     <string name="widget_status_live_active">Active</string>
     <string name="widget_status_live_ready">Ready</string>
+    <string name="widget_status_live_queued">Pending</string>
+    <string name="widget_status_live_failed">Start failed</string>
+    <string name="widget_status_live_stale">Vehicle data expired</string>
+    <string name="widget_status_live_foreground">Open app to start</string>
+    <string name="widget_status_live_unavailable">Unsupported</string>
+    <string name="widget_status_live_ended">Ended</string>
+    <string name="widget_status_live_inactive">Inactive</string>
+    <string name="widget_keepalive_error">Location error</string>
     <string name="widget_status_live_denied">Disabled in iOS Settings</string>
     <string name="widget_status_live_off">Off</string>
     <string name="widget_keepalive_off">Off</string>

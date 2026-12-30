@@ -24,6 +24,21 @@ internal data class IosMeterTcpReply(
     val error: String = "",
 )
 
+internal class IosMeterOtaTransfer(
+    val checkCurrent: () -> Unit,
+    private val onProgress: suspend (Int) -> Unit,
+) {
+    var result = ""
+    private var lastPercent = 0
+
+    suspend fun progress(sent: Long, total: Long) {
+        val percent = (sent * 100L / total).toInt()
+        if (percent == lastPercent) return
+        lastPercent = percent
+        onProgress(percent)
+    }
+}
+
 /**
  * iOS local-network P2P / Wi-Fi Direct equivalent client for Zeeho instruments.
  * Because iOS does not expose Android's WifiP2pManager API, this client connects over the
@@ -35,15 +50,16 @@ internal object IosMeterNetworkClient {
     const val DEFAULT_PXC_PORT = 10930
     private val CANDIDATE_HOSTS = listOf("192.168.0.1", "192.168.49.1", "192.168.1.1")
 
-    internal fun openConnectedSocketInternal(host: String, port: Int, timeoutMs: Int): Int? =
-        openConnectedSocket(host, port, timeoutMs)
+    internal fun openConnectedSocketInternal(host: String, port: Int, timeoutMs: Int, ota: IosMeterOtaTransfer? = null): Int? =
+        openConnectedSocket(host, port, timeoutMs, ota = ota)
 
-    internal fun writeAllInternal(fd: Int, bytes: ByteArray, timeoutMs: Int): Boolean =
-        writeAll(fd, bytes, timeoutMs)
+    internal fun writeAllInternal(fd: Int, bytes: ByteArray, timeoutMs: Int, ota: IosMeterOtaTransfer? = null,
+                                 startsTransfer: Boolean = false): Boolean =
+        writeAll(fd, bytes, timeoutMs, ota, startsTransfer)
 
     internal fun closeInternal(fd: Int) { close(fd) }
 
-    internal fun readExactInternal(fd: Int, count: Int, timeoutMs: Int): ByteArray? {
+    internal fun readExactInternal(fd: Int, count: Int, timeoutMs: Int, ota: IosMeterOtaTransfer): ByteArray? {
         if (count <= 0) return ByteArray(0)
         val out = ByteArray(count)
         var offset = 0
@@ -51,7 +67,7 @@ internal object IosMeterNetworkClient {
         while (offset < count) {
             val remainingMs = (deadline - NSDate().timeIntervalSince1970 * 1000.0).toInt()
             if (remainingMs <= 0) return null
-            val chunk = readAvailable(fd, remainingMs, count - offset)
+            val chunk = readAvailable(fd, remainingMs, count - offset, ota)
             if (chunk.isEmpty()) return null
             chunk.copyInto(out, offset)
             offset += chunk.size
@@ -128,17 +144,17 @@ internal object IosMeterNetworkClient {
         headerLine: String?,
         data: ByteArray,
         timeoutMs: Int = 15_000,
-        onProgress: (Int) -> Unit = {},
-    ): IosMeterTcpReply = sendBinaryChunks(host, port, headerLine, data.size.toLong(), timeoutMs, onProgress) { offset, count ->
+        ota: IosMeterOtaTransfer? = null,
+    ): IosMeterTcpReply = sendBinaryChunks(host, port, headerLine, data.size.toLong(), timeoutMs, ota) { offset, count ->
         data.copyOfRange(offset.toInt(), offset.toInt() + count)
     }
 
     suspend fun sendFirmware(
-        host: String, port: Int, headerLine: String, file: FirmwareFile, onProgress: (Int) -> Unit,
+        host: String, port: Int, headerLine: String, file: FirmwareFile, ota: IosMeterOtaTransfer,
     ): IosMeterTcpReply = withContext(Dispatchers.IO) {
         val stream = fopen(file.path, "rb") ?: return@withContext IosMeterTcpReply(false, error = "FILE_READ_FAILED")
         try {
-            sendBinaryChunks(host, port, headerLine, file.bytes, 15_000, onProgress) { _, count ->
+            sendBinaryChunks(host, port, headerLine, file.bytes, 15_000, ota) { _, count ->
                 val bytes = ByteArray(count)
                 val read = bytes.usePinned { fread(it.addressOf(0), 1uL, count.convert(), stream) }
                 bytes.takeIf { read == count.toULong() }
@@ -148,28 +164,28 @@ internal object IosMeterNetworkClient {
 
     private suspend fun sendBinaryChunks(
         host: String, port: Int, headerLine: String?, total: Long, timeoutMs: Int,
-        onProgress: (Int) -> Unit, read: (Long, Int) -> ByteArray?,
+        ota: IosMeterOtaTransfer?, read: (Long, Int) -> ByteArray?,
     ): IosMeterTcpReply = withContext(Dispatchers.IO) {
-        val fd = openConnectedSocket(host, port, timeoutMs.coerceAtMost(5_000))
+        val fd = openConnectedSocket(host, port, timeoutMs.coerceAtMost(5_000), ota = ota)
             ?: return@withContext IosMeterTcpReply(false, error = "CONNECT_FAILED")
         try {
             ensureActive()
             if (!headerLine.isNullOrBlank()) {
                 val header = (if (headerLine.endsWith("\n")) headerLine else "$headerLine\n").encodeToByteArray()
-                if (!writeAll(fd, header, 3_000)) return@withContext IosMeterTcpReply(false, error = "HEADER_WRITE_FAILED")
+                if (!writeAll(fd, header, 3_000, ota, startsTransfer = true)) return@withContext IosMeterTcpReply(false, error = "HEADER_WRITE_FAILED")
             }
             var offset = 0L
-            var percent = -1
             while (offset < total) {
                 ensureActive()
                 val count = minOf(8192L, total - offset).toInt()
                 val chunk = read(offset, count) ?: return@withContext IosMeterTcpReply(false, error = "FILE_READ_FAILED")
-                if (!writeAll(fd, chunk, timeoutMs)) return@withContext IosMeterTcpReply(false, error = "DATA_WRITE_FAILED")
+                if (!writeAll(fd, chunk, timeoutMs, ota)) return@withContext IosMeterTcpReply(false, error = "DATA_WRITE_FAILED")
                 offset += count
-                val next = (offset * 100 / total).toInt()
-                if (next != percent) { percent = next; onProgress(next) }
+                ota?.progress(offset, total)
             }
-            val reply = readAvailable(fd, 3_000, maxBytes = 4096)
+            val reply = readAvailable(fd, 3_000, maxBytes = 4096, ota = ota)
+            // The offline OTA protocol has no verified transfer confirmation; raw bytes are not an ACK.
+            if (ota != null) return@withContext IosMeterTcpReply(false, error = "OUTCOME_UNKNOWN")
             IosMeterTcpReply(ok = true, text = reply.decodeToString().trim())
         } finally {
             close(fd)
@@ -256,20 +272,49 @@ internal object IosMeterNetworkClient {
         }
     }
 
-    private fun openConnectedSocket(host: String, port: Int, timeoutMs: Int, local: String? = null): Int? = memScoped {
+    private fun ready(fd: Int, events: Int, timeoutMs: Int, ota: IosMeterOtaTransfer?): Boolean = memScoped {
+        val pfd = alloc<pollfd>()
+        pfd.fd = fd
+        pfd.events = events.convert()
+        if (ota == null) return poll(pfd.ptr, 1u, timeoutMs) > 0
+        // Keep the original deadline, but never wait the full VERIFY timeout after cancellation.
+        val start = kotlin.time.TimeSource.Monotonic.markNow()
+        var remaining = timeoutMs
+        while (remaining > 0) {
+            ota.checkCurrent()
+            val rc = poll(pfd.ptr, 1u, minOf(remaining, 200))
+            ota.checkCurrent()
+            if (rc != 0) return rc > 0
+            remaining = timeoutMs - start.elapsedNow().inWholeMilliseconds.toInt()
+        }
+        false
+    }
+
+    private fun openConnectedSocket(host: String, port: Int, timeoutMs: Int, local: String? = null,
+                                    ota: IosMeterOtaTransfer? = null): Int? = memScoped {
+        ota?.checkCurrent?.invoke()
         val fd = socket(AF_INET, SOCK_STREAM, 0)
         if (fd < 0) return null
         val flags = fcntl(fd, F_GETFL, 0)
-        if (flags >= 0) fcntl(fd, F_SETFL, flags or O_NONBLOCK)
+        val nonBlocking = flags >= 0 && fcntl(fd, F_SETFL, flags or O_NONBLOCK) == 0
+        if (ota != null && !nonBlocking) {
+            close(fd)
+            return null
+        }
 
         val addr = alloc<sockaddr_in>()
         memset(addr.ptr, 0, sizeOf<sockaddr_in>().convert())
         addr.sin_family = AF_INET.convert()
+        if (local != null || ota != null) {
+            val enabled = alloc<IntVar>().apply { value = 1 }
+            if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, enabled.ptr, sizeOf<IntVar>().convert()) != 0) {
+                close(fd)
+                return null
+            }
+        }
         if (local != null) {
             addr.sin_addr.s_addr = checkNotNull(parseIpv4NetworkOrder(local))
-            val enabled = alloc<IntVar>().apply { value = 1 }
-            if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, enabled.ptr, sizeOf<IntVar>().convert()) != 0 ||
-                bind(fd, addr.ptr.reinterpret(), sizeOf<sockaddr_in>().convert()) != 0) {
+            if (bind(fd, addr.ptr.reinterpret(), sizeOf<sockaddr_in>().convert()) != 0) {
                 close(fd)
                 return null
             }
@@ -289,11 +334,13 @@ internal object IosMeterNetworkClient {
             return null
         }
 
-        val pfd = alloc<pollfd>()
-        pfd.fd = fd
-        pfd.events = POLLOUT.convert()
-        val ready = poll(pfd.ptr, 1u, timeoutMs)
-        if (ready <= 0) {
+        val connected = try {
+            ready(fd, POLLOUT, timeoutMs, ota)
+        } catch (failure: Exception) {
+            close(fd)
+            throw failure
+        }
+        if (!connected) {
             close(fd)
             return null
         }
@@ -307,32 +354,28 @@ internal object IosMeterNetworkClient {
         fd
     }
 
-    private fun writeAll(fd: Int, bytes: ByteArray, timeoutMs: Int): Boolean = memScoped {
+    private fun writeAll(fd: Int, bytes: ByteArray, timeoutMs: Int, ota: IosMeterOtaTransfer? = null,
+                         startsTransfer: Boolean = false): Boolean {
         var sent = 0
         bytes.usePinned { pinned ->
             while (sent < bytes.size) {
-                val pfd = alloc<pollfd>()
-                pfd.fd = fd
-                pfd.events = POLLOUT.convert()
-                if (poll(pfd.ptr, 1u, timeoutMs) <= 0) return false
+                if (!ready(fd, POLLOUT, timeoutMs, ota)) return false
                 val n = send(fd, pinned.addressOf(sent), (bytes.size - sent).convert(), 0)
                 if (n <= 0) return false
+                if (startsTransfer && sent == 0) ota?.result = "outcome_unknown"
                 sent += n.toInt()
             }
         }
-        true
+        return true
     }
 
-    private fun readAvailable(fd: Int, timeoutMs: Int, maxBytes: Int): ByteArray = memScoped {
-        val pfd = alloc<pollfd>()
-        pfd.fd = fd
-        pfd.events = POLLIN.convert()
-        if (poll(pfd.ptr, 1u, timeoutMs) <= 0) return ByteArray(0)
+    private fun readAvailable(fd: Int, timeoutMs: Int, maxBytes: Int, ota: IosMeterOtaTransfer? = null): ByteArray {
+        if (!ready(fd, POLLIN, timeoutMs, ota)) return ByteArray(0)
         val buf = ByteArray(maxBytes)
         val n = buf.usePinned { pinned ->
             recv(fd, pinned.addressOf(0), maxBytes.convert(), 0)
         }
-        if (n <= 0) ByteArray(0) else buf.copyOf(n.toInt())
+        return if (n <= 0) ByteArray(0) else buf.copyOf(n.toInt())
     }
 
     private fun parseIpv4NetworkOrder(host: String): UInt? {

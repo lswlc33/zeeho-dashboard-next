@@ -8,6 +8,8 @@ const project=read('ZeehoCouiApp.xcodeproj/project.pbxproj');
 const scheme=read('ZeehoCouiApp.xcodeproj/xcshareddata/xcschemes/ZeehoCouiApp.xcscheme');
 const baseConfig=read('Configuration/Base.xcconfig');
 const source=read('BroadcastUpload/SampleHandler.swift');
+const sender=read('ZeehoCouiApp/Cast/InstrumentCastServer.swift');
+const screen=read('ZeehoCouiApp/ScreenCastBridge.swift');
 const info=read('BroadcastUpload/Info.plist');
 const extensionEntitlements=read('BroadcastUpload/BroadcastUpload.entitlements');
 const appEntitlements=read('Entitlements/App.entitlements');
@@ -54,6 +56,11 @@ const broadcastSources=object(broadcastSourcesId);
 
 const sampleRef=fileReference('SampleHandler.swift','SampleHandler.swift');
 const castWireRef=fileReference('CastWire.swift','Cast/CastWire.swift');
+const senderBuilds=buildFilesFor(fileReference('InstrumentCastServer.swift','Cast/InstrumentCastServer.swift'));
+assert.equal(senderBuilds.length,2);
+for(const phase of [broadcastSources,hostSources]) {
+  assert.equal(senderBuilds.filter(id=>listOf(phase,'files').includes(id)).length,1);
+}
 const sampleBuild=buildFilesFor(sampleRef);
 const castWireBuilds=buildFilesFor(castWireRef);
 assert.ok(sampleBuild.some(id=>listOf(broadcastSources,'files').includes(id)),'SampleHandler.swift is not in Broadcast Upload Sources');
@@ -97,6 +104,14 @@ assert.match(source,/ScreenCastShared\.publish\("active"\)/,'extension must publ
 assert.match(source,/stopRequested\(after: self\.startedAt\)/,'extension must consume host stop requests');
 assert.match(source,/zeehocoui\.screen-cast\.state\.v1/,'extension must use the host state key');
 assert.match(scheme,/BlueprintName="BroadcastUpload"/);
-for(const token of ['ReplayKit','NWListener','CastWire.portControl','CastWire.portMedia','CastWire.portData','VTCompressionSessionCreate','VTCompressionSessionEncodeFrame','cmdConfigure','cmdHeartbeatA','cmdHeartbeatB','cmdViewConfig','cmdStart','cmdPullFrame','msgClientInfoRequest','msgSerialCheck']) assert.ok(source.includes(token),'missing sender implementation evidence: '+token);
-assert.ok(source.includes('No fabricated identity/authorization'));
+for (const token of ['import ReplayKit','InstrumentCastServer()', 'server.onOutput = ScreenCastShared.output', 'server.onPreview', 'server.stopLocked()', 'timer.cancel()', 'ScreenCastShared.heartbeat()']) assert.ok(source.includes(token),token);
+for (const token of ['InstrumentCastServer.outputKey','zeehocoui.screen-cast.heartbeat.v1']) assert.ok(source.includes(token) && screen.includes(token), token);
+assert.match(screen,/guard status\(\) == \.active else \{ return 0 \}/);
+assert.match(screen,/guard \(0\.\.\.6\)\.contains\(age\) else \{ return \.stopped \}/);
+for(const token of ['NWListener','CastWire.portControl','CastWire.portMedia','CastWire.portData','VTCompressionSessionCreate','VTCompressionSessionEncodeFrame','cmdConfigure','cmdHeartbeatA','cmdHeartbeatB','cmdViewConfig','cmdStart','cmdPullFrame','msgClientInfoRequest','msgSerialCheck']) assert.ok(sender.includes(token),'missing sender implementation evidence: '+token);
+assert.ok(sender.includes('No fabricated identity/authorization'));
+for (const token of ['CastWire.drain(bytes', 'buffer: remainder', 'self.connections[channel] === connection', 'self.generation == generation', 'self.connections["data"] === connection', 'pendingDataPulls = 0','sentFirstFrame = false','pulled = false', 'self.flushPendingDataPull()']) assert.ok(sender.includes(token),token);
+const completion = sender.slice(sender.indexOf('connection.send(content: payload,'),sender.indexOf('private func annexB'));
+assert.match(completion,/contentProcessed[\s\S]*self\.generation == generation[\s\S]*guard error == nil else[\s\S]*self\.sentFirstFrame = true[\s\S]*self\.publish\(\)/);
+assert.equal(sender.match(/sentFirstFrame = true/g)?.length,1);
 console.log(JSON.stringify({ok:true,target:'Broadcast Upload Extension',checks:['host-target','extension-target','sources-phase','embed-and-code-sign','host-dependency','bundle-id','extension-metadata','app-group','framework-linking','scheme'],scope:'static PBX/source contract only; does not compile Swift or verify signed IPA/runtime behavior'}));

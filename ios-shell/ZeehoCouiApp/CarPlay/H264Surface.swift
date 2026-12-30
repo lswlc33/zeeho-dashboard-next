@@ -227,7 +227,7 @@ final class H264Surface: UIView {
         return description
     }
 
-    func enqueue(accessUnit: Data, codec: VideoCodec) throws {
+    func enqueue(accessUnit: Data, codec: VideoCodec, onSample: (CMSampleBuffer, Bool) -> Void) throws {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !suspended else { return }
         let units = try AnnexB.units(in: accessUnit)
@@ -256,6 +256,26 @@ final class H264Surface: UIView {
             if !awaitingKeyframe { awaitingKeyframe = true; onKeyframeNeeded?(CWL("缺少参数集")) }
             return
         }
+        let bytes = try AnnexB.lengthPrefixed(picture)
+        var block: CMBlockBuffer?
+        var status = CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
+            blockLength: bytes.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
+            offsetToData: 0, dataLength: bytes.count, flags: 0, blockBufferOut: &block)
+        guard status == noErr, let block else { throw ProtocolError.malformed(CWL("无法分配视频缓冲区")) }
+        status = bytes.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes.count) }
+        guard status == noErr else { throw ProtocolError.malformed(CWL("无法写入视频缓冲区")) }
+        var sample: CMSampleBuffer?
+        var size = bytes.count
+        var timing = CMSampleTimingInfo(duration: .invalid,
+            presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        status = CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
+            sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+            sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample)
+        guard status == noErr, let sample else { throw ProtocolError.malformed(CWL("无法创建视频帧")) }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] {
+            attachments.first?[kCMSampleAttachmentKey_DisplayImmediately] = true
+        }
+        onSample(sample, keyframe)
         let now = ProcessInfo.processInfo.systemUptime
         if rendererNeedsRecovery {
             // During lock transitions the decoder may stay unavailable for a short time.
@@ -280,25 +300,6 @@ final class H264Surface: UIView {
         if awaitingKeyframe {
             guard keyframe else { return }
             awaitingKeyframe = false
-        }
-        let bytes = try AnnexB.lengthPrefixed(picture)
-        var block: CMBlockBuffer?
-        var status = CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
-            blockLength: bytes.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
-            offsetToData: 0, dataLength: bytes.count, flags: 0, blockBufferOut: &block)
-        guard status == noErr, let block else { throw ProtocolError.malformed(CWL("无法分配视频缓冲区")) }
-        status = bytes.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes.count) }
-        guard status == noErr else { throw ProtocolError.malformed(CWL("无法写入视频缓冲区")) }
-        var sample: CMSampleBuffer?
-        var size = bytes.count
-        var timing = CMSampleTimingInfo(duration: .invalid,
-            presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
-        status = CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
-            sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
-            sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample)
-        guard status == noErr, let sample else { throw ProtocolError.malformed(CWL("无法创建视频帧")) }
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] {
-            attachments.first?[kCMSampleAttachmentKey_DisplayImmediately] = true
         }
         pending.append((sample, bytes.count)); pendingBytes += bytes.count
         // Retain dependent compressed frames until the decoder is ready. Dropping

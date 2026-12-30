@@ -19,6 +19,15 @@
     <string name="projection_step_permission">Screen recording permission</string>
     <string name="projection_step_source">Start phone source</string>
     <string name="projection_step_output">Start vehicle output</string>
+    <string name="projection_preview_local">Local preview</string>
+    <string name="projection_prepare_picker">Prepare screen broadcast</string>
+    <string name="projection_output_picker">Tap the system broadcast button and choose Start Broadcast.</string>
+    <string name="projection_output_listening">Waiting for the instrument to request a frame</string>
+    <string name="projection_output_pulled">Frame requested. Waiting for the media session to start.</string>
+    <string name="projection_output_sending">Frame requested. Waiting for the first frame to finish sending.</string>
+    <string name="projection_output_sent">First frame sent. Display on the instrument is unconfirmed.</string>
+    <string name="projection_output_stopped">Projection stopped</string>
+    <string name="projection_output_wifi_missing">Wi-Fi name missing. Check the vehicle hotspot or custom network settings.</string>
     <string name="projection_preview_title">Vehicle preview</string>
     <string name="projection_preview_empty">The horizontal preview will appear here</string>
     <string name="projection_preview_open">Open landscape view</string>

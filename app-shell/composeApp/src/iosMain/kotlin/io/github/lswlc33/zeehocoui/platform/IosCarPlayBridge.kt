@@ -17,6 +17,7 @@ public interface IosCarPlayDelegate {
     public var onState: ((String, String) -> Unit)?
     public var onLog: ((String) -> Unit)?
     public var onPreviewState: ((String) -> Unit)?
+    public var onOutputState: ((String) -> Unit)?
     public fun start(options: Map<String, String>): Boolean
     public fun stop(): Boolean
     public fun action(action: String): Boolean
@@ -37,6 +38,16 @@ public class IosNativeCarPlayBridge(private val delegate: IosCarPlayDelegate) : 
         }
         delegate.onLog = { line ->
             mutable.value = mutable.value.copy(logs = (mutable.value.logs + line).takeLast(50))
+        }
+        delegate.onOutputState = { state ->
+            val flags = state.toIntOrNull() ?: 0
+            mutable.value = mutable.value.copy(
+                outputListening = flags and 1 != 0,
+                outputConnected = flags and 2 != 0,
+                outputStarted = flags and 4 != 0,
+                firstFrame = flags and 8 != 0,
+                outputFailed = state == "failed",
+            )
         }
         delegate.onPreviewState = { ready ->
             val next = ready == "true"

@@ -22,7 +22,7 @@ enum WidgetRefreshPolicy {
     static let displayMaxAgeSeconds: Double = 45 * 60
     /// 宿主快照还算新鲜时直接渲染，省掉一次网络等待；
     /// 超过这个年龄就说明它已经不代表当前车况，应让扩展自取先试。
-    /// 与刷新节奏对齐：最多展示 5 分钟前的快照，之后每轮都等网络拿最新值。
+    /// 5 分钟只用于决定是否先等网络，不是桌面字段的过期时间。
     static let freshSnapshotSeconds: Double = 5 * 60
     /// 快照不新鲜时的自取宽限：到点仍没取到就回落到旧快照，不能变成空提示。
     static let staleSnapshotGraceSeconds: Double = 2.5
@@ -147,38 +147,40 @@ struct WidgetStatValue {
     let value: String
     let unit: String
 
-    /// 按指标从快照取值；`tirePair` 在两颗传感器都缺时让位总里程（Android 9.7 同款规则）。
+    /// 桌面统一传入展示窗口；实时活动保留共享层的车况和慢统计各自的默认时效。
     static func resolve(_ field: WidgetStatField, vehicle: SystemVehicleSnapshot?,
-                        date: Date = Date()) -> WidgetStatValue {
+                        date: Date = Date(), maxAgeSeconds: Double? = nil) -> WidgetStatValue {
         guard let vehicle = vehicle else { return WidgetStatValue(label: field.title, value: "—", unit: "") }
         func km(_ value: Double?) -> String { value.map { String(format: "%.1f", $0) } ?? "—" }
         func bar(_ value: Double?) -> String { value.map { String(format: "%.1f", $0) } ?? "—" }
         func num(_ value: Double?, _ decimals: Int = 0) -> String {
             value.map { String(format: "%.\(decimals)f", $0) } ?? "—"
         }
-        let statsFresh = vehicle.visibleStatistics(at: date)
+        let vehicleWindow = maxAgeSeconds ?? SystemSnapshotFreshness.vehicleMaxAgeSeconds
+        let statsFresh = SystemSnapshotFreshness.isFresh(vehicle.statsUpdatedAt, at: date,
+            maxAgeSeconds: maxAgeSeconds ?? SystemSnapshotFreshness.widgetStatsMaxAgeSeconds)
         switch field {
         case .today: return WidgetStatValue(label: field.title, value: statsFresh ? km(vehicle.todayMileKm) : "—", unit: "km")
         case .last: return WidgetStatValue(label: field.title, value: statsFresh ? km(vehicle.lastMileKm) : "—", unit: "km")
         case .duration: return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.lastRideMinutes) : "—", unit: "分")
         case .total: return WidgetStatValue(label: field.title, value: statsFresh ? km(vehicle.totalMileKm) : "—", unit: "km")
-        case .soc: return WidgetStatValue(label: field.title, value: num(vehicle.visibleSOCPercent(at: date)), unit: "%")
+        case .soc: return WidgetStatValue(label: field.title, value: num(vehicle.visibleSOCPercent(at: date, maxAgeSeconds: vehicleWindow)), unit: "%")
         case .range: return WidgetStatValue(label: field.title, value: statsFresh ? km(vehicle.rangeKm) : "—", unit: "km")
-        case .voltage: return WidgetStatValue(label: field.title, value: num(vehicle.visibleVoltage(at: date), 1), unit: "V")
+        case .voltage: return WidgetStatValue(label: field.title, value: num(statsFresh ? vehicle.voltage : nil, 1), unit: "V")
         case .current:
             let rate = vehicle.dualDisplay == true ? 2.0 : 1.0
             return WidgetStatValue(label: field.title,
-                value: num(vehicle.visibleCurrent(at: date).map { $0 * rate }, 1), unit: "A")
+                value: num((statsFresh ? vehicle.current : nil).map { $0 * rate }, 1), unit: "A")
         case .power:
             let rate = vehicle.dualDisplay == true ? 2.0 : 1.0
-            let watts = vehicle.visiblePower(at: date).map { $0 * rate }
+            let watts = (statsFresh ? vehicle.power : nil).map { $0 * rate }
             if let watts = watts, abs(watts) >= 1000 {
                 return WidgetStatValue(label: field.title, value: String(format: "%.1f", watts / 1000), unit: "kW")
             }
             return WidgetStatValue(label: field.title, value: num(watts), unit: "W")
         case .chargeState:
             let text: String
-            switch vehicle.visibleCharging(at: date) {
+            switch vehicle.visibleCharging(at: date, maxAgeSeconds: vehicleWindow) {
             case .some(true): text = "充电中"
             case .some(false): text = "未充电"
             case .none: text = "—"
@@ -189,21 +191,21 @@ struct WidgetStatValue {
             return WidgetStatValue(label: field.title, value: "—", unit: "")
         case .charged: return WidgetStatValue(label: field.title, value: "—", unit: "分")
         case .tireFront:
-            return WidgetStatValue(label: field.title, value: vehicle.visibleTires(at: date) ? bar(vehicle.tireFrontBar) : "—", unit: "bar")
+            return WidgetStatValue(label: field.title, value: statsFresh ? bar(vehicle.tireFrontBar) : "—", unit: "bar")
         case .tireRear:
-            return WidgetStatValue(label: field.title, value: vehicle.visibleTires(at: date) ? bar(vehicle.tireRearBar) : "—", unit: "bar")
+            return WidgetStatValue(label: field.title, value: statsFresh ? bar(vehicle.tireRearBar) : "—", unit: "bar")
         case .tirePair:
             // 两颗传感器都没上报 → 让位总里程（只有「都缺」才让位，缺一侧仍显示「—」，同 Android）。
             guard vehicle.hasTirePressure else {
                 return WidgetStatValue(label: "总里程", value: statsFresh ? km(vehicle.totalMileKm) : "—", unit: "km")
             }
-            let front = vehicle.visibleTires(at: date) ? bar(vehicle.tireFrontBar) : "—"
-            let rear = vehicle.visibleTires(at: date) ? bar(vehicle.tireRearBar) : "—"
+            let front = statsFresh ? bar(vehicle.tireFrontBar) : "—"
+            let rear = statsFresh ? bar(vehicle.tireRearBar) : "—"
             return WidgetStatValue(label: field.title, value: "\(front) / \(rear)", unit: "")
         case .tireTempFront:
-            return WidgetStatValue(label: field.title, value: vehicle.visibleTires(at: date) ? num(vehicle.tireFrontTemp) : "—", unit: "°C")
+            return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.tireFrontTemp) : "—", unit: "°C")
         case .tireTempRear:
-            return WidgetStatValue(label: field.title, value: vehicle.visibleTires(at: date) ? num(vehicle.tireRearTemp) : "—", unit: "°C")
+            return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.tireRearTemp) : "—", unit: "°C")
         case .integral: return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.integral) : "—", unit: "分")
         case .unread: return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.unread.map(Double.init)) : "—", unit: "条")
         }
@@ -217,7 +219,7 @@ enum WidgetStatusText {
     ///
     /// **不能用 `SystemSnapshotFreshness.vehicleMaxAgeSeconds`（180 秒）**：WidgetKit 由系统
     /// 按十几分钟一次的节奏唤醒，180 秒判会让刚同步/刚自己拉到的数据一渲染就掉成「--」，
-    /// 用户看到的是「小组件永远空白」。Android 小组件同样是 30 分钟口径（BaseWidget.updated()）。
+    /// 用户看到的是「小组件永远空白」。
     /// 这里统一传给 Shared 的 visible* 方法，替代 1.1.17 里那条被废掉的 keepsLastKnown 路。
     private static let freshWindow = WidgetRefreshPolicy.displayMaxAgeSeconds
 
@@ -254,24 +256,26 @@ enum WidgetStatusText {
         default: return nil
         }
     }
-    /// 在线文案：只有明确的离线（0）才说离线；未知按在线（同 Android 9.4）。
-    static func onlineText(vehicle: SystemVehicleSnapshot?, date: Date = Date()) -> String {
-        vehicle?.visibleOnlineState(at: date, maxAgeSeconds: freshWindow) == 0 ? "离线" : "在线"
-    }
-    static func outageDot(vehicle: SystemVehicleSnapshot?, date: Date = Date()) -> Bool {
-        vehicle?.visibleOnlineState(at: date, maxAgeSeconds: freshWindow) != 0
+    /// 只有明确在线才点亮绿点；未上报或过期不等于在线。
+    static func onlineStatus(vehicle: SystemVehicleSnapshot?, date: Date) -> (text: String, isOnline: Bool) {
+        switch vehicle?.visibleOnlineState(at: date, maxAgeSeconds: freshWindow) {
+        case .some(1): return ("在线", true)
+        case .some(0): return ("离线", false)
+        default: return (WidgetStrings.unknown, false)
+        }
     }
     /// 电量数字：未知显示「--」（Android widget_soc_unknown）。
-    static func soc(_ vehicle: SystemVehicleSnapshot?, date: Date = Date()) -> String {
-        guard let value = vehicle?.visibleSOCPercent(at: date, maxAgeSeconds: freshWindow) else { return "--" }
+    static func soc(_ percent: Double?) -> String {
+        guard let value = percent else { return "--" }
         return String(format: "%.0f", value)
     }
     /// 电压尾巴（2×2）：「82.8 V」。
     static func voltageTail(_ vehicle: SystemVehicleSnapshot?, date: Date = Date()) -> String? {
-        guard let value = vehicle?.visibleVoltage(at: date), value > 0 else { return nil }
+        guard SystemSnapshotFreshness.isFresh(vehicle?.statsUpdatedAt, at: date, maxAgeSeconds: freshWindow),
+              let value = vehicle?.voltage, value > 0 else { return nil }
         return String(format: "%.1f V", value)
     }
-    /// 更新时间：超过 30 分钟一律带上「可能已过期」（Android 7.9）。
+    /// 更新时间：超过桌面展示窗口带上「可能已过期」。
     static func updated(_ timestamp: Int64?, stale: Bool, now: Date = Date()) -> String {
         guard let timestamp = timestamp else { return "更新 --" }
         let date = Date(timeIntervalSince1970: Double(timestamp) / 1000)

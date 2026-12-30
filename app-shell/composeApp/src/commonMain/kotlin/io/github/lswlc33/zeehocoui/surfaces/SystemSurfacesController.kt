@@ -41,6 +41,7 @@ public data class SystemSurfacesState(
     val locationAuth: String = "notDetermined",
     val liveActivityAuthorized: Boolean = true,
     val liveActivityOutcome: String = "",
+    val liveActivityGeneration: Long = -1,
     val appGroupAvailable: Boolean = true,
 )
 
@@ -55,7 +56,6 @@ public class SystemSurfacesController(
     private val mutex = Mutex()
     private val actionMutex = Mutex()
     private var attached = false
-    private var persistedOwner: JsonObject? = null
     private val mutableState = MutableStateFlow(SystemSurfacesState(supported=platform.supported))
     public val state: StateFlow<SystemSurfacesState> = mutableState.asStateFlow()
     private val mutablePending = MutableStateFlow<AppControlTicket?>(null)
@@ -108,10 +108,10 @@ public class SystemSurfacesController(
         if ((reply["ok"] as? JsonPrimitive)?.booleanOrNull!=true) failure(safeCode(reply.text("code")))
         return reply
     }
+    private fun JsonObject.flag(key: String, default: Boolean=false)=(this[key] as? JsonPrimitive)?.booleanOrNull ?: default
     private fun apply(reply: JsonObject) {
         val c=reply["configuration"] as? JsonObject ?: failure("SURFACE_CONFIGURATION_MISSING")
         val settings=c["settings"] as? JsonObject ?: buildJsonObject {}
-        fun JsonObject.flag(key: String, default: Boolean=false)=(this[key] as? JsonPrimitive)?.booleanOrNull ?: default
         fun JsonObject.fields(key: String): List<String> =
             (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
         val stats=settings.fields("stats")
@@ -120,71 +120,90 @@ public class SystemSurfacesController(
         val mediumStats=if (settings["mediumStats"]==null) stats.take(2) else settings.fields("mediumStats")
         val mediumChargingStats=if (settings["mediumChargingStats"]==null) chargingStats.take(2)
             else settings.fields("mediumChargingStats")
-        val compactLeading=(settings["compactLeading"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in compactFields } ?: state.value.compactLeading
-        val compactTrailing=(settings["compactTrailing"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in compactFields } ?: state.value.compactTrailing
+        val compactLeading=(settings["compactLeading"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in compactFields } ?: "soc"
+        val compactTrailing=(settings["compactTrailing"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in compactFields } ?: "range"
         val dark=(settings["darkMode"] as? JsonPrimitive)?.intOrNull ?: -1
         if (dark !in -1..1 || stats.size>6 || stats.distinct().size!=stats.size || stats.any { it !in statFields } ||
             mediumStats.size>2 || mediumStats.distinct().size!=mediumStats.size || mediumStats.any { it !in statFields } ||
             chargingStats.size>6 || chargingStats.distinct().size!=chargingStats.size || chargingStats.any { it !in statFields } ||
             mediumChargingStats.size>2 || mediumChargingStats.distinct().size!=mediumChargingStats.size ||
             mediumChargingStats.any { it !in statFields }) failure("SURFACE_CONFIGURATION_INVALID")
-        val runtime = reply["runtime"] as? JsonObject
-        val keepAlive = (runtime?.text("keepAliveMode") ?: c.text("keepAliveMode")).takeIf { it in keepAliveModes } ?: state.value.keepAliveMode
-        val keepAliveActive = runtime?.flag("keepAliveActive", state.value.keepAliveActive) ?: state.value.keepAliveActive
-        val keepAliveStatus = (runtime?.text("keepAliveStatus") ?: state.value.keepAliveStatus).takeIf { it in keepAliveStatuses } ?: state.value.keepAliveStatus
-        val keepAliveError = runtime?.text("keepAliveError") ?: state.value.keepAliveError
-        val locationAuth = runtime?.text("locationAuth")?.takeIf { it.isNotBlank() } ?: state.value.locationAuth
-        val liveAuthorized = runtime?.flag("liveActivityAuthorized", state.value.liveActivityAuthorized) ?: state.value.liveActivityAuthorized
-        val liveOutcome = runtime?.text("liveActivityOutcome") ?: state.value.liveActivityOutcome
-        val appGroupOk = runtime?.flag("appGroupAvailable", state.value.appGroupAvailable) ?: state.value.appGroupAvailable
-        mutableState.value=state.value.copy(loaded=true,enabled=c.flag("enabled"),
+        val updated = state.value.copy(loaded=true,enabled=c.flag("enabled"),
             backgroundRefresh=c.flag("independentRefreshEnabled"),liveVehicle=c.flag("liveVehicle"),liveCharging=c.flag("liveCharging"),
             showName=settings.flag("showName",true),showTime=settings.flag("showTime",true),darkMode=dark,
             stats=stats,statsHidden=settings.flag("statsHidden"),mediumStats=mediumStats,chargingStats=chargingStats,
             mediumChargingStats=mediumChargingStats,
             compactLeading=compactLeading,compactTrailing=compactTrailing,
-            keepAliveMode=keepAlive,keepAliveActive=keepAliveActive,keepAliveStatus=keepAliveStatus,
-            keepAliveError=keepAliveError,locationAuth=locationAuth,
-            liveActivityAuthorized=liveAuthorized,liveActivityOutcome=liveOutcome,appGroupAvailable=appGroupOk)
+            keepAliveMode=c.text("keepAliveMode").takeIf { it in keepAliveModes } ?: "off")
+        val runtime = reply["runtime"] as? JsonObject
+        mutableState.value = if (runtime != null) updated.withRuntime(runtime) else updated
     }
-    private suspend fun bootstrap(f: Frame?) {
-        if (state.value.loaded) return
-        val saved=call(buildJsonObject { put("readOnly",true) },f)
-        persistedOwner=saved["owner"] as? JsonObject
-        val savedOwner=persistedOwner
-        val expected=f?.let { owner(it) }
-        val sameOwner=savedOwner!=null && expected!=null &&
-            savedOwner.text("accountHash")==expected.text("accountHash") &&
-            savedOwner.text("accountVINHash")==expected.text("accountVINHash")
-        if (savedOwner!=null && !sameOwner) {
-            // Native clear invalidates the owner first, even if later Keychain cleanup fails.
-            apply(call(buildJsonObject { put("clear",true) },f))
-            persistedOwner=null
-        } else {
-            // Preserve the current owner across cold starts; identity changes clear its credential.
-            apply(call(buildJsonObject { put("readOnly",true) },f))
+
+    private fun SystemSurfacesState.withRuntime(runtime: JsonObject): SystemSurfacesState {
+        val generation = (runtime["liveActivityGeneration"] as? JsonPrimitive)?.longOrNull
+            ?: failure("SURFACE_RUNTIME_INVALID")
+        val outcome = runtime.text("liveActivityOutcome")
+        val keepAliveActive = runtime.flag("keepAliveActive")
+        return copy(
+            keepAliveMode = runtime.text("keepAliveMode").takeIf { it in keepAliveModes } ?: keepAliveMode,
+            keepAliveActive=keepAliveActive,
+            keepAliveStatus = runtime.text("keepAliveStatus").takeIf { it in keepAliveStatuses } ?: "system_error",
+            keepAliveError = runtime.text("keepAliveError"), locationAuth = runtime.text("locationAuth"),
+            liveActivityAuthorized = runtime.flag("liveActivityAuthorized"),
+            liveActivityGeneration = generation,
+            liveActivityOutcome = if (generation == liveActivityGeneration && outcome == "queued" &&
+                liveActivityOutcome.isNotEmpty() && liveActivityOutcome != "queued") liveActivityOutcome else outcome,
+            appGroupAvailable = runtime.flag("appGroupAvailable"),
+        )
+    }
+
+    /** Read a receipt without re-publishing a snapshot, credentials or a new ActivityKit request. */
+    public suspend fun readRuntime() {
+        val expected = repository.captureFeatureIdentity()
+        val generation = state.value.liveActivityGeneration
+        mutex.withLock {
+            val f = frame() ?: return
+            if (!repository.featureIdentityCurrent(expected) || identity != f || !state.value.enabled ||
+                generation != state.value.liveActivityGeneration) return
+            try {
+                val reply = call(buildJsonObject { put("readOnly", true) }, f)
+                if (reply["owner"] != owner(f)) return
+                val runtime = reply["runtime"] as? JsonObject ?: failure("SURFACE_RUNTIME_INVALID")
+                val updated = state.value.withRuntime(runtime)
+                if (updated.liveActivityGeneration == generation) mutableState.value = updated
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (current(f)) mutableState.value = state.value.copy(errorCode = (error as? AppFailure)?.code ?: "SURFACE_HOST_ERROR")
+            }
         }
     }
+
     private suspend fun transition(f: Frame?) {
-        if (attached && identity==f) return
-        mutablePending.value=null; consumed.clear()
-        val saved=persistedOwner
-        if (!attached && f!=null && saved!=null) {
-            val candidate=saved.text("scopeID")
-            val expected=owner(f)
-            if (candidate.length in 16..96 && candidate.all { it.isLetterOrDigit() || it=='_' || it=='-' }
-                && saved.text("accountHash")==expected.text("accountHash")
-                && saved.text("accountVINHash")==expected.text("accountVINHash")) {
-                scopeID=candidate; identity=f; attached=true; persistedOwner=null
+        if (attached && identity == f) return
+        mutablePending.value = null
+        consumed.clear()
+        // Only adopt a cold-start receipt after checking both account/vehicle hashes and its scope.
+        if (!attached && f != null) {
+            val saved = call(buildJsonObject { put("readOnly", true) }, f)
+            val savedOwner = saved["owner"] as? JsonObject
+            val candidate = savedOwner?.text("scopeID").orEmpty()
+            if (candidate.length in 16..96 && candidate.all { it.isLetterOrDigit() || it == '_' || it == '-' } &&
+                savedOwner == JsonObject(owner(f) + ("scopeID" to JsonPrimitive(candidate)))) {
+                apply(saved)
+                scopeID = candidate
+                identity = f
+                attached = true
                 return
             }
         }
-        // A real identity change revokes the former account before publishing its successor.
-        val reply=call(buildJsonObject { put("clear",true) },f)
-        apply(reply)
-        identity=f; attached=true; persistedOwner=null
-        scopeID=appPlatform.randomId().replace("-", "").takeIf { it.length in 16..96 && it.all { c -> c.isLetterOrDigit() || c=='_' } }
+        // When the final account disappears, shutdown must not depend on a successful read or a new scope.
+        apply(call(buildJsonObject { put("clear", true) }, f))
+        scopeID = if (f == null) "" else appPlatform.randomId().replace("-", "")
+            .takeIf { it.length in 16..96 && it.all { c -> c.isLetterOrDigit() || c == '_' } }
             ?: failure("SURFACE_RANDOM_ID")
+        identity = f
+        attached = true
     }
     private suspend fun transact(expectedAccountEpoch: Long? = null, expectedVehicleEpoch: Long? = null,
         block: suspend (Frame?) -> Unit): SystemSurfacesResult = mutex.withLock {
@@ -195,7 +214,7 @@ public class SystemSurfacesController(
             if (!s.accountsLoaded) failure("ACCOUNTS_NOT_LOADED")
             if ((expectedAccountEpoch!=null && expectedAccountEpoch!=s.accountEpoch) ||
                 (expectedVehicleEpoch!=null && expectedVehicleEpoch!=s.vehicleEpoch)) failure("STALE_RESULT")
-            val f=frame(); bootstrap(f); transition(f); block(f)
+            val f=frame(); transition(f); block(f)
             mutableState.value=state.value.copy(busy=false,errorCode="",statusCode="synchronized")
             SystemSurfacesResult(true,"synchronized")
         } catch (cancelled: CancellationException) {
@@ -206,47 +225,23 @@ public class SystemSurfacesController(
             SystemSurfacesResult(false,code)
         }
     }
-    private fun currentChargingHint(): Boolean? {
-        val s = repository.state.value
-        val bat = s.responses["battery_info"]?.takeIf { it.ok }?.obj()
-        val cell = (bat?.get("batteryInfoList") as? JsonArray)?.firstOrNull() as? JsonObject ?: bat
-        val home = s.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
-        fun parse(obj: JsonObject?): Boolean? {
-            if (obj == null) return null
-            (obj["charging"] as? JsonPrimitive)?.booleanOrNull?.let { return it }
-            for (k in listOf("chargeState", "chargeStatus", "chargingStatus")) {
-                val n = (obj[k] as? JsonPrimitive)?.doubleOrNull
-                if (n == 1.0) return true
-                if (n == 0.0) return false
-            }
-            return null
-        }
-        return parse(cell) ?: parse(home)
-    }
     public suspend fun synchronize(): SystemSurfacesResult = transact { f ->
         if (syncWidgetsByDefault && f != null && state.value.appGroupAvailable && repository.state.value.status != null) {
             publish(f, state.value.copy(enabled = true, backgroundRefresh = true, statsHidden = false), approved = true)
         } else if (state.value.enabled) {
             publish(f,state.value)
-        } else {
-            val charging = currentChargingHint()
-            if (charging != null && state.value.keepAliveMode != "off") {
-                apply(call(buildJsonObject {
-                    put("readOnly", true)
-                    put("chargingHint", charging)
-                }, f))
-            }
         }
     }
-    public suspend fun setKeepAliveMode(mode: String): SystemSurfacesResult = transact { f ->
+    public suspend fun setKeepAliveMode(mode: String, expectedAccountEpoch: Long? = null,
+        expectedVehicleEpoch: Long? = null): SystemSurfacesResult = transact(expectedAccountEpoch, expectedVehicleEpoch) { f ->
         if (mode !in keepAliveModes) failure("INVALID_SETTINGS")
-        if (mode != "off" && !state.value.enabled) failure("SURFACE_DISABLED")
-        val charging = currentChargingHint()
-        val reply = call(buildJsonObject {
+        apply(call(buildJsonObject {
             put("keepAliveMode", mode)
-            if (charging != null) put("chargingHint", charging)
-        }, f)
-        apply(reply)
+            if (mode != "off") {
+                if (!state.value.enabled || f == null) failure("SURFACE_DISABLED")
+                put("ownerID", ownerID(f))
+            }
+        }, f))
     }
     public suspend fun setEnabled(enabled: Boolean, expectedAccountEpoch: Long? = null,
         expectedVehicleEpoch: Long? = null): SystemSurfacesResult = transact(expectedAccountEpoch,expectedVehicleEpoch) { f ->
@@ -258,7 +253,8 @@ public class SystemSurfacesController(
         showTime: Boolean, darkMode: Int, stats: List<String>, statsHidden: Boolean,
         compactLeading: String? = null, compactTrailing: String? = null,
         chargingStats: List<String>? = null, mediumStats: List<String>? = null,
-        mediumChargingStats: List<String>? = null): SystemSurfacesResult = transact { f ->
+        mediumChargingStats: List<String>? = null, expectedAccountEpoch: Long? = null,
+        expectedVehicleEpoch: Long? = null): SystemSurfacesResult = transact(expectedAccountEpoch, expectedVehicleEpoch) { f ->
         val compactLead = compactLeading ?: state.value.compactLeading
         val compactTrail = compactTrailing ?: state.value.compactTrailing
         val charging = chargingStats?.toList() ?: state.value.chargingStats

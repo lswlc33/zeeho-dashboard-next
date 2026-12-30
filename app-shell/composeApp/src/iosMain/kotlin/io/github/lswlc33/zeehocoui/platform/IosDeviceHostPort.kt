@@ -9,6 +9,10 @@ import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.ui.AndroidDeviceGaugeFormula
 import io.github.lswlc33.zeehoshared.SharedProtocol
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import okio.Buffer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeoutOrNull
@@ -86,12 +90,18 @@ private class IosDeviceHostSession(
     private var gaugeDeviceName = ""
     private var gaugeGpsSpeedKph: Double? = null
 
-    private var selectedControllerCharUuid: String? = null
+    private var bleSessionId = 0L
+    private var controllerPeripheralId: String? = null
+    private var selectedControllerChar: IosBleCharacteristicInfo? = null
     private var controllerChars: List<IosBleCharacteristicInfo> = emptyList()
     private val externalDevices = LinkedHashMap<String, DeviceExternalDevice>()
     private var externalProtocol: ExternalBmsProtocol? = null
     private var externalPollJob: Job? = null
-    private var externalSessionId: Long = 0L
+    private var externalScanId = 0L
+    private var externalLookup: CompletableDeferred<CBPeripheral?>? = null
+    private val externalKey = identity.vin.trim().takeIf { route == "external_devices" && it.isNotEmpty() }?.let {
+        KEY_EXTERNAL_PREFIX + repository.featureSha256(it.encodeToByteArray())
+    }
     private var externalConnectedAtMs: Long = 0L
     private var externalLastDataAtMs: Long = 0L
     private var externalLastReading: ExternalBmsReading = ExternalBmsReading()
@@ -123,13 +133,15 @@ private class IosDeviceHostSession(
     init {
         if (route == "external_devices" && ble.isAuthorized()) {
             scope.launch {
+                val sessionId = bleSessionId
                 val on = ble.waitForPoweredOn(1_500L)
+                if (!activeBleSession(sessionId)) return@launch
                 mutable.update { snap -> snap.copy(external = snap.external.copy(permissionGranted = ble.isAuthorized(), bluetoothEnabled = on)) }
             }
         }
     }
 
-    private val appObservers = if (route != "gauge" && (route != "app_center" || meterApps == null)) emptyList() else {
+    private val appObservers = if (route != "gauge" && route != "ota_push" && (route != "app_center" || meterApps == null)) emptyList() else {
         val center = NSNotificationCenter.defaultCenter
         if (route == "app_center" && meterApps != null) {
             scope.launch {
@@ -145,6 +157,11 @@ private class IosDeviceHostSession(
                 val foreground = event == UIApplicationDidBecomeActiveNotification
                 mutable.update { it.copy(foreground = foreground) }
                 if (route == "gauge") applyScreenAwake()
+                if (route == "ota_push" && !foreground) {
+                    discoveredMeters = emptyList()
+                    // An in-flight push disconnects in its finally block after recording any partial write.
+                    if (state.value.meter.text("phase") != "data") handleMeterStop()
+                }
                 if (route == "app_center" && meterApps != null) updateAppNetwork(meterApps.wifiAddress().orEmpty())
             }
         }
@@ -214,7 +231,7 @@ private class IosDeviceHostSession(
                 permissionGranted = ble.isAuthorized(),
                 vehicleAvailable = identity.vin.isNotBlank(),
             ),
-            foreground = route != "gauge" ||
+            foreground = (route != "gauge" && route != "ota_push") ||
                 UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive,
         )
     }
@@ -241,6 +258,7 @@ private class IosDeviceHostSession(
     override suspend fun perform(command: DeviceHostCommand): DeviceHostResult {
         if (closed) return DeviceHostResult("STALE", false)
         if (!repository.featureIdentityCurrent(identity)) return DeviceHostResult("STALE_RESULT", false)
+        if (route == "ota_push" && !state.value.foreground) return DeviceHostResult("STALE_RESULT", false)
         return when (command.action) {
             DeviceHostAction.GaugeFormula -> handleGaugeFormula(command.params["formula"].orEmpty())
             DeviceHostAction.GaugeMaxOutputCurrent -> handleGaugeMaxOutputCurrent(command.params["amps"].orEmpty())
@@ -269,7 +287,7 @@ private class IosDeviceHostSession(
             }
 
             DeviceHostAction.ControllerConnect -> handleControllerConnect(command.params)
-            DeviceHostAction.ControllerSelect -> handleControllerSelect(command.params["uuid"].orEmpty())
+            DeviceHostAction.ControllerSelect -> handleControllerSelect(command.params)
             DeviceHostAction.ControllerWrite -> handleControllerWrite(command.params)
 
             DeviceHostAction.ExternalScan -> handleExternalScan()
@@ -277,7 +295,7 @@ private class IosDeviceHostSession(
             DeviceHostAction.ExternalConnect -> handleExternalConnect(command.params)
             DeviceHostAction.ExternalDisconnect -> handleExternalDisconnect()
             DeviceHostAction.ExternalRetry -> handleExternalRetry()
-            DeviceHostAction.ExternalForget -> handleExternalForget()
+            DeviceHostAction.ExternalForget -> handleExternalForget(command.params["id"])
             DeviceHostAction.ExternalPermissionSettings -> openAppSettings()
 
 
@@ -741,33 +759,79 @@ private class IosDeviceHostSession(
         publishGaugeTelemetry()
         return DeviceHostResult("DEVICE_SAVED", true)
     }
+
+    private fun activeBleSession(sessionId: Long): Boolean =
+        !closed && sessionId == bleSessionId && repository.featureIdentityCurrent(identity)
+
+    private fun resetController(reconnecting: Boolean = false) {
+        bleSessionId++
+        selectedControllerChar = null
+        controllerChars = emptyList()
+        ble.stopScan()
+        ble.disconnect()
+        val revision = "ios-ctrl-" + ++revisionCounter
+        mutable.update { snap ->
+            snap.copy(controllerRevision = revision, controller = buildJsonObject {
+                put("state", if (reconnecting) "connecting" else "error")
+                if (!reconnecting) put("reason", "disconnected")
+            })
+        }
+    }
+
     private suspend fun handleControllerConnect(params: Map<String, String>): DeviceHostResult {
+        resetController(reconnecting = true)
+        val sessionId = bleSessionId
+        return try {
+            connectController(sessionId, params)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            if (activeBleSession(sessionId)) resetController()
+            throw cancelled
+        }
+    }
+
+    private fun controllerCandidate(advertised: String, cached: String?): Boolean {
+        val names = listOfNotNull(advertised, cached).map { it.filterNot(Char::isWhitespace).uppercase() }
+        fun String.matchesModel(model: String) = this == model || startsWith("$model-") || startsWith("${model}_")
+        if (names.any { it.matchesModel("K2") || it.startsWith("ZEEHOK2") }) return false
+        return names.any { it.matchesModel("K1") || it.matchesModel("ZEEHOK1") || it.startsWith("CFMOTO") }
+    }
+
+    private suspend fun connectController(sessionId: Long, params: Map<String, String>): DeviceHostResult {
         val automatic = params["automatic"] == "true"
         if (!ble.isAuthorized()) {
             ble.requestAuthorizationIfNeeded(!automatic)
             updateController("error", "permission_required")
             return DeviceHostResult("PERMISSION_REQUIRED", false)
         }
-        if (!ble.waitForPoweredOn()) {
+        val powered = ble.waitForPoweredOn()
+        if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
+        if (!powered) {
             updateController("error", "bluetooth_disabled")
             return DeviceHostResult("BLUETOOTH_REQUIRED", false)
         }
         updateController("scanning", "")
         var found: IosBleScannedDevice? = null
-        ble.startScan(emptyList()) { dev ->
-            val n = dev.name.uppercase()
-            if (found == null && (n.contains("ZEEHO") || n.contains("CFMOTO") || n.contains("CTRL") || dev.serviceUuids.any { it.contains("B354", true) || it.contains("FFE0", true) })) {
-                found = dev
-            }
+        ble.startScan(onInterrupted = {
+            if (activeBleSession(sessionId)) resetController()
+        }) { dev ->
+            if (found != null || !activeBleSession(sessionId)) return@startScan
+            if (automatic && controllerPeripheralId != null && dev.id != controllerPeripheralId) return@startScan
+            if (controllerCandidate(dev.name, dev.peripheral.name)) found = dev
         }
         delay(3_000L)
+        if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
         ble.stopScan()
-        val target = found ?: ble.scannedDevices().firstOrNull() ?: run {
+        val target = found ?: run {
             updateController("error", "no_devices")
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
+        controllerPeripheralId = target.id
         updateController("connecting", "", name = target.name)
-        val chars = ble.connect(target.peripheral) ?: run {
+        val chars = ble.connect(target.peripheral, onDisconnect = {
+            if (activeBleSession(sessionId)) resetController()
+        })
+        if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
+        if (chars == null) {
             updateController("error", "connect_failed", name = target.name)
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
@@ -775,15 +839,16 @@ private class IosDeviceHostSession(
         revisionCounter += 1
         val rev = "ios-ctrl-" + revisionCounter
         if (controllerChars.size == 1) {
-            selectedControllerCharUuid = controllerChars.first().uuid
+            selectedControllerChar = controllerChars.first()
             mutable.update {
                 it.copy(controllerRevision = rev, controller = buildJsonObject {
-                    put("state", "ready"); put("name", target.name); put("uuid", selectedControllerCharUuid.orEmpty())
+                    put("state", "ready"); put("name", target.name); put("uuid", selectedControllerChar?.uuid.orEmpty())
                 })
             }
             return DeviceHostResult("DEVICE_SAVED", true)
         }
         if (controllerChars.isEmpty()) {
+            ble.disconnect()
             updateController("error", "discover_failed", name = target.name)
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
@@ -798,24 +863,26 @@ private class IosDeviceHostSession(
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
-    private fun handleControllerSelect(uuid: String): DeviceHostResult {
-        if (uuid.isBlank() || controllerChars.none { it.uuid.equals(uuid, ignoreCase = true) }) return DeviceHostResult("FAILED", false)
-        selectedControllerCharUuid = uuid
+    private fun handleControllerSelect(params: Map<String, String>): DeviceHostResult {
+        val selected = controllerChars.singleOrNull { it.uuid == params["uuid"] && it.serviceUuid == params["service"] }
+            ?: return DeviceHostResult("FAILED", false)
+        selectedControllerChar = selected
         revisionCounter += 1
         mutable.update { snap ->
             snap.copy(controllerRevision = "ios-ctrl-" + revisionCounter, controller = buildJsonObject {
                 put("state", "ready")
                 put("name", snap.controller["name"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                put("uuid", uuid)
+                put("uuid", selected.uuid)
             })
         }
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
     private suspend fun handleControllerWrite(params: Map<String, String>): DeviceHostResult {
-        val uuid = selectedControllerCharUuid ?: return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        val sessionId = bleSessionId
+        val selected = selectedControllerChar ?: return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         val expectedRev = params["revision"].orEmpty()
-        if (expectedRev.isNotBlank() && expectedRev != mutable.value.controllerRevision) return DeviceHostResult("STALE_RESULT", false)
+        if (expectedRev != mutable.value.controllerRevision) return DeviceHostResult("STALE_RESULT", false)
         val voltageIdx = params["voltage"]?.toIntOrNull()?.coerceIn(0, 2) ?: 2
         val currentIdx = params["current"]?.toIntOrNull()?.coerceIn(0, 8) ?: 8
         updateController("writing", "")
@@ -825,7 +892,13 @@ private class IosDeviceHostSession(
         payload[10] = (voltageIdx + 1).toByte()
         payload[11] = currentValues[currentIdx].toByte()
         payload[12] = 0x39
-        val ok = ble.write(uuid, payload, withResponse = true)
+        val ok = try {
+            ble.write(selected.uuid, payload, withResponse = true, serviceUuid = selected.serviceUuid)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            if (activeBleSession(sessionId)) resetController()
+            throw cancelled
+        }
+        if (!activeBleSession(sessionId) || expectedRev != mutable.value.controllerRevision) return DeviceHostResult("STALE_RESULT", false)
         if (!ok) {
             updateController("error", "write_failed")
             return DeviceHostResult("FAILED", false)
@@ -845,12 +918,27 @@ private class IosDeviceHostSession(
         }
     }
 
-    private fun stopExternalPolling() {
-        externalSessionId += 1L
+    private fun resetExternal(error: String = "") {
+        bleSessionId++
+        externalScanId++
         externalPollJob?.cancel()
         externalPollJob = null
         externalProtocol?.reset()
         externalProtocol = null
+        externalNotifyCharUuid = ""
+        externalLastReading = ExternalBmsReading()
+        externalLastDataAtMs = 0L
+        ble.stopScan()
+        ble.disconnect()
+        externalLookup?.complete(null)
+        externalLookup = null
+        mutable.update { snap ->
+            snap.copy(external = DeviceExternalSnapshot(
+                devices = snap.external.devices, remembered = snap.external.remembered,
+                vehicleAvailable = externalKey != null, bluetoothSupported = true,
+                permissionGranted = ble.isAuthorized(), bluetoothEnabled = ble.isPoweredOn(), error = error,
+            ))
+        }
     }
 
     private fun parseManufacturerIds(data: ByteArray): List<Int> {
@@ -884,9 +972,9 @@ private class IosDeviceHostSession(
         return null
     }
 
-    private suspend fun sendExternalFrames(frames: List<ByteArray>): Boolean {
-        if (frames.isEmpty()) return true
+    private suspend fun sendExternalFrames(sessionId: Long, frames: List<ByteArray>): Boolean {
         for (frame in frames) {
+            if (!activeBleSession(sessionId)) return false
             if (frame.isEmpty()) continue
             val ok = ble.write(
                 characteristicUuid = externalWriteCharUuid,
@@ -896,14 +984,14 @@ private class IosDeviceHostSession(
                 serviceUuid = externalWriteServiceUuid,
                 maxChunkBytes = 20,
             )
-            if (!ok) return false
+            if (!ok || !activeBleSession(sessionId)) return false
             if (frames.size > 1) delay(60L)
         }
         return true
     }
 
     private fun handleExternalNotify(sessionId: Long, characteristicUuid: String, bytes: ByteArray) {
-        if (closed || sessionId != externalSessionId || bytes.isEmpty()) return
+        if (!activeBleSession(sessionId) || bytes.isEmpty()) return
         if (externalNotifyCharUuid.isNotBlank() && ExternalBmsIdentity.normalizeUuid(characteristicUuid) != externalNotifyCharUuid) return
         val protocol = externalProtocol ?: return
         val readings = runCatching { protocol.onNotification(bytes) }.getOrDefault(emptyList())
@@ -943,19 +1031,26 @@ private class IosDeviceHostSession(
     }
 
     private suspend fun handleExternalScan(): DeviceHostResult {
+        if (externalKey == null || mutable.value.external.busy) return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        val sessionId = bleSessionId
+        val scanId = ++externalScanId
         if (!ble.isAuthorized()) {
             ble.requestAuthorizationIfNeeded(true)
             mutable.update { it.copy(external = it.external.copy(permissionGranted = false, error = "PERMISSION")) }
             return DeviceHostResult("PERMISSION_REQUIRED", false)
         }
-        if (!ble.waitForPoweredOn()) {
+        val powered = ble.waitForPoweredOn()
+        if (!activeBleSession(sessionId) || scanId != externalScanId) return DeviceHostResult("STALE_RESULT", false)
+        if (!powered) {
             mutable.update { it.copy(external = it.external.copy(bluetoothEnabled = false, error = "BLUETOOTH_OFF")) }
             return DeviceHostResult("BLUETOOTH_REQUIRED", false)
         }
         externalDevices.clear()
         mutable.update { it.copy(external = it.external.copy(scanning = true, bluetoothEnabled = true, permissionGranted = true, error = "", devices = emptyList())) }
-        ble.startScan(emptyList()) { scanned ->
-            if (ExternalBmsIdentity.excludesController(scanned.name)) return@startScan
+        ble.startScan(onInterrupted = {
+            if (activeBleSession(sessionId) && scanId == externalScanId) resetExternal("BLUETOOTH_OFF")
+        }) { scanned ->
+            if (!activeBleSession(sessionId) || scanId != externalScanId || ExternalBmsIdentity.excludesController(scanned.name)) return@startScan
             val family = classifyExternalFamily(scanned.name, scanned.serviceUuids, scanned.manufacturerData)
             externalDevices[scanned.id] = DeviceExternalDevice(scanned.id, scanned.name, family, scanned.rssi)
             mutable.update { snap -> snap.copy(external = snap.external.copy(devices = externalDevices.values.toList())) }
@@ -964,7 +1059,8 @@ private class IosDeviceHostSession(
     }
 
     private fun handleExternalStopScan(): DeviceHostResult {
-        ble.stopScan()
+        externalScanId++
+        if (externalLookup == null) ble.stopScan()
         mutable.update { it.copy(external = it.external.copy(scanning = false)) }
         return DeviceHostResult("DEVICE_SAVED", true)
     }
@@ -980,92 +1076,80 @@ private class IosDeviceHostSession(
     }
 
     private suspend fun handleExternalConnect(params: Map<String, String>): DeviceHostResult {
+        val key = externalKey ?: return DeviceHostResult("NO_VEHICLE", false)
         val id = params["id"].orEmpty()
         if (id.isBlank()) return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        resetExternal()
+        val sessionId = bleSessionId
+        return try {
+            connectExternal(sessionId, key, id, params)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            if (activeBleSession(sessionId)) resetExternal()
+            throw cancelled
+        }
+    }
+
+    private suspend fun connectExternal(sessionId: Long, key: String, id: String, params: Map<String, String>): DeviceHostResult {
         if (!ble.isAuthorized()) {
             ble.requestAuthorizationIfNeeded(true)
-            mutable.update { it.copy(external = it.external.copy(permissionGranted = false, error = "PERMISSION")) }
+            resetExternal("PERMISSION")
             return DeviceHostResult("PERMISSION_REQUIRED", false)
         }
-        if (!ble.waitForPoweredOn()) {
-            mutable.update { it.copy(external = it.external.copy(bluetoothEnabled = false, error = "BLUETOOTH_OFF")) }
+        mutable.update { it.copy(external = it.external.copy(busy = true, connection = "CONNECTING")) }
+        val powered = ble.waitForPoweredOn()
+        if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
+        if (!powered) {
+            resetExternal("BLUETOOTH_OFF")
             return DeviceHostResult("BLUETOOTH_REQUIRED", false)
         }
-        ble.stopScan()
-        stopExternalPolling()
         val scanned = externalDevices[id]
         val prevRemembered = mutable.value.external.remembered?.takeIf { it.id == id }
         val explicitFamily = params["family"]?.let { name -> DeviceExternalFamily.entries.firstOrNull { it.name == name } }
         val family = explicitFamily ?: scanned?.family ?: prevRemembered?.family ?: DeviceExternalFamily.UNKNOWN
-        if (!family.supportsConnection) {
-            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "UNSUPPORTED_FAMILY")) }
-            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
-        }
-        val secret = params["secret"]?.takeIf { it.isNotBlank() } ?: externalActiveSecret
+        val secret = params["secret"]?.takeIf { it.isNotBlank() }
         val protocol = ExternalBmsProtocol.forFamily(family, secret) ?: run {
-            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "UNSUPPORTED_FAMILY")) }
+            resetExternal("UNSUPPORTED_FAMILY")
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
         val device = DeviceExternalDevice(id, scanned?.name ?: prevRemembered?.name ?: id.take(8), family, scanned?.rssi)
         externalActiveSecret = secret
-        saveRememberedExternal(device)
+        defaults.setObject("${device.id}|${device.family.name}|${device.name}", forKey = key)
         mutable.update {
-            it.copy(
-                external = it.external.copy(
-                    scanning = false,
-                    busy = true,
-                    permissionGranted = true,
-                    bluetoothEnabled = true,
-                    remembered = device,
-                    connection = "CONNECTING",
-                    voltage = null,
-                    current = null,
-                    power = null,
-                    deltaVoltage = null,
-                    temperature = null,
-                    chargeState = "",
-                    stale = false,
-                    lastDataAtMs = 0L,
-                    error = "",
-                ),
-            )
+            it.copy(external = it.external.copy(permissionGranted = true, bluetoothEnabled = true, remembered = device))
         }
         var peripheral = ble.findPeripheral(id) ?: ble.retrievePeripheral(id)
         if (peripheral == null) {
-            val hit = CompletableDeferred<CBPeripheral>()
-            ble.startScan(emptyList()) { dev ->
-                if (dev.id == id && !hit.isCompleted) hit.complete(dev.peripheral)
+            val hit = CompletableDeferred<CBPeripheral?>()
+            externalLookup = hit
+            ble.startScan(onInterrupted = {
+                if (activeBleSession(sessionId)) resetExternal("BLUETOOTH_OFF")
+            }) { dev ->
+                if (activeBleSession(sessionId) && dev.id == id) hit.complete(dev.peripheral)
             }
             peripheral = withTimeoutOrNull(4_000L) { hit.await() }
+            if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
+            externalLookup = null
             ble.stopScan()
         }
         if (peripheral == null) {
-            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "CONNECT_FAILED")) }
+            resetExternal("CONNECT_FAILED")
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
-        val sessionId = ++externalSessionId
         externalProtocol = protocol
-        externalLastReading = ExternalBmsReading()
-        externalLastDataAtMs = 0L
         val chars = ble.connect(
             peripheral = peripheral,
             onNotify = { charUuid, bytes -> handleExternalNotify(sessionId, charUuid, bytes) },
             onDisconnect = {
-                if (sessionId == externalSessionId) {
-                    stopExternalPolling()
-                    mutable.update { snap -> snap.copy(external = snap.external.copy(connected = false, busy = false, connection = "DISCONNECTED", telemetryDevice = null)) }
-                }
+                if (activeBleSession(sessionId)) resetExternal()
             },
         )
-        if (chars == null || sessionId != externalSessionId) {
-            stopExternalPolling()
-            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "CONNECT_FAILED")) }
+        if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
+        if (chars == null) {
+            resetExternal("CONNECT_FAILED")
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
         val channel = selectExternalChannel(family, chars) ?: run {
-            stopExternalPolling()
-            ble.disconnect()
-            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "UNSUPPORTED_GATT")) }
+            resetExternal("UNSUPPORTED_GATT")
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
         val (writeChar, notifyChar) = channel
@@ -1077,42 +1161,44 @@ private class IosDeviceHostSession(
         externalWriteFlipped = false
         mutable.update { it.copy(external = it.external.copy(connection = "SUBSCRIBING")) }
         val notifyOk = ble.enableNotifyAndWait(notifyChar.uuid, timeoutMs = 4_000L, serviceUuid = notifyChar.serviceUuid)
-        if ((!notifyOk && family != DeviceExternalFamily.YANYANG) || sessionId != externalSessionId) {
-            stopExternalPolling()
-            ble.disconnect()
-            mutable.update { it.copy(external = it.external.copy(busy = false, connected = false, connection = "DISCONNECTED", error = "NOTIFY_FAILED")) }
+        if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
+        if (!notifyOk && family != DeviceExternalFamily.YANYANG) {
+            resetExternal("NOTIFY_FAILED")
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
         delay(120L)
+        if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
         externalConnectedAtMs = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
         mutable.update {
             it.copy(
                 external = it.external.copy(
                     busy = false,
                     connected = true,
-                    connection = "WAITING_DATA",
+                    connection = if (externalLastDataAtMs == 0L) "WAITING_DATA" else "CONNECTED",
                     telemetryDevice = device,
                     error = "",
                 ),
             )
         }
-        val initOk = sendExternalFrames(protocol.initialFrames())
+        val initOk = sendExternalFrames(sessionId, protocol.initialFrames())
+        if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
         if (!initOk && writeChar.supportsWriteWithResponse && writeChar.supportsWriteWithoutResponse) {
             externalWriteWithResponse = !externalWriteWithResponse
             externalWriteFlipped = true
-            sendExternalFrames(protocol.initialFrames())
+            sendExternalFrames(sessionId, protocol.initialFrames())
+            if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
         }
         externalPollJob = scope.launch {
             val canFlip = writeChar.supportsWriteWithResponse && writeChar.supportsWriteWithoutResponse
-            while (!closed && sessionId == externalSessionId) {
+            while (activeBleSession(sessionId)) {
                 delay(1_000L)
-                if (closed || sessionId != externalSessionId) break
+                if (!activeBleSession(sessionId)) break
                 val now = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
                 if (externalLastDataAtMs == 0L && canFlip && !externalWriteFlipped && now - externalConnectedAtMs >= 4_500L) {
                     externalWriteWithResponse = !externalWriteWithResponse
                     externalWriteFlipped = true
                     val retryFrames = protocol.initialFrames().ifEmpty { protocol.nextPollFrames() }
-                    sendExternalFrames(retryFrames)
+                    sendExternalFrames(sessionId, retryFrames)
                     continue
                 }
                 if (externalLastDataAtMs == 0L && now - externalConnectedAtMs >= 15_000L) {
@@ -1122,41 +1208,35 @@ private class IosDeviceHostSession(
                 }
                 val activeProto = externalProtocol ?: break
                 val pollFrames = activeProto.nextPollFrames()
-                if (pollFrames.isNotEmpty()) sendExternalFrames(pollFrames)
+                if (pollFrames.isNotEmpty()) sendExternalFrames(sessionId, pollFrames)
             }
         }
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
     private fun handleExternalDisconnect(): DeviceHostResult {
-        stopExternalPolling()
-        ble.disconnect()
-        mutable.update { it.copy(external = it.external.copy(connected = false, busy = false, connection = "DISCONNECTED", telemetryDevice = null)) }
+        resetExternal()
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
-    private fun handleExternalForget(): DeviceHostResult {
-        stopExternalPolling()
-        ble.disconnect()
+    private fun handleExternalForget(id: String?): DeviceHostResult {
+        val key = externalKey ?: return DeviceHostResult("NO_VEHICLE", false)
+        if (id == null || id != mutable.value.external.remembered?.id) return DeviceHostResult("STALE_RESULT", false)
+        resetExternal()
         externalActiveSecret = null
-        defaults.removeObjectForKey(KEY_EXTERNAL_REMEMBERED)
-        defaults.synchronize()
-        mutable.update { it.copy(external = it.external.copy(remembered = null, connected = false, telemetryDevice = null, connection = "DISCONNECTED", error = "")) }
+        defaults.removeObjectForKey(key)
+        mutable.update { it.copy(external = it.external.copy(remembered = null)) }
         return DeviceHostResult("DEVICE_SAVED", true)
-    }
-
-    private fun saveRememberedExternal(device: DeviceExternalDevice) {
-        defaults.setObject(device.id + "|" + device.name + "|" + device.family.name, forKey = KEY_EXTERNAL_REMEMBERED)
-        defaults.synchronize()
     }
 
     private fun loadRememberedExternal(): DeviceExternalDevice? {
-        val raw = defaults.stringForKey(KEY_EXTERNAL_REMEMBERED).orEmpty()
-        val parts = raw.split("|")
-        if (parts.size < 3 || parts[0].isBlank()) return null
-        val family = DeviceExternalFamily.entries.firstOrNull { it.name == parts[2] } ?: DeviceExternalFamily.UNKNOWN
-        return DeviceExternalDevice(parts[0], parts[1], family)
+        val key = externalKey ?: return null
+        val parts = defaults.stringForKey(key)?.split("|", limit = 3) ?: return null
+        if (parts.size != 3 || parts[0].isBlank()) return null
+        val family = DeviceExternalFamily.entries.firstOrNull { it.name == parts[1] } ?: return null
+        return DeviceExternalDevice(parts[0], parts[2], family)
     }
+
     private fun openAppSettings(): DeviceHostResult {
         val url = NSURL.URLWithString(UIApplicationOpenSettingsURLString) ?: return DeviceHostResult("FAILED", false)
         UIApplication.sharedApplication.openURL(url, options = emptyMap<Any?, Any?>(), completionHandler = null)
@@ -1259,7 +1339,9 @@ private class IosDeviceHostSession(
     private suspend fun handleMeterScan(): DeviceHostResult {
         appendMeterLog("[iOS LAN/P2P] Scanning instrument endpoints (192.168.0.1 / 192.168.49.1)...")
         updateMeterState(scanning = true, error = "")
+        val revision = meterRevision
         val endpoints = IosMeterNetworkClient.discoverMeters()
+        if (closed || revision != meterRevision || !repository.featureIdentityCurrent(identity)) return DeviceHostResult("STALE_RESULT", false)
         discoveredMeters = endpoints
         appendMeterLog("[iOS LAN/P2P] Found " + endpoints.size + " reachable instrument(s).")
         updateMeterState(scanning = false)
@@ -1293,7 +1375,9 @@ private class IosDeviceHostSession(
 
     private suspend fun handleMeterDetect(): DeviceHostResult {
         val host = selectedMeterHost ?: "192.168.0.1"
+        val revision = meterRevision
         val reply = IosMeterNetworkClient.exchangeText(host, selectedMeterPort, "VERSION")
+        if (closed || revision != meterRevision || !repository.featureIdentityCurrent(identity)) return DeviceHostResult("STALE_RESULT", false)
         if (!reply.ok) {
             appendMeterLog("[iOS LAN/P2P] Detect failed on " + host + ": " + reply.error)
             updateMeterState(error = "DEVICE_NOT_CONNECTED")
@@ -1354,138 +1438,161 @@ private class IosDeviceHostSession(
     private fun meterOtaMd5(data: ByteArray): String =
         IosAppPlatform().digest("MD5", data).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 
-    private fun meterOtaSendFrame(fd: Int, control: Int, command: Int, body: ByteArray, timeoutMs: Int): Boolean {
-        val header = ByteArray(10)
-        header[0] = 1
-        header[1] = control.toByte()
-        header[2] = (command and 0xFF).toByte()
-        header[3] = ((command ushr 8) and 0xFF).toByte()
-        header[4] = ((command ushr 16) and 0xFF).toByte()
-        header[5] = ((command ushr 24) and 0xFF).toByte()
-        header[6] = (body.size and 0xFF).toByte()
-        header[7] = ((body.size ushr 8) and 0xFF).toByte()
-        header[8] = ((body.size ushr 16) and 0xFF).toByte()
-        header[9] = ((body.size ushr 24) and 0xFF).toByte()
-        if (!IosMeterNetworkClient.writeAllInternal(fd, header, timeoutMs)) return false
-        return body.isEmpty() || IosMeterNetworkClient.writeAllInternal(fd, body, timeoutMs)
-    }
-
-    private fun meterOtaAccept(fd: Int, expected: Int, timeoutMs: Int): JsonObject? {
-        val head = IosMeterNetworkClient.readExactInternal(fd, 10, timeoutMs) ?: return null
-        if ((head[0].toInt() and 0xFF) != 1 || (head[1].toInt() and 0xFF) != 2) return null
-        val command = (head[2].toInt() and 0xFF) or ((head[3].toInt() and 0xFF) shl 8) or
-            ((head[4].toInt() and 0xFF) shl 16) or ((head[5].toInt() and 0xFF) shl 24)
-        if (command != expected) return null
-        val length = (head[6].toInt() and 0xFF) or ((head[7].toInt() and 0xFF) shl 8) or
-            ((head[8].toInt() and 0xFF) shl 16) or ((head[9].toInt() and 0xFF) shl 24)
-        if (length <= 0 || length > 65536) return null
-        val body = IosMeterNetworkClient.readExactInternal(fd, length, timeoutMs) ?: return null
-        val obj = runCatching { Json.parseToJsonElement(body.decodeToString()) as? JsonObject }.getOrNull() ?: return null
-        return if ((obj["code"] as? JsonPrimitive)?.contentOrNull == "1") obj else null
-    }
-
-    private suspend fun handleMeterPushOta(command: DeviceHostCommand, phoneOta: Boolean): DeviceHostResult {
-        val meter = state.value.meter
-        if (command.params["flash"] != "true" || command.params["packageId"] != meterPackageId.toString() ||
-            command.params["revision"].orEmpty() != meter.text("revision") || repository.state.value.vehicle?.shared != false) {
-            return DeviceHostResult("STALE_RESULT", false)
-        }
-        if (meter["busy"] == JsonPrimitive(true)) return DeviceHostResult("DEVICE_BUSY", false)
-        if (meter["connected"] != JsonPrimitive(true)) return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
-        if (packageLocalOnly) return DeviceHostResult("DEVICE_PACKAGE_INVALID", false)
-        val file = firmwareFile
-        val stored = pickedPackageBytes
-        val host = selectedMeterHost ?: return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
-        val run = IosAppPlatform().randomId()
-        fun trace(detail: String, failed: Boolean = false) =
-            IosAppLog.event("meter-pack-push", "仪表固件推送", "run=$run $detail", failed)
-        val payload = try {
-            if (file != null) withContext(Dispatchers.Default) { iosReadBounded(NSURL.fileURLWithPath(file.path), 512 * 1024 * 1024) }
-            else stored?.copyOf() ?: return DeviceHostResult("DEVICE_PACKAGE_INVALID", false)
-        } catch (_: Exception) {
-            return DeviceHostResult("DEVICE_PACKAGE_INVALID", false)
-        }
-        val size = payload.size.toLong()
-        if (size !in 1..(512L * 1024 * 1024)) {
-            payload.fill(0)
-            return DeviceHostResult("DEVICE_PACKAGE_INVALID", false)
-        }
-        val port = if (phoneOta) selectedMeterPort else command.params["port"]?.toIntOrNull()?.takeIf { it in 1..65535 }
-            ?: return DeviceHostResult("DEVICE_INVALID_DATA", false)
-        appendMeterLog("[OTA] connect phone=$phoneOta bytes=$size port=$port")
-        trace("started phone=$phoneOta bytes=$size")
-        var milestone = -1
-        updateMeterState(busy = true, phase = "data", progress = 0, result = "", error = "")
-        val progress: (Int) -> Unit = { pct ->
-            val step = pct / 25
-            if (step > milestone) {
-                milestone = step
-                trace("sent=$pct%")
-                scope.launch { appendMeterLog("[OTA] sent=$pct%") }
-            }
-            scope.launch { if (state.value.meter["busy"] == JsonPrimitive(true)) updateMeterState(progress = pct) }
-        }
-        var fd: Int? = null
+    // MeterOtaWire (10950): network byte order; VERIFY is a request from the meter, not its ACK.
+    private suspend fun sendPhoneOta(host: String, port: Int, payload: ByteArray, ota: IosMeterOtaTransfer) {
+        val version = meterOtaVersion(payload) ?: throw AppFailure("DEVICE_PACKAGE_INVALID")
+        val md5 = meterOtaMd5(payload)
+        val model = meterModel()
+        val fd = IosMeterNetworkClient.openConnectedSocketInternal(host, port, 5_000, ota)
+            ?: throw AppFailure("DEVICE_NOT_CONNECTED")
         try {
-            if (phoneOta) {
-                val version = meterOtaVersion(payload)
-                if (version == null) {
-                    trace("package-invalid", true)
-                    return DeviceHostResult("DEVICE_PACKAGE_INVALID", false)
-                }
-                val md5 = meterOtaMd5(payload)
-                val model = meterModel()
-                fd = IosMeterNetworkClient.openConnectedSocketInternal(host, selectedMeterPort, 5_000)
-                    ?: return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
-                if (!meterOtaSendFrame(fd, 1, 0x10000011, ByteArray(0), 5_000)) return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
-                meterOtaAccept(fd, 0x80000011.toInt(), 5_000) ?: return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
-                val metadata = buildJsonObject {
-                    put("fileName", "package.pkg")
-                    put("version", version)
-                    put("md5", md5)
-                    put("fileSize", size)
-                    put("vehicleType", model)
-                }.toString().encodeToByteArray()
-                if (!meterOtaSendFrame(fd, 1, 0x10000001, metadata, 15_000)) return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
-                meterOtaAccept(fd, 0x80000001.toInt(), 15_000) ?: return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
-                if (!meterOtaSendFrame(fd, 1, 0x10000002, ByteArray(0), 15_000)) return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
-                meterOtaAccept(fd, 0x80000002.toInt(), 15_000) ?: return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
-                var offset = 0
-                while (offset < payload.size) {
-                    val end = minOf(offset + 4096, payload.size)
-                    if (!meterOtaSendFrame(fd, 0, 0x10000005, payload.copyOfRange(offset, end), 15_000)) return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
-                    offset = end
-                    progress(offset * 100 / payload.size)
-                    if (offset % (256 * 1024) == 0 && !repository.featureIdentityCurrent(identity)) return DeviceHostResult("STALE_RESULT", false)
-                }
-                if (!meterOtaSendFrame(fd, 1, 0x10000003, ByteArray(0), 15_000)) return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
-                meterOtaAccept(fd, 0x80000003.toInt(), 15_000) ?: return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
-                meterOtaAccept(fd, 0x80000004.toInt(), 60_000) ?: return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
-                if (!meterOtaSendFrame(fd, 2, 0x80000004.toInt(), ByteArray(0), 5_000)) return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
-            } else {
-                val header = "START OTA " + size
-                val reply = if (file != null) IosMeterNetworkClient.sendFirmware(host, port, header, file, progress)
-                else IosMeterNetworkClient.sendBinary(host, port, header, payload, onProgress = progress)
-                if (!reply.ok) {
-                    trace("transfer-failed", true)
-                    updateMeterState(error = "DEVICE_NOT_CONNECTED")
-                    return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
-                }
+            fun send(control: Int, command: Int, body: ByteArray = ByteArray(0), timeoutMs: Int = 15_000) {
+                val frame = Buffer().writeByte(1).writeByte(control).writeInt(command).writeInt(body.size).write(body)
+                if (!IosMeterNetworkClient.writeAllInternal(fd, frame.readByteArray(), timeoutMs, ota, startsTransfer = command == 0x10000001))
+                    throw AppFailure("DEVICE_REQUEST_FAILED")
             }
-            trace("transferred")
-            updateMeterState(busy = false, progress = 100, result = "transferred", error = "")
-            return DeviceHostResult("DEVICE_SAVED", true)
-        } catch (failure: Throwable) {
-            trace("interrupted", true)
-            if (failure is kotlinx.coroutines.CancellationException) throw failure
-            updateMeterState(busy = false, error = "DEVICE_REQUEST_FAILED")
-            return DeviceHostResult("DEVICE_REQUEST_FAILED", false)
+            fun accept(expected: Int, timeoutMs: Int = 15_000): JsonObject {
+                fun read(size: Int) = IosMeterNetworkClient.readExactInternal(fd, size, timeoutMs, ota)
+                    ?: throw AppFailure("DEVICE_REQUEST_FAILED")
+                val head = Buffer().write(read(10))
+                check(head.readShort().toInt() == 0x0102 && head.readInt() == expected)
+                val length = head.readInt()
+                check(length in 1..65536)
+                val reply = Json.parseToJsonElement(read(length).decodeToString(throwOnInvalidSequence = true)).jsonObject
+                val code = reply.getValue("code").jsonPrimitive
+                check(code.isString && code.content.matches(Regex("[0-9]{1,8}")))
+                if (code.content != "1") {
+                    ota.result = "" // Explicit rejection, unlike an absent or malformed receipt.
+                    throw AppFailure("DEVICE_REQUEST_FAILED")
+                }
+                return reply
+            }
+            send(1, 0x10000011, timeoutMs = 5_000)
+            val installed = accept(0x80000011.toInt(), 5_000).getValue("versionCode").jsonPrimitive
+            check(installed.isString && installed.content.isNotBlank() && installed.content.length <= 2048 &&
+                installed.content.none(Char::isISOControl))
+            send(1, 0x10000001, buildJsonObject {
+                put("fileName", "GEMINI_PACK.BIN")
+                put("version", version)
+                put("md5", md5)
+                put("fileSize", payload.size)
+                put("vehicleType", model)
+            }.toString().encodeToByteArray())
+            accept(0x80000001.toInt())
+            send(1, 0x10000002)
+            accept(0x80000002.toInt())
+            var offset = 0
+            while (offset < payload.size) {
+                val end = minOf(offset + 4096, payload.size)
+                send(0, 0x10000005, payload.copyOfRange(offset, end))
+                offset = end
+                ota.progress(offset.toLong(), payload.size.toLong())
+            }
+            send(1, 0x10000003)
+            accept(0x80000003.toInt())
+            accept(0x10000004, 60_000)
+            send(2, 0x80000004.toInt(), timeoutMs = 5_000)
+            // The instrument clears its confirmation flag on disconnect; allow its timer to observe it.
+            delay(2_500)
         } finally {
-            fd?.let { IosMeterNetworkClient.closeInternal(it) }
-            payload.fill(0)
-            updateMeterState(busy = false, phase = "")
+            IosMeterNetworkClient.closeInternal(fd)
         }
     }
+
+    private suspend fun handleMeterPushOta(command: DeviceHostCommand, phoneOta: Boolean): DeviceHostResult =
+        withContext(Dispatchers.Main.immediate) main@{
+            val meter = state.value.meter
+            val revision = meter.text("revision")
+            val packageId = meterPackageId.toString()
+            fun stale() = closed || !repository.featureIdentityCurrent(identity) || repository.state.value.vehicle?.shared != false ||
+                state.value.meter.let { it.text("revision") != revision || it.text("packageId") != packageId }
+            if (command.params["flash"] != "true" || command.params["packageId"] != packageId ||
+                command.params["revision"] != revision || stale() ||
+                UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateActive) {
+                return@main DeviceHostResult("STALE_RESULT")
+            }
+            if (meter["busy"] == JsonPrimitive(true)) return@main DeviceHostResult("DEVICE_BUSY")
+            if (meter["connected"] != JsonPrimitive(true)) return@main DeviceHostResult("DEVICE_NOT_CONNECTED")
+            if (packageLocalOnly) return@main DeviceHostResult("DEVICE_PACKAGE_INVALID")
+            val file = firmwareFile
+            val stored = pickedPackageBytes
+            val size = file?.bytes ?: stored?.size?.toLong() ?: 0L
+            if (size !in 1..512L * 1024 * 1024) return@main DeviceHostResult("DEVICE_PACKAGE_INVALID")
+            val host = selectedMeterHost ?: return@main DeviceHostResult("DEVICE_NOT_CONNECTED")
+            val port = if (phoneOta) selectedMeterPort else command.params["port"]?.toIntOrNull()?.takeIf { it in 1..65535 }
+                ?: return@main DeviceHostResult("DEVICE_INVALID_DATA")
+            val run = IosAppPlatform().randomId()
+            fun trace(detail: String, failed: Boolean = false) =
+                IosAppLog.event("meter-pack-push", "仪表固件推送", "run=$run $detail", failed)
+            val request = currentCoroutineContext()
+            fun checkCurrent() {
+                request.ensureActive()
+                if (stale()) throw AppFailure("STALE_RESULT")
+            }
+            var milestone = 0
+            val ota = IosMeterOtaTransfer(::checkCurrent) { percent ->
+                withContext(Dispatchers.Main.immediate) {
+                    checkCurrent()
+                    if (percent / 25 > milestone) {
+                        milestone = percent / 25
+                        trace("sent=$percent%")
+                        appendMeterLog("[OTA] sent=$percent%")
+                    }
+                    updateMeterState(progress = percent)
+                }
+            }
+            appendMeterLog("[OTA] connect phone=$phoneOta bytes=$size port=$port")
+            trace("started phone=$phoneOta bytes=$size")
+            updateMeterState(busy = true, phase = "data", progress = 0, result = "", error = "")
+            var error = ""
+            val center = NSNotificationCenter.defaultCenter
+            var interrupted = false
+            val inactive = center.addObserverForName(UIApplicationWillResignActiveNotification, null, NSOperationQueue.mainQueue) {
+                interrupted = true
+                request.cancel()
+            }
+            try {
+                withContext(Dispatchers.IO) {
+                    checkCurrent()
+                    if (phoneOta) {
+                        val payload = if (file == null) checkNotNull(stored).copyOf() else try {
+                            iosReadBounded(NSURL.fileURLWithPath(file.path), size.toInt())
+                        } catch (_: AppFailure) { throw AppFailure("DEVICE_PACKAGE_INVALID") }
+                        try {
+                            checkCurrent()
+                            if (payload.size.toLong() != size) throw AppFailure("DEVICE_PACKAGE_INVALID")
+                            sendPhoneOta(host, port, payload, ota)
+                        } finally { payload.fill(0) }
+                    } else {
+                        val header = "START OTA $size"
+                        val reply = if (file != null) IosMeterNetworkClient.sendFirmware(host, port, header, file, ota)
+                        else IosMeterNetworkClient.sendBinary(host, port, header, checkNotNull(stored), ota = ota)
+                        if (!reply.ok) throw AppFailure(when (reply.error) {
+                            "CONNECT_FAILED" -> "DEVICE_NOT_CONNECTED"
+                            "FILE_READ_FAILED" -> "DEVICE_PACKAGE_INVALID"
+                            else -> "DEVICE_REQUEST_FAILED"
+                        })
+                    }
+                }
+                checkCurrent()
+                ota.result = "transferred"
+                trace("transferred")
+                DeviceHostResult("DEVICE_SAVED", true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (stale()) return@main DeviceHostResult("STALE_RESULT")
+                if (ota.result.isEmpty()) error = (failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED"
+                trace(ota.result.ifEmpty { error }, true)
+                DeviceHostResult(error)
+            } finally {
+                center.removeObserver(inactive)
+                if (!stale()) {
+                    if (interrupted) handleMeterStop()
+                    updateMeterState(busy = false, phase = "", result = ota.result, error = error)
+                }
+            }
+        }
 
     private suspend fun meterDisplayExchange(host: String, path: String, body: ByteArray = ByteArray(0), timeoutMs: Int = 3_000): Pair<Boolean, String> =
         withContext(Dispatchers.IO) {
@@ -1653,7 +1760,11 @@ private class IosDeviceHostSession(
         gaugeWaitDeferred?.cancel()
         gaugeWaitDeferred = null
         gaugeProtocol.clearStream()
-        stopExternalPolling()
+        if (route == "external_devices") {
+            externalActiveSecret = null
+            resetExternal()
+        }
+        if (route == "controller") resetController()
         stopGpsUpdates()
         ble.close()
         scope.cancel()
@@ -1668,7 +1779,7 @@ private class IosDeviceHostSession(
         private const val KEY_NITRO_TIMER_ENABLED = "zeehocoui.gauge.nitro_timer_enabled.v1"
         private const val KEY_NITRO_COOLDOWN_SECONDS = "zeehocoui.gauge.nitro_cooldown_seconds.v1"
         private const val KEY_GPS_MODE = "zeehocoui.gauge.gps_mode.v1"
-        private const val KEY_EXTERNAL_REMEMBERED = "zeehocoui.external.remembered.v1"
+        private const val KEY_EXTERNAL_PREFIX = "zeehocoui.external.remembered.v2."
         private const val KEY_GAUGE_PERIPHERAL_PREFIX = "zeehocoui.gauge.peripheral.v1."
         private const val BLE1_AUTH = 90
         private const val BLE1_CHALLENGE = 91
