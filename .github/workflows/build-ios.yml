@@ -30,8 +30,8 @@ concurrency:
 jobs:
   build-ios:
     name: Release iphoneos (unsigned)
-    # Apple Silicon macOS-15 runner has the Xcode 26.2 image used below.
-    runs-on: macos-15
+    # Use the other macOS pool on a prerelease rerun; keep releases on Apple Silicon.
+    runs-on: ${{ !inputs.publish_release && github.run_attempt == '1' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 90
     env:
       # Compose UIKit native code references iOS 26 SDK symbols.
