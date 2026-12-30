@@ -75,9 +75,12 @@
     <string name="projection_connection_category">车机连接</string>
     <string name="projection_protocol">车联协议</string>
     <string name="projection_protocol_auto">自动选择</string>
+    <string name="projection_amap_access">授权方式</string>
+    <string name="projection_amap_shizuku">Shizuku</string>
+    <string name="projection_amap_root">Root</string>
     <string name="projection_amap_start">启动预览</string>
     <string name="projection_amap_send">投送到车机</string>
-    <string name="projection_amap_disconnected">高德画面已断开，请重新启动预览。</string>
+    <string name="projection_amap_disconnected">高德车机版画面已断开，请重新启动预览。</string>
     <string name="projection_amap_link_lost">车机网络已断开，请重新连接后再投送。</string>
     <string name="projection_amap_output_failed">车机投送已中断，请检查仪表投屏模式后重试。</string>
     <string name="projection_protocol_unavailable">没有可用的手机互联协议</string>

@@ -87,6 +87,31 @@ public class ProjectionContract {
     const keyContract = path.join(temp, 'KeysContract.kt');
     writeFileSync(keyContract, `package com.example.carwithin
 fun main() {
+    fun size(profile: StreamProfile, area: DisplayArea = DisplayArea.FULL) = AmapSize.forProfile(profile, area)
+    val standard = size(StreamProfile.zeeho62())
+    check(standard == AmapSize(1024, 480) && standard.aspectRatio > 16f / 9f)
+    check(size(StreamProfile.zeehoAe5i()) == AmapSize(1024, 600))
+    check(size(StreamProfile.zeehoAe4i()) == AmapSize(1024, 484))
+    check(size(StreamProfile.zeehoAe3()) == AmapSize(1024, 493))
+    check(size(StreamProfile.zeehoSePlus()) == AmapSize(800, 480))
+    check(size(StreamProfile.zeehoAe2()) == standard)
+    val margins = DisplayArea(80, 20, 30, 50)
+    for (rotation in listOf(0, 90, 180, 270)) {
+        val profile = StreamProfile(1024, 480, 25, 2500000, rotation, StreamProfile.Scale.FIT)
+        val map = size(profile, margins)
+        check(map == if (rotation % 180 == 0) AmapSize(924, 400) else AmapSize(400, 924))
+        check(profile.rect(map.width, map.height, margins).contentEquals(floatArrayOf(80f, 30f, 1004f, 430f)))
+    }
+    val config = java.nio.ByteBuffer.allocate(32).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        .putShort(1024).putShort(488).putInt(25).array()
+    val negotiated = StreamProfile.zeehoAe5i().forZeehoCapture(config, 25)
+    check(size(negotiated) == AmapSize(1024, 488))
+    check(size(negotiated, DisplayArea(0, 0, 200, 0)) == size(negotiated))
+    check(standard.fit(512, 240, ::listOf) == listOf(0f, 0f, 512f, 240f))
+    check(standard.fit(1920, 1080, ::listOf) == listOf(0f, 90f, 1920f, 990f))
+    check(standard.fit(2400, 960, ::listOf) == listOf(176f, 0f, 2224f, 960f))
+    println("PASS AMap display size, margins, rotation, negotiation and preview/touch FIT")
+
     val pending = mutableListOf<Runnable>()
     val sent = mutableListOf<CarLifeKeyAction>()
     var exits = 0
@@ -107,7 +132,8 @@ fun main() {
     println("PASS CarLife firmware back key short press, hold and cancellation")
 }`);
     run(exe('java'), ['-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect',
-        '-jvm-target', '17', '-classpath', std, '-d', classes, path.join(source, 'CarLifeKeys.kt'), keyContract]);
+        '-jvm-target', '17', '-classpath', [classes, std].join(path.delimiter), '-d', classes,
+        path.join(source, 'CarLifeKeys.kt'), path.join(source, 'AmapSize.kt'), keyContract]);
     run(exe('java'), ['-cp', [classes, std].join(path.delimiter), 'com.example.carwithin.KeysContractKt']);
 } finally {
     rmSync(temp, { recursive: true, force: true });

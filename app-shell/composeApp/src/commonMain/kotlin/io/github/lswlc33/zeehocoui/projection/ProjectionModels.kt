@@ -60,8 +60,12 @@ public data class ProjectionInstrument(
     public val aspectRatio: Float get() = if (height <= 0) 16f / 9f else width.toFloat() / height
 }
 
+public const val AMAP_PROTOCOL: String = "AMAP_PRIVILEGED"
+
+public enum class AmapAccess { Shizuku, Root }
+
 internal val String.isAmapProtocol: Boolean
-    get() = this == "AMAP_SHIZUKU" || this == "AMAP_ROOT"
+    get() = this == AMAP_PROTOCOL
 
 internal val ProjectionRequest.amapProtocol: String?
     get() = (content as? ProjectionContent.LocalCarLink)?.protocol?.takeIf { mode == ProjectionMode.CarLink && it.isAmapProtocol }
@@ -129,11 +133,15 @@ public data class ProjectionSettings(
     val mapKind: ProjectionMapKind = ProjectionMapKind.Driving,
     val followTheme: Boolean = true,
     val displayMode: String = "original",
+    val amapAccess: AmapAccess = AmapAccess.Shizuku,
 )
 
 public sealed interface ProjectionContent {
     public data object FullScreenMirror : ProjectionContent
-    public data class LocalCarLink(val protocol: String) : ProjectionContent
+    public data class LocalCarLink(
+        val protocol: String,
+        val amapAccess: AmapAccess = AmapAccess.Shizuku,
+    ) : ProjectionContent
     public data class NavigationMap(
         val mapKind: ProjectionMapKind,
         val destinationQuery: String = "",

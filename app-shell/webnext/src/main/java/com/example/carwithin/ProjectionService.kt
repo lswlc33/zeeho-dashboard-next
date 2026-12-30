@@ -2,6 +2,7 @@ package com.example.carwithin
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
+import io.github.lswlc33.zeehocoui.projection.AmapAccess
 import io.github.lswlc33.zeehocoui.ui.ProjectionHudState
 import io.github.lswlc33.zeehocoui.ui.ProjectionNavFix
 import android.Manifest
@@ -68,7 +69,8 @@ internal data class ProjectionState(
     val connected: Boolean = false,
     val connecting: Boolean = false,
     val carLifeRunning: Boolean = false,
-    val amapProtocol: String = "",
+    val amapTarget: AmapTarget? = null,
+    val amapAccess: AmapAccess? = null,
     val amapError: String = "",
     val linkError: String = "",
     val outputError: String = "",
@@ -90,7 +92,12 @@ internal data class ProjectionState(
     val hostMode: String = LocalCarLifeHost.MODE_AUTO,
     val displayArea: DisplayArea = DisplayArea.FULL,
     val logs: List<String> = emptyList(),
-)
+) {
+    val amapProtocol: String get() = amapTarget?.protocol.orEmpty()
+    val amapSize: AmapSize
+        get() = if (amapTarget != null) AmapSize(width, height)
+            else AmapSize.forProfile(model.profile, displayArea)
+}
 
 private class LocalScreenCapture(
     val projection: MediaProjection,
@@ -118,7 +125,7 @@ internal sealed interface ProjectionContent {
     /** Whole-phone mirroring from an already granted MediaProjection result. */
     data class Screen(val resultCode: Int, val resultData: Intent, val requestedSize: Pair<Int, Int>? = null) : ProjectionContent
     /** The local car link host (CarLife / CarWith / Car+ / Jovi) feeding the instrument. */
-    data class CarLink(val hostMode: String) : ProjectionContent
+    data class CarLink(val hostMode: String, val amapAccess: AmapAccess) : ProjectionContent
     /** Navigation frames rendered from [args] (route, origin, HUD text). */
     data class Navigation(val args: JsonObject) : ProjectionContent
 }
@@ -261,7 +268,7 @@ class ProjectionService : Service() {
 
     internal fun setDisplayArea(area: DisplayArea) {
         val profile = state.value.model.profile
-        if (output != null || !area.validFor(profile.width(), profile.height())) return
+        if (output != null || amap != null || !area.validFor(profile.width(), profile.height())) return
         settings.edit().putInt("zeeho_area_left", area.left()).putInt("zeeho_area_right", area.right())
             .putInt("zeeho_area_top", area.top()).putInt("zeeho_area_bottom", area.bottom()).apply()
         mutableState.update { it.copy(displayArea = area) }
@@ -302,7 +309,7 @@ class ProjectionService : Service() {
 
     internal fun selectModel(modelName: String) {
         val next = InstrumentModel.entries.firstOrNull { it.name == modelName } ?: return
-        if (output != null) return
+        if (output != null || amap != null) return
         settings.edit().putString("instrument_model", next.name).apply()
         val profile = next.profile
         val nextArea = state.value.displayArea.takeIf { it.validFor(profile.width(), profile.height()) } ?: DisplayArea.FULL
@@ -511,9 +518,9 @@ class ProjectionService : Service() {
         // instead of stacking a second encoder on the same instrument output. CarLink is
         // the exception: step 1 may already have started its local source, and step 2
         // only starts the instrument output on top of it.
-        val mapAccess = (content as? ProjectionContent.CarLink)?.let { AmapAccess.forProtocol(it.hostMode) }
-        if (mapAccess != null) {
-            if (amap?.access != mapAccess || !state.value.carLifeRunning) return false
+        if (content is ProjectionContent.CarLink && AmapTarget.fromProtocol(content.hostMode) != null) {
+            val session = amap ?: return false
+            if (session.target.protocol != content.hostMode || session.access != content.amapAccess || !state.value.carLifeRunning) return false
             startOutput(false)
             return state.value.outputRunning
         }
@@ -562,8 +569,8 @@ class ProjectionService : Service() {
      * Phone link step 1: starts the local car link source (the host app and its CarLife
      * link) without starting the instrument output. Idempotent while the source is alive.
      */
-    internal fun startCarLinkSource(hostMode: String): Boolean {
-        AmapAccess.forProtocol(hostMode)?.let { return startAmap(it) }
+    internal fun startCarLinkSource(hostMode: String, amapAccess: AmapAccess): Boolean {
+        AmapTarget.fromProtocol(hostMode)?.let { return startAmap(it, amapAccess) }
         if (amap != null) return false
         if (route == null || !state.value.connected) { record("仪表路由未连接，无法启动本机车联"); return false }
         if (source != null) return true
@@ -574,34 +581,37 @@ class ProjectionService : Service() {
         return source != null
     }
 
-    private fun startAmap(access: AmapAccess): Boolean {
-        amap?.let { return it.access == access }
-        if (Build.VERSION.SDK_INT < 29 || source != null || output != null || localScreenCapture != null || navigationRenderer != null) return false
-        if (packageManager.getLaunchIntentForPackage(AMAP_PACKAGE) == null) {
-            val message = getString(R.string.cl_amap_missing)
+    private fun startAmap(target: AmapTarget, access: AmapAccess): Boolean {
+        amap?.let { return it.target == target && it.access == access }
+        if (source != null || output != null || localScreenCapture != null || navigationRenderer != null) return false
+        if (!target.canLaunch(this)) {
+            val message = target.message(this, R.string.cl_amap_missing)
             mutableState.update { it.copy(amapError = message, source = message) }
             return false
         }
-        val session = AmapSession(this, access, ::amapReady, ::amapFailed)
+        val size = state.value.amapSize
+        val session = AmapSession(this, target, access, size, ::amapReady, ::amapFailed)
         amap = session
         autoOutput = false
         keepRunning()
         mutableState.update { it.copy(
-            amapProtocol = access.name, amapError = "", linkError = "", outputError = "", carLifeRunning = false,
-            source = getString(R.string.cl_amap_request), width = AMAP_WIDTH, height = AMAP_HEIGHT,
+            amapTarget = target, amapAccess = access, amapError = "", linkError = "", outputError = "", carLifeRunning = false,
+            source = target.message(this, R.string.cl_amap_request), width = size.width, height = size.height,
         ) }
         session.start()
         return true
     }
 
-    private fun amapReady(session: AmapSession) {
+    private fun amapReady(session: AmapSession, size: AmapSize) {
         if (session !== amap) return
-        mutableState.update { it.copy(carLifeRunning = true, source = getString(R.string.cl_amap_ready)) }
+        mutableState.update { it.copy(
+            carLifeRunning = true, source = session.target.message(this, R.string.cl_amap_ready), width = size.width, height = size.height,
+        ) }
         session.attach(previewSurface)
     }
 
     private fun amapFailed(session: AmapSession, error: Int) {
-        if (session === amap) stopAmap(getString(error))
+        if (session === amap) stopAmap(session.target.message(this, error))
     }
 
     private fun stopAmap(error: String = "") {
@@ -610,9 +620,9 @@ class ProjectionService : Service() {
         stopOutput()
         amap = null
         session.close()
-        val message = error.ifBlank { getString(R.string.cl_amap_stopped) }
+        val message = error.ifBlank { session.target.message(this, R.string.cl_amap_stopped) }
         mutableState.update { it.copy(
-            amapProtocol = "", amapError = error, carLifeRunning = false, source = message,
+            amapTarget = null, amapAccess = null, amapError = error, carLifeRunning = false, source = message,
             width = InstrumentOutput.WIDTH, height = InstrumentOutput.HEIGHT,
         ) }
         record(message)
@@ -1050,7 +1060,7 @@ class ProjectionService : Service() {
             testPattern = testPattern,
             output = when {
                 testPattern -> "正在发送动态测试图"
-                amap != null -> getString(R.string.cl_amap_output)
+                it.amapTarget != null -> it.amapTarget.message(this, R.string.cl_amap_output)
                 else -> "等待 CarLife 画面"
             },
         ) }
@@ -1122,7 +1132,7 @@ class ProjectionService : Service() {
         val stop = PendingIntent.getService(this, 0, Intent(this, ProjectionService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_slideshow)
-            .setContentTitle(amap?.let { getString(it.access.title) } ?: "CarLife")
+            .setContentTitle(amap?.let { getString(it.target.titleRes) } ?: "CarLife")
             .setContentText(if (navigation) getString(R.string.cl_navigation_active) else "车联会话运行中")
             .setContentIntent(open)
             .setOngoing(true)

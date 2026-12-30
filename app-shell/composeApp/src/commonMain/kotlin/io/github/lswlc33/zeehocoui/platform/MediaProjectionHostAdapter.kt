@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.text
+import io.github.lswlc33.zeehocoui.projection.AMAP_PROTOCOL
+import io.github.lswlc33.zeehocoui.projection.AmapAccess
 import io.github.lswlc33.zeehocoui.projection.ProjectionCatalog
 import io.github.lswlc33.zeehocoui.projection.ProjectionConnectionMode
 import io.github.lswlc33.zeehocoui.projection.ProjectionDriver
@@ -106,6 +108,11 @@ public class MediaProjectionHostAdapter(
         val engine = media.snapshot.value.carLife
         // The user's last choice wins; the engine snapshot is the fallback for a first run.
         val savedModel = raw["targetModel"].orEmpty().ifBlank { engine.text("model") }
+        val legacyAccess = when (raw["protocol"]) {
+            "AMAP_ROOT" -> AmapAccess.Root
+            "AMAP_SHIZUKU" -> AmapAccess.Shizuku
+            else -> null
+        }
         val savedHost = raw["protocol"].orEmpty().ifBlank {
             engine.text("hostMode").takeUnless { it.isAmapProtocol }.orEmpty()
         }
@@ -116,7 +123,8 @@ public class MediaProjectionHostAdapter(
             targetHeight = savedInstrument?.height ?: raw["targetHeight"]?.toIntOrNull()?.coerceIn(1, 8192) ?: 480,
             connectionMode = projectionConnectionMode(raw["connectionMode"]),
             rememberConnection = raw["rememberConnection"]?.toBooleanStrictOrNull() ?: true,
-            protocol = savedHost.ifBlank { HOST_AUTO },
+            protocol = if (legacyAccess != null) AMAP_PROTOCOL else savedHost.ifBlank { HOST_AUTO },
+            amapAccess = legacyAccess ?: AmapAccess.entries.firstOrNull { it.name == raw["amapAccess"] } ?: AmapAccess.Shizuku,
             fps = raw["fps"]?.toIntOrNull()?.coerceIn(1, 120) ?: 30,
             quality = raw["quality"] ?: "auto",
             mapKind = when (raw["mapKind"]?.lowercase()) {
@@ -142,6 +150,7 @@ public class MediaProjectionHostAdapter(
                 "followTheme" to settings.followTheme.toString(),
                 "targetModel" to settings.targetModel,
                 "protocol" to settings.protocol,
+                "amapAccess" to settings.amapAccess.name,
             ),
         )
         carPlay.saveProjectionSettings(mapOf("targetModel" to settings.targetModel))
@@ -329,8 +338,9 @@ public class MediaProjectionHostAdapter(
         val active = snapshot.value
         if (request.mode == ProjectionMode.CarLink && request.settings.protocol.isAmapProtocol &&
             request.settings.protocol != request.amapProtocol) return false
-        val protocol = media.snapshot.value.carLife.text("amapProtocol")
-        if (protocol.isNotEmpty() && protocol != request.amapProtocol) return false
+        val engine = media.snapshot.value.carLife
+        val protocol = engine.text("amapProtocol")
+        if (protocol.isNotEmpty() && (protocol != request.amapProtocol || engine.text("amapAccess") != request.settings.amapAccess.name)) return false
         if (active.active && active.request?.amapProtocol != request.amapProtocol) return false
         if (active.active && active.request?.let { it.requestId != request.requestId || it.identity != request.identity } == true) return false
         currentRequest = request
@@ -440,7 +450,9 @@ public class MediaProjectionHostAdapter(
     private fun engineContent(request: ProjectionRequest): io.github.lswlc33.zeehocoui.projection.ProjectionContent? =
         when (request.mode) {
             ProjectionMode.Mirror -> io.github.lswlc33.zeehocoui.projection.ProjectionContent.FullScreenMirror
-            ProjectionMode.CarLink -> io.github.lswlc33.zeehocoui.projection.ProjectionContent.LocalCarLink(request.amapProtocol ?: request.settings.protocol)
+            ProjectionMode.CarLink -> io.github.lswlc33.zeehocoui.projection.ProjectionContent.LocalCarLink(
+                request.amapProtocol ?: request.settings.protocol, request.settings.amapAccess,
+            )
             ProjectionMode.Navigation -> io.github.lswlc33.zeehocoui.projection.ProjectionContent.NavigationMap(
                 mapKind = request.settings.mapKind,
                 cruise = (request.content as? io.github.lswlc33.zeehocoui.projection.ProjectionContent.NavigationMap)?.cruise == true,
@@ -642,6 +654,12 @@ public class MediaProjectionHostAdapter(
         override suspend fun startLocalSource(request: ProjectionRequest): ProjectionDriverResult {
             if (ProjectionCapability.CarLink !in capabilities) {
                 return ProjectionDriverResult(accepted = false, message = "此设备不支持手机互联")
+            }
+            // A saved model may predate this adapter, so there is no pending config after a cold start.
+            val model = request.settings.targetModel
+            if (request.amapProtocol != null && media.snapshot.value.carLife.text("model") != model) {
+                val applied = command(request) { media.configureProjection(it, "model", buildJsonObject { put("model", model) }) }
+                if (!applied) return ProjectionDriverResult(accepted = false)
             }
             val accepted = command(request) { media.project(it, "start-source", engineContent(request)) }
             pollNative(request)

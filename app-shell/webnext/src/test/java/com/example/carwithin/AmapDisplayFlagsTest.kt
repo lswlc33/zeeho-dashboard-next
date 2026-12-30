@@ -1,11 +1,19 @@
 package com.example.carwithin
 
+import io.github.lswlc33.zeehocoui.projection.AMAP_PROTOCOL
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class AmapDisplayFlagsTest {
     // Android virtual display flags: PUBLIC, OWN_CONTENT_ONLY, AUTO_MIRROR, OWN_DISPLAY_GROUP, ALWAYS_UNLOCKED.
     private val modeMask = 1 or 8 or 16 or (1 shl 11) or (1 shl 12)
+
+    @Test
+    fun displayResolvesOnlyTheExplicitCarAmapProtocol() {
+        assertEquals("com.autonavi.amapauto", AmapTarget.fromProtocol(AMAP_PROTOCOL)?.packageName)
+        assertEquals(null, AmapTarget.fromProtocol("com.autonavi.minimap"))
+        assertEquals(null, AmapTarget.fromProtocol("AUTO"))
+    }
 
     @Test
     fun authorizedMapIsPrivateAndIndependentOfPhoneLock() {

@@ -20,18 +20,38 @@ import android.view.InputEvent
 import android.view.MotionEvent
 import android.view.Surface
 import com.topjohnwu.superuser.ipc.RootService
+import io.github.lswlc33.zeehocoui.projection.AMAP_PROTOCOL
+import io.github.lswlc33.zeehowebnext.R
 import rikka.shizuku.ShizukuApiConstants
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
-internal const val AMAP_PACKAGE = "com.autonavi.amapauto"
-internal const val AMAP_WIDTH = 1280
-internal const val AMAP_HEIGHT = 720
+internal enum class AmapTarget(val protocol: String, val packageName: String, val titleRes: Int, val nameRes: Int) {
+    Auto(AMAP_PROTOCOL, "com.autonavi.amapauto", R.string.cl_amap_privileged, R.string.cl_amap_auto_name);
+
+    fun canLaunch(context: Context): Boolean =
+        Build.VERSION.SDK_INT >= 29 && context.packageManager.getLaunchIntentForPackage(packageName) != null
+
+    fun message(context: Context, resource: Int): String = context.getString(resource, context.getString(nameRes))
+
+    companion object {
+        fun fromProtocol(protocol: String?): AmapTarget? = entries.firstOrNull { it.protocol == protocol }
+    }
+}
+
+private const val AMAP_DPI = 160
 private const val DESCRIPTOR = "com.example.carwithin.AmapDisplay"
 internal const val OPEN = IBinder.FIRST_CALL_TRANSACTION
 internal const val VISIBLE = OPEN + 1
 internal const val TOUCH = OPEN + 2
 internal const val CLOSE = OPEN + 3
+internal const val RESIZE = OPEN + 4
+
+private fun Parcel.readAmapSize(): AmapSize {
+    val size = AmapSize(readInt(), readInt())
+    require(size.width in 1..AmapSize.MAX_EDGE && size.height in 1..AmapSize.MAX_EDGE)
+    return size
+}
 
 // DisplayManager creation flags and Display.getFlags() use different bit positions.
 private const val VD_OWN_DISPLAY_GROUP = 1 shl 11
@@ -73,6 +93,8 @@ class AmapRootService : RootService() {
  * display ID or arbitrary InputEvent is accepted from a client. */
 class AmapDisplay(private val context: Context) : Binder(), IBinder.DeathRecipient {
     private var screen: VirtualDisplay? = null
+    private lateinit var target: AmapTarget
+    private lateinit var size: AmapSize
     private var displayWakeLock: PowerManager.WakeLock? = null
     private var owner: IBinder? = null
     private var downAt = 0L
@@ -89,7 +111,7 @@ class AmapDisplay(private val context: Context) : Binder(), IBinder.DeathRecipie
             close()
             exitProcess(0)
         }
-        if (code !in OPEN..CLOSE) return super.onTransact(code, data, reply, flags)
+        if (code !in OPEN..RESIZE) return super.onTransact(code, data, reply, flags)
         data.enforceInterface(DESCRIPTOR)
         val caller = getCallingUid()
         check(caller == context.applicationInfo.uid)
@@ -97,6 +119,7 @@ class AmapDisplay(private val context: Context) : Binder(), IBinder.DeathRecipie
         try {
             val ok = when (code) {
                 OPEN -> open(data, caller)
+                RESIZE -> resize(data)
                 VISIBLE -> visible()
                 TOUCH -> touch(data.readInt(), data.readFloat(), data.readFloat())
                 else -> { close(); true }
@@ -114,8 +137,10 @@ class AmapDisplay(private val context: Context) : Binder(), IBinder.DeathRecipie
     private fun open(data: Parcel, caller: Int): Boolean {
         check(screen == null)
         val client = requireNotNull(data.readStrongBinder())
+        target = requireNotNull(AmapTarget.fromProtocol(data.readString()))
         client.linkToDeath(this, 0)
         owner = client
+        size = data.readAmapSize()
         val surface = Surface.CREATOR.createFromParcel(data)
         // DisplayManager validates the owning package against the process UID.
         val displayContext = when (Process.myUid()) {
@@ -129,7 +154,7 @@ class AmapDisplay(private val context: Context) : Binder(), IBinder.DeathRecipie
         )
         val display = try {
             displayContext.getSystemService(DisplayManager::class.java).createVirtualDisplay(
-                "AMap Auto", AMAP_WIDTH, AMAP_HEIGHT, 160, surface, flags,
+                "AMap", size.width, size.height, AMAP_DPI, surface, flags,
             ) ?: return false
         } finally {
             surface.release()
@@ -139,7 +164,7 @@ class AmapDisplay(private val context: Context) : Binder(), IBinder.DeathRecipie
         check(id > 0)
         val launch = ProcessBuilder(
             "/system/bin/am", "start", "--user", (caller / 100000).toString(), "--display", id.toString(),
-            "-a", Intent.ACTION_MAIN, "-c", Intent.CATEGORY_LAUNCHER, "-p", AMAP_PACKAGE,
+            "-a", Intent.ACTION_MAIN, "-c", Intent.CATEGORY_LAUNCHER, "-p", target.packageName,
         ).redirectErrorStream(true).start()
         try {
             if (!launch.waitFor(8, TimeUnit.SECONDS)) return false
@@ -165,13 +190,28 @@ class AmapDisplay(private val context: Context) : Binder(), IBinder.DeathRecipie
         return true
     }
 
+    private fun resize(data: Parcel): Boolean {
+        val display = screen ?: return false
+        val next = data.readAmapSize()
+        val surface = Surface.CREATOR.createFromParcel(data)
+        try {
+            display.setSurface(null)
+            display.resize(next.width, next.height, AMAP_DPI)
+            display.setSurface(surface)
+            size = next
+        } finally {
+            surface.release()
+        }
+        return true
+    }
+
     @Suppress("DEPRECATION")
     private fun visible(): Boolean {
         val display = screen?.display ?: return false
         if (!display.isValid) return false
         val task = context.getSystemService(ActivityManager::class.java).getRunningTasks(32)
             .firstOrNull { displayField.getInt(it) == display.displayId }
-        return task?.topActivity?.packageName == AMAP_PACKAGE
+        return task?.topActivity?.packageName == target.packageName
     }
 
     private fun touch(action: Int, x: Float, y: Float): Boolean {
@@ -186,7 +226,7 @@ class AmapDisplay(private val context: Context) : Binder(), IBinder.DeathRecipie
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (downAt == 0L) return false
             else -> return false
         }
-        val event = MotionEvent.obtain(downAt, now, action, x * (AMAP_WIDTH - 1), y * (AMAP_HEIGHT - 1), 0)
+        val event = MotionEvent.obtain(downAt, now, action, x * (size.width - 1), y * (size.height - 1), 0)
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) downAt = 0
         try {
             event.source = InputDevice.SOURCE_TOUCHSCREEN

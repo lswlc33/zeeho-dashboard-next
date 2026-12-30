@@ -39,8 +39,8 @@
     <string name="cl_quality">Quality</string>
     <string name="cl_quality_high">High · 6.29 Mbps</string>
     <string name="cl_quality_standard">Model standard</string>
-    <string name="cl_amap_shizuku">AMap Auto · Shizuku</string>
-    <string name="cl_amap_root">AMap Auto · Root</string>
+    <string name="cl_amap_privileged">AMap Auto · Privileged</string>
+    <string name="cl_amap_auto_name">AMap Auto</string>
     <string name="cl_amap_request">Requesting access and starting AMap Auto</string>
     <string name="cl_amap_ready">Receiving AMap Auto frames</string>
     <string name="cl_amap_stopped">AMap Auto projection stopped</string>

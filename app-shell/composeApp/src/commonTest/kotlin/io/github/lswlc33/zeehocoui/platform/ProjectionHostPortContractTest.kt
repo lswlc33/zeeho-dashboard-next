@@ -1,6 +1,8 @@
 package io.github.lswlc33.zeehocoui.platform
 
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
+import io.github.lswlc33.zeehocoui.projection.AMAP_PROTOCOL
+import io.github.lswlc33.zeehocoui.projection.AmapAccess
 import io.github.lswlc33.zeehocoui.projection.ProjectionCatalog
 import io.github.lswlc33.zeehocoui.projection.ProjectionConnectionMode
 import io.github.lswlc33.zeehocoui.projection.ProjectionContent
@@ -237,23 +239,35 @@ class ProjectionHostPortContractTest {
         }
         val host = MediaProjectionHostAdapter(media)
         assertEquals("XIAOMI", host.settings().protocol)
-        for (protocol in listOf("AMAP_SHIZUKU", "AMAP_ROOT", "OPPO")) {
-            host.saveSettings(host.settings().copy(protocol = protocol))
+        for ((legacy, access) in listOf("AMAP_SHIZUKU" to AmapAccess.Shizuku, "AMAP_ROOT" to AmapAccess.Root)) {
+            saved.clear()
+            saved["protocol"] = legacy
+            assertEquals(AMAP_PROTOCOL, host.settings().protocol)
+            assertEquals(access, host.settings().amapAccess)
+            host.saveSettings(host.settings())
+            assertEquals(AMAP_PROTOCOL, saved["protocol"])
             val reopened = MediaProjectionHostAdapter(media)
-            assertEquals(protocol, reopened.settings().protocol)
+            assertEquals(AMAP_PROTOCOL, reopened.settings().protocol)
+            assertEquals(access, reopened.settings().amapAccess)
             assertEquals(ProjectionPhase.Idle, reopened.snapshot.value.phase)
             reopened.close()
         }
+        host.saveSettings(host.settings().copy(protocol = "OPPO"))
+        assertEquals("OPPO", host.settings().protocol)
         host.close()
     }
 
     @Test
     fun amapOptionsRequirePlatformSupportAndInstallationAndAreNeverTheDefault() {
         val normal = ProjectionLinkHost("XIAOMI", "CarWith", installed = true)
-        val amap = ProjectionLinkHost("AMAP_ROOT", "Root", installed = true)
+        val amap = ProjectionLinkHost(AMAP_PROTOCOL, "AMap Auto · Privileged", installed = true)
         val catalog = ProjectionCatalog(linkHosts = listOf(amap, normal))
         assertEquals(listOf(normal), catalog.protocolHosts(false, "Auto"))
         assertEquals(listOf(normal, amap), catalog.protocolHosts(true, "Auto"))
+        for (installed in listOf(amap)) {
+            val single = catalog.copy(linkHosts = catalog.linkHosts.map { it.copy(installed = it == normal || it == installed) })
+            assertEquals(listOf(normal, installed), single.protocolHosts(true, "Auto"))
+        }
         val unavailable = catalog.copy(linkHosts = listOf(amap.copy(installed = false), normal))
         assertEquals(listOf(normal), unavailable.protocolHosts(true, "Auto"))
         val onlyAmap = catalog.copy(linkHosts = listOf(amap))
@@ -261,10 +275,13 @@ class ProjectionHostPortContractTest {
     }
 
     @Test
-    fun amapShortcutWaitsForPreviewAndRetriesOutputWithoutRelaunching() = runTest {
-        val protocol = "AMAP_SHIZUKU"
+    fun amapShortcutWaitsForPreviewAndRetriesOutputWithoutRelaunching() =
+        verifyAmapShortcut(AMAP_PROTOCOL, "OTHER")
+
+    private fun verifyAmapShortcut(protocol: String, other: String) = runTest {
         val link = request(ProjectionMode.CarLink).copy(
-            content = ProjectionContent.LocalCarLink(protocol), settings = ProjectionSettings(protocol = protocol),
+            content = ProjectionContent.LocalCarLink(protocol, AmapAccess.Root),
+            settings = ProjectionSettings(targetModel = "ZEEHO_AE5I", protocol = protocol, amapAccess = AmapAccess.Root),
         )
         val actions = mutableListOf<String>()
         val media = object : MediaHostPort {
@@ -273,12 +290,19 @@ class ProjectionHostPortContractTest {
 
             override suspend fun configureProjection(identity: AppFeatureIdentity, key: String, args: JsonObject): Boolean {
                 if (key == "host") actions += "configure-host"
+                if (key == "model") {
+                    assertEquals(buildJsonObject { put("model", link.settings.targetModel) }, args)
+                    modelApplied = true
+                }
                 return true
             }
+
+            var modelApplied = false
 
             fun publish(ready: Boolean, connected: Boolean = false, sending: Boolean = false, error: String = "") {
                 snapshot.value = MediaHostSnapshot(carLife = buildJsonObject {
                     put("amapProtocol", protocol)
+                    put("amapAccess", AmapAccess.Root.name)
                     put("carLifeRunning", ready)
                     put("connected", connected)
                     put("outputRunning", sending)
@@ -298,8 +322,15 @@ class ProjectionHostPortContractTest {
                 if (action == "status") return true
                 actions += action
                 when (action) {
-                    "start-source" -> publish(ready = false)
-                    "start" -> publish(ready = true, connected = true, sending = true)
+                    "start-source" -> {
+                        assertTrue(modelApplied)
+                        assertEquals(ProjectionContent.LocalCarLink(protocol, AmapAccess.Root), content)
+                        publish(ready = false)
+                    }
+                    "start" -> {
+                        assertEquals(link.content, content)
+                        publish(ready = true, connected = true, sending = true)
+                    }
                     "stop" -> snapshot.value = MediaHostSnapshot()
                 }
                 return true
@@ -307,7 +338,6 @@ class ProjectionHostPortContractTest {
         }
         val host = MediaProjectionHostAdapter(media, NoIosCarPlayBridge)
         try {
-            host.saveSettings(link.settings)
             val cancelled = async(start = CoroutineStart.UNDISPATCHED) { host.startAmapOneTap(link) }
             assertEquals(ProjectionPhase.SourceStarting, host.snapshot.value.phase)
             assertTrue(host.stop())
@@ -315,6 +345,7 @@ class ProjectionHostPortContractTest {
             assertEquals(listOf("start-source", "stop"), actions)
             actions.clear()
 
+            host.saveSettings(link.settings)
             val launch = async(start = CoroutineStart.UNDISPATCHED) { host.startAmapOneTap(link) }
             assertEquals(listOf("start-source"), actions)
             media.publish(ready = true)
@@ -326,6 +357,16 @@ class ProjectionHostPortContractTest {
             val failed = host.snapshot.first { it.phase == ProjectionPhase.Failed }
             assertEquals("Handshake failed", failed.message)
             assertTrue(failed.previewAvailable)
+            assertFalse(host.startAmapOneTap(link.copy(
+                content = ProjectionContent.LocalCarLink(other, AmapAccess.Root),
+                settings = link.settings.copy(protocol = other),
+            )))
+            assertEquals(link, host.snapshot.value.request)
+            assertFalse(host.startAmapOneTap(link.copy(
+                content = ProjectionContent.LocalCarLink(protocol, AmapAccess.Shizuku),
+                settings = link.settings.copy(amapAccess = AmapAccess.Shizuku),
+            )))
+            assertEquals(ProjectionPhase.Failed, host.snapshot.value.phase)
             assertFalse(host.startAmapOneTap(link.copy()))
             assertEquals(listOf("start-source", "connect", "start", "start"), actions)
             assertEquals(ProjectionPhase.WaitingFirstFrame, host.snapshot.value.phase)

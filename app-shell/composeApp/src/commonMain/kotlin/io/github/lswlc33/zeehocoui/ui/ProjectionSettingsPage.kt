@@ -364,11 +364,12 @@ internal fun ProjectionSettingsPage(
             }
         }
         item("car-link") {
+            val hosts = catalog.protocolHosts(supportsAmapProjection(), stringResource(Res.string.projection_protocol_auto))
+            val editable = mediaSnapshot.carLife.text("amapProtocol").isEmpty()
             PreferenceCategory(title = stringResource(Res.string.projection_settings_car_link))
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
                     item {
-                        val hosts = catalog.protocolHosts(supportsAmapProjection(), stringResource(Res.string.projection_protocol_auto))
                         if (hosts.isEmpty()) {
                             BasicComponent(
                                 title = stringResource(Res.string.projection_protocol),
@@ -379,7 +380,7 @@ internal fun ProjectionSettingsPage(
                             val index = hosts.indexOfFirst { it.id == settings.protocol }.coerceAtLeast(0)
                             OverlayDropdownPreference(
                                 title = stringResource(Res.string.projection_settings_protocol_host),
-                                enabled = mediaSnapshot.carLife.text("amapProtocol").isEmpty(),
+                                enabled = editable,
                                 items = hosts.map { it.title },
                                 selectedIndex = index,
                                 onSelectedIndexChange = { selected ->
@@ -387,6 +388,11 @@ internal fun ProjectionSettingsPage(
                                     update(settings.copy(protocol = chosen.id))
                                 },
                             )
+                        }
+                    }
+                    if (settings.protocol.isAmapProtocol && hosts.any { it.id == settings.protocol }) {
+                        item {
+                            AmapAccessPreference(settings.amapAccess, editable) { update(settings.copy(amapAccess = it)) }
                         }
                     }
                 }

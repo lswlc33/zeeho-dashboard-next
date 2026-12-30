@@ -35,9 +35,7 @@ import android.view.SurfaceView
 import android.graphics.Outline
 import android.view.View
 import android.view.ViewOutlineProvider
-import com.example.carwithin.AMAP_PACKAGE
-import com.example.carwithin.AmapAccess
-import com.example.carwithin.amapBounds
+import com.example.carwithin.AmapTarget
 import com.example.carwithin.CarLifeKeyAction
 import com.example.carwithin.CarLifeKeyBinding
 import io.github.lswlc33.zeehocoui.ui.MediaHomeWallpaperHost
@@ -395,7 +393,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     override fun CarLifePreviewWithFrameState(identity: AppFeatureIdentity?, modifier: Modifier, onFrameState: (Boolean) -> Unit) {
         val status by snapshot.collectAsState()
         val held = projection
-        val amap = status.carLife["amapProtocol"]?.jsonPrimitive?.content.orEmpty().isNotEmpty()
+        val amap = AmapTarget.fromProtocol(status.carLife["amapProtocol"]?.jsonPrimitive?.content)
         val carLink = status.carLife["carLifeRunning"] as? JsonPrimitive
         val mirroring = status.carLife["localScreenRunning"] as? JsonPrimitive
         val active = identity != null && current(identity) && carLifeOwner == identity &&
@@ -410,7 +408,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 else -> {
                     // factory 不是组合作用域，圆角像素值要先在这里算好。
                     val radius = with(LocalDensity.current) { PREVIEW_CORNER_RADIUS.toPx() }
-                    if (amap) {
+                    if (amap != null) {
                         val report = rememberUpdatedState(onFrameState)
                         DisposableEffect(held) {
                             report.value(true)
@@ -419,7 +417,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                     }
                     AndroidView(modifier = modifier, factory = { viewContext ->
                         SharedCarLifePreview(viewContext, held, {
-                            foreground && current(requireNotNull(identity))
+                            foreground && current(requireNotNull(identity)) && held.state.value.amapTarget == amap
                         }, radius, amap)
                     })
                 }
@@ -624,9 +622,11 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         put("carLifeRunning", state.carLifeRunning); put("localScreenRunning", state.localScreenRunning)
         put("navigationRunning", state.navigationRunning)
         put("amapProtocol", state.amapProtocol); put("amapError", state.amapError)
+        put("amapAccess", state.amapAccess?.name.orEmpty())
         put("linkError", state.linkError); put("outputError", state.outputError)
         put("outputRunning", state.outputRunning); put("testPattern", state.testPattern)
         put("width", state.width); put("height", state.height)
+        put("amapAspectRatio", state.amapSize.aspectRatio)
         put("fps", state.fps); put("highRateSupported", state.highRateSupported)
         put("displayMode", state.displayMode); put("highQuality", state.highQuality)
         put("outputWidth", state.model.profile.width()); put("outputHeight", state.model.profile.height())
@@ -640,11 +640,11 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         val hosts = com.example.carwithin.LocalCarLifeHost.entries.map { h -> buildJsonObject {
             put("id", h.name); put("title", h.title); put("installed", h in installedHosts); put("protocolMinor", h.protocolMinor)
         } }
-        val hasAmap = Build.VERSION.SDK_INT >= 29 && app.packageManager.getLaunchIntentForPackage(AMAP_PACKAGE) != null
-        val mapHosts = AmapAccess.entries.map { access -> buildJsonObject {
-            put("id", access.name); put("title", context.getString(access.title)); put("installed", hasAmap)
+        val amapHosts = AmapTarget.entries.map { target -> buildJsonObject {
+            put("id", target.protocol); put("title", context.getString(target.titleRes))
+            put("installed", target.canLaunch(app))
         } }
-        put("linkHosts", JsonArray(hosts + mapHosts))
+        put("linkHosts", JsonArray(hosts + amapHosts))
         put("hostMode", state.hostMode)
         put("peers", JsonArray(state.peers.filter { state.model.matches(it.deviceName) }.map { device ->
             buildJsonObject { put("name", device.deviceName.orEmpty()); put("address", device.deviceAddress.orEmpty()) }
@@ -715,14 +715,14 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
 
     override fun castSettings(): Map<String, String> = buildMap {
         val preferences = projectionSettingsStore
-        listOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection", "mapKind", "followTheme", "targetModel", "protocol").forEach { key ->
+        listOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection", "mapKind", "followTheme", "targetModel", "protocol", "amapAccess").forEach { key ->
             preferences.getString("projection_" + key, null)?.let { put(key, it) }
         }
     }
 
     override fun saveCastSettings(options: Map<String, String>) {
         val editor = projectionSettingsStore.edit()
-        options.filterKeys { it in setOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection", "mapKind", "followTheme", "targetModel", "protocol") }
+        options.filterKeys { it in setOf("displayMode", "fps", "quality", "connectionMode", "rememberConnection", "mapKind", "followTheme", "targetModel", "protocol", "amapAccess") }
             .forEach { (key, value) -> editor.putString("projection_" + key, value) }
         editor.apply()
     }
@@ -817,7 +817,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 }
             }
             "start-source" -> when (val target = content) {
-                is ProjectionContent.LocalCarLink -> service.startCarLinkSource(target.protocol)
+                is ProjectionContent.LocalCarLink -> service.startCarLinkSource(target.protocol, target.amapAccess)
                 else -> false
             }
             "start" -> {
@@ -837,7 +837,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                         }
                     }
                     is ProjectionContent.LocalCarLink ->
-                        service.project(com.example.carwithin.ProjectionContent.CarLink(target.protocol))
+                        service.project(com.example.carwithin.ProjectionContent.CarLink(target.protocol, target.amapAccess))
                     is ProjectionContent.NavigationMap ->
                         // The frame arguments travel inside the content (built by the page);
                         // the separate args parameter is only a fallback.
@@ -882,7 +882,10 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         val text = { name: String -> (args[name] as? JsonPrimitive)?.contentOrNull.orEmpty() }
         val idle = !held.state.value.carLifeRunning && !held.state.value.outputRunning && !held.state.value.localScreenRunning && !held.state.value.navigationRunning
         val applied = when (key) {
-            "model" -> text("model").takeIf { it.isNotBlank() }?.let { held.selectModel(it); true } ?: false
+            "model" -> text("model").takeIf { it.isNotBlank() }?.let { model ->
+                held.selectModel(model)
+                held.state.value.amapProtocol.isEmpty() || held.state.value.model.name == model
+            } ?: false
             "host" -> text("host").takeIf { it.isNotBlank() }?.let { held.selectHostMode(it); true } ?: false
             "fps" -> (args["fps"] as? JsonPrimitive)?.intOrNull?.takeIf { it in listOf(20, 25, 30, 60) && idle }
                 ?.let { held.selectFps(it); true } ?: false
@@ -989,8 +992,9 @@ private class SharedCarLifePreview(
     private val service: ProjectionService,
     private val current: () -> Boolean,
     cornerRadius: Float,
-    private val amap: Boolean,
+    target: AmapTarget?,
 ) : SurfaceView(context), SurfaceHolder.Callback {
+    private val amap = target != null
     private var surface: android.view.Surface? = null
     private var dragging = false
     private var lastX = 0f
@@ -998,7 +1002,7 @@ private class SharedCarLifePreview(
 
     init {
         holder.addCallback(this)
-        contentDescription = context.getString(if (amap) R.string.cl_amap_ready else R.string.cl_touch)
+        contentDescription = target?.message(context, R.string.cl_amap_ready) ?: context.getString(R.string.cl_touch)
         // SurfaceView 不在窗口层绘制，Compose 的 clip 裁不到它；用 outline 裁出与卡片一致的圆角。
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
@@ -1045,7 +1049,8 @@ private class SharedCarLifePreview(
     override fun performClick(): Boolean = super.performClick()
     private fun send(event: MotionEvent, action: Int): Boolean {
         if (width <= 0 || height <= 0 || !current()) return false
-        val bounds = if (amap) amapBounds(width, height) else RectF(0f, 0f, width.toFloat(), height.toFloat())
+        val bounds = if (amap) service.state.value.amapSize.fit(width, height, ::RectF)
+            else RectF(0f, 0f, width.toFloat(), height.toFloat())
         if (action == MotionEvent.ACTION_DOWN && !bounds.contains(event.x, event.y)) return false
         lastX = ((event.x - bounds.left) / bounds.width()).coerceIn(0f, 1f)
         lastY = ((event.y - bounds.top) / bounds.height()).coerceIn(0f, 1f)

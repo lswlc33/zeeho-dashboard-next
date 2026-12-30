@@ -10,17 +10,9 @@ import android.os.IBinder
 import android.os.Looper
 import com.topjohnwu.superuser.Shell
 import com.topjohnwu.superuser.ipc.RootService
+import io.github.lswlc33.zeehocoui.projection.AmapAccess
 import io.github.lswlc33.zeehowebnext.R
 import rikka.shizuku.Shizuku
-
-internal enum class AmapAccess(val title: Int) {
-    AMAP_SHIZUKU(R.string.cl_amap_shizuku),
-    AMAP_ROOT(R.string.cl_amap_root);
-
-    companion object {
-        fun forProtocol(id: String) = entries.firstOrNull { it.name == id }
-    }
-}
 
 /** A single, explicit choice. No probing su on startup or escalation on denial. */
 internal class AmapConnection(
@@ -33,7 +25,7 @@ internal class AmapConnection(
     private val timeout = Runnable { fail(R.string.cl_amap_bind) }
     private val shizukuArgs by lazy {
         Shizuku.UserServiceArgs(ComponentName(context, AmapDisplay::class.java))
-            .daemon(false).processNameSuffix("amap_display").version(2)
+            .daemon(false).processNameSuffix("amap_display").version(4)
     }
     private var closed = false
     private var binding = false
@@ -45,7 +37,7 @@ internal class AmapConnection(
 
     fun start() {
         main.postDelayed(timeout, 60_000)
-        if (access == AmapAccess.AMAP_ROOT) {
+        if (access == AmapAccess.Root) {
             Shell.getShell { shell ->
                 main.post {
                     if (closed) return@post
@@ -96,7 +88,7 @@ internal class AmapConnection(
     fun close() {
         closed = true
         main.removeCallbacks(timeout)
-        if (access == AmapAccess.AMAP_ROOT) {
+        if (access == AmapAccess.Root) {
             if (binding) RootService.unbind(this)
             return
         }

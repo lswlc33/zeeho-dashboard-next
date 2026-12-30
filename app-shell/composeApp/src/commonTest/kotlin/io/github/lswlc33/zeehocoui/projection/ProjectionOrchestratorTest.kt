@@ -86,7 +86,8 @@ class ProjectionOrchestratorTest {
 
     @Test
     fun onlyExplicitAmapPreviewsSkipVehicleConnection() = runTest {
-        for (protocol in listOf("AMAP_SHIZUKU", "AMAP_ROOT", "CARWITH", "AMAP_AUTO")) {
+        val amap = listOf(AMAP_PROTOCOL)
+        for (protocol in amap + listOf("CARWITH", "AMAP_AUTO")) {
             val driver = Driver().apply {
                 vehicleConnected = false
                 source = false
@@ -96,7 +97,7 @@ class ProjectionOrchestratorTest {
             val request = ProjectionRequest(
                 ProjectionMode.CarLink, ProjectionContent.LocalCarLink(protocol), ProjectionSettings(protocol = protocol),
             )
-            val offline = protocol == "AMAP_SHIZUKU" || protocol == "AMAP_ROOT"
+            val offline = protocol in amap
             if (offline) {
                 assertFalse(orchestrator.start(request), "output must not request authorization")
                 assertEquals(0, driver.sourceStarts)

@@ -39,8 +39,8 @@
     <string name="cl_quality">画质</string>
     <string name="cl_quality_high">高清 · 6.29 Mbps</string>
     <string name="cl_quality_standard">车型标准</string>
-    <string name="cl_amap_shizuku">高德车机版 · Shizuku</string>
-    <string name="cl_amap_root">高德车机版 · Root</string>
+    <string name="cl_amap_privileged">高德车机版·特权</string>
+    <string name="cl_amap_auto_name">高德车机版</string>
     <string name="cl_amap_request">正在请求授权并启动高德车机版</string>
     <string name="cl_amap_ready">已收到高德车机版画面</string>
     <string name="cl_amap_stopped">高德车机版投屏已停止</string>

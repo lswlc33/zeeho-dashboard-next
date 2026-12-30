@@ -42,6 +42,7 @@ import io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort
 import io.github.lswlc33.zeehocoui.platform.LocalProjectionHostPort
 import io.github.lswlc33.zeehocoui.platform.ProjectionCapability
 import io.github.lswlc33.zeehocoui.platform.startAmapOneTap
+import io.github.lswlc33.zeehocoui.projection.AmapAccess
 import io.github.lswlc33.zeehocoui.projection.ProjectionLinkHost
 import io.github.lswlc33.zeehocoui.projection.ProjectionPhase
 import io.github.lswlc33.zeehocoui.projection.amapProtocol
@@ -55,6 +56,9 @@ import io.github.lswlc33.zeehocoui.projection.ProjectionSettings
 import io.github.lswlc33.zeehocoui.projection.ProjectionStep
 import io.github.lswlc33.zeehocoui.resources.Res
 import io.github.lswlc33.zeehocoui.resources.projection_action_failed
+import io.github.lswlc33.zeehocoui.resources.projection_amap_access
+import io.github.lswlc33.zeehocoui.resources.projection_amap_shizuku
+import io.github.lswlc33.zeehocoui.resources.projection_amap_root
 import io.github.lswlc33.zeehocoui.resources.projection_amap_start
 import io.github.lswlc33.zeehocoui.resources.projection_amap_send
 import io.github.lswlc33.zeehocoui.resources.projection_amap_link_lost
@@ -265,7 +269,7 @@ internal fun ProjectionWorkspacePage(
             mode = mode,
             content = when (mode) {
                 ProjectionMode.Mirror -> ProjectionContent.FullScreenMirror
-                ProjectionMode.CarLink -> ProjectionContent.LocalCarLink(selectedProtocol)
+                ProjectionMode.CarLink -> ProjectionContent.LocalCarLink(selectedProtocol, settings.amapAccess)
                 ProjectionMode.Navigation -> ProjectionContent.NavigationMap(settings.mapKind)
             },
             settings = settings.copy(protocol = selectedProtocol),
@@ -390,6 +394,12 @@ internal fun ProjectionWorkspacePage(
                 ProjectionPreviewCard(
                     localPreview = iosOutput || amap,
                     interactive = amap,
+                    aspectRatio = if (!amap) 16f / 9f else {
+                        val engine = mediaSnapshot.carLife
+                        engine.text("amapAspectRatio").toFloatOrNull()?.takeIf {
+                            engine.text("amapProtocol") == amapSession || engine.text("model") == settings.targetModel
+                        } ?: (settings.targetWidth.toFloat() / settings.targetHeight)
+                    },
                     previewAvailable = if (amap) amapPreview else previewReady || castSessionActive || castPreviewReady ||
                         iosOutput && pageSnapshot?.sourceReady == true,
                     frameReady = frameReady,
@@ -411,6 +421,12 @@ internal fun ProjectionWorkspacePage(
                         host = host,
                         protocolHosts = protocolHosts,
                         selectedProtocol = selectedProtocol,
+                        amapAccess = settings.amapAccess,
+                        accessEnabled = !actionRunning && amapStart && !nativeSource,
+                        onAccess = { access ->
+                            settings = host.settings().copy(amapAccess = access)
+                            host.saveSettings(settings)
+                        },
                         onProtocol = { index ->
                             settings = host.settings().copy(protocol = protocolHosts[index].id)
                             host.saveSettings(settings)
@@ -485,6 +501,9 @@ private fun CarLinkControls(
     host: io.github.lswlc33.zeehocoui.platform.ProjectionHostPort,
     protocolHosts: List<ProjectionLinkHost>,
     selectedProtocol: String,
+    amapAccess: AmapAccess,
+    accessEnabled: Boolean,
+    onAccess: (AmapAccess) -> Unit,
     onProtocol: (Int) -> Unit,
     protocolEnabled: Boolean,
     sourceEnabled: Boolean,
@@ -508,6 +527,7 @@ private fun CarLinkControls(
                 )
             }
         }
+        if (amap) item { AmapAccessPreference(amapAccess, accessEnabled, onAccess) }
     }
     ProjectionStepCard(
         category = stringResource(Res.string.projection_step_source),
@@ -524,6 +544,19 @@ private fun CarLinkControls(
 }
 
 @Composable
+internal fun AmapAccessPreference(access: AmapAccess, enabled: Boolean, onAccess: (AmapAccess) -> Unit) {
+    CouiOverlayLifetime {
+        OverlayDropdownPreference(
+            title = stringResource(Res.string.projection_amap_access),
+            items = listOf(stringResource(Res.string.projection_amap_shizuku), stringResource(Res.string.projection_amap_root)),
+            selectedIndex = access.ordinal,
+            enabled = enabled,
+            onSelectedIndexChange = { onAccess(AmapAccess.entries[it]) },
+        )
+    }
+}
+
+@Composable
 private fun ProjectionStepCard(category: String, title: String, enabled: Boolean, onClick: () -> Unit) {
     PreferenceCategory(title = category)
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
@@ -535,6 +568,7 @@ private fun ProjectionStepCard(category: String, title: String, enabled: Boolean
 private fun ProjectionPreviewCard(
     localPreview: Boolean,
     interactive: Boolean,
+    aspectRatio: Float,
     previewAvailable: Boolean,
     frameReady: Boolean,
     onOpenViewer: () -> Unit,
@@ -548,7 +582,7 @@ private fun ProjectionPreviewCard(
     ) {
         // 占位与画面共用同一个圆角容器：未出帧时显示占位，出帧后在原位被画面替换，圆角不变。
         Box(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(PREVIEW_CORNER_RADIUS))
+            Modifier.fillMaxWidth().aspectRatio(aspectRatio).clip(RoundedCornerShape(PREVIEW_CORNER_RADIUS))
                 .background(COUITheme.colorScheme.labelPrimary.copy(alpha = 0.05f)),
             contentAlignment = Alignment.Center,
         ) {

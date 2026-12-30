@@ -14,73 +14,91 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
+import io.github.lswlc33.zeehocoui.projection.AmapAccess
 import io.github.lswlc33.zeehowebnext.R
 import java.nio.ByteBuffer
 
-/** The renderer and touch mapping must use the same letterbox rectangle. */
-internal fun amapBounds(width: Int, height: Int): RectF {
-    val scale = minOf(width.toFloat() / AMAP_WIDTH, height.toFloat() / AMAP_HEIGHT)
-    val x = (width - AMAP_WIDTH * scale) / 2f
-    val y = (height - AMAP_HEIGHT * scale) / 2f
-    return RectF(x, y, width - x, height - y)
+private class AmapFrames(val size: AmapSize) {
+    val reader = ImageReader.newInstance(size.width, size.height, PixelFormat.RGBA_8888, 3)
+    val bitmap = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
+    val pixels = ByteBuffer.allocate(size.width * size.height * 4)
+    var framePending = false
+    var firstPicture = false
+    var announced = false
+
+    fun close() {
+        reader.close()
+        bitmap.recycle()
+    }
 }
 
 internal class AmapSession(
     context: Context,
+    val target: AmapTarget,
     val access: AmapAccess,
-    private val ready: (AmapSession) -> Unit,
+    private val initialSize: AmapSize,
+    private val ready: (AmapSession, AmapSize) -> Unit,
     private val failed: (AmapSession, Int) -> Unit,
 ) {
-    val preview = VideoPreview()
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("amap-frames").apply { start() }
     private val worker = Handler(thread.looper)
     private val connection = AmapConnection(context, access, ::connected, ::fail)
     private val owner = Binder()
     private var endpoint: IBinder? = null
-    private var reader: ImageReader? = null
+    private var frames: AmapFrames? = null
     private var surface: Surface? = null
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val bitmap = Bitmap.createBitmap(AMAP_WIDTH, AMAP_HEIGHT, Bitmap.Config.ARGB_8888)
-    private val pixels = ByteBuffer.allocate(AMAP_WIDTH * AMAP_HEIGHT * 4)
-    private var firstPicture = false
     private var targetVisible = false
-    private var announced = false
     private var nextFrameAt = 0L
-    private var framePending = false
     @Volatile private var closed = false
+
+    val preview = VideoPreview { profile, margins ->
+        val next = AmapSize.forProfile(profile, margins)
+        worker.post { if (!closed && frames?.size != next) configure(next) }
+    }
 
     fun start() = connection.start()
 
     private fun connected(remote: IBinder) {
         endpoint = remote
-        worker.post {
-            if (closed) return@post
-            try {
-                val images = ImageReader.newInstance(AMAP_WIDTH, AMAP_HEIGHT, PixelFormat.RGBA_8888, 3)
-                reader = images
-                // Throttle before acquisition so the last frame of a pan is never discarded.
-                images.setOnImageAvailableListener({ source ->
-                    if (!framePending) {
-                        framePending = true
-                        worker.postAtTime({ onImage(source) }, nextFrameAt)
-                    }
-                }, worker)
-                val started = remote.amapCall(OPEN) {
+        worker.post { if (!closed) configure(initialSize) }
+    }
+
+    private fun configure(size: AmapSize) {
+        val previous = frames
+        try {
+            if (previous != null) preview.clear()
+            val next = AmapFrames(size)
+            frames = next
+            // Ignore queued frames from the old reader after the instrument negotiates a new size.
+            next.reader.setOnImageAvailableListener({
+                if (!next.framePending) {
+                    next.framePending = true
+                    worker.postAtTime({ if (frames === next) next.onImage() }, nextFrameAt)
+                }
+            }, worker)
+            val started = endpoint?.amapCall(if (previous == null) OPEN else RESIZE) {
+                if (previous == null) {
                     writeStrongBinder(owner)
-                    images.surface.writeToParcel(this, 0)
+                    writeString(target.protocol)
                 }
-                if (!started) {
-                    fail(R.string.cl_amap_display)
-                    return@post
-                }
-                checkTarget()
-                worker.postDelayed({
-                    if (!announced) fail(if (targetVisible) R.string.cl_amap_frame else R.string.cl_amap_target)
-                }, 15_000)
-            } catch (_: Exception) {
-                fail(R.string.cl_amap_display)
+                writeInt(size.width)
+                writeInt(size.height)
+                next.reader.surface.writeToParcel(this, 0)
             }
+            if (started != true) {
+                fail(R.string.cl_amap_display)
+                return
+            }
+            if (previous == null) checkTarget()
+            worker.postDelayed({
+                if (frames === next && !next.announced) fail(if (targetVisible) R.string.cl_amap_frame else R.string.cl_amap_target)
+            }, 15_000)
+        } catch (_: Exception) {
+            fail(R.string.cl_amap_display)
+        } finally {
+            previous?.close()
         }
     }
 
@@ -98,38 +116,38 @@ internal class AmapSession(
         }
         if (visible && !targetVisible) {
             targetVisible = true
-            if (firstPicture) publish()
+            frames?.let { if (it.firstPicture) it.publish() }
         }
         worker.postDelayed(::checkTarget, if (visible) 750L else 200L)
     }
 
-    private fun onImage(images: ImageReader) {
+    private fun AmapFrames.onImage() {
         framePending = false
         if (closed) return
-        images.acquireLatestImage()?.use { image ->
+        reader.acquireLatestImage()?.use { image ->
             nextFrameAt = SystemClock.uptimeMillis() + 33L
             val plane = image.planes[0]
             val crop = image.cropRect
             if (!LocalScreenFrame.copy(plane.buffer, plane.pixelStride, plane.rowStride, image.width, image.height,
-                    crop.left, crop.top, crop.right, crop.bottom, AMAP_WIDTH, AMAP_HEIGHT, pixels.array())) return
+                    crop.left, crop.top, crop.right, crop.bottom, size.width, size.height, pixels.array())) return
             pixels.rewind()
             bitmap.copyPixelsFromBuffer(pixels)
         } ?: return
         if (!firstPicture) {
             // A newly created display may initially produce only a black or solid buffer.
             val background = bitmap.getPixel(0, 0)
-            firstPicture = (24 until AMAP_HEIGHT step 48).any { y ->
-                (24 until AMAP_WIDTH step 48).any { x -> bitmap.getPixel(x, y) != background }
+            firstPicture = (24 until size.height step 48).any { y ->
+                (24 until size.width step 48).any { x -> bitmap.getPixel(x, y) != background }
             }
         }
         if (firstPicture && targetVisible) publish()
     }
 
-    private fun publish() {
+    private fun AmapFrames.publish() {
         preview.update(bitmap)
         if (!announced) {
             announced = true
-            main.post { if (!closed) ready(this) }
+            main.post { if (!closed) ready(this@AmapSession, size) }
         }
         draw()
     }
@@ -137,11 +155,11 @@ internal class AmapSession(
     fun attach(target: Surface?) {
         worker.post {
             surface = target
-            if (announced) draw()
+            frames?.let { if (it.announced) it.draw() }
         }
     }
 
-    private fun draw() {
+    private fun AmapFrames.draw() {
         val target = surface ?: return
         if (closed || !target.isValid) return
         // SurfaceView may be destroyed while moving between the card and full screen.
@@ -149,7 +167,7 @@ internal class AmapSession(
             val canvas = target.lockCanvas(null)
             try {
                 canvas.drawColor(Color.BLACK)
-                canvas.drawBitmap(bitmap, null, amapBounds(canvas.width, canvas.height), paint)
+                canvas.drawBitmap(bitmap, null, size.fit(canvas.width, canvas.height, ::RectF), paint)
             } finally {
                 target.unlockCanvasAndPost(canvas)
             }
@@ -176,10 +194,10 @@ internal class AmapSession(
         closed = true
         worker.removeCallbacksAndMessages(null)
         worker.post {
-            reader?.close()
+            frames?.close()
+            frames = null
             surface = null
             preview.clear()
-            bitmap.recycle()
             runCatching { endpoint?.amapCall(CLOSE) }
             thread.quitSafely()
         }

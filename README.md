@@ -29,7 +29,7 @@
 
 Android 手机互联、投屏导航（目的地导航和驾车巡航）及动态测试图在开始向仪表投送后，可关闭手机屏幕。续传本身不需要 Shizuku，也不会点亮手机。导航投送使用前台服务持续接收 GPS，可在投屏页或通知中停止。手机镜像仍受系统录屏和锁屏限制。第三方车联应用能否持续出画，还取决于手机系统和应用本身。
 
-Android 手机互联另提供实验性的「高德车机版」投屏源。需 Android 10 及以上、已安装高德地图车机版，手动选择 Shizuku（建议 13.1 以上，需已启动）或 Root 授权。点「启动预览」打开高德车机版，可在手机上点按和拖动地图。看到画面后点「投送到车机」，发送当前预览。底部「一键投送」会等高德画面就绪再连接仪表；已有预览时直接复用，投送失败后若预览仍在，可直接重试。Android 13 及以上且系统允许独立副屏时，可尝试在手机锁屏后继续投送高德，无需关闭手机锁屏或切换到 Root。此功能使用独立虚拟屏与现有仪表链路，不是 Apple CarPlay；车机版和手机系统能否在副屏正常运行仍需实测。
+Android 10 及以上的「手机互联」提供实验性的「高德车机版·特权」投屏源。需已安装高德地图车机版，在「授权方式」中任选 Shizuku（建议 13.1 以上，需已启动）或 Root。预览和投送根据仪表有效区域等比显示；高德虚拟屏长边最多 1024 像素。点「启动预览」打开高德车机版，可在手机上点按和拖动地图。看到画面后点「投送到车机」，发送当前预览。底部「一键投送」会等高德画面就绪再连接仪表；已有预览时直接复用，投送失败后若预览仍在，可直接重试。Android 13 及以上且系统允许独立副屏时，可尝试在手机锁屏后继续投送高德，无需关闭手机锁屏或切换到 Root。此功能使用独立虚拟屏与现有仪表链路，不是 Apple CarPlay；车机版能否在副屏正常运行、适配横屏或锁屏后继续显示，取决于高德版本与手机系统，需在设备上实测。
 
 Android 普通投屏默认使用原版尺寸，可在设置中切换全屏。CarLife 默认优先全屏，仪表拒绝或握手失败时回退原版。AE5i 高清目标码率为 6.29 Mbps，实际输出受仪表协商与手机编码能力限制。全屏与新增返回键转发需配套仪表固件支持。
 
@@ -84,8 +84,8 @@ bash tools/ci-build-ios.sh
 | [Kotlinx Coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 协程并发 | 1.11.0 | 运行时 / 测试时 |
 | [Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization) | JSON 编解码 | 1.12.0 | 运行时 |
 | [Ktor](https://github.com/ktorio/ktor) | HTTP 客户端（OkHttp / Darwin） | 3.6.1 | 运行时 / 测试时 |
-| [Shizuku API / Provider](https://github.com/RikkaApps/Shizuku-API) | `dev.rikka.shizuku:api`、`dev.rikka.shizuku:provider`，高德车机版可选授权与用户服务，MIT | 13.1.5 | Android 运行时 |
-| [libsu Service](https://github.com/topjohnwu/libsu) | `com.github.topjohnwu.libsu:service`，高德车机版可选 Root 服务，Apache-2.0 | 6.0.0 | Android 运行时 |
+| [Shizuku API / Provider](https://github.com/RikkaApps/Shizuku-API) | `dev.rikka.shizuku:api`、`dev.rikka.shizuku:provider`，高德特权投屏可选授权与用户服务，MIT | 13.1.5 | Android 运行时 |
+| [libsu Service](https://github.com/topjohnwu/libsu) | `com.github.topjohnwu.libsu:service`，高德特权投屏可选 Root 服务，Apache-2.0 | 6.0.0 | Android 运行时 |
 | [Okio](https://github.com/square/okio) | HKP 解压和二进制读写，Apache-2.0 | 3.18.2 | 运行时 |
 | [Bouncy Castle](https://github.com/bcgit/bc-java) | Android 仪表应用认证，Bouncy Castle Licence（MIT） | bcprov-jdk18on 1.87 | 运行时 |
 | [model-viewer](https://github.com/google/model-viewer/tree/v4.0.0) | 首页 3D 车模渲染 | 4.0.0 | 运行时（Web 资源） |
