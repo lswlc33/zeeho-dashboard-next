@@ -161,7 +161,7 @@ assert.doesNotMatch(androidGradle + mapView + renderer + tileMap + camera + page
 for (const source of [mapView, renderer]) {
   for (const token of ['ProjectionTileMap(', 'map.draw(', 'map.close()', 'ProjectionTileCamera.overview(', 'ProjectionTileCamera.follow(']) assert.ok(source.includes(token), token);
 }
-for (const token of ['couiMapSourceTile(request)', 'queue.replace', 'scope.cancel()', 'projection_tiles_attribution',
+for (const token of ['couiMapSourceTile(request, navigation = true)', 'queue.replace', 'scope.cancel()', 'projection_tiles_attribution',
   'canvas.rotate(-camera.heading', 'route.map(camera::pixel)', 'drawOriginArrow(', 'drawDestination(', 'drawRouteChevrons(',
   '2 -> 0xFFFACC15', '3 -> 0xFFEF4444', '4 -> 0xFF991B1B']) assert.ok(tileMap.includes(token), token);
 assert.doesNotMatch(page, /ProjectionHudGuidancePill|ProjectionHudTripBar|ProjectionHudSearchPill|ProjectionHudCompassBubble|ProjectionCompass\(/);
@@ -325,8 +325,10 @@ assert.match(navQueries, /caller\[Job\]\?\.isActive != false && navigationAllowe
 assert.match(navMap, /!request\.visible \|\| !navigationAllowed\(request\.identity\)/);
 assert.ok(navMap.includes('ProjectionTileSurface(request, modifier)'));
 assert.doesNotMatch(navQueries + navMap, /\.mapVisible/);
-assert.match(androidHost, /override suspend fun address\([\s\S]*?repository\.state\.value\.parkingVisible\(identity, visit\)/);
-assert.match(androidHost, /override fun navigate\([\s\S]*?repository\.state\.value\.parkingVisible\(identity, visit\)/);
+assert.doesNotMatch(androidHost, /[.]mapVisible|[.]parkingVisible/);
+assert.ok(androidHost.includes('current(identity) && visit.allows(identity)'));
+assert.ok(androidHost.includes('current(identity) && visit?.allows(identity) != false'));
+assert.ok(androidHost.includes('!request.canDisplay() || !current(request.identity)'));
 assert.match(historyHost, /suspend fun locateDevice\(\): HistoryMapPoint\? = null/);
 assert.match(androidHost, /override suspend fun locateDevice\(\): HistoryMapPoint\?[\s\S]*?historyMapLocateOnce\(context\)/);
 assert.match(iosHost, /override suspend fun locateDevice\(\): HistoryMapPoint\?[\s\S]*?withTimeoutOrNull\(12_000\)/);

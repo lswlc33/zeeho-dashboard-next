@@ -7,8 +7,6 @@
     <string name="parking_mode_both">Both</string>
     <string name="parking_show">Show location</string>
     <string name="parking_hide">Hide location</string>
-    <string name="parking_hidden">Location hidden</string>
-    <string name="parking_hidden_hint">Show location to view the map and addresses.</string>
     <string name="parking_no_points">No vehicle location has been reported.</string>
     <string name="parking_address_missing">Address unavailable</string>
     <string name="parking_coordinates">Longitude %1$s · Latitude %2$s</string>

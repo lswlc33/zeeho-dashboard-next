@@ -16,10 +16,12 @@
     <string name="home_dashboard_vehicle_art">车辆</string>
     <string name="home_dashboard_front_tire">前轮胎压</string>
     <string name="home_dashboard_rear_tire">后轮胎压</string>
+    <string name="home_dashboard_front_tire_alert">前轮胎压告警，出发前请检查</string>
+    <string name="home_dashboard_rear_tire_alert">后轮胎压告警，出发前请检查</string>
+    <string name="home_dashboard_view_alert">查看</string>
     <string name="home_dashboard_voltage">电压</string>
     <string name="home_dashboard_preview_notice">当前还未添加账号，仅可查看虚拟数据示例，请在右上角设置添加账号</string>
     <string name="home_dashboard_charging">充电中</string>
-    <string name="home_dashboard_preview_location">位置已隐藏</string>
     <string name="home_dashboard_charging_duration">充电中，已充时间 46 分</string>
     <string name="home_dashboard_preview_eta">预计 %1$s 充满</string>
     <string name="home_dashboard_range">剩余续航</string>
@@ -42,7 +44,7 @@
     <string name="home_tip_battery">长按首页电量，可打开本地电池设置。</string>
     <string name="home_tip_history">充电记录和里程推算需要持续在后台记录数据。</string>
     <string name="home_tip_ride">长按「最近骑行」卡片，可直接查看上次骑行详情。</string>
-    <string name="home_tip_parking">停车位置已隐藏时，长按卡片可查看全屏地图，返回后仍保持隐藏。</string>
+    <string name="home_tip_parking">点击或长按「停车位置」可打开全屏地图。眼睛按钮只控制首页卡片上的地址和地图预览。</string>
     <string name="home_tip_automation">在「自动任务配置」中，可为每个账号单独开关任务。</string>
     <string name="home_tip_notifications">保持应用在后台运行，才能收到通知推送。</string>
     <string name="home_tip_seat">车型不支持坐垫感应？可在「车辆设置 → 解锁与钥匙」中隐藏坐垫状态。</string>

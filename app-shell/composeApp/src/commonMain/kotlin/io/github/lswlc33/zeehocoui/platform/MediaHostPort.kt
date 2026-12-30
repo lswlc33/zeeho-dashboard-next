@@ -94,7 +94,7 @@ interface MediaHostPort {
     fun updateNavigationHud(identity: AppFeatureIdentity, view: ProjectionHudState) {}
 
     @Composable
-    fun ProjectionNavigationPreview(identity: AppFeatureIdentity?, modifier: Modifier) { Box(modifier) }
+    fun ProjectionNavigationPreview(identity: AppFeatureIdentity?, modifier: Modifier, interactive: Boolean = false) { Box(modifier) }
 
     /** Joins (manual = only verifies) the vehicle network. Starts no content. */
     suspend fun connectProjection(identity: AppFeatureIdentity, manual: Boolean = false): Boolean = false

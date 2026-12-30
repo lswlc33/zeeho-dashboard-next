@@ -2,6 +2,10 @@ package io.github.lswlc33.zeehowebnext
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntSize
+import io.github.lswlc33.zeehocoui.ui.ProjectionHudLayout
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import io.github.lswlc33.zeehocoui.ui.HistoryMapPoint as Point
 import kotlin.math.PI
 import kotlin.math.cos
@@ -50,6 +54,33 @@ class ProjectionTileCameraTest {
         assertEquals(10.0, next.heading)
         assertEquals(17.3, next.zoom, 0.00001)
         assertTrue((next.pixel(point) - focus - pan).getDistance() < 0.01f)
+    }
+
+    @Test
+    fun fitBarsAreIgnoredAndPinchFocusSurvivesScaling() {
+        val camera = ProjectionTileCamera.follow(origin, anchor, 18.2, 15.0, 1f)
+        val view = IntSize(640, 640)
+        assertNull(camera.transformPreview(view, 1280, 720, Offset(320f, 100f), Offset.Zero, 1f, 10f))
+        val pin = Point(0.0003, -0.0006)
+        val focus = camera.pixel(pin) * 0.5f + Offset(0f, 140f)
+        val next = assertNotNull(camera.transformPreview(view, 1280, 720, focus, Offset(10f, 5f), 1.25f, 25f))
+        assertEquals(350.0, next.heading)
+        assertTrue((next.pixel(pin) - camera.pixel(pin) - Offset(20f, 10f)).getDistance() < 0.01f)
+        assertTrue((next.pixel(assertNotNull(next.placeTarget)) - anchor).getDistance() < 0.01f)
+        assertEquals(camera.placeTarget, camera.transform(anchor, Offset.Zero, 1f, 90f).placeTarget)
+        assertNull(camera.copy(zoom = 13.0).placeTarget)
+    }
+
+    @Test
+    fun horizontalLabelAvoidsCardsOtherLabelsAndCompass() {
+        val hud = ProjectionHudLayout(1280f, 720f)
+        val layout = ProjectionLabelLayout(1280f, 720f, hud.scale, hud, anchor, null, false)
+        assertNull(layout.place(Offset(100f, 60f), 90f, 25f, 7f, true))
+        assertNull(layout.place(anchor, 90f, 25f, 7f, true))
+        val pin = Offset(680f, 130f)
+        val box = assertNotNull(layout.place(pin, 100f, 25f, 7f, true))
+        assertEquals(pin.y, box.center.y)
+        assertNull(layout.place(box.center, 100f, 25f, 7f, true))
     }
 
     @Test

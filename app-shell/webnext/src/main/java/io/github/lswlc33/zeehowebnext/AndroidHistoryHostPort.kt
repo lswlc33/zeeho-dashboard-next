@@ -335,13 +335,13 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
     }
 
     override fun navigate(identity: AppFeatureIdentity, latitude: Double, longitude: Double, address: String): Boolean {
-        if (!current(identity) || !repository.state.value.mapVisible || !latitude.isFinite() || !longitude.isFinite() ||
+        if (!current(identity) || !latitude.isFinite() || !longitude.isFinite() ||
             latitude !in -85.0..85.0 || longitude !in -180.0..180.0) return false
         val (lon, lat) = historyMapWgs(longitude, latitude)
         val label = address.take(512)
         val uri = Uri.parse("geo:0,0?q=" + Uri.encode("$lat,$lon" + if (label.isBlank()) "" else " ($label)"))
         return runCatching {
-            if (!current(identity) || !repository.state.value.mapVisible) return false
+            if (!current(identity)) return false
             context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             true
         }.getOrDefault(false)
@@ -509,9 +509,9 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
     }
     private val parkingAddresses = CouiParkingAddressResolver()
 
-    override suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double, visit: ParkingMapVisit?): String? {
+    override suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double, visit: ParkingMapVisit): String? {
         val caller = currentCoroutineContext()
-        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.parkingVisible(identity, visit)
+        fun allowed() = caller[Job]?.isActive != false && current(identity) && visit.allows(identity)
         caller.ensureActive()
         if (!allowed()) return null
         return parkingAddresses.resolve(identity, latitude, longitude, ::allowed,
@@ -530,7 +530,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
 
     override fun navigate(identity: AppFeatureIdentity, latitude: Double, longitude: Double, address: String,
         provider: HistoryMapNavigationProvider, visit: ParkingMapVisit?): Boolean {
-        fun allowed() = current(identity) && repository.state.value.parkingVisible(identity, visit) && latitude.isFinite() && longitude.isFinite() &&
+        fun allowed() = current(identity) && visit?.allows(identity) != false && latitude.isFinite() && longitude.isFinite() &&
             latitude in -85.05112878..85.05112878 && longitude in -180.0..180.0 && !(latitude == 0.0 && longitude == 0.0)
         if (!allowed()) return false
         val label = address.trim().take(512).ifBlank { "$latitude, $longitude" }
@@ -612,20 +612,17 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
 
     @Composable
     override fun MapSurface(request: HistoryMapRequest, modifier: Modifier) {
-        val app by repository.state.collectAsState()
         val rideConsent = request.rideVisible && request.track.isNotEmpty()
         val window = LocalWindowInfo.current
         // Ride callers already own their explicit focus gate. Parking also pauses for OS windows.
         val focusedSession = rideConsent || window.isWindowFocused
-        if (!request.visible || !(app.parkingVisible(request.identity, request.parkingVisit) || rideConsent) || !current(request.identity)) return
+        if (!request.canDisplay() || !current(request.identity)) return
         // The key belongs to the visible identity, so car refreshes never discard a real device fix.
         key(request.identity) {
             var active by remember { mutableStateOf(true) }
             DisposableEffect(Unit) { onDispose { active = false } }
             val latestRequest = rememberUpdatedState(request)
-            val identityCurrent = { active && latestRequest.value.visible &&
-                (repository.state.value.parkingVisible(request.identity, latestRequest.value.parkingVisit) ||
-                    latestRequest.value.rideVisible && latestRequest.value.track.isNotEmpty()) && current(request.identity) }
+            val identityCurrent = { active && latestRequest.value.canDisplay() && current(request.identity) }
             val isCurrent = { identityCurrent() &&
                 (latestRequest.value.rideVisible && latestRequest.value.track.isNotEmpty() || window.isWindowFocused) }
             var size by remember { mutableStateOf(IntSize.Zero) }

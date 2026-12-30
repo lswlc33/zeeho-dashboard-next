@@ -39,7 +39,6 @@
     <string name="proj_log_city_failed">Could not resolve the current city</string>
     <string name="proj_log_nearby_ready">Nearby places updated</string>
     <string name="proj_log_nearby_failed">Failed to load nearby places</string>
-    <string name="proj_log_search_hidden">Search unavailable: map is hidden</string>
     <string name="proj_log_search_data">Search unavailable: missing data</string>
     <string name="proj_log_search_start">Searching places</string>
     <string name="proj_log_search_ready">Search finished</string>

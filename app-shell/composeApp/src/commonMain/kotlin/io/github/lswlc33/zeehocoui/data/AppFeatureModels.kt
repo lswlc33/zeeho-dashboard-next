@@ -6,7 +6,7 @@ public data class AppFeatureIdentity(
     val accountEpoch: Long, val vehicleEpoch: Long,
 ) { override fun toString(): String = "AppFeatureIdentity(redacted)" }
 
-/** The Home long press authorizes only this identity and this in-memory BigMap entry. */
+/** A parking surface owns its own visibility and lifetime for the captured vehicle. */
 public class ParkingMapVisit internal constructor(
     private val identity: AppFeatureIdentity,
     private val current: (ParkingMapVisit) -> Boolean,

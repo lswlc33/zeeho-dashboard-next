@@ -59,6 +59,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.icon.extended.ScreenMirroring
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.StringResource
@@ -71,6 +72,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 @Composable
 internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState, onBack: () -> Unit, onOpen: (String) -> Unit) {
     val listState = rememberLazyListState()
@@ -98,8 +100,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     var pageLogs by remember(identity) { mutableStateOf(emptyList<String>()) }
     var city by remember(identity) { mutableStateOf<ProjectionNavCity?>(null) }
     var cityLoading by remember(identity) { mutableStateOf(false) }
-    var nearby by remember(identity) { mutableStateOf<List<ProjectionNavPlace>?>(null) }
-    var nearbyLoading by remember(identity) { mutableStateOf(false) }
+    val placeCache = remember(identity) { ProjectionPlaceCache() }
     var traffic by remember(identity) { mutableStateOf<ProjectionNavTraffic?>(null) }
     var trafficLoading by remember(identity) { mutableStateOf(false) }
     var query by rememberSaveable(identity) { mutableStateOf("") }
@@ -162,6 +163,9 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     val outputRoute = currentRoute.takeIf { destinationMode }
     val outputPlace = selectedPlace.takeIf { destinationMode }
     val bearing = projectionBearing(outputRoute?.points?.firstOrNull() ?: origin, outputRoute?.points?.getOrNull(1) ?: outputPlace?.point)
+    val reportTarget: (HistoryMapPoint?) -> Unit = remember(placeCache) { { placeCache.target = it } }
+    fun mapLabels() = ProjectionMapLabels(placeCache.places, track.route.takeIf { destinationMode },
+        outputPlace?.name.orEmpty(), reportTarget)
     // Engine logs are raw native lines stored newest-first (they can name the instrument MAC
     // or a link address): sanitize before display/copy, stamp them, then show oldest-first
     // so the newest event is last, matching the page's own timestamped log lines.
@@ -193,7 +197,6 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         origin?.let { point -> put("origin", buildJsonObject { put("lat", point.latitude); put("lon", point.longitude) }) }
         outputPlace?.let { place -> put("destination", buildJsonObject { put("lat", place.point.latitude); put("lon", place.point.longitude); put("name", place.name) }) }
         put("route", buildJsonArray { outputRoute?.points.orEmpty().forEach { point -> add(buildJsonObject { put("lat", point.latitude); put("lon", point.longitude) }) } })
-        put("places", buildJsonArray { if (destinationMode) nearby.orEmpty().take(5).forEach { place -> add(buildJsonObject { put("lat", place.point.latitude); put("lon", place.point.longitude); put("name", place.name) }) } })
         put("cruise", !destinationMode)
         put("mapVisible", origin != null)
         outputRoute?.steps?.firstOrNull()?.let { step -> put("instruction", step.instruction); put("instructionDistance", step.distanceMeters); put("road", step.road) }
@@ -321,24 +324,32 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     }
     LaunchedEffect(identity, deviceOrigin, historyHost) {
         cityLoading = false
-        nearbyLoading = false
         if (identity == null || origin == null || historyHost == null) {
-            city = null; nearby = null; return@LaunchedEffect
+            city = null; return@LaunchedEffect
         }
-        city = null; nearby = null
+        city = null
         cityLoading = true
         val resolved = historyHost.projectionCity(identity, origin)
         if (!repository.featureIdentityCurrent(identity)) return@LaunchedEffect
         city = resolved
         cityLoading = false
         logProjection("city-result", if (resolved == null) "failed" else "ready")
-        if (resolved == null) return@LaunchedEffect
-        nearbyLoading = true
-        val places = historyHost.nearbyProjectionPlaces(identity, origin)
-        if (repository.featureIdentityCurrent(identity)) {
-            nearby = places
-            nearbyLoading = false
-            logProjection("nearby-result", if (places == null) "failed" else "ready")
+    }
+    LaunchedEffect(identity, historyHost, placeCache, destinationMode) {
+        if (identity == null || historyHost == null) return@LaunchedEffect
+        suspend fun fill(point: HistoryMapPoint) {
+            if (!placeCache.needsQuery(point)) return
+            val result = historyHost.nearbyProjectionPlaces(identity, point)
+            if (!repository.featureIdentityCurrent(identity)) return
+            placeCache.record(point, result)
+            logProjection("nearby-result", if (result == null) "failed" else "ready")
+        }
+        snapshotFlow { placeCache.target to track.route }.debounce(300L).collect { (center, plan) ->
+            if (center == null) return@collect
+            fill(center)
+            if (!destinationMode || placeCache.target != center || track.route !== plan) return@collect
+            val remaining = track.remaining ?: return@collect
+            placeCache.ahead(center, remaining)?.let { fill(it) }
         }
     }
     LaunchedEffect(identity, city, submittedQuery, searchNonce, historyHost) {
@@ -488,7 +499,8 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             val sample = mediaSnapshot.navigationFix
             val position = sample?.point ?: lastPosition ?: deviceOrigin ?: return@snapshotFlow null
             ProjectionFrameData(position, sample?.speedText(), track.remaining.takeIf { destinationMode },
-                routeNotice(), phoneHeading, mapOverview, if (destinationMode) traffic?.roads.orEmpty() else emptyList())
+                routeNotice(), phoneHeading, mapOverview, if (destinationMode) traffic?.roads.orEmpty() else emptyList(),
+                mapLabels(), cameraActionId)
         }.collectLatest { frame ->
             if (frame == null) return@collectLatest
             val outputRoute = frame.route
@@ -503,7 +515,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                 headingMode, frame.phoneHeading, frame.overview, frame.speedText, frame.origin, outputPlace?.point,
                 outputRoute?.points.orEmpty(), bearing ?: 0.0, hudTexts.maneuver.name,
                 hudTexts.guidanceDistance, hudTexts.guidanceTitle, hudTexts.tripTitle, hudTexts.tripDetail,
-                dark = dark, traffic = frame.traffic,
+                dark = dark, traffic = frame.traffic, labels = frame.labels, cameraActionId = frame.cameraActionId,
             )
             media.updateNavigationHud(identity, view)
         }
@@ -528,10 +540,10 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         BoxWithConstraints(Modifier.fillMaxSize().background(if (dark) Color(0xFF07131F) else Color(0xFFE5EFF2))) {
             val hud = remember(maxWidth, maxHeight) { ProjectionHudLayout(maxWidth.value, maxHeight.value, 48f) }
             if (navigationRunning && identity != null) {
-                media.ProjectionNavigationPreview(identity, Modifier.fillMaxSize())
+                media.ProjectionNavigationPreview(identity, Modifier.fillMaxSize(), interactive = true)
             } else ProjectionMapCanvas(
                 historyHost, identity, origin, selectedPlace.takeIf { destinationMode }, currentRoute.takeIf { destinationMode },
-                emptyList(), if (destinationMode) traffic?.roads.orEmpty() else emptyList(), mapPlaceholder, dark,
+                mapLabels(), if (destinationMode) traffic?.roads.orEmpty() else emptyList(), mapPlaceholder, dark,
                 18.2, mapHeading, headingMode, true,
                 if (mapOverview) ProjectionMapCameraAction.Overview else ProjectionMapCameraAction.Follow,
                 cameraActionId, false, Modifier.fillMaxSize(),
@@ -624,7 +636,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                             historyHost, identity, origin,
                             selectedPlace.takeIf { destinationMode },
                             currentRoute.takeIf { destinationMode },
-                            if (destinationMode) nearby.orEmpty() else emptyList(),
+                            mapLabels(),
                             if (destinationMode) traffic?.roads.orEmpty() else emptyList(),
                             mapPlaceholder, dark, 16.3, bearing, ProjectionMapHeadingMode.Route, false,
                             ProjectionMapCameraAction.None, 0, false, Modifier.fillMaxSize(),
@@ -866,7 +878,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
 @Composable
 private fun ProjectionMapCanvas(
     historyHost: HistoryHostPort?, identity: AppFeatureIdentity?, origin: HistoryMapPoint?, destination: ProjectionNavPlace?,
-    route: ProjectionNavRoute?, places: List<ProjectionNavPlace>, traffic: List<ProjectionNavTrafficRoad>,
+    route: ProjectionNavRoute?, labels: ProjectionMapLabels, traffic: List<ProjectionNavTrafficRoad>,
     placeholder: String, dark: Boolean, zoom: Double, heading: Double?, headingMode: ProjectionMapHeadingMode = ProjectionMapHeadingMode.Route, interactive: Boolean,
     cameraAction: ProjectionMapCameraAction, cameraActionId: Int, rounded: Boolean, modifier: Modifier,
     onCameraIdle: (Double, Double) -> Unit = { _, _ -> },
@@ -881,7 +893,7 @@ private fun ProjectionMapCanvas(
             historyHost.ProjectionMap3D(
                 ProjectionMapRequest(
                     identity = identity, visible = true, origin = origin, destination = destination,
-                    route = route?.points.orEmpty(), places = places, dark = dark, interactive = interactive,
+                    route = route?.points.orEmpty(), labels = labels, dark = dark, interactive = interactive,
                     zoom = zoom, headingDegrees = heading, resetKey = 0, traffic = traffic,
                     cameraAction = cameraAction, cameraActionId = cameraActionId, headingMode = headingMode,
                     targetScreenX = targetScreenX, targetScreenY = targetScreenY, onCameraIdle = onCameraIdle,
@@ -928,6 +940,8 @@ private data class ProjectionFrameData(
     val phoneHeading: Double?,
     val overview: Boolean,
     val traffic: List<ProjectionNavTrafficRoad>,
+    val labels: ProjectionMapLabels,
+    val cameraActionId: Int,
 )
 
 @Composable
@@ -1257,7 +1271,7 @@ private fun projectionAwayText(origin: HistoryMapPoint?, target: HistoryMapPoint
         else stringResource(Res.string.proj_nav_distance_km, projectionKilometers(meters.toLong()))
 }
 
-private fun projectionDistanceMeters(from: HistoryMapPoint?, to: HistoryMapPoint?): Double {
+internal fun projectionDistanceMeters(from: HistoryMapPoint?, to: HistoryMapPoint?): Double {
     if (from == null || to == null) return 0.0
     val lat1 = from.latitude * PI / 180.0
     val lat2 = to.latitude * PI / 180.0

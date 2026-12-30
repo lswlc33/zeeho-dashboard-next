@@ -2,6 +2,12 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +33,9 @@ import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import org.jetbrains.compose.resources.stringResource
-import kotlin.math.ceil
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 
 @Composable
 internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
@@ -35,17 +43,29 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
     var month by remember { mutableStateOf(today.take(7)) }
     var view by remember { mutableIntStateOf(0) }
     var includeZeroDays by remember(month, view) { mutableStateOf(false) }
-    val requests = if (view == 0) androidRideMonthRequests(listOf(month))
+    var selectedDate by remember(month, view) { mutableStateOf<String?>(null) }
+    val requests = remember(view, month, today) {
+        if (view == 0) androidRideMonthRequests(listOf(month, androidRideShiftMonth(month, -1)))
+            .filter { it.endpoint == "ride_month" || it.key == "analyse/$month" }
         else androidRideMonthRequests(androidRideYearMonths(today)).filter { it.endpoint == "ride_month" }
+    }
     val load = rememberAndroidRideLoad(source, requests)
     val state = load.state
-    val days = androidRideDays(state)
+    val days = remember(state.responses, today) { androidRideDays(state).filter { it.date <= today } }
     val ready = state.account != null && state.vehicle != null
+    val fresh = ready && !load.loading && !load.error
     val known = ready && if (view == 0) androidRideMonthKnown(state, month, days) else androidRideYearComplete(state, today, days)
-    val shown = days.filter { if (view == 0) it.date.startsWith(month) else it.date in androidRideShiftDay(today, -364)..today }
+    val shown = remember(days, month, view, today) {
+        val first = androidRideShiftDay(today, -364)
+        days.filter { if (view == 0) it.date.startsWith(month) else it.date in first..today }
+    }
+    val records = remember(shown, today, view) { if (view == 1) rideYearRecords(shown, today) else null }
     val mileage = if (view == 0) androidRideMonthMetric(state, month, "rideMileage", days) else if (known) androidRideSum(shown.map { it.mileage }) else null
     val minutes = androidRideMonthMetric(state, month, "ridingTimeUnitMinute", days)
-    AndroidRideScaffold(stringResource(Res.string.ride_parity_history), state, onBack, modifier, rememberAndroidRideFeedback(load), showVehicleSubtitle = false) {
+    val openDay: (String) -> Unit = { onOpen("ride_day/$it") }
+    val listState = rememberLazyListState()
+    val openMonth: (String) -> Unit = { month = it; view = 0; listState.requestScrollToItem(0) }
+    AndroidRideScaffold(stringResource(Res.string.ride_parity_history), state, onBack, modifier, rememberAndroidRideFeedback(load), showVehicleSubtitle = false, listState = listState) {
         item("ride_toolbar") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SegmentButton(items = listOf(stringResource(Res.string.ride_parity_month), stringResource(Res.string.ride_parity_year)),
@@ -68,7 +88,7 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
                 AndroidRideCard {
                     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(stringResource(Res.string.android_ride_month_total), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                            Text(stringResource(if (month == today.take(7)) Res.string.android_ride_month_total else Res.string.ride_insight_month_distance), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                             Row(verticalAlignment = Alignment.Bottom) {
                                 RollingMetric(androidRideNumber(mileage), style = COUITheme.textStyles.displayM, color = LocalContentColor.current)
                                 Text("km", style = COUITheme.textStyles.bodyS, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
@@ -77,9 +97,18 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
                             RideSummaryLine(stringResource(Res.string.ride_parity_duration), androidRideMinutes(minutes))
                             RideSummaryLine(stringResource(Res.string.ride_parity_max_speed), androidRideNumber(androidRideMonthMetric(state, month, "maxSpeed", days)) + " km/h")
                         }
-                        AndroidRideMonthDots(month, shown, today, Modifier.weight(1f))
+                        AndroidRideMonthDots(month, shown, today, selectedDate, Modifier.weight(1f)) { selectedDate = it }
                     }
+                    val date = selectedDate
+                    if (date != null) RideSelectedDay(date, shown.find { it.date == date }, openDay)
+                    if (date == null && shown.isNotEmpty()) Text(stringResource(Res.string.ride_insight_day_hint),
+                        style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary,
+                        modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
                 }
+            }
+            if (fresh) item("ride_comparison") {
+                AndroidRideSection(stringResource(Res.string.ride_insight_compare))
+                RideComparisonCard(days, month, today)
             }
             item("ride_daily_records") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -106,7 +135,7 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
             item("ride_year_hero") {
                 val active = shown.count { (it.mileage ?: 0.0) > 0.0 }
                 AndroidRideCard { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(stringResource(Res.string.android_ride_year_total), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    Text(stringResource(if (records?.observed == 365) Res.string.android_ride_year_total else Res.string.ride_insight_partial), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                     RollingMetric(androidRideNumber(mileage) + " km", style = COUITheme.textStyles.displayM, color = LocalContentColor.current)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         AndroidRideMetricValue(stringResource(Res.string.ride_parity_riding_days), if (known) active.toString() else "—", stringResource(Res.string.android_ride_days), Modifier.weight(1f), true)
@@ -115,15 +144,102 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
                     Text(androidRideShiftDay(today, -364) + " – " + today, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
                 } }
             }
-            item("ride_year_heat") { AndroidRideYearHeatmap(shown, today) }
+            item("ride_year_heat") { AndroidRideYearHeatmap(shown, today, openDay) }
+            if (fresh && records != null) item("ride_year_records") { RideRecordsCard(records, openDay, openMonth) }
             item("ride_year_bars") {
                 AndroidRideSection(stringResource(Res.string.ride_parity_monthly_trend))
                 AndroidRideCard {
-                    AndroidRideDistribution(androidRideYearMonths(today).map { m -> m to if (androidRideMonthKnown(state, m, days)) androidRideSum(shown.filter { it.date.startsWith(m) }.map { it.mileage }) else null }, "km")
+                    AndroidRideDistribution(androidRideYearMonths(today).map { m -> m to if (androidRideMonthKnown(state, m, days)) androidRideSum(shown.filter { it.date.startsWith(m) }.map { it.mileage }) else null }, "km", onOpenMonth = openMonth)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun RideComparisonCard(days: List<AndroidRideDay>, month: String, today: String) {
+    val current = month == today.take(7)
+    var week by remember(month) { mutableStateOf(false) }
+    val comparison = remember(days, month, today, week) { rideComparison(days, month, today, week) }
+    AndroidRideCard {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (current) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip(label = stringResource(Res.string.ride_insight_month), selected = !week, onClick = { week = false })
+                    Chip(label = stringResource(Res.string.ride_insight_week), selected = week, onClick = { week = true })
+                }
+            }
+            if (!current) Text(stringResource(Res.string.ride_insight_compare_full), style = COUITheme.textStyles.headlineXS)
+            if (comparison == null) {
+                val firstDay = current && if (week) androidRideWeekday(today) == 1 else today.endsWith("-01")
+                Text(stringResource(if (firstDay) Res.string.ride_insight_compare_wait else Res.string.ride_insight_compare_missing),
+                    style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                return@Column
+            }
+            val now = comparison.current
+            val prior = comparison.previous
+            Text(stringResource(Res.string.ride_insight_compare_period, now.start.takeLast(5), now.end.takeLast(5),
+                prior.start.takeLast(5), prior.end.takeLast(5)), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+            val delta = comparison.percent?.let { (if (it >= 0.05) "+" else "") + androidRideNumber(it) + "%" }
+                ?: (if (now.km > 0.0) "+" else "") + androidRideNumber(now.km) + " km"
+            Text(androidRideNumber(now.km) + " km", style = COUITheme.textStyles.headlineL)
+            Text(stringResource(Res.string.ride_insight_compare_change, delta) + " · " +
+                stringResource(Res.string.ride_insight_compare_previous, androidRideNumber(prior.km)),
+                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.primary)
+            Text(stringResource(Res.string.ride_insight_compare_order), style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelTertiary, modifier = Modifier.align(Alignment.End))
+            RideSummaryLine(stringResource(Res.string.ride_parity_riding_days),
+                stringResource(Res.string.ride_insight_compare_cells, now.active.toString(), prior.active.toString()))
+            RideSummaryLine(stringResource(Res.string.ride_parity_duration),
+                stringResource(Res.string.ride_insight_compare_cells, androidRideMinutes(now.minutes), androidRideMinutes(prior.minutes)))
+            RideSummaryLine(stringResource(Res.string.ride_insight_compare_avg) + " (km)",
+                stringResource(Res.string.ride_insight_compare_cells, androidRideNumber(now.activeMean), androidRideNumber(prior.activeMean)))
+        }
+    }
+}
+
+@Composable
+private fun RideRecordsCard(records: RideYearRecords, onDay: (String) -> Unit, onMonth: (String) -> Unit) {
+    AndroidRideCard {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(Res.string.ride_insight_records), style = COUITheme.textStyles.headlineS)
+            Text(stringResource(Res.string.ride_insight_recorded, records.observed), style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelSecondary)
+            RideSummaryLine(stringResource(Res.string.ride_insight_streak),
+                if (records.observed == 0) "—" else records.streak.toString() + " " + stringResource(Res.string.android_ride_days))
+            RideSummaryLine(stringResource(Res.string.ride_insight_total_time), androidRideMinutes(records.minutes))
+            RideSummaryLine(stringResource(Res.string.ride_insight_week_avg), androidRideNumber(records.weeklyKm) + " km")
+        }
+        CardListGroup {
+            item {
+                val peak = records.peak
+                BasicComponent(title = stringResource(Res.string.ride_insight_best_day), summary = peak?.date,
+                    onClick = peak?.let { { onDay(it.date) } }, endActions = {
+                        Text(androidRideNumber(peak?.mileage) + " km", style = COUITheme.textStyles.headlineXS)
+                        if (peak != null) Icon(COUIIcons.ChevronForward, null, Modifier.size(16.dp))
+                    })
+            }
+            item {
+                val peak = records.peakMonth
+                BasicComponent(title = stringResource(Res.string.ride_insight_best_month), summary = peak?.first,
+                    onClick = peak?.let { { onMonth(it.first) } }, endActions = {
+                        Text(androidRideNumber(peak?.second) + " km", style = COUITheme.textStyles.headlineXS)
+                        if (peak != null) Icon(COUIIcons.ChevronForward, null, Modifier.size(16.dp))
+                    })
+            }
+        }
+    }
+}
+
+@Composable
+private fun RideSelectedDay(date: String, day: AndroidRideDay?, onOpen: (String) -> Unit) {
+    val km = day?.mileage
+    val summary = if (km == null) stringResource(Res.string.ride_chart_not_reported)
+        else stringResource(Res.string.ride_insight_day_metrics, androidRideNumber(km), androidRideMinutes(day.minutes))
+    BasicComponent(title = date + " · " + androidRideWeekdayLabel(date), summary = summary,
+        onClick = if (km != null) ({ onOpen(date) }) else null, endActions = {
+            if (km != null) Icon(COUIIcons.ChevronForward, stringResource(Res.string.ride_insight_day_detail), Modifier.size(18.dp))
+        })
 }
 
 @Composable
@@ -152,7 +268,8 @@ internal fun androidRideWeekdayLabel(date: String): String = stringResource(list
     Res.string.android_ride_weekday_sat)[androidRideWeekday(date)])
 
 @Composable
-private fun AndroidRideMonthDots(month: String, days: List<AndroidRideDay>, today: String, modifier: Modifier = Modifier) {
+private fun AndroidRideMonthDots(month: String, days: List<AndroidRideDay>, today: String, selectedDate: String?,
+    modifier: Modifier, onSelect: (String) -> Unit) {
     val count = androidRideMonthLength(month.take(4).toInt(), month.takeLast(2).toInt())
     val lead = androidRideWeekday(month + "-01"); val byDate = days.associateBy { it.date }
     val dayNums = buildList { repeat(lead) { add(0) }; addAll(1..count); while (size % 7 != 0) add(0) }
@@ -175,8 +292,12 @@ private fun AndroidRideMonthDots(month: String, days: List<AndroidRideDay>, toda
                         if (state == AndroidRideHeatState.Missing || state == AndroidRideHeatState.Future) label
                         else stringResource(Res.string.ride_chart_day_distance, androidRideNumber(km), label))
                     val outline = COUITheme.colorScheme.labelTertiary
-                    Canvas(Modifier.weight(1f).aspectRatio(1f).semantics { contentDescription = description }) {
-                        drawRideHeatCell(state, color, outline, Offset.Zero, size.minDimension, cornerFraction = 0.5f, showFutureSlash = false)
+                    val active = selectedDate == date
+                    Canvas(Modifier.weight(1f).aspectRatio(1f)
+                        .clickable(enabled = date <= today) { onSelect(date) }
+                        .semantics { contentDescription = description; selected = active }) {
+                        drawRideHeatCell(state, color, outline, Offset.Zero, size.minDimension, cornerFraction = 0.5f)
+                        if (active) drawCircle(primary, radius = size.minDimension / 2 + 2.dp.toPx(), style = Stroke(1.5.dp.toPx()))
                     }
                 } }
             } }
@@ -229,11 +350,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRideHeatCell(
     point: Offset,
     side: Float,
     cornerFraction: Float = 0.32f,
-    showFutureSlash: Boolean = true,
 ) {
     val corner = CornerRadius(side * cornerFraction)
     drawRoundRect(color, point, Size(side, side), corner)
-    if (state == AndroidRideHeatState.Future && showFutureSlash) {
+    if (state == AndroidRideHeatState.Missing) {
+        drawRoundRect(outline, point, Size(side, side), corner, style = Stroke(1.dp.toPx()))
+    }
+    if (state == AndroidRideHeatState.Future) {
         drawLine(outline, point + Offset(side * 0.25f, side * 0.75f),
             point + Offset(side * 0.75f, side * 0.25f), (side * 0.10f).coerceAtMost(1.dp.toPx()))
     }
@@ -255,46 +378,71 @@ private fun AndroidRideHeatLegend() {
 }
 
 @Composable
-private fun AndroidRideYearHeatmap(days: List<AndroidRideDay>, today: String) {
-    val first = androidRideShiftDay(today, -364)
-    val dates = remember(today) { (0..364).map { androidRideShiftDay(first, it) } }
-    val byDate = days.associateBy { it.date }
+private fun AndroidRideYearHeatmap(days: List<AndroidRideDay>, today: String, onDay: (String) -> Unit) {
+    val dates = remember(today) { (364 downTo 0).map { androidRideShiftDay(today, -it) } }
+    val byDate = remember(days) { days.associateBy { it.date } }
     val outline = COUITheme.colorScheme.labelTertiary
-    val states = dates.map { androidRideHeatState(it, today, byDate[it]?.mileage) }
-    val colors = states.map { androidRideHeatColor(it) }
-    val readings = dates.mapIndexed { index, date ->
-        val label = androidRideHeatLabel(states[index])
-        stringResource(Res.string.ride_chart_day_readout, date,
-            if (states[index] == AndroidRideHeatState.Missing || states[index] == AndroidRideHeatState.Future) label
-            else stringResource(Res.string.ride_chart_day_distance, androidRideNumber(byDate[date]?.mileage), label))
-    }
+    val focus = COUITheme.colorScheme.labelPrimary
+    val states = remember(byDate, dates) { dates.map { androidRideHeatState(it, today, byDate[it]?.mileage) } }
+    val palette = AndroidRideHeatState.entries.associateWith { androidRideHeatColor(it) }
+    var selectedIndex by remember(today) { mutableIntStateOf(dates.lastIndex) }
+    val help = stringResource(Res.string.ride_insight_heat_help)
+    val date = dates[selectedIndex]
+    val reading = stringResource(Res.string.ride_chart_day_readout, date,
+        byDate[date]?.mileage?.let { androidRideNumber(it) + " km" } ?: stringResource(Res.string.ride_chart_not_reported))
     AndroidRideCard { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(Res.string.android_ride_year_heat), style = COUITheme.textStyles.bodyL)
-        val columns = ceil(dates.size / 9.0).toInt()
+        val columns = (dates.size + RideHeatRows - 1) / RideHeatRows
         val monthLabels = dates.mapIndexedNotNull { index, date ->
             if (index > 0 && date.take(7) == dates[index - 1].take(7)) null else {
                 val monthNumber = date.substring(5, 7).toInt()
-                index / 9 to if (monthNumber == 1) stringResource(Res.string.android_ride_heat_year_short, date.take(4).toInt() % 100)
+                index / RideHeatRows to if (monthNumber == 1) stringResource(Res.string.android_ride_heat_year_short, date.take(4).toInt() % 100)
                     else stringResource(Res.string.android_ride_heat_month_short, monthNumber)
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val gridHeight = maxWidth / columns * 9
+            val gridHeight = maxWidth / columns * RideHeatRows
             Column {
                 AndroidRideYearMonthAxis(monthLabels, columns)
                 Canvas(Modifier.fillMaxWidth().height(gridHeight)
-                    .semantics { contentDescription = readings.joinToString("; ") }) {
+                    .semantics { contentDescription = reading; liveRegion = LiveRegionMode.Polite }
+                    .pointerInput(dates) {
+                        detectTapGestures { pos ->
+                            rideHeatIndex(pos.x, pos.y, size.width, size.height, dates.size)?.let { selectedIndex = it }
+                        }
+                    }
+                    .pointerInput(dates) {
+                        fun select(pos: Offset) {
+                            rideHeatIndex(pos.x, pos.y, size.width, size.height, dates.size)?.let { selectedIndex = it }
+                        }
+                        detectDragGesturesAfterLongPress(onDragStart = ::select) { change, _ ->
+                            select(change.position)
+                            change.consume()
+                        }
+                    }) {
                     val pitch = size.width / columns
                     val gap = 2.dp.toPx().coerceAtMost(pitch * 0.22f)
                     val cell = (pitch - gap).coerceAtLeast(1f)
                     dates.indices.forEach { index ->
-                        val point = Offset(index / 9 * pitch + gap / 2, index % 9 * pitch + gap / 2)
-                        drawRideHeatCell(states[index], colors[index], outline, point, cell)
+                        val point = Offset(index / RideHeatRows * pitch + gap / 2, index % RideHeatRows * pitch + gap / 2)
+                        drawRideHeatCell(states[index], palette.getValue(states[index]), outline, point, cell)
+                        if (index == selectedIndex) drawRoundRect(focus, point, Size(cell, cell),
+                            CornerRadius(cell * 0.32f), style = Stroke(2.dp.toPx()))
                     }
                 }
             }
         }
         AndroidRideHeatLegend()
+        Text(help, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(enabled = selectedIndex > 0, onClick = { selectedIndex-- }) {
+                Icon(COUIIcons.ChevronBackward, stringResource(Res.string.ride_insight_heat_prev))
+            }
+            Box(Modifier.weight(1f)) { RideSelectedDay(date, byDate[date], onDay) }
+            IconButton(enabled = selectedIndex < dates.lastIndex, onClick = { selectedIndex++ }) {
+                Icon(COUIIcons.ChevronForward, stringResource(Res.string.ride_insight_heat_next))
+            }
+        }
     } }
 }
 

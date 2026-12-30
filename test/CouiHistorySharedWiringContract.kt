@@ -112,8 +112,11 @@ fun main() = runBlocking {
     changed.forEach { replacement -> expect(!batteryHistorySnapshot(state, "7d", local.copy(identity = replacement), false, false, now).localAnalysisAvailable,
         "Local analysis is discarded after any identity/epoch mismatch") }
     val home = AppReply(ok = true, data = buildJsonObject { put("location", buildJsonObject { put("latitude", 30.0); put("longitude", 120.0) }); put("address", "Synthetic place") })
-    expect(androidRidePosition(state.copy(mapVisible = false, responses = mapOf("vehicle_home" to home))) == null, "Hidden location never projects coordinates or address")
-    expect(androidRidePosition(state.copy(mapVisible = true, responses = mapOf("vehicle_home" to home)))?.address == "Synthetic place", "Visible location retains the actual reported address")
+    expect(parkingPositionForDisplay(false, home.obj()) == null, "Hidden Home card never projects coordinates or address")
+    for (shown in listOf(false, true)) {
+        expect(androidRidePosition(state.copy(mapVisible = shown, responses = mapOf("vehicle_home" to home)))?.address == "Synthetic place",
+            "Opening parking details does not depend on the Home eye")
+    }
     expect(batteryHistoryReadout(listOf(BatteryHistoryPoint(1, null))).value == null, "Unknown resting readout stays unknown")
     expect(historyMapGcj(0.0, 0.0) == HistoryMapPoint(0.0, 0.0), "Outside-China coordinates retain the device datum")
     val mapped = historyMapGcj(120.0, 30.0)

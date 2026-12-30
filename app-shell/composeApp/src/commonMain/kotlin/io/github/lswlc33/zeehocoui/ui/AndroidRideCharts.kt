@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.Chip
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
 import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
@@ -198,6 +199,7 @@ internal fun AndroidRideDistribution(
     values: List<Pair<String, Double?>>,
     unit: String,
     modifier: Modifier = Modifier,
+    onOpenMonth: (String) -> Unit,
 ) {
     val bars = remember(values) { androidRideMonthBars(values) }
     var selectedMonth by remember(values) { mutableStateOf<String?>(null) }
@@ -236,6 +238,10 @@ internal fun AndroidRideDistribution(
         } else {
             Text(selectedReadout, style = COUITheme.textStyles.headlineXS, color = primary,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            selectedIndex?.let { index ->
+                Chip(selected = false, label = stringResource(Res.string.ride_insight_to_month, monthLabels[index]),
+                    onClick = { onOpenMonth(bars[index].first) })
+            }
             Text(stringResource(Res.string.ride_chart_distance_axis, unit),
                 style = COUITheme.textStyles.bodyXS, color = secondary)
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -61,10 +61,7 @@
     <string name="ios_observation_hint">Samples are isolated by account and vehicle owner. They are readings, not calculated charging sessions.</string>
     <string name="ios_sample_title">Observation %1$d</string>
     <string name="ios_sample_values">SOC %1$s · %2$s V · %3$s °C</string>
-    <string name="ios_location_privacy">Show vehicle location</string>
-    <string name="ios_location_privacy_hint">Off by default. When hidden, addresses are not rendered and no reverse-geocoding request is made.</string>
     <string name="ios_location">Vehicle location</string>
-    <string name="ios_location_hidden">Location hidden</string>
     <string name="ios_location_unavailable">No location returned</string>
     <string name="ios_storage_security">Encrypted private storage</string>
     <string name="ios_storage_security_hint">The encryption key is device-bound in Keychain. iOS file protection must be unlocked to read the account snapshot.</string>

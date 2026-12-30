@@ -7,8 +7,6 @@
     <string name="parking_mode_both">两个都看</string>
     <string name="parking_show">显示定位</string>
     <string name="parking_hide">隐藏定位</string>
-    <string name="parking_hidden">定位已隐藏</string>
-    <string name="parking_hidden_hint">开启显示定位后查看地图和地址。</string>
     <string name="parking_no_points">车辆尚未上报位置。</string>
     <string name="parking_address_missing">地址暂不可用</string>
     <string name="parking_coordinates">经度 %1$s · 纬度 %2$s</string>

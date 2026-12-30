@@ -61,10 +61,7 @@
     <string name="ios_observation_hint">采样按账号与车辆属主隔离，仅表示读数，不代表已计算的充电会话。</string>
     <string name="ios_sample_title">采样 %1$d</string>
     <string name="ios_sample_values">SOC %1$s · %2$s V · %3$s °C</string>
-    <string name="ios_location_privacy">显示车辆位置</string>
-    <string name="ios_location_privacy_hint">默认关闭；隐藏时不渲染地址，也不发起逆地理请求。</string>
     <string name="ios_location">车辆位置</string>
-    <string name="ios_location_hidden">位置已隐藏</string>
     <string name="ios_location_unavailable">未返回位置信息</string>
     <string name="ios_storage_security">私有加密存储</string>
     <string name="ios_storage_security_hint">密钥保存在绑定本机的 Keychain 中，账号快照受 iOS 文件保护，需解锁后读取。</string>

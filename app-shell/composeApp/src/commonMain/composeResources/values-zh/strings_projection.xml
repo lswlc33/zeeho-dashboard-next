@@ -39,7 +39,6 @@
     <string name="proj_log_city_failed">无法识别当前城市</string>
     <string name="proj_log_nearby_ready">已更新附近地点</string>
     <string name="proj_log_nearby_failed">附近地点获取失败</string>
-    <string name="proj_log_search_hidden">地图已隐藏，无法搜索地点</string>
     <string name="proj_log_search_data">缺少搜索所需的数据</string>
     <string name="proj_log_search_start">开始搜索地点</string>
     <string name="proj_log_search_ready">搜索完成</string>

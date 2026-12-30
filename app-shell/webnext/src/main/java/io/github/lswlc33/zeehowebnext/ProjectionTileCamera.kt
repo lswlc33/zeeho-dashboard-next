@@ -2,10 +2,13 @@ package io.github.lswlc33.zeehowebnext
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntSize
 import io.github.lswlc33.zeehocoui.ui.HistoryMapPoint as Point
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asinh
+import kotlin.math.atan
+import kotlin.math.sinh
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.log2
@@ -26,6 +29,11 @@ internal data class ProjectionTileCamera(
     private val c = cos(heading * PI / 180)
     private val s = sin(heading * PI / 180)
 
+    // This is the geographic pivot, not the display center. Heading changes alone never move it.
+    val placeTarget: Point? get() = if (zoom < 14.0) null else Point(
+        atan(sinh(PI * (1.0 - 2.0 * y))) * 180.0 / PI, x * 360.0 - 180.0,
+    )
+
     fun pixel(point: Point): Offset {
         val dx = (point.mapX() - x) * world
         val dy = (point.mapY() - y) * world
@@ -40,6 +48,16 @@ internal data class ProjectionTileCamera(
             heading = (heading - rotation + 360.0) % 360.0)
         return next.copy(x = (x + dx(focus) - next.dx(focus + pan)).coerceIn(0.0, 1.0),
             y = (y + dy(focus) - next.dy(focus + pan)).coerceIn(0.0, 1.0))
+    }
+
+    // The phone displays a centered ContentScale.Fit copy of the instrument frame.
+    fun transformPreview(preview: IntSize, width: Int, height: Int, focus: Offset, pan: Offset,
+                         factor: Float, rotation: Float): ProjectionTileCamera? {
+        val fit = minOf(preview.width.toFloat() / width, preview.height.toFloat() / height)
+        val inset = Offset((preview.width - width * fit) / 2f, (preview.height - height * fit) / 2f)
+        val local = (focus - inset) / fit
+        if (local.x !in 0f..width.toFloat() || local.y !in 0f..height.toFloat()) return null
+        return transform(local, pan / fit, factor, rotation)
     }
 
     // The canvas rotates around the marker, not the screen center. Invert all four

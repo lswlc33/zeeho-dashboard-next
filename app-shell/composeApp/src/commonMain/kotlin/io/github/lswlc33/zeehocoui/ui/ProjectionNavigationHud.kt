@@ -31,6 +31,13 @@ class ProjectionHudLayout(width: Float, height: Float, minTouch: Float = 0f) {
     val overviewArea = Rect(overviewLeft, overviewTop, width - overviewRight, height - overviewBottom)
 }
 
+data class ProjectionMapLabels(
+    val places: List<ProjectionNavPlace> = emptyList(),
+    val plan: ProjectionNavRoute? = null,
+    val destinationName: String = "",
+    val onTarget: (HistoryMapPoint?) -> Unit = {},
+)
+
 data class ProjectionHudState(
     val headingMode: ProjectionMapHeadingMode,
     val phoneHeading: Double?,
@@ -47,6 +54,8 @@ data class ProjectionHudState(
     val tripDetail: String,
     val dark: Boolean,
     val traffic: List<ProjectionNavTrafficRoad> = emptyList(),
+    val labels: ProjectionMapLabels = ProjectionMapLabels(),
+    val cameraActionId: Int = 0,
 )
 
 /** A single set of 24-unit stroke paths for Compose and the independent Android encoder. */

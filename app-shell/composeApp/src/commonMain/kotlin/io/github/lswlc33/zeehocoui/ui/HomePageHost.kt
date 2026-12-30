@@ -50,9 +50,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import org.jetbrains.compose.resources.stringResource
 
-private const val HOME_DATA_STALE_AFTER_MS = 15 * 60 * 1000L
-
-
 /** Debug host only. Time the draw of the actual page, including the skeleton when present. */
 public val LocalStartupTiming = staticCompositionLocalOf<StartupTiming?> { null }
 
@@ -123,7 +120,6 @@ internal fun HomePage(
     modifier: Modifier = Modifier,
     bottomBar: @Composable () -> Unit = {},
     onOpen: (AppRoute) -> Unit,
-    onOpenHiddenParking: (AppFeatureIdentity) -> Unit,
     iosDiagnosticsEnabled: Boolean = false,
     vehicleRequestId: String?,
     consumeLiveCharge: () -> Boolean,
@@ -211,7 +207,10 @@ internal fun HomePage(
     )
     val parkingDisplay = parkingSession.display
     val parking = parkingPositionForDisplay(parkingDisplay, home)
-    val parkingAddress = rememberParkingAddress(state, parking, historyHost, parkingDisplay, parkingSession.requestsActive)
+    val cardVisit = remember(repository, parkingIdentity, parkingDisplay) {
+        if (parkingDisplay && parkingIdentity != null) repository.homeParkingVisit(parkingIdentity) else null
+    }
+    val parkingAddress = rememberParkingAddress(state, parking, historyHost, parkingDisplay, parkingSession.requestsActive, cardVisit)
     val nearbyText = if (nearbyRssi != null && !readOnlyPreview && parkingIdentity != null &&
         !state.mapVisible && pageActive && homeWindowFocused) {
         stringResource(Res.string.home_dashboard_nearby_present, nearbyRssi)
@@ -226,7 +225,7 @@ internal fun HomePage(
     ).joinToString(" · ").takeIf { it.isNotBlank() } }
     val parkingPreview: (@Composable BoxScope.() -> Unit)? = if (parking != null && parkingIdentity != null && historyHost != null) ({
         historyHost.MapSurface(HistoryMapRequest(parkingIdentity, visible = true, latitude = parking.latitude,
-            longitude = parking.longitude, interactive = false, zoom = 18.0), Modifier.fillMaxSize())
+            longitude = parking.longitude, interactive = false, zoom = 18.0, parkingVisit = cardVisit), Modifier.fillMaxSize())
         Icon(COUIIcons.Location, null, Modifier.size(26.dp).align(Alignment.Center), tint = COUITheme.colorScheme.primary)
     }) else null
     val battery = state.responses["battery_info"]?.takeIf { it.ok }?.obj()
@@ -282,16 +281,17 @@ internal fun HomePage(
             day.copy(mileageKm = listOf(4, 9, 7, 0, 11, 14, 19)[index].toDouble())
         } else homeRideDays(rideSamples, rideToday),
     )
-    fun tire(position: Int): HomeTireReading? {
-        if (readOnlyPreview) return if (position == 1) HomeTireReading(2.3, 25.0) else HomeTireReading(2.5, 26.0)
-        val raw = state.responses["tire_monitor"]?.takeIf { it.ok }?.data
-        val rows = if (raw is JsonArray) raw else (raw as? JsonObject)?.let {
-            it["realTimeData"] as? JsonArray ?: it["wheels"] as? JsonArray ?: it["tireList"] as? JsonArray
+    val tireReply = state.responses["tire_monitor"]
+    val tires = remember(parkingIdentity, tireReply, nowMs, readOnlyPreview) {
+        when {
+            readOnlyPreview -> HomeTires(HomeTireReading(2.3, 25.0), HomeTireReading(2.5, 26.0))
+            parkingIdentity == null -> HomeTires()
+            else -> homeTires(tireReply, parkingIdentity.vin, Clock.System.now().toEpochMilliseconds())
         }
-        val row = rows?.filterIsInstance<JsonObject>()?.firstOrNull { it.number("sensorPosition")?.toInt() == position } ?: return null
-        return HomeTireReading(row.number("tirePressure", "pressure") ?: return null,
-            row.number("tireTemp", "temp", "temperature"), (row.number("warningType") ?: 0.0) >= 1.0)
     }
+    var tireQueue by remember(parkingIdentity) { mutableStateOf(HomeNoticeQueue()) }
+    val notices = remember(tireQueue, tires.warnings) { tireQueue.observe(tires.warnings) }
+    if (notices != tireQueue) SideEffect { tireQueue = notices }
     val charging = if (!vehicleModel.charging) null else if (readOnlyPreview) HomeChargingModel(
         title = stringResource(Res.string.home_dashboard_preview_eta, formatHomeLocalDateTime(previewStartedAt + 88 * 60_000L, "HH:mm")),
         subtitle = stringResource(Res.string.home_dashboard_charging_duration),
@@ -347,7 +347,7 @@ internal fun HomePage(
         hideSeatAction = seatVisibility.hidesOpenAction,
         previewNotice = if (readOnlyPreview) stringResource(Res.string.home_dashboard_preview_notice) else null,
         anomalyLabel = staleDataLabel,
-        frontTire = tire(1), rearTire = tire(2), charging = charging,
+        frontTire = tires.front, rearTire = tires.rear, charging = charging,
         locationTitle = stringResource(Res.string.home_dashboard_location),
         footer = footerTitle + "\n\n" + stringResource(Res.string.home_dashboard_tip, stringResource(tip)),
         locationText = nearbyText ?: locationText, locationMeta = locationMeta,
@@ -384,6 +384,10 @@ internal fun HomePage(
         val capture = shortcutIdentity ?: return null
         return { if (shortcutCurrent(capture)) action(capture) }
     }
+    val openParking = shortcut {
+        recentRide.cancel()
+        onOpen(AppRoute.BigMap)
+    }
     val dashboardActions = HomeDashboardActions(
         onPrimaryMetric = if (readOnlyPreview) null else ({ primaryMetric = when (primaryMetric) { "voltage" -> "range"; "range" -> "hidden"; else -> "voltage" } }),
         onBatterySettings = if (historyHost == null) null else shortcut { batterySettings = true },
@@ -391,12 +395,8 @@ internal fun HomePage(
         onLoudHorn = if (readOnlyPreview) null else ({ request("loud") }),
         onLock = if (readOnlyPreview) null else ({ request(lockAction) }),
         onSeat = if (readOnlyPreview) null else ({ request("seat") }),
-        onLocation = if (readOnlyPreview) null else ({ if (state.mapVisible) onOpen(AppRoute.BigMap) else task.run { repository.setMapVisible(true) } }),
-        onParkingDetail = shortcut { capture ->
-            recentRide.cancel()
-            if (state.mapVisible) return@shortcut onOpen(AppRoute.BigMap)
-            onOpenHiddenParking(capture)
-        },
+        onLocation = openParking,
+        onParkingDetail = openParking,
         onToggleLocation = if (readOnlyPreview) null else ({ task.run { repository.setMapVisible(!state.mapVisible) } }),
         onRide = if (readOnlyPreview) null else ({ recentRide.cancel(); onOpen(AppRoute.Ride) }),
         onLatestRide = shortcut { capture ->
@@ -623,9 +623,12 @@ internal fun HomePage(
         },
     ) {
         item(key = "home_startup_update_banner") {
-            HomeStartupUpdateBanner(
-                state = startupUpdate,
-                onDismiss = { version -> startupUpdate.dismissedVersion = version },
+            HomeNotices(
+                state = startupUpdate, queue = notices,
+                onViewTire = {
+                    if (parkingIdentity != null && shortcutCurrent(parkingIdentity)) dashboardActions.onTire?.invoke()
+                },
+                onDismissTire = { tireQueue = tireQueue.dismissTire(it) },
             )
         }
         if (!state.accountsLoaded) {

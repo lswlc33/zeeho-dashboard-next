@@ -388,7 +388,7 @@ object CouiAmapRegeo {
         val location = locationText(lng, lat)
         if (location.isEmpty()) return null
         val url = signedUrl(AROUND_ENDPOINT, listOf(
-            "location=" + formEncode(location), "radius=3000", "sortrule=distance", "extensions=all",
+            "location=" + formEncode(location), "radius=3000", "sortrule=distance", "offset=25", "extensions=base",
             "output=json", "key=" + formEncode(who.key),
         ), who, System.currentTimeMillis())
         val json = withContext(Dispatchers.IO) { request(url, isCurrent) } ?: return null
@@ -459,7 +459,7 @@ object CouiAmapRegeo {
                 val status = row.optString("status").toIntOrNull() ?: continue
                 if (status !in 1..4) continue
                 val line = row.optString("polyline").split(";").mapNotNull(::projectionPoint)
-                if (line.size > 1) add(ProjectionNavTrafficRoad(status, line))
+                if (line.size > 1) add(ProjectionNavTrafficRoad(status, line, row.optString("name").trim().take(120)))
             }
         }
         if (roads.isEmpty() && summary.isEmpty()) return null

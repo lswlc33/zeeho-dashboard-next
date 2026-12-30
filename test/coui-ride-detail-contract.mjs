@@ -14,7 +14,8 @@ for (const snippet of ['val identity = state.historyIdentity()', 'remember(traje
 for (const snippet of ['AndroidRideHistoryPage(', 'rememberAndroidRideLoad(source, requests)', 'androidRideMonthKnown', 'androidRideYearComplete', 'item("ride_daily_records")', 'AndroidRideYearHeatmap']) assert.ok(history.includes(snippet), snippet);
 for (const snippet of ['AndroidRideDualChart(', 'androidRideChartRows', 'androidRideChartSegments', 'androidRideChartProbeAt', 'AndroidRideDistribution(']) assert.ok(charts.includes(snippet), snippet);
 for (const snippet of ['HistoryPage(', 'val identity = state.historyIdentity()', 'HistoryReadRequest(identity', 'repository.featureIdentityCurrent(identity)']) assert.ok(vehicle.includes(snippet), snippet);
-for (const snippet of ['HistoryMapMode.Both', 'HistoryMapMode.Vehicle', 'HistoryMapMode.Me', 'source.historyIdentity()', 'host.MapSurface', 'source.mapVisible']) assert.ok(location.includes(snippet), snippet);
+for (const snippet of ['HistoryMapMode.Both', 'HistoryMapMode.Vehicle', 'HistoryMapMode.Me', 'source.historyIdentity()', 'host.MapSurface', 'repository.parkingMapVisit(identity)', 'visit?.allows(identity) == true']) assert.ok(location.includes(snippet), snippet);
 for (const snippet of ['fun advance(', 'fun frame(', 'fun seek(', 'fun fit(']) assert.ok(policy.includes(snippet), snippet);
 assert.doesNotMatch(track + history, /CouiRideDetailPage|CouiHistoryPage|CouiBigMapPage/);
+assert.doesNotMatch(location, /[.]mapVisible|setMapVisible/);
 console.log('PASS shared ride detail: history identity, Android ride history, chart windows, track playback/map host wiring, and privacy gates');

@@ -1,5 +1,7 @@
 package com.example.carwithin
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
 import io.github.lswlc33.zeehocoui.ui.ProjectionHudState
 import io.github.lswlc33.zeehocoui.ui.ProjectionNavFix
 import android.Manifest
@@ -947,6 +949,10 @@ class ProjectionService : Service() {
         }
         record("启动独立导航帧投放")
         return true
+    }
+
+    internal fun transformNavigation(size: IntSize, focus: Offset, pan: Offset, factor: Float, rotation: Float) {
+        navigationRenderer?.transform(size, focus, pan, factor, rotation)
     }
 
     internal fun updateNavigationHud(view: ProjectionHudState) {

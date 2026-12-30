@@ -22,6 +22,34 @@ class ProjectionNavigationProgressTest {
     )
 
     @Test
+    fun nearbyCacheReusesRegionsWithoutLosingPreviousNames() {
+        val cache = ProjectionPlaceCache()
+        val pin = ProjectionNavPlace("A", "A", "", "", point(0, 0))
+        cache.record(point(0, 0), listOf(pin))
+        assertEquals(false, cache.needsQuery(point(100, 0)))
+        assertEquals(true, cache.needsQuery(point(150, 0)))
+        cache.record(point(150, 0), listOf(pin))
+        cache.record(point(400, 0), null)
+        assertEquals(listOf(pin), cache.places)
+        assertEquals(false, cache.needsQuery(point(400, 0)))
+        for (i in 1..14) cache.record(point(i * 500, 0), emptyList())
+        assertEquals(false, cache.needsQuery(point(0, 0)))
+        cache.record(point(9000, 0), emptyList())
+        assertEquals(true, cache.needsQuery(point(150, 0)))
+        assertEquals(listOf(pin), cache.places)
+    }
+
+    @Test
+    fun prefetchFollowsTheBendAndStopsWhileBrowsingAway() {
+        val cache = ProjectionPlaceCache()
+        val route = plan.copy(points = listOf(point(0, 0), point(100, 0), point(100, 500)))
+        val ahead = assertNotNull(cache.ahead(point(0, 0), route))
+        assertEquals(0.0, projectionDistanceMeters(point(100, 160), ahead), 0.001)
+        assertNull(cache.ahead(point(800, 0), route))
+        assertNull(cache.ahead(point(0, 0), plan))
+    }
+
+    @Test
     fun noSpeedStillAdvancesDistanceTurnAndArrival() {
         val progress = ProjectionRouteProgress(plan)
         val first = assertNotNull(progress.remaining(fix(50, 0)))

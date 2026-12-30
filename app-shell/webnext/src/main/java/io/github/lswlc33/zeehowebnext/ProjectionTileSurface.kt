@@ -60,6 +60,7 @@ internal fun ProjectionTileSurface(request: ProjectionMapRequest, modifier: Modi
     LaunchedEffect(map, tiles) { map.move(tiles) }
     LaunchedEffect(camera, origin, size) {
         request.onCameraIdle(camera.heading, camera.zoom)
+        request.labels.onTarget(camera.placeTarget)
         val p = camera.pixel(origin)
         request.onOriginPosition?.invoke(p.x / width, p.y / height)
     }
@@ -78,6 +79,6 @@ internal fun ProjectionTileSurface(request: ProjectionMapRequest, modifier: Modi
         revision // Observe tile completions only during drawing.
         map.draw(drawContext.canvas.nativeCanvas, camera, tiles, request.dark, width, height,
             origin, request.destination?.point, request.route, request.headingDegrees ?: 0.0,
-            hud.scale, overview, request.traffic, request.places)
+            hud.scale, overview, request.traffic, request.labels, hud.takeIf { request.interactive })
     }
 }

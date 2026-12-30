@@ -17,7 +17,7 @@ fun main() {
     check(androidSystemMessages(state("msg_list" to reply("""{"list":[]}""", false))).loaded.not())
     val native = androidSystemMessages(state("msg_list" to reply("""{"noRead":2,"messageVOList":[{"messageId":"m1","content":"Native title","messageTimeStr":"Original time","unread":0,"extra":"{\"detail\":\"Native body\",\"imageUrl\":\"https://example.invalid/image\"}"},{"id":"m2","content":"Read message","unread":1}]}""")))
     check(native.loaded && native.unreadCount == 2 && native.rows.size == 2)
-    check(native.rows[0].let { it.id == "m1" && it.title == "Native title" && it.time == "Original time" && it.body == "Native body" && it.unread && it.imageUrl == null })
+    check(native.rows[0].let { it.id == "m1" && it.title == "Native title" && it.time == "Original time" && it.body == "Native body" && it.unread && it.imageUrl == "https://example.invalid/image" })
     check(!native.rows[1].unread)
     val notifications = state("msg_list" to reply("""{"messageVOList":[
         {"content":"Only body","extra":"broken JSON"},
@@ -39,7 +39,7 @@ fun main() {
     check(androidSystemMessages(nested, 4).rows.single().body == "Payment complete")
     val visibleImage = state("msg_list" to reply("""{"list":[{"id":"image","thumb":"https://example.invalid/image"}]}""")).copy(mapVisible = true)
     check(androidSystemMessages(visibleImage).rows.single().imageUrl == "https://example.invalid/image")
-    check(androidSystemMessages(visibleImage.copy(mapVisible = false)).rows.single().imageUrl == null)
+    check(androidSystemMessages(visibleImage.copy(mapVisible = false)).rows.single().imageUrl == "https://example.invalid/image")
     val normalized = androidSystemMessages(state("msg_list" to reply("""{"list":[{"title":"Title","content":"Title","unread":true,"thumb":"http://insecure.invalid"},{"msgTitle":"Fallback","createDate":"Raw date","body":"Text","unread":false}]}"""), "msg_unread" to reply("""{"noRead":0}""")))
     check(normalized.unreadCount == 0 && normalized.rows[0].unread && normalized.rows[0].body.isEmpty() && normalized.rows[0].imageUrl == null)
     check(normalized.rows[1].let { it.title == "Fallback" && it.time == "Raw date" && it.body == "Text" && !it.unread })
@@ -53,5 +53,5 @@ fun main() {
     check(androidSystemService(state("service_recharge" to serviceReply.copy(ok = false))) == null)
     check(androidSystemService(state("service_recharge" to reply("""{"serviceRechargeVehicleList":[]}"""))) == null)
     check(androidSystemService(state("service_recharge" to serviceReply).copy(currentAccountId = "missing")) == null)
-    println("PASS shared system feature mapping: native/normalized inbox, unread unknown/zero, hidden-image privacy and HTTPS-only visible image metadata, failed/no-account data, service selected-VIN/first fallback and raw status")
+    println("PASS shared system feature mapping: native/normalized inbox, unread unknown/zero, HTTPS-only image metadata independent of Home visibility, failed/no-account data, service selected-VIN/first fallback and raw status")
 }

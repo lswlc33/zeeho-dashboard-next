@@ -98,8 +98,6 @@ internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: ((
     onVehicles: (() -> Unit)? = null,
     onAppearance: (() -> Unit)? = null,
 ) {
-    val task = rememberUiTask(replies = state.responses)
-    val colors = COUITheme.colorScheme
     CouiPage(title = stringResource(if (onVehicles != null) Res.string.ios_vehicle_settings else Res.string.ios_settings), onBack = onBack, bottomBar = bottomBar) {
         if (onVehicles != null) item {
             RowsCard {
@@ -109,13 +107,6 @@ internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: ((
         }
         item {
             RowsCard {
-                item {
-                    BasicComponent(
-                        title = stringResource(Res.string.ios_location_privacy), summary = stringResource(Res.string.ios_location_privacy_hint),
-                        enabled = !task.busy && state.accountsLoaded,
-                        endActions = { Switch(checked = state.mapVisible, onCheckedChange = { checked -> task.run { repository.setMapVisible(checked) } }, enabled = !task.busy && state.accountsLoaded) },
-                    )
-                }
                 if (onAppearance != null) item { BasicComponent(title = stringResource(Res.string.appearance_shared_title), onClick = onAppearance) }
                 item { BasicComponent(title = stringResource(Res.string.ios_storage_security), summary = stringResource(Res.string.ios_storage_security_hint)) }
                 item { BasicComponent(title = stringResource(Res.string.ios_capabilities), onClick = onCapabilities) }

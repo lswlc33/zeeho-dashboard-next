@@ -100,7 +100,8 @@ class AppForegroundRefreshTest {
             }
         }
         val tick = launch { repo.refreshForeground() }; blocked.await()
-        repo.refreshParkingPosition(repo.captureFeatureIdentity())
+        val id = repo.captureFeatureIdentity()
+        repo.refreshParkingPosition(id, repo.parkingMapVisit(id) { true })
         val accepted = repo.state.value
         assertEquals(60.0, accepted.status?.soc)
         release.complete(Unit); tick.join()

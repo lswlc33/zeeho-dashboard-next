@@ -61,7 +61,9 @@ assert.match(inbox, /msg_read_one/);
 assert.match(inbox, /msg_read_all/);
 assert.doesNotMatch(inbox, /msg_del_one|msg_del_all/);
 assert.match(pages.find(([n])=>n==='AndroidSystemFeaturePages.kt')[1],/repository.confirmFeatureWrite\(ticket.id\)/);
-assert.match(pages.find(([n])=>n==='AndroidSystemFeatureData.kt')[1],/state\.mapVisible/);
+const messages = pages.find(([n]) => n === 'AndroidSystemFeatureData.kt')[1];
+assert.doesNotMatch(messages, /[.]mapVisible/);
+assert.ok(messages.includes('it.startsWith("https://", ignoreCase = true)'));
 
 const resourcesBase='app-shell/composeApp/src/commonMain/composeResources/';
 function resourceMap(dir){const values=new Map();for(const file of fs.readdirSync(path.join(root,resourcesBase+dir)).filter(n=>n.endsWith('.xml'))){for(const m of read(resourcesBase+dir+'/'+file).matchAll(/<string\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/string>/g)) {assert.ok(!values.has(m[1]),'duplicate '+dir+' '+m[1]);values.set(m[1],m[2]);}}return values;}

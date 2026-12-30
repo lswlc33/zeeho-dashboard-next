@@ -32,11 +32,17 @@ internal fun androidRideDays(state: AppState): List<AndroidRideDay> =
     if (state.account == null || state.vehicle == null) emptyList() else state.responses.entries
         .asSequence().filter { (key, reply) ->
             (key == "ride_month" || key.startsWith("ride_month/") || key.startsWith("ride_month:")) && reply.ok
-        }.flatMap { (_, reply) ->
+        }.flatMap { (key, reply) ->
+            val month = key.substringAfter("ride_month", "").drop(1).replace('.', '-')
             (reply.obj()["rideRecordList"] as? JsonArray).orEmpty().take(100).asSequence()
-        }.mapNotNull { it as? JsonObject }.mapNotNull { row ->
-            androidRideDate(row.text("date"))?.let { AndroidRideDay(it, row) }
-        }.distinctBy { it.date }.sortedByDescending { it.date }.toList()
+                .filterIsInstance<JsonObject>().mapNotNull { row ->
+                    val date = androidRideDate(row.text("date")) ?: return@mapNotNull null
+                    if (month.isNotEmpty() && date.take(7) != month) return@mapNotNull null
+                    AndroidRideDay(date, row)
+                }
+        }.groupBy { it.date }.values.map { rows ->
+            rows.maxBy { it.mileage ?: -1.0 }
+        }.sortedByDescending { it.date }
 
 internal fun androidRideTrips(state: AppState, date: String): List<JsonObject> {
     val reply = androidRideReply(state, "ride_track/" + date) ?: androidRideReply(state, "ride_track") ?: return emptyList()
@@ -90,9 +96,7 @@ internal fun androidRideHistory(state: AppState): List<AppHistorySample> {
     }.distinctBy { it.timeMs }.sortedBy { it.timeMs }
 }
 
-/** Coordinates and reported address are not even read while hidden. */
 internal fun androidRidePosition(state: AppState): AndroidRidePosition? {
-    if (!state.mapVisible) return null
     val home = androidRideReply(state, "vehicle_home")?.obj() ?: return null
     return parkingPositionForDisplay(true, home)?.let { AndroidRidePosition(it.latitude, it.longitude, it.address) }
 }

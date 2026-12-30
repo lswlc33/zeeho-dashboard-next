@@ -69,11 +69,49 @@ class AndroidRideHistoryDataTest {
         assertNull(androidRideCarbon(emptyList()))
     }
 
+    @Test fun tripSummaryUsesActualDistancesAndNeverAveragesAPartialList() {
+        fun trip(km: Double) = buildJsonObject { put("rideMileage", km) }
+        val rows = listOf(trip(4.0), trip(10.0), trip(1.0))
+        assertEquals(AndroidRideTripSummary(1, 10.0, 5.0), androidRideTripSummary(rows))
+        assertNull(androidRideTripSummary(rows + JsonObject(emptyMap())))
+        assertNull(androidRideTripSummary(rows + trip(-1.0)))
+        assertNull(androidRideTripSummary(emptyList()))
+    }
+
+    @Test fun priorWeekRequiresSevenCoveredDatesButOnlyAveragesRidingDays() {
+        fun day(date: String, km: Int) = AndroidRideDay(date, buildJsonObject { put("rideMileage", km) })
+        val date = "2024-03-01"
+        val week = (23..29).map { day("2024-02-$it", 0) }
+        val active = listOf(day("2024-02-23", 6), day("2024-02-29", 10)) + week.subList(1, 6)
+        val other = listOf(day(date, 100), day("2024-02-22", 150))
+        assertEquals(8.0, androidRidePriorActiveMean(date, active + other))
+        assertNull(androidRidePriorActiveMean(date, active.dropLast(1) + other))
+        assertNull(androidRidePriorActiveMean(date, active.dropLast(1) + AndroidRideDay("2024-02-28", JsonObject(emptyMap()))))
+        assertNull(androidRidePriorActiveMean(date, week))
+    }
+
+    @Test fun peakHourUsesSegmentMetresAndCannotSkipAnUnallocatedTrip() {
+        val first = assertNotNull(androidRideWallTime("2030-03-01 08:00:00"))
+        val nextHour = first + 3_600_000L
+        val trip = buildJsonObject {
+            put("trajectory", "x,y,12,$first,100&x,y,38,${first + 1_000L},200&x,y,7,$nextHour,700")
+            put("rideMileage", 1.0)
+        }
+        val hours = assertNotNull(androidRideHourBuckets(listOf(trip)))
+        assertFalse(hours.estimated)
+        assertEquals(9, hours.peakHour)
+        assertEquals(0.7, hours.values[9], 0.0001)
+        assertNull(androidRideHourBuckets(listOf(trip, buildJsonObject { put("rideMileage", 2.0) })))
+    }
+
     @Test fun hourlyFallbackSplitsJourneyAcrossEachHour() {
         val trip = buildJsonObject {
             put("startTime", "2030-03-01 08:30:00"); put("endTime", "2030-03-01 10:30:00"); put("rideMileage", 20.0)
         }
-        val values = androidRideHourBuckets(listOf(trip))
+        val hours = assertNotNull(androidRideHourBuckets(listOf(trip)))
+        assertTrue(hours.estimated)
+        assertEquals(9, hours.peakHour)
+        val values = hours.values
         assertEquals(5.0, values[8], 0.0001)
         assertEquals(10.0, values[9], 0.0001)
         assertEquals(5.0, values[10], 0.0001)
@@ -114,6 +152,38 @@ class AndroidRideHistoryDataTest {
         assertTrue(RideTrackPolicy.frame(track, t + 450_000L)?.missing == true)
         val missing = RideTrackPolicy.parse("10,10,10,$t,0&10.0001,10,20," + (t + 10_000L) + ",")
         assertNull(RideTrackPolicy.frame(missing, t + 10_000L)?.distanceMeters)
+    }
+
+    @Test fun dailySocDropAccumulatesRawDifferencesOnlyWithinRides() {
+        val t = 1_893_456_000_000L
+        val first = t..(t + 600_000L)
+        val last = (t + 2_000_000L)..(t + 2_600_000L)
+        val rows = listOf(AndroidRidePoint(t, 91.0), AndroidRidePoint(first.last, 90.6),
+            AndroidRidePoint(t + 900_000L, null, gapBefore = true),
+            AndroidRidePoint(last.first, 96.0), AndroidRidePoint(last.last, 95.6))
+        assertEquals(0.8, assertNotNull(androidRideDaySocDrop(rows, listOf(last, first))), 0.0001)
+        assertNull(androidRideDaySocDrop(rows, listOf(first, null)))
+        assertNull(androidRideDaySocDrop(rows.dropLast(1), listOf(first, last)))
+        assertNull(androidRideDaySocDrop(rows, listOf(first, (t + 100_000L)..first.last)))
+        assertNull(androidRideDaySocDrop(rows, emptyList()))
+    }
+
+    @Test fun dailySocDropRejectsGapsMissingValuesChargingAndClockRollback() {
+        val t = 1_893_456_000_000L
+        val a = AndroidRidePoint(t, 90.0)
+        val b = AndroidRidePoint(t + 300_000L, 89.0)
+        val c = AndroidRidePoint(t + 600_000L, 88.0)
+        val trip = listOf(t..c.timeMs)
+        assertEquals(2.0, androidRideDaySocDrop(listOf(a, c), trip))
+        assertEquals(1.0, androidRideDaySocDrop(listOf(a, c), listOf((t + 150_000L)..(t + 450_000L))))
+        listOf(b.copy(value = null), b.copy(value = 91.0), b.copy(value = 87.0), b.copy(gapBefore = true),
+            b.copy(timeMs = t - 1L), b.copy(timeMs = t)).forEach { bad ->
+            assertNull(androidRideDaySocDrop(listOf(a, bad, c), trip))
+        }
+        val late = c.copy(timeMs = c.timeMs + 1L)
+        assertNull(androidRideDaySocDrop(listOf(a, late), listOf(t..late.timeMs)))
+        assertNull(androidRideDaySocDrop(listOf(a, late), trip))
+        assertNull(androidRideDaySocDrop(listOf(a, b, c.copy(gapBefore = true)), listOf(t..(t + 450_000L))))
     }
 
     @Test fun socConsumptionUsesEndpointsAndChargingDiscontinuities() {

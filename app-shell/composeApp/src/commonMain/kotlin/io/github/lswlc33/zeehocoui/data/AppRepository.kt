@@ -1174,24 +1174,26 @@ public class AppRepository(
         )
     }
 
-    internal fun parkingMapVisit(identity: AppFeatureIdentity, current: (ParkingMapVisit) -> Boolean): ParkingMapVisit {
+    internal fun parkingMapVisit(identity: AppFeatureIdentity, current: (ParkingMapVisit) -> Boolean): ParkingMapVisit =
+        ParkingMapVisit(identity) { current(it) && featureIdentityCurrent(identity) }
+
+    internal fun homeParkingVisit(identity: AppFeatureIdentity): ParkingMapVisit {
         val version = mapDisplayIntent.value.version
-        return ParkingMapVisit(identity) { current(it) && version == mapDisplayIntent.value.version && featureIdentityCurrent(identity) }
+        return parkingMapVisit(identity) { state.value.mapVisible && version == mapDisplayIntent.value.version }
     }
 
     /** A visible parking page refreshes only its owner's position; failures keep the current point. */
-    public suspend fun refreshParkingPosition(identity: AppFeatureIdentity, visit: ParkingMapVisit? = null) {
+    public suspend fun refreshParkingPosition(identity: AppFeatureIdentity, visit: ParkingMapVisit) {
         ensureLoaded()
-        fun visible() = featureIdentityCurrent(identity) && (state.value.mapVisible || visit?.allows(identity) == true)
         val (frame, sequence) = mutex.withLock {
-            if (!visible()) return
+            if (!visit.allows(identity)) return
             val captured = frameLocked()
             if (captured.vehicle == null || captured.owner == null) return
             captured to ++parkingSequence
         }
         fun guard() {
             requireCurrent(frame)
-            if (sequence != parkingSequence || !visible()) fail("STALE_RESULT")
+            if (sequence != parkingSequence || !visit.allows(identity)) fail("STALE_RESULT")
         }
         try {
             val reply = request("vehicle_home", frame.owner!!.token, frame, guard = ::guard)

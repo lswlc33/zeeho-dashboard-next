@@ -29,6 +29,18 @@ fun homeRideDays(samples: List<HomeRideDay>, today: String): List<HomeRideDay> {
     return window.map { HomeRideDay(it, daily[it]) }
 }
 
+internal data class HomeRideTrend(val weekKm: Double?, val changeKm: Double?, val peakKm: Double?)
+
+internal fun homeRideTrend(days: List<HomeRideDay>, todayKm: Double?): HomeRideTrend {
+    val values = days.map { it.mileageKm?.takeIf { km -> km.isFinite() && km >= 0.0 } }
+    val reported = values.filterNotNull()
+    val today = values.lastOrNull()
+    val yesterday = values.getOrNull(values.lastIndex - 1)
+    val delta = if (today != null && yesterday != null && todayKm != null &&
+        round(today * 10) == round(todayKm * 10)) round((today - yesterday) * 10) / 10 else null
+    return HomeRideTrend(reported.takeIf { it.size == 7 }?.sum(), delta, reported.maxOrNull()?.takeIf { it > 0 })
+}
+
 fun homeRideRequiredMonths(today: String): List<String> =
     homeRideDays(emptyList(), today).map { it.label.take(7) }.distinct()
 

@@ -591,7 +591,7 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         provider: HistoryMapNavigationProvider,
         visit: ParkingMapVisit?,
     ): Boolean {
-        if (!repository.featureIdentityCurrent(identity) || !repository.state.value.parkingVisible(identity, visit)) return false
+        if (!repository.featureIdentityCurrent(identity) || visit?.allows(identity) == false) return false
         if (!latitude.isFinite() || !longitude.isFinite() ||
             latitude !in -85.05112878..85.05112878 || longitude !in -180.0..180.0 ||
             (latitude == 0.0 && longitude == 0.0)) return false
@@ -663,8 +663,8 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         return true
     }
 
-    override suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double, visit: ParkingMapVisit?): String? {
-        if (!repository.featureIdentityCurrent(identity) || !repository.state.value.parkingVisible(identity, visit)) return null
+    override suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double, visit: ParkingMapVisit): String? {
+        if (!visit.allows(identity)) return null
         if (!latitude.isFinite() || !longitude.isFinite() ||
             latitude !in -85.05112878..85.05112878 || longitude !in -180.0..180.0 ||
             (latitude == 0.0 && longitude == 0.0)) return null
@@ -675,7 +675,7 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
             val loc = CLLocation(latitude = wgsLat, longitude = wgsLon)
             geocoder.reverseGeocodeLocation(loc) { placemarks, _ ->
                 if (!cont.isActive) return@reverseGeocodeLocation
-                if (!repository.featureIdentityCurrent(identity) || !repository.state.value.parkingVisible(identity, visit)) {
+                if (!visit.allows(identity)) {
                     cont.resume(null)
                     return@reverseGeocodeLocation
                 }
@@ -697,14 +697,7 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
 
     @Composable
     override fun MapSurface(request: HistoryMapRequest, modifier: Modifier) {
-        val app by repository.state.collectAsState()
-        // Hidden location is a privacy session: do not render cached tiles or keep the marker alive.
-        LaunchedEffect(app.mapVisible) { if (!app.mapVisible) IosMapSnapshotRenderer.clear() }
-        if (!request.visible) return
-        if (request.track.isNotEmpty() && !request.rideVisible) return
-        val parkingVisible = app.parkingVisible(request.identity, request.parkingVisit)
-        if (!(parkingVisible || (request.rideVisible && request.track.isNotEmpty()))) return
-        if (!repository.featureIdentityCurrent(request.identity)) return
+        if (!request.canDisplay() || !repository.featureIdentityCurrent(request.identity)) return
         // Only non-interactive cards use snapshots. Both detail maps need MapKit gestures.
         if (!request.interactive) {
             IosStaticSnapshotMap(request, modifier)
@@ -712,7 +705,7 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         }
         val isDark = request.darkMode ?: COUITheme.colorScheme.isDark
         val window = LocalWindowInfo.current
-        val locationActive = request.locationActive && parkingVisible && window.isWindowFocused
+        val locationActive = request.locationActive && window.isWindowFocused
         // Recreate the UIKit interop tree with the holder so identity changes cannot leave
         // an old map view bound to a new holder/delegate.
         key(request.identity) {
@@ -749,7 +742,9 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
             val widthPt = (sizePx.first / density).toDouble()
             val heightPt = (sizePx.second / density).toDouble()
             if (widthPt < 32.0 || heightPt < 32.0) return@LaunchedEffect
-            IosMapSnapshotRenderer.render(request, widthPt, heightPt, isDark)?.let { bitmap = it }
+            IosMapSnapshotRenderer.render(request, widthPt, heightPt, isDark)?.let {
+                if (request.canDisplay() && repository.featureIdentityCurrent(request.identity)) bitmap = it
+            }
         }
 
         Box(
@@ -1412,10 +1407,6 @@ private class LayoutAwareMapView(
 private object IosMapSnapshotRenderer {
     private const val MAX_CACHE_ENTRIES = 24
     private val cache = LinkedHashMap<String, ImageBitmap>()
-
-    fun clear() {
-        cache.clear()
-    }
 
     suspend fun render(
         request: HistoryMapRequest,

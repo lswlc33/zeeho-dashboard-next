@@ -73,37 +73,86 @@ internal fun androidRideUsed(points: List<AndroidRidePoint>, bounds: LongRange?)
     return androidRideChartEnergyUsed(androidRideChartRows(points, 0.0, 100.0), bounds)
 }
 
+internal data class AndroidRideTripSummary(val longestIndex: Int, val longestKm: Double, val averageKm: Double)
+
+internal fun androidRideTripSummary(trips: List<kotlinx.serialization.json.JsonObject>): AndroidRideTripSummary? {
+    val distances = trips.map { it.number("rideMileage")?.takeIf { km -> km >= 0.0 } ?: return null }
+    val longest = distances.indices.maxByOrNull { distances[it] } ?: return null
+    return AndroidRideTripSummary(longest, distances[longest], distances.average())
+}
+
+/** All seven calendar dates must be measured. Zero covers a date but is not an active day. */
+internal fun androidRidePriorActiveMean(date: String, days: List<AndroidRideDay>): Double? {
+    val byDate = days.associateBy { it.date }
+    val active = (1..7).map { byDate[androidRideShiftDay(date, -it)]?.mileage ?: return null }.filter { it > 0.0 }
+    return active.takeIf { it.isNotEmpty() }?.average()
+}
+
+/** Unlike the rounded per-trip readout, the daily total requires a continuous trace for every ride. */
+internal fun androidRideDaySocDrop(points: List<AndroidRidePoint>, bounds: List<LongRange?>): Double? {
+    if (bounds.isEmpty() || points.zipWithNext().any { (a, b) -> b.timeMs <= a.timeMs }) return null
+    val trips = bounds.map { it ?: return null }.sortedBy { it.first }
+    if (trips.zipWithNext().any { (a, b) -> b.first < a.last }) return null
+    return trips.sumOf { trip ->
+        if (trip.last <= trip.first) return null
+        val start = points.binarySearchBy(trip.first) { it.timeMs }.let { if (it < 0) -it - 2 else it }
+        val end = points.binarySearchBy(trip.last) { it.timeMs }.let { if (it < 0) -it - 1 else it }
+        if (start < 0 || end >= points.size) return null
+        val rows = points.subList(start, end + 1)
+        if (rows.any { it.gapBefore || it.value == null || it.value !in 0.0..100.0 }) return null
+        if (rows.zipWithNext().any { (a, b) ->
+                b.timeMs - a.timeMs > ANDROID_RIDE_CHART_MAX_GAP_MS || b.value!! > a.value!!
+            }) return null
+        val before = androidRideChartSocAt(rows, trip.first) ?: return null
+        val after = androidRideChartSocAt(rows, trip.last) ?: return null
+        (before - after).takeIf { it >= 0.0 } ?: return null
+    }
+}
+
 internal fun androidRideCarbon(trips: List<kotlinx.serialization.json.JsonObject>): Double? {
     if (trips.isEmpty()) return null
     val values = trips.map { it.number("greenContribution")?.takeIf { n -> n >= 0.0 } }
     return androidRideSum(values)?.let { kotlin.math.round(it * 10.0) / 10.0 }
 }
 
+internal data class AndroidRideHourlyDistance(val values: List<Double>, val estimated: Boolean) {
+    val peakHour = values.indices.maxByOrNull { values[it] }?.takeIf { values[it] > 0.0 }
+}
+
 /** Segment metres belong to their recorded local hour; fallback spans are split over every hour. */
-internal fun androidRideHourBuckets(trips: List<kotlinx.serialization.json.JsonObject>): List<Double> {
+internal fun androidRideHourBuckets(trips: List<kotlinx.serialization.json.JsonObject>): AndroidRideHourlyDistance? {
     val hours = DoubleArray(24)
-    fun hour(time: Long): Int = formatHomeLocalDateTime(time, "HH").toIntOrNull()?.coerceIn(0, 23) ?: 0
+    var estimated = false
+    fun hour(time: Long): Int? = formatHomeLocalDateTime(time, "HH").toIntOrNull()?.takeIf { it in 0..23 }
     trips.forEach { row ->
-        val points = row.text("trajectory").splitToSequence('&').take(100_000).mapNotNull { raw ->
+        val points = row.text("trajectory").splitToSequence('&').take(100_001).map { raw ->
             val parts = raw.split(',', limit = 6)
-            val time = androidRideRecordedMillis(parts.getOrNull(3)) ?: return@mapNotNull null
-            val metres = parts.getOrNull(4)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } ?: return@mapNotNull null
+            val time = androidRideRecordedMillis(parts.getOrNull(3)) ?: return@map null
+            val metres = parts.getOrNull(4)?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 } ?: return@map null
             time to metres
         }.toList()
-        if (points.size >= 2) { points.forEach { (t, m) -> hours[hour(t)] += m / 1000.0 }; return@forEach }
-        val start = androidRideWallTime(row.text("startTime")) ?: return@forEach
-        val end = androidRideWallTime(row.text("endTime")) ?: return@forEach
-        val km = row.number("rideMileage")?.takeIf { it > 0.0 } ?: return@forEach
-        if (end <= start || end - start > 31L * 86_400_000L) return@forEach
+        if (points.size in 2..100_000 && null !in points && points.any { it!!.second > 0 }) {
+            points.forEach { point ->
+                val (time, metres) = point!!
+                hours[hour(time) ?: return null] += metres / 1000.0
+            }
+            return@forEach
+        }
+        val km = row.number("rideMileage")?.takeIf { it >= 0.0 } ?: return null
+        if (km == 0.0) return@forEach
+        val start = androidRideWallTime(row.text("startTime")) ?: return null
+        val end = androidRideWallTime(row.text("endTime")) ?: return null
+        if (end <= start || end - start > 31L * 86_400_000L) return null
+        estimated = true
         var cursor = start
         while (cursor < end) {
-            val next = (cursor / 3_600_000L + 1) * 3_600_000L
-            val overlap = (minOf(next, end) - cursor).coerceAtLeast(0)
-            hours[hour(cursor)] += km * overlap.toDouble() / (end - start)
+            val minute = formatHomeLocalDateTime(cursor, "mm").toIntOrNull() ?: return null
+            val next = minOf(end, cursor - cursor % 60_000L + (60 - minute) * 60_000L)
+            hours[hour(cursor) ?: return null] += km * (next - cursor).toDouble() / (end - start)
             cursor = next
         }
     }
-    return hours.toList()
+    return AndroidRideHourlyDistance(hours.toList(), estimated)
 }
 
 internal fun androidRideHeatLevel(value: Double?): Int = when {

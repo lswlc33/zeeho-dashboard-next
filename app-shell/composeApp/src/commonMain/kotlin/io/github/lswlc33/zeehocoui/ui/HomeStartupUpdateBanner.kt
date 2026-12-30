@@ -81,26 +81,47 @@ internal fun rememberHomeStartupUpdate(focused: Boolean): HomeStartupUpdateState
 }
 
 @Composable
-internal fun HomeStartupUpdateBanner(
+internal fun HomeNotices(
     state: HomeStartupUpdateState,
-    onDismiss: (String) -> Unit,
+    queue: HomeNoticeQueue,
+    onViewTire: () -> Unit,
+    onDismissTire: (HomeNotice) -> Unit,
     modifier: Modifier = Modifier,
+) {
+    val model = state.model
+    val visible = queue.visible(model, LocalProfileHostPort.current.inAppDownloadSupported,
+        state.dismissedVersion, state.downloadError)
+    if (visible.isEmpty()) return
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        for (notice in visible) key(notice) {
+            val container = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+            when (notice) {
+                HomeNotice.UPDATE -> HomeStartupUpdateBanner(state, requireNotNull(model), container)
+                HomeNotice.FRONT_TIRE, HomeNotice.REAR_TIRE -> TopTips(
+                    text = stringResource(if (notice == HomeNotice.FRONT_TIRE)
+                        Res.string.home_dashboard_front_tire_alert else Res.string.home_dashboard_rear_tire_alert),
+                    modifier = container,
+                    actionText = stringResource(Res.string.home_dashboard_view_alert),
+                    onAction = onViewTire,
+                    onClose = { onDismissTire(notice) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeStartupUpdateBanner(
+    state: HomeStartupUpdateState,
+    model: ProfileUpdateModel,
+    container: Modifier,
 ) {
     val port = LocalProfileHostPort.current
     val scope = rememberCoroutineScope()
-    val model = state.model ?: return
-    val actionable = (model.ciChannel && model.releasePage.isNotBlank()) ||
-        (!model.ciChannel && model.canDownload && port.inAppDownloadSupported)
-    if (!actionable) return
     val downloading = model.phase == ProfileUpdatePhase.DOWNLOADING
     val error = state.downloadError
-    if (!downloading && error.isBlank() &&
-        (model.phase != ProfileUpdatePhase.AVAILABLE || model.availableVersion == state.dismissedVersion)) return
-
-    val container = modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
     val startAction: () -> Unit = {
         scope.launch {
-            state.downloadError = ""
             if (model.ciChannel) {
                 val opened = try { port.openUpdateRelease() } catch (_: Exception) { false }
                 if (!opened) state.downloadError = ""
@@ -108,6 +129,7 @@ internal fun HomeStartupUpdateBanner(
                 val started = try { port.startUpdateDownload() } catch (_: Exception) { false }
                 val err = port.consumeUpdateDownloadError()
                 if (started) {
+                    state.downloadError = ""
                     val p = port.updateDownloadProgress()
                     state.model = model.copy(
                         phase = ProfileUpdatePhase.DOWNLOADING,
@@ -166,7 +188,7 @@ internal fun HomeStartupUpdateBanner(
                     Button(
                         onClick = {
                             state.downloadError = ""
-                            onDismiss(model.availableVersion)
+                            state.dismissedVersion = model.availableVersion
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(),
@@ -189,7 +211,7 @@ internal fun HomeStartupUpdateBanner(
             modifier = container,
             actionText = stringResource(Res.string.profile_update_home_action),
             onAction = startAction,
-            onClose = { onDismiss(model.availableVersion) },
+            onClose = { state.dismissedVersion = model.availableVersion },
         )
     }
 }

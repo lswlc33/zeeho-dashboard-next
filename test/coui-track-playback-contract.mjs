@@ -11,5 +11,6 @@ const location = ui('AndroidRideLocation.kt');
 for (const snippet of ['val identity = state.historyIdentity()', 'remember(trajectory, identity)', 'LaunchedEffect(trajectory, identity)', 'RideTrackPolicy.advance', 'RideTrackPolicy.frame', 'HistoryMapRequest(identity, visible = true', 'valueRange = 0f..1f', 'enabled = active && track.playable', 'withFrameNanos', 'currentCoroutineContext().ensureActive()']) assert.ok(track.includes(snippet), snippet);
 for (const snippet of ['data class HistoryMapRequest', 'fun AppState.historyIdentity()', 'fun AppState.matchesHistory']) assert.ok(host.includes(snippet), snippet);
 for (const snippet of ['fun advance(', 'fun frame(', 'fun seek(', 'fun fit(', 'fun speedEdge(']) assert.ok(policy.includes(snippet), snippet);
-for (const snippet of ['HistoryMapMode.Both', 'source.mapVisible', 'repository.featureIdentityCurrent(identity)', 'host.MapSurface']) assert.ok(location.includes(snippet), snippet);
+for (const snippet of ['HistoryMapMode.Both', 'repository.parkingMapVisit(identity)', 'visit?.allows(identity) == true', 'host.MapSurface']) assert.ok(location.includes(snippet), snippet);
+assert.doesNotMatch(location, /[.]mapVisible|setMapVisible/);
 console.log('PASS shared track playback: identity keyed loading, frame clock, active slider gate, RideTrackPolicy, and HistoryHostPort map wiring');

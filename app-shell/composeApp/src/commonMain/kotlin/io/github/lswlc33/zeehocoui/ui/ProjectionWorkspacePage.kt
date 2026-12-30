@@ -115,7 +115,6 @@ import io.github.lswlc33.zeehocoui.resources.proj_log_city_ready
 import io.github.lswlc33.zeehocoui.resources.proj_log_city_failed
 import io.github.lswlc33.zeehocoui.resources.proj_log_nearby_ready
 import io.github.lswlc33.zeehocoui.resources.proj_log_nearby_failed
-import io.github.lswlc33.zeehocoui.resources.proj_log_search_hidden
 import io.github.lswlc33.zeehocoui.resources.proj_log_search_data
 import io.github.lswlc33.zeehocoui.resources.proj_log_search_start
 import io.github.lswlc33.zeehocoui.resources.proj_log_search_ready
@@ -632,7 +631,6 @@ private fun projectionLogText(line: String, time: String?): String {
         "city-result · failed" -> Res.string.proj_log_city_failed
         "nearby-result · ready" -> Res.string.proj_log_nearby_ready
         "nearby-result · failed" -> Res.string.proj_log_nearby_failed
-        "search-blocked · map-hidden" -> Res.string.proj_log_search_hidden
         "search-blocked · data-missing" -> Res.string.proj_log_search_data
         "search-start · requested" -> Res.string.proj_log_search_start
         "search-result · ready" -> Res.string.proj_log_search_ready

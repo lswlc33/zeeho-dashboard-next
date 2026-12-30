@@ -27,4 +27,7 @@
     <string name="home_shared_average_speed_kmh">Avg speedkm/h</string>
     <string name="home_shared_ride_day_missing">%1$s, no ride data</string>
     <string name="home_shared_ride_day_distance">%1$s, %2$s km</string>
+    <string name="home_shared_ride_week">7-day ride · %1$s km</string>
+    <string name="home_shared_ride_change">Today vs yesterday: %1$s km</string>
+    <string name="home_shared_ride_peak">%1$s, highest in seven days</string>
 </resources>

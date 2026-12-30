@@ -53,6 +53,13 @@ class HomeRideFormattingTest {
         assertTrue(missing.all { it.mileageKm == null })
         val zero = homeRideDays(missing.map { it.copy(mileageKm = 0.0) }, "2033-10-09")
         assertTrue(zero.all { it.mileageKm == 0.0 })
+        assertEquals(HomeRideTrend(null, null, null), homeRideTrend(missing, 0.0))
+        assertEquals(HomeRideTrend(0.0, 0.0, null), homeRideTrend(zero, 0.0))
+        val week = zero.mapIndexed { i, day -> day.copy(mileageKm = i.toDouble()) }
+        assertEquals(HomeRideTrend(21.0, 1.0, 6.0), homeRideTrend(week, 6.0))
+        assertEquals(HomeRideTrend(21.0, null, 6.0), homeRideTrend(week, 7.0))
+        assertEquals(HomeRideTrend(null, 1.0, 6.0), homeRideTrend(listOf(missing.first()) + week.drop(1), 6.0))
+        assertEquals(HomeRideTrend(21.0, -1.0, 6.0), homeRideTrend(week.reversed(), 0.0))
         assertEquals(List(7) { 0.08f }, zero.map { homeRideBarHeightFraction(it.mileageKm, 0.0) })
         assertEquals(List(7) { 0.08f }, missing.map { homeRideBarHeightFraction(it.mileageKm, 0.0) })
         val measured = homeRideDays(listOf(HomeRideDay("2033-10-09", 0.5), HomeRideDay("2033-10-07", 0.25)), "2033-10-09")

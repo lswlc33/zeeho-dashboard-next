@@ -27,4 +27,7 @@
     <string name="home_shared_average_speed_kmh">均速km/h</string>
     <string name="home_shared_ride_day_missing">%1$s，无骑行数据</string>
     <string name="home_shared_ride_day_distance">%1$s，%2$s km</string>
+    <string name="home_shared_ride_week">近7日骑行 · %1$s km</string>
+    <string name="home_shared_ride_change">今日较昨日全天 %1$s km</string>
+    <string name="home_shared_ride_peak">%1$s，近七日最高</string>
 </resources>

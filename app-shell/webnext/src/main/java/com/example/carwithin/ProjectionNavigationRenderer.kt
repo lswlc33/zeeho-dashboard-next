@@ -8,6 +8,7 @@ import io.github.lswlc33.zeehocoui.ui.ProjectionMapHeadingMode
 import androidx.compose.ui.graphics.asAndroidPath
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
 import io.github.lswlc33.zeehowebnext.ProjectionTileCamera
 import io.github.lswlc33.zeehowebnext.ProjectionTileMap
 import android.graphics.Bitmap
@@ -65,6 +66,8 @@ internal class ProjectionNavigationRenderer(
     }
     private val map = ProjectionTileMap(context) { scheduleFrame() }
     private var frame: Bitmap? = null
+    private var lastCamera: ProjectionTileCamera? = null
+    private var manual: ProjectionTileCamera? = null
     private var running = false
     private var offline = false
     private var width = 0
@@ -98,14 +101,22 @@ internal class ProjectionNavigationRenderer(
         if (width == w && height == h) return
         width = w
         height = h
+        manual = null
         hud = ProjectionHudLayout(w.toFloat(), h.toFloat())
         frame?.recycle()
         frame = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         drawFrame()
     }
 
+    fun transform(size: IntSize, focus: Offset, pan: Offset, factor: Float, rotation: Float) {
+        val camera = manual ?: lastCamera ?: return
+        manual = camera.transformPreview(size, width, height, focus, pan, factor, rotation) ?: return
+        scheduleFrame()
+    }
+
     fun updateHud(next: ProjectionHudState) {
         if (view == next) return
+        if (view.cameraActionId != next.cameraActionId || view.headingMode != next.headingMode || view.overview != next.overview) manual = null
         view = next
         scheduleFrame()
     }
@@ -114,7 +125,7 @@ internal class ProjectionNavigationRenderer(
     private fun scheduleFrame() {
         if (!running || pending) return
         pending = true
-        main.postDelayed(redraw, 100L)
+        main.postDelayed(redraw, if (manual == null) 100L else 32L)
     }
 
     fun stop() {
@@ -132,13 +143,15 @@ internal class ProjectionNavigationRenderer(
         val canvas = Canvas(target)
         val scale = hud.scale
         val ratio = maxOf(1f, scale)
-        val camera = if (view.overview) {
+        val camera = manual ?: if (view.overview) {
             ProjectionTileCamera.overview(home, route, destination, hud.overviewArea, 18.2, ratio)
         } else ProjectionTileCamera.follow(home, Offset(width * hud.anchorX, height * hud.anchorY), 18.2, desiredBearing, ratio)
+        lastCamera = camera
+        view.labels.onTarget(camera.placeTarget)
         val tiles = camera.viewport(width, height, dark)
         map.move(tiles)
         val unavailable = map.draw(canvas, camera, tiles, dark, width.toFloat(), height.toFloat(), home,
-            destination, route, routeBearing, scale, view.overview, view.traffic)
+            destination, route, routeBearing, scale, view.overview, view.traffic, view.labels, hud)
         if (unavailable && !offline) onError(map.unavailable)
         offline = unavailable
         if (!view.overview) drawOriginCompass(canvas, scale, camera.pixel(home), camera.heading)

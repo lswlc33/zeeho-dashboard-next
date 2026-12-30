@@ -72,7 +72,7 @@ enum class ProjectionMapCameraAction { None, Follow, Overview }
 /** Camera orientation for the interactive projection map. */
 enum class ProjectionMapHeadingMode { Phone, North, Route }
 data class ProjectionNavWeather(val weather: String, val temperature: String, val wind: String, val humidity: String, val reportTime: String)
-data class ProjectionNavTrafficRoad(val status: Int, val points: List<HistoryMapPoint>)
+data class ProjectionNavTrafficRoad(val status: Int, val points: List<HistoryMapPoint>, val name: String = "")
 data class ProjectionNavTraffic(val summary: String, val roads: List<ProjectionNavTrafficRoad>)
 /** Complete local map state for the projection navigation surface. All coordinates are GCJ-02. */
 data class ProjectionMapRequest(
@@ -81,7 +81,7 @@ data class ProjectionMapRequest(
     val origin: HistoryMapPoint? = null,
     val destination: ProjectionNavPlace? = null,
     val route: List<HistoryMapPoint> = emptyList(),
-    val places: List<ProjectionNavPlace> = emptyList(),
+    val labels: ProjectionMapLabels = ProjectionMapLabels(),
     val dark: Boolean = false,
     val interactive: Boolean = false,
     val zoom: Double = 16.3,
@@ -139,7 +139,9 @@ data class HistoryMapRequest(
     /** Interactive parking keeps its viewport across position refreshes; previews still follow. */
     val preserveViewportOnPositionUpdate: Boolean = false,
     val parkingVisit: ParkingMapVisit? = null,
-)
+) {
+    fun canDisplay(): Boolean = visible && (track.isEmpty() || rideVisible) && parkingVisit?.allows(identity) != false
+}
 
 /** Implementations must revalidate both the shared capture and native storage receipt after IO. */
 interface HistoryHostPort {
@@ -156,7 +158,7 @@ interface HistoryHostPort {
     fun openLocationSettings(): Boolean = false
     // 用户进入投屏导航后获取本机定位（GCJ-02），不读取停车位置或更改首页隐私开关。
     suspend fun locateDevice(): HistoryMapPoint? = null
-    suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double, visit: ParkingMapVisit? = null): String? = null
+    suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double, visit: ParkingMapVisit): String? = null
     suspend fun projectionCity(identity: AppFeatureIdentity, point: HistoryMapPoint): ProjectionNavCity? = null
     suspend fun searchProjectionPlaces(identity: AppFeatureIdentity, city: ProjectionNavCity, keyword: String): List<ProjectionNavPlace>? = null
     suspend fun nearbyProjectionPlaces(identity: AppFeatureIdentity, point: HistoryMapPoint): List<ProjectionNavPlace>? = null
@@ -182,11 +184,6 @@ interface HistoryHostPort {
 }
 
 val LocalHistoryHostPort = staticCompositionLocalOf<HistoryHostPort?> { null }
-
-internal val LocalParkingMapVisit = staticCompositionLocalOf<ParkingMapVisit?> { null }
-
-fun AppState.parkingVisible(identity: AppFeatureIdentity?, visit: ParkingMapVisit?): Boolean =
-    mapVisible || visit?.allows(identity) == true
 
 internal fun AppState.historyIdentity(): AppFeatureIdentity? =
     if (account == null || vehicle == null) null else AppFeatureIdentity(

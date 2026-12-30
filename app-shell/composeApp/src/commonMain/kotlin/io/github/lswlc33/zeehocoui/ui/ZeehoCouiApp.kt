@@ -71,10 +71,7 @@ public fun ZeehoCouiApp(
     }
     var firmwareBackHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
     val registerFirmwareBackHandler = remember { { handler: (() -> Unit)? -> firmwareBackHandler = handler } }
-    // Never save the visit with the navigation stack or the Home visibility preference.
-    var parkingVisit by remember(repository, state.historyIdentity(), state.mapVisible) { mutableStateOf<ParkingMapVisit?>(null) }
     fun popRoute() {
-        parkingVisit = null
         if (stack.size > 1) stack.removeLastOrNull()
     }
     SideEffect { onActiveRouteChanged((stack.lastOrNull() as? AppRoute)?.path.orEmpty()) }
@@ -102,17 +99,11 @@ public fun ZeehoCouiApp(
         val current = stack.map { it as AppRoute }
         val next = openCouiRoute(current, route)
         if (next == current) return
-        parkingVisit = null
         // Preserve the common prefix so NavDisplay can animate one destination.
         var common = 0
         while (common < current.size && common < next.size && current[common] == next[common]) common++
         while (stack.size > common) stack.removeLastOrNull()
         next.drop(common).forEach(stack::add)
-    }
-    fun openHiddenParking(identity: AppFeatureIdentity) {
-        if (stack.lastOrNull() != AppRoute.Home || !repository.featureIdentityCurrent(identity)) return
-        open(AppRoute.BigMap)
-        if (stack.lastOrNull() == AppRoute.BigMap) parkingVisit = repository.parkingMapVisit(identity) { it === parkingVisit }
     }
     fun openPath(path: String) = open(parseCouiRoute(path))
     var hostBusy by remember { mutableStateOf(false) }
@@ -235,7 +226,6 @@ public fun ZeehoCouiApp(
                         io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort.current.HomeWallpaper(Modifier.fillMaxSize()) {
                             DashboardPage(repository, state, initialTask, surfaceTicket, surfaceError,
                                 onDismissPending = { surfaces?.dismissPendingControl() }, onOpen = ::open,
-                                onOpenHiddenParking = ::openHiddenParking,
                                 vehicleRequestId = vehicleRequest?.id,
                                 consumeLiveCharge = {
                                     val pending = vehicleRequest
@@ -249,12 +239,10 @@ public fun ZeehoCouiApp(
                     }
                     for (route in sharedAndroidDestinations) {
                         appRouteEntry(route) { actual ->
-                            CompositionLocalProvider(LocalParkingMapVisit provides parkingVisit.takeIf { actual == AppRoute.BigMap }) {
-                                SharedAndroidRoutePage(actual, repository, state, files, preferences, themeStore::update,
-                                    surfaces, capabilities.diagnostics,
-                                    if (actual == AppRoute.OtaPush || (actual == AppRoute.Gauge && capabilities.androidSystem)) ::popRoute else ::back,
-                                    ::openPath, unsupported)
-                            }
+                            SharedAndroidRoutePage(actual, repository, state, files, preferences, themeStore::update,
+                                surfaces, capabilities.diagnostics,
+                                if (actual == AppRoute.OtaPush || (actual == AppRoute.Gauge && capabilities.androidSystem)) ::popRoute else ::back,
+                                ::openPath, unsupported)
                         }
                     }
                     }

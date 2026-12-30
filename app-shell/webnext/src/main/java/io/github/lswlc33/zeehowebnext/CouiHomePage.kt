@@ -442,14 +442,14 @@ fun CouiHomePage(
     val chargeTitle = stringResource(R.string.home_charge_detail)
     val chargeHint = stringResource(R.string.home_charge_hint)
     val locationTitle = stringResource(R.string.home_location)
-    val entries = remember(batteryTitle, batteryHint, rideTitle, rideHint, tireTitle, tireHint, chargeTitle, chargeHint, locationTitle, locationText, locationVisibility.shown, locationVisibility.toggle, onOpen) {
+    val entries = remember(batteryTitle, batteryHint, rideTitle, rideHint, tireTitle, tireHint, chargeTitle, chargeHint, locationTitle, locationText, onOpen) {
         listOf(
             CardEntranceItem(batteryTitle, batteryHint, icon = { HomeEntranceIcon(COUIIcons.Info) }, onClick = { onOpen("battery") }),
             CardEntranceItem(rideTitle, rideHint, icon = { HomeEntranceIcon(COUIIcons.MapAlbum) }, onClick = { onOpen("ride") }),
             CardEntranceItem(tireTitle, tireHint, icon = { HomeEntranceIcon(COUIIcons.Tune) }, onClick = { onOpen("tire") }),
             CardEntranceItem(chargeTitle, chargeHint, icon = { HomeEntranceIcon(COUIIcons.Timer) }, onClick = { onOpen("charge") }),
             CardEntranceItem(locationTitle, locationText, type = CardEntranceType.Large,
-                icon = { HomeEntranceIcon(COUIIcons.Location) }, onClick = { if (locationVisibility.shown) onOpen("big_map") else locationVisibility.toggle() }),
+                icon = { HomeEntranceIcon(COUIIcons.Location) }, onClick = { onOpen("big_map") }),
         )
     }
     // 各页与消息面板共用车辆 + 壁纸未读总数；未核对完时保留消息入口，暂不显示数字。
@@ -545,7 +545,7 @@ fun CouiHomePage(
         onLoudHorn = if (!readOnly && loudCommand.allowed) ({ confirm(loudCommand) }) else null,
         onLock = if (!readOnly && lockCommand.allowed) ({ confirm(lockCommand) }) else null,
         onSeat = if (!readOnly && seatCommand.allowed) ({ confirm(seatCommand) }) else null,
-        onLocation = if (readOnly) null else ({ if (locationVisibility.shown) onOpen("big_map") else locationVisibility.toggle() }),
+        onLocation = if (readOnly) null else ({ onOpen("big_map") }),
         onRide = if (readOnly) null else ({ onOpen("ride") }),
         onCharging = if (readOnly) null else ({ chargeSheet = true }),
         onTire = if (readOnly) null else ({ onOpen("tire") }),

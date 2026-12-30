@@ -43,8 +43,6 @@
     <string name="ride_parity_last_charge">最近充电</string>
     <string name="ride_parity_layers">地图图层</string>
     <string name="ride_parity_location">车辆位置</string>
-    <string name="ride_parity_location_hidden">位置已隐藏</string>
-    <string name="ride_parity_location_shown_hint">位置当前可见，请从车辆页调整位置隐私设置。</string>
     <string name="ride_parity_location_visibility">位置可见性</string>
     <string name="ride_parity_map_unavailable">地图服务暂不可用</string>
     <string name="ride_parity_map_unavailable_hint">下方可显示已有位置记录；共享界面暂不提供地图底图、实时定位与导航。</string>

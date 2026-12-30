@@ -16,7 +16,7 @@ import kotlin.coroutines.resume
  * 截断地名，拖动时看起来就是瓦片在跳；一张 512×512 的位图也比栅格瓦片重 4 倍。
  * 交互地图统一用栅格瓦片保证连续与流畅，静态整图由 [AmapStaticMap] 在视野稳定后覆盖。
  */
-internal suspend fun couiMapSourceTile(request: CouiMapTileRequest, satellite: Boolean = false): Bitmap? {
+internal suspend fun couiMapSourceTile(request: CouiMapTileRequest, satellite: Boolean = false, navigation: Boolean = false): Bitmap? {
     // Keep ownership until withContext has actually delivered to its caller.
     var undelivered: Bitmap? = null
     try {
@@ -29,8 +29,11 @@ internal suspend fun couiMapSourceTile(request: CouiMapTileRequest, satellite: B
                     // Explicit satellite mode uses AMap's satellite raster service.
                     val endpoint = if (satellite) "https://webst0$sub.is.autonavi.com/appmaptile?style=6"
                         else "https://webrd0$sub.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8"
+                    // The 512px street base has the same XYZ bounds, without baked-in POI names.
+                    val layer = if (navigation) "&scl=2" else ""
+                    val edge = if (navigation) 512 else 256
                     connection = NetworkHttp.open(
-                        URL("$endpoint&x=${request.x}&y=${request.y}&z=${request.z}"),
+                        URL("$endpoint$layer&x=${request.x}&y=${request.y}&z=${request.z}"),
                         "map_tiles",
                     )
                     connection.instanceFollowRedirects = false
@@ -38,7 +41,7 @@ internal suspend fun couiMapSourceTile(request: CouiMapTileRequest, satellite: B
                     connection.readTimeout = 8_000
                     connection.setRequestProperty("User-Agent", "okhttp/4.9.2")
                     if (!continuation.isActive) return@suspendCancellableCoroutine
-                    val valid = if (connection.responseCode in 200..299) couiReadMapImage(connection, 256, 256) else null
+                    val valid = if (connection.responseCode in 200..299) couiReadMapImage(connection, edge, edge) else null
                     continuation.resume(valid) { _, image, _ -> image?.recycle() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

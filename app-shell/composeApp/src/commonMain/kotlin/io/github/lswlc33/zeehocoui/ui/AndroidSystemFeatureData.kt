@@ -65,7 +65,7 @@ internal fun androidSystemMessages(state: AppState, messageKind: Int? = null): A
                 title = title,
                 time = raw.text("messageTime", "messageTimeStr", "time", "createDate"),
                 body = body,
-                imageUrl = image.takeIf { state.mapVisible && it.startsWith("https://", ignoreCase = true) },
+                imageUrl = image.takeIf { it.startsWith("https://", ignoreCase = true) },
                 // The native protocol uses 0 for unread, but normalized replies use JSON booleans.
                 unread = if (unread != null && !unread.isString && unread.booleanOrNull != null)
                     unread.booleanOrNull == true else unread?.contentOrNull == "0",

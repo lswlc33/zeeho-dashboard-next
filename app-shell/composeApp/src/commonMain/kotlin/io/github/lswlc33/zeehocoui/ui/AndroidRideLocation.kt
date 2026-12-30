@@ -38,6 +38,7 @@ import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
@@ -125,15 +126,11 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
     val snackbar = remember { SnackbarHostState() }
     val identity = source.historyIdentity()
     val window = LocalWindowInfo.current
-    val visit = LocalParkingMapVisit.current
-    val mapVisible = source.mapVisible || visit?.allows(identity) == true
-    val parkingSession = parkingSessionPolicy(
-        mapVisible = mapVisible,
-        identityCurrent = identity != null && (repository == null || repository.featureIdentityCurrent(identity)),
-        windowFocused = window.isWindowFocused,
-    )
-    val displaySession = parkingSession.display
-    val requestActive = parkingSession.requestsActive
+    val visit = remember(repository, identity, scope) {
+        if (identity != null && repository != null) repository.parkingMapVisit(identity) { scope.isActive } else null
+    }
+    val displaySession = visit?.allows(identity) == true
+    val requestActive = displaySession && window.isWindowFocused
     // Parking consumes the current shared reply; a page-local snapshot must not mask future refreshes.
     val position = parkingPositionForDisplay(displaySession, source.responses["vehicle_home"]?.takeIf { it.ok }?.obj())
     val car = position?.let { HistoryMapPoint(it.latitude, it.longitude) }
@@ -145,8 +142,8 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
     var deviceAt by remember(identity, displaySession) { mutableLongStateOf(0L) }
     val deviceAddress = rememberParkingPointAddress(source, device.point, host, displaySession, requestActive, visit)
     // Request the first device fix when the visible parking session enters the map.
-    var locate by remember(identity, mapVisible) { mutableIntStateOf(1) }
-    var recenter by remember(identity, mapVisible) { mutableIntStateOf(0) }
+    var locate by remember(identity, displaySession) { mutableIntStateOf(1) }
+    var recenter by remember(identity, displaySession) { mutableIntStateOf(0) }
     var viewportAction by remember(identity) { mutableStateOf("") }
     var viewportActionId by remember(identity) { mutableIntStateOf(0) }
     var satellite by rememberSaveable { mutableStateOf(false) }
@@ -162,7 +159,7 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
     LaunchedEffect(repository, identity, requestActive, visit) {
         if (!requestActive || repository == null || identity == null) return@LaunchedEffect
         pollParkingPosition(
-            isCurrent = { window.isWindowFocused && repository.state.value.parkingVisible(identity, visit) && repository.featureIdentityCurrent(identity) },
+            isCurrent = { window.isWindowFocused && visit.allows(identity) },
             refresh = { repository.refreshParkingPosition(identity, visit) },
         )
     }
@@ -197,82 +194,73 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).navigationBarsPadding()
             .padding(horizontal = 12.dp).padding(bottom = 8.dp)
             .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
-            if (!mapVisible) {
-                Column(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(COUITheme.colorScheme.card).padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-                    Text(stringResource(Res.string.parking_hidden), style = COUITheme.textStyles.headlineS)
-                    Text(stringResource(Res.string.parking_hidden_hint), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-                }
-            } else {
-                val panelMaxHeight = (maxHeight / 2).coerceAtMost(280.dp)
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(COUITheme.colorScheme.card)
-                        .semantics { contentDescription = description }) {
-                        if (displaySession && identity != null && host != null) {
-                            host.MapSurface(
-                                HistoryMapRequest(identity, visible = true, latitude = car?.latitude, longitude = car?.longitude,
-                                    recenter = recenter, locate = locate, locationActive = requestActive && mode != HistoryMapMode.Vehicle,
-                                    satellite = satellite, mode = mode, zoom = 19.0,
-                                    preserveViewportOnPositionUpdate = true, parkingVisit = visit,
-                                    onLocation = { readout ->
-                                        val latest = repository?.state?.value ?: source
-                                        val currentSession = displaySession && latest.parkingVisible(identity, visit) && latest.matchesHistory(identity) &&
-                                            (repository == null || repository.featureIdentityCurrent(identity))
-                                        if (currentSession && requestActive && window.isWindowFocused) {
-                                            device = readout
-                                            deviceAt = if (readout.point != null && !readout.locating && readout.error == null)
-                                                Clock.System.now().toEpochMilliseconds() else 0L
-                                        }
-                                    }, viewportAction = viewportAction, viewportActionId = viewportActionId), Modifier.fillMaxSize(),
-                            )
-                            Row(
-                                Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 10.dp)
-                                    .background(COUITheme.colorScheme.card, RoundedCornerShape(50))
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (mode != HistoryMapMode.Me) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Box(Modifier.size(14.dp).background(HistoryMapVehicleMarkerColor, CircleShape))
-                                    Text(stringResource(Res.string.parking_mode_car), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelPrimary)
-                                }
-                                if (mode != HistoryMapMode.Vehicle) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Box(Modifier.size(14.dp).background(HistoryMapUserMarkerColor, CircleShape))
-                                    Text(stringResource(Res.string.parking_mode_me), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelPrimary)
-                                }
-                            }
-                        } else Text(stringResource(Res.string.ride_parity_map_unavailable), Modifier.align(Alignment.Center), style = COUITheme.textStyles.bodyM)
-                    }
-                    Column(Modifier.fillMaxWidth().heightIn(max = panelMaxHeight).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (mode != HistoryMapMode.Vehicle && (device.locating || device.error != null)) {
-                            ParkingLocateNotice(device, onRetry = { requestLocate() }, onSettings = { if (host?.openLocationSettings() != true) unavailable() })
-                        } else if (car == null && mode != HistoryMapMode.Me) {
-                            Card(Modifier.fillMaxWidth()) { Text(stringResource(Res.string.parking_no_points), Modifier.padding(12.dp), style = COUITheme.textStyles.bodyS) }
-                        }
-                        if (mode != HistoryMapMode.Me) ParkingPositionPanel(
-                            label = stringResource(Res.string.parking_mode_car),
-                            address = carAddress.ifBlank { stringResource(Res.string.parking_return_vehicle) },
-                            detail = car?.let { stringResource(Res.string.parking_coordinates, parkingCoordinate(it.longitude), parkingCoordinate(it.latitude)) } ?: "—",
-                            canRecenter = car != null, canNavigate = car != null && host != null,
-                            onRecenter = { camera("recenter_vehicle") }, onNavigate = { navigate(car, carAddress) },
-                            recenterLabel = stringResource(Res.string.parking_recenter_car),
+            val panelMaxHeight = (maxHeight / 2).coerceAtMost(280.dp)
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(COUITheme.colorScheme.card)
+                    .semantics { contentDescription = description }) {
+                    if (displaySession && identity != null && host != null) {
+                        host.MapSurface(
+                            HistoryMapRequest(identity, visible = true, latitude = car?.latitude, longitude = car?.longitude,
+                                recenter = recenter, locate = locate, locationActive = requestActive && mode != HistoryMapMode.Vehicle,
+                                satellite = satellite, mode = mode, zoom = 19.0,
+                                preserveViewportOnPositionUpdate = true, parkingVisit = visit,
+                                onLocation = { readout ->
+                                    val latest = repository?.state?.value ?: source
+                                    val currentSession = visit.allows(identity) && latest.matchesHistory(identity)
+                                    if (currentSession && requestActive && window.isWindowFocused) {
+                                        device = readout
+                                        deviceAt = if (readout.point != null && !readout.locating && readout.error == null)
+                                            Clock.System.now().toEpochMilliseconds() else 0L
+                                    }
+                                }, viewportAction = viewportAction, viewportActionId = viewportActionId), Modifier.fillMaxSize(),
                         )
-                        if (mode != HistoryMapMode.Vehicle) {
-                            val distance = if (car != null && device.point != null) parkingDistanceMeters(car, checkNotNull(device.point)) else null
-                            val distanceText = when {
-                                distance == null -> stringResource(Res.string.parking_distance_unknown)
-                                distance < 1000 -> stringResource(Res.string.parking_distance_m, distance.roundToInt().toString())
-                                else -> stringResource(Res.string.parking_distance_km, androidRideNumber(distance / 1000.0))
+                        Row(
+                            Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 10.dp)
+                                .background(COUITheme.colorScheme.card, RoundedCornerShape(50))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (mode != HistoryMapMode.Me) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(14.dp).background(HistoryMapVehicleMarkerColor, CircleShape))
+                                Text(stringResource(Res.string.parking_mode_car), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelPrimary)
                             }
-                            ParkingPositionPanel(
-                                label = stringResource(Res.string.parking_mode_me),
-                                address = deviceAddress.ifBlank { stringResource(if (device.locating) Res.string.parking_locating else Res.string.parking_address_missing) },
-                                detail = distanceText, canRecenter = host != null && !device.locating, canNavigate = device.point != null && host != null,
-                                onRecenter = { if (device.point == null) requestLocate() else camera("recenter_me") }, onNavigate = { navigate(device.point, deviceAddress) },
-                                recenterLabel = stringResource(Res.string.parking_recenter_me),
-                            )
+                            if (mode != HistoryMapMode.Vehicle) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(14.dp).background(HistoryMapUserMarkerColor, CircleShape))
+                                Text(stringResource(Res.string.parking_mode_me), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelPrimary)
+                            }
                         }
+                    } else Text(stringResource(Res.string.ride_parity_map_unavailable), Modifier.align(Alignment.Center), style = COUITheme.textStyles.bodyM)
+                }
+                Column(Modifier.fillMaxWidth().heightIn(max = panelMaxHeight).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (mode != HistoryMapMode.Vehicle && (device.locating || device.error != null)) {
+                        ParkingLocateNotice(device, onRetry = { requestLocate() }, onSettings = { if (host?.openLocationSettings() != true) unavailable() })
+                    } else if (car == null && mode != HistoryMapMode.Me) {
+                        Card(Modifier.fillMaxWidth()) { Text(stringResource(Res.string.parking_no_points), Modifier.padding(12.dp), style = COUITheme.textStyles.bodyS) }
+                    }
+                    if (mode != HistoryMapMode.Me) ParkingPositionPanel(
+                        label = stringResource(Res.string.parking_mode_car),
+                        address = carAddress.ifBlank { stringResource(Res.string.parking_return_vehicle) },
+                        detail = car?.let { stringResource(Res.string.parking_coordinates, parkingCoordinate(it.longitude), parkingCoordinate(it.latitude)) } ?: "—",
+                        canRecenter = car != null, canNavigate = car != null && host != null,
+                        onRecenter = { camera("recenter_vehicle") }, onNavigate = { navigate(car, carAddress) },
+                        recenterLabel = stringResource(Res.string.parking_recenter_car),
+                    )
+                    if (mode != HistoryMapMode.Vehicle) {
+                        val distance = if (car != null && device.point != null) parkingDistanceMeters(car, checkNotNull(device.point)) else null
+                        val distanceText = when {
+                            distance == null -> stringResource(Res.string.parking_distance_unknown)
+                            distance < 1000 -> stringResource(Res.string.parking_distance_m, distance.roundToInt().toString())
+                            else -> stringResource(Res.string.parking_distance_km, androidRideNumber(distance / 1000.0))
+                        }
+                        ParkingPositionPanel(
+                            label = stringResource(Res.string.parking_mode_me),
+                            address = deviceAddress.ifBlank { stringResource(if (device.locating) Res.string.parking_locating else Res.string.parking_address_missing) },
+                            detail = distanceText, canRecenter = host != null && !device.locating, canNavigate = device.point != null && host != null,
+                            onRecenter = { if (device.point == null) requestLocate() else camera("recenter_me") }, onNavigate = { navigate(device.point, deviceAddress) },
+                            recenterLabel = stringResource(Res.string.parking_recenter_me),
+                        )
                     }
                 }
             }
@@ -298,7 +286,7 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                             HistoryMapNavigationProvider.Google -> Res.string.parking_nav_google
                         }), onClick = {
                             navigation = null
-                            if (target != null && requestActive && source.parkingVisible(target.identity, visit) && source.matchesHistory(target.identity) &&
+                            if (target != null && requestActive && visit.allows(target.identity) && source.matchesHistory(target.identity) &&
                                 host?.navigate(target.identity, target.point.latitude, target.point.longitude, target.address, provider, visit) != true) unavailable()
                         })
                     } }

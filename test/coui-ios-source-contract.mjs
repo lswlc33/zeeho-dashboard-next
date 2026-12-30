@@ -292,6 +292,7 @@ assert.ok(settings.includes('../native-shared'));
 assert.doesNotMatch(build, /JvmTarget\.JVM_21/, 'Shared targets must preserve JVM 17');
 const appUi=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ZeehoCouiApp.kt');
 const homeUi=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/HomePageHost.kt');
+const homeModel=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/HomePageModel.kt');
 const homeSections=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/HomeDashboardSections.kt');
 assert.doesNotMatch(appUi,/rememberNavBackStack<|entry<AppRoute\./,'Avoid higher-bytecode inline navigation helpers');
 assert.match(appUi,/import io\.github\.lswlc33\.zeehocoui\.navigation\.CouiRoute as AppRoute/,'iOS uses the shared route hierarchy');
@@ -332,9 +333,13 @@ assert.match(homeUi,/show = vehiclePicker && !readOnlyPreview/);
 assert.match(homeUi,/val display = if \(readOnlyPreview\) firstRunPreviewDisplay\(\)/,'Preview stays a UI-only display projection');
 // 预览或无控制任务占位时都不得准备车控票据；现实现把全局 busy 收窄成 controlTask.busy。
 assert.match(homeUi,/if \(readOnlyPreview \|\| (?:controlTask\.)?busy\) return/,'Preview cannot prepare a vehicle control ticket');
-for (const callback of ['onHorn','onLoudHorn','onSeat','onLocation','onToggleLocation','onRide','onCharging','onTire']) {
+for (const callback of ['onHorn','onLoudHorn','onSeat','onToggleLocation','onRide','onCharging','onTire']) {
   assert.match(homeUi,new RegExp(callback + ' = if \\(readOnlyPreview\\) null'),'Preview disables side effects: '+callback);
 }
+assert.match(homeUi,/readOnly = readOnlyPreview/, 'Preview marks the vehicle as read-only');
+assert.match(homeModel,/val canInteract: Boolean get\(\) = active && !busy && !readOnly/, 'Read-only vehicles do not expose shortcuts');
+assert.match(homeUi,/val shortcutIdentity = parkingIdentity\?\.takeIf[\s\S]*?vehicleModel\.canInteract[\s\S]*?val capture = shortcutIdentity \?: return null/, 'Preview cannot get a shortcut');
+assert.match(homeUi,/val openParking = shortcut \{[\s\S]*?onLocation = openParking,\s+onParkingDetail = openParking,/, 'Tap and hold share the guarded parking shortcut');
 assert.match(homeUi,/locationVisible = !readOnlyPreview && state\.mapVisible/,'Preview never reveals real location');
 assert.match(homeUi,/ticket\.accountEpoch == state\.accountEpoch && ticket\.vehicleEpoch == state\.vehicleEpoch/,'Control review stays bound to both epochs');
 assert.match(homeUi,/ticket\.ownerAccountId == state\.selectedVehicleAccountId && ticket\.vin == state\.selectedVin/,'Control review stays bound to owner and VIN');

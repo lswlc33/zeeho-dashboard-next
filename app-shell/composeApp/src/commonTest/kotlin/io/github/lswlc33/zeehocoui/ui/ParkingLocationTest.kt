@@ -16,6 +16,30 @@ class ParkingLocationTest {
             put("locationTime","2026-12-08 18:20:00"); put("altitude",0)
         })
     }
+    @Test fun cardVisitExpiresAcrossHideAndShowWhileMapAndRideStayIndependent() = runTest {
+        val clock = SyntheticPlatform()
+        val repo = AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState(false))), clock, SyntheticTransport(clock))
+        repo.load()
+        val id = repo.captureFeatureIdentity()
+        val detail = HistoryMapRequest(id, visible = true, parkingVisit = repo.parkingMapVisit(id) { true })
+        val track = HistoryMapRequest(id, visible = true, track = listOf(HistoryMapPoint(30.25, 120.125)))
+        assertTrue(detail.canDisplay())
+        assertFalse(detail.copy(visible = false).canDisplay())
+        assertFalse(track.canDisplay())
+        assertTrue(track.copy(rideVisible = true).canDisplay())
+        repo.setMapVisible(true)
+        val card = detail.copy(parkingVisit = repo.homeParkingVisit(id), interactive = false)
+        assertTrue(card.canDisplay())
+        assertFalse(track.canDisplay())
+        repo.setMapVisible(false)
+        assertFalse(card.canDisplay())
+        assertTrue(detail.canDisplay())
+        repo.setMapVisible(true)
+        assertFalse(card.canDisplay())
+        assertTrue(card.copy(parkingVisit = repo.homeParkingVisit(id)).canDisplay())
+        assertTrue(detail.canDisplay())
+    }
+
     @Test fun hiddenLocationNeverProducesPositionOrMetadata() {
         assertNull(parkingPositionForDisplay(false,home()))
         assertNull(parkingPositionForDisplay(false,buildJsonObject { put("location",JsonPrimitive("not a location")) }))

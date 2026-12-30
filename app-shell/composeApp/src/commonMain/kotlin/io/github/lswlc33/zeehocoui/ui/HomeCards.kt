@@ -82,42 +82,14 @@ private fun HomeCardHead(icon: ImageVector, title: String, modifier: Modifier = 
 }
 
 @Composable
-internal fun HomeObservationCards(state: AppState, enabled: Boolean, onToggleLocation: () -> Unit,
-    onHistory: () -> Unit, modifier: Modifier = Modifier,
-) {
+internal fun HomeObservationCards(state: AppState, onHistory: () -> Unit, modifier: Modifier = Modifier) {
     val colors = COUITheme.colorScheme
     val samples = state.history.count { it.accountId == state.currentAccountId && it.ownerAccountId == state.selectedVehicleAccountId && it.vin == state.selectedVin }
-    // Shared helper returns null before even inspecting the address when location is hidden.
-    val address = serverAddressForDisplay(state.mapVisible, state.status)
-    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-        val location: @Composable (Modifier) -> Unit = { cardModifier ->
-            HomeCardBox(cardModifier) {
-                HomeCardHead(COUIIcons.Location, stringResource(Res.string.ios_location)) {
-                    IconButton(onClick = onToggleLocation, enabled = enabled) {
-                        Icon(if (state.mapVisible) COUIIcons.Hide else COUIIcons.Show,
-                            contentDescription = stringResource(if (state.mapVisible) Res.string.parity_hide_location else Res.string.parity_show_location),
-                            modifier = Modifier.size(20.dp))
-                    }
-                }
-                Text(if (!state.mapVisible) stringResource(Res.string.ios_location_hidden) else address ?: stringResource(Res.string.ios_location_unavailable),
-                    style = COUITheme.textStyles.bodyS, color = colors.labelSecondary)
-                if (state.mapVisible) Text(stringResource(Res.string.parity_location_hint), style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary)
-            }
-        }
-        val observations: @Composable (Modifier) -> Unit = { cardModifier ->
-            HomeCardBox(cardModifier) {
-                HomeCardHead(COUIIcons.Timer, stringResource(Res.string.parity_discrete_history))
-                Text(stringResource(Res.string.parity_samples_count, samples), style = COUITheme.textStyles.headlineXS)
-                Text(stringResource(Res.string.parity_discrete_hint), style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
-                Button(onClick = onHistory) { Text(stringResource(Res.string.parity_battery_detail)) }
-            }
-        }
-        // Narrow windows and large text have a full-width fallback instead of clipped half cards.
-        if (maxWidth < 340.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { location(Modifier.fillMaxWidth()); observations(Modifier.fillMaxWidth()) }
-        } else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            location(Modifier.weight(1f).fillMaxHeight()); observations(Modifier.weight(1f).fillMaxHeight())
-        }
+    HomeCardBox(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+        HomeCardHead(COUIIcons.Timer, stringResource(Res.string.parity_discrete_history))
+        Text(stringResource(Res.string.parity_samples_count, samples), style = COUITheme.textStyles.headlineXS)
+        Text(stringResource(Res.string.parity_discrete_hint), style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
+        Button(onClick = onHistory) { Text(stringResource(Res.string.parity_battery_detail)) }
     }
 }
 

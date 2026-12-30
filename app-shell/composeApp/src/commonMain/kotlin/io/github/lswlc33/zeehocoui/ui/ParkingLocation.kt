@@ -68,11 +68,11 @@ internal fun rememberParkingAddress(
     host: HistoryHostPort?,
     visibleSession: Boolean = true,
     requestsActive: Boolean? = null,
-    visit: ParkingMapVisit? = null,
+    visit: ParkingMapVisit?,
 ): String {
     val window = LocalWindowInfo.current
     val identity = state.historyIdentity()
-    val session = parkingSessionPolicy(visibleSession && state.parkingVisible(identity, visit), identity != null, requestsActive ?: window.isWindowFocused)
+    val session = parkingSessionPolicy(visibleSession && visit?.allows(identity) == true, identity != null, requestsActive ?: window.isWindowFocused)
     val displayActive = session.display
     val requestActive = session.requestsActive
     val currentRequest = rememberUpdatedState(requestActive)
@@ -82,13 +82,13 @@ internal fun rememberParkingAddress(
     // Focus gates request work, but returning to the foreground retries the same identity/coordinates.
     LaunchedEffect(identity, visit, displayActive, latitude, longitude, reportedAddress, host) {
         snapshotFlow { currentRequest.value }.distinctUntilChanged().collectLatest { activeRequest ->
-            if (!activeRequest || identity == null || position == null || host == null) return@collectLatest
+            if (!activeRequest || identity == null || position == null || host == null || visit == null) return@collectLatest
             val result = try { host.address(identity, position.latitude, position.longitude, visit) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
             val latest = current.value
             val raw = latest.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
-            val latestPosition = parkingPositionForDisplay(latest.parkingVisible(identity, visit), raw)
+            val latestPosition = parkingPositionForDisplay(visit.allows(identity), raw)
             if (currentRequest.value && latest.matchesHistory(identity) && latestPosition != null &&
                 latestPosition.latitude == latitude && latestPosition.longitude == longitude && latestPosition.address == reportedAddress) {
                 address = result.orEmpty().take(512)
@@ -115,11 +115,11 @@ internal fun rememberParkingPointAddress(
     host: HistoryHostPort?,
     visibleSession: Boolean = true,
     requestsActive: Boolean? = null,
-    visit: ParkingMapVisit? = null,
+    visit: ParkingMapVisit?,
 ): String {
     val window = LocalWindowInfo.current
     val identity = state.historyIdentity()
-    val session = parkingSessionPolicy(visibleSession && state.parkingVisible(identity, visit), identity != null, requestsActive ?: window.isWindowFocused)
+    val session = parkingSessionPolicy(visibleSession && visit?.allows(identity) == true, identity != null, requestsActive ?: window.isWindowFocused)
     val displayActive = session.display
     val requestActive = session.requestsActive
     val currentRequest = rememberUpdatedState(requestActive)
@@ -135,13 +135,13 @@ internal fun rememberParkingPointAddress(
                 if (address.isBlank()) attempted = false
                 return@collectLatest
             }
-            if (identity == null || host == null || attempted) return@collectLatest
+            if (identity == null || host == null || visit == null || attempted) return@collectLatest
             val target = currentPoint.value ?: return@collectLatest
             attempted = true
             val result = try { host.address(identity, target.latitude, target.longitude, visit) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
-            if (currentRequest.value && latest.value.parkingVisible(identity, visit) && latest.value.matchesHistory(identity)) address = result.orEmpty().take(512)
+            if (currentRequest.value && visit.allows(identity) && latest.value.matchesHistory(identity)) address = result.orEmpty().take(512)
         }
     }
     return if (displayActive) address else ""

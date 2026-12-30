@@ -18,19 +18,31 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
+import kotlinx.serialization.json.JsonObject
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.round
 
 @Composable
 internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val date = androidRideDate(rawDate)
-    val load = rememberAndroidRideLoad(source, androidRideDayRequests(rawDate))
+    val previousMonth = date?.let { androidRideShiftDay(it, -7).take(7) }
+    val extra = if (previousMonth != null && previousMonth != date?.take(7)) {
+        androidRideMonthRequests(listOf(previousMonth)).filter { it.endpoint == "ride_month" }
+    } else emptyList()
+    val load = rememberAndroidRideLoad(source, androidRideDayRequests(rawDate) + extra)
+    val fresh = !load.loading && !load.error
     val state = load.state; val days = androidRideDays(state); val day = days.firstOrNull { it.date == date }
     val trips = if (date == null) emptyList() else androidRideTrips(state, date)
-    val bounds = trips.mapNotNull(::androidRideTripBounds)
+    val tripBounds = remember(trips) { trips.map(::androidRideTripBounds) }
+    val bounds = tripBounds.filterNotNull()
     val from = bounds.minOfOrNull { it.first }?.minus(600_000L); val to = bounds.maxOfOrNull { it.last }?.plus(600_000L)
     val local = rememberAndroidRideLoad(state, range = if (from != null && to != null) "30d" else null, fromMs = from, toMs = to)
-    val points = androidRideHistory(local.state).map { AndroidRidePoint(it.timeMs, it.soc, gapBefore = it.timeMs in local.socBreaks) }
+    val points = remember(local.state.history, local.socBreaks) {
+        androidRideHistory(local.state).map { AndroidRidePoint(it.timeMs, it.soc, gapBefore = it.timeMs in local.socBreaks) }
+    }
+    val socDrop = if (fresh && !local.loading && !local.error) remember(points, tripBounds) {
+        androidRideDaySocDrop(points, tripBounds)
+    } else null
     val monthMiles = date?.let { androidRideMonthMetric(state, it.take(7), "rideMileage", days) }
     val share = if (day?.mileage != null && monthMiles != null && monthMiles > 0) round(day.mileage!! / monthMiles * 100) else null
     val feedback = rememberAndroidRideFeedback(load.copy(loading = load.loading || local.loading, error = load.error || local.error,
@@ -56,11 +68,33 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
                 metrics.chunked(3).forEach { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     row.forEach { (label, value, unit) -> AndroidRideMetricValue(label, value, unit, Modifier.weight(1f)) }
                 } }
+                val km = day?.mileage
+                val mean = if (fresh && date != null && km != null) androidRidePriorActiveMean(date, days) else null
+                if (mean != null && km != null) {
+                    val delta = round((km - mean) * 10.0) / 10.0
+                    val change = (if (delta > 0.0) "+" else "") + androidRideNumber(delta)
+                    Text(stringResource(Res.string.feedback_ride_records_day_comparison, androidRideNumber(mean), change),
+                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                }
+                if (socDrop != null) {
+                    Text(stringResource(Res.string.feedback_ride_records_soc_drop, androidRideNumber(socDrop)),
+                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                }
             } }
         }
         item("ride_day_trips") {
             AndroidRideSection(stringResource(Res.string.ride_parity_trips))
+            val openTrip: (JsonObject) -> Unit = { trip -> onOpen("ride_trip/" + date + "/" + androidRideEncode(androidRideTripKey(trip))) }
+            val summary = if (fresh) androidRideTripSummary(trips) else null
             AndroidRideCard { CardListGroup {
+                if (summary != null) item {
+                    BasicComponent(
+                        title = stringResource(Res.string.feedback_ride_records_longest, androidRideNumber(summary.longestKm)),
+                        summary = stringResource(Res.string.feedback_ride_records_average, androidRideNumber(summary.averageKm)),
+                        onClick = { openTrip(trips[summary.longestIndex]) },
+                        endActions = { Icon(COUIIcons.ChevronForward, null, Modifier.size(16.dp)) },
+                    )
+                }
                 if (trips.isEmpty()) item { BasicComponent(summary = stringResource(if (day?.mileage == 0.0) Res.string.ride_parity_no_rides else Res.string.ride_parity_no_trips)) }
                 trips.forEach { trip -> item {
                     val energy = androidRideUsed(points, androidRideTripBounds(trip))
@@ -69,7 +103,7 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
                     BasicComponent(title = androidRideClock(trip.text("startTime")) + " – " + androidRideClock(trip.text("endTime")),
                         summary = if (energy == null) stringResource(Res.string.feedback_ride_records_trip_meta, duration, maximum)
                             else stringResource(Res.string.feedback_ride_records_trip_meta_battery, duration, maximum, androidRideNumber(energy, 0) + "%"),
-                        onClick = { onOpen("ride_trip/" + date + "/" + androidRideEncode(androidRideTripKey(trip))) }, endActions = {
+                        onClick = { openTrip(trip) }, endActions = {
                             Text(androidRideNumber(trip.number("rideMileage")), style = COUITheme.textStyles.headlineXS)
                             Text(" km", style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
                             Icon(COUIIcons.ChevronForward, null, Modifier.size(16.dp))
@@ -78,8 +112,9 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
             } }
         }
         item("ride_day_hours") { AndroidRideFold(stringResource(Res.string.ride_parity_hour_split)) {
-            if (trips.isEmpty()) BasicComponent(summary = stringResource(Res.string.ride_parity_no_samples))
-            else AndroidRideHourGrid(androidRideHourBuckets(trips))
+            val hours = if (fresh && trips.isNotEmpty()) remember(trips) { androidRideHourBuckets(trips) } else null
+            if (hours == null) BasicComponent(summary = stringResource(Res.string.ride_parity_no_samples))
+            else AndroidRideHourGrid(hours)
         } }
         item("ride_day_more") { AndroidRideFold(stringResource(Res.string.ride_parity_more_stats)) { AndroidRideDrivingStatsOneRow(listOfNotNull(day?.row)) } }
     }
@@ -105,8 +140,14 @@ internal fun AndroidRideDrivingStatsOneRow(rows: List<kotlinx.serialization.json
 }
 
 @Composable
-private fun AndroidRideHourGrid(values: List<Double>) {
+private fun AndroidRideHourGrid(hours: AndroidRideHourlyDistance) {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val values = hours.values
+        hours.peakHour?.let { peak ->
+            val label = if (hours.estimated) Res.string.feedback_ride_records_estimated_peak else Res.string.feedback_ride_records_peak
+            Text(stringResource(label, peak.toString().padStart(2, '0'), androidRideNumber(values[peak])),
+                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+        }
         values.chunked(6).forEachIndexed { row, hours -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             hours.forEachIndexed { column, km ->
                 val color = when {

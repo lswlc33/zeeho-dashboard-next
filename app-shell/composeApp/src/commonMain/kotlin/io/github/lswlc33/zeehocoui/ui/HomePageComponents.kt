@@ -264,14 +264,25 @@ fun HomeRideStatisticsCard(model: HomePageModel, modifier: Modifier = Modifier, 
             val labelLine = labelStyle.lineHeight.takeIf { it.isSp } ?: labelStyle.fontSize * 1.2f
             val valueLine = valueStyle.lineHeight.takeIf { it.isSp } ?: valueStyle.fontSize * 1.2f
             val metricHeight = with(LocalDensity.current) { (labelLine.toDp() + valueLine.toDp()).value * 2f }
-            // Reserve the heading, spacing and a 40dp plot before scaling the themed metric text.
-            val textScale = ((cardHeight.value - 89f) / metricHeight).coerceIn(0.1f, 1f)
+            val days = model.rideDays
+            val trend = homeRideTrend(days, model.todayMileageKm)
+            val title = trend.weekKm?.let { stringResource(Res.string.home_shared_ride_week, homeSharedNumber(it)) }
+                ?: stringResource(Res.string.home_shared_recent_ride)
+            val change = trend.changeKm?.let {
+                stringResource(Res.string.home_shared_ride_change, (if (it > 0) "+" else "") + homeSharedNumber(it))
+            }
+            val headingHeight = if (change == null) 24.dp else 32.dp
+            // Keep the two reading rows and the 40dp trend inside the same height as the parking card.
+            val textScale = ((cardHeight.value - headingHeight.value - 57f) / metricHeight).coerceIn(0.1f, 1f)
             Column(Modifier.fillMaxWidth().height(cardHeight), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(Modifier.fillMaxWidth().height(24.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().height(headingHeight), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(headingIcon, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelSecondary)
-                    Text(stringResource(Res.string.home_shared_recent_ride), modifier = Modifier.weight(1f),
-                        style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelPrimary,
-                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f)) {
+                        val scale = with(LocalDensity.current) { (16.dp / labelLine.toDp()).coerceAtMost(1f) }
+                        val small = labelStyle.copy(fontSize = labelStyle.fontSize * scale, lineHeight = labelLine * scale)
+                        RollingMetric(title, if (change == null) COUITheme.textStyles.bodyM else small, COUITheme.colorScheme.labelPrimary)
+                        if (change != null) RollingMetric(change, small, COUITheme.colorScheme.labelSecondary)
+                    }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HomeRideTile(stringResource(Res.string.home_shared_today), homeSharedNumber(model.todayMileageKm), Modifier.weight(1f), unit = stringResource(Res.string.home_shared_unit_km), textScale = textScale)
@@ -281,18 +292,25 @@ fun HomeRideStatisticsCard(model: HomePageModel, modifier: Modifier = Modifier, 
                     HomeRideTile(stringResource(Res.string.home_shared_duration_hour), homeRideDurationHours(model.monthRideMinutes), Modifier.weight(1f), textScale = textScale)
                     HomeRideTile(stringResource(Res.string.home_shared_average_speed_kmh), homeSharedNumber(model.averageSpeed), Modifier.weight(1f), textScale = textScale)
                 }
-                val days = model.rideDays
                 if (days.isNotEmpty()) {
-                    val peak = days.mapNotNull { it.mileageKm?.takeIf { km -> km.isFinite() && km >= 0.0 } }.maxOrNull() ?: 0.0
+                    val peak = trend.peakKm ?: 0.0
                     Row(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp).heightIn(min = 40.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
                         days.forEachIndexed { index, day ->
                             val mileage = day.mileageKm?.takeIf { it.isFinite() && it >= 0.0 }
+                            val isPeak = mileage != null && mileage == trend.peakKm
                             val description = if (mileage == null) stringResource(Res.string.home_shared_ride_day_missing, day.label)
                                 else stringResource(Res.string.home_shared_ride_day_distance, day.label, homeSharedNumber(mileage))
-                            Box(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = description }, contentAlignment = Alignment.BottomCenter) {
+                            val reading = if (isPeak) stringResource(Res.string.home_shared_ride_peak, description) else description
+                            val color = when {
+                                mileage == null -> COUITheme.colorScheme.labelTertiary.copy(alpha = 0.35f)
+                                isPeak -> COUITheme.colorScheme.primary
+                                index == days.lastIndex -> COUITheme.colorScheme.primary.copy(alpha = 0.72f)
+                                else -> COUITheme.colorScheme.primary.copy(alpha = 0.4f)
+                            }
+                            Box(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = reading }, contentAlignment = Alignment.BottomCenter) {
                                 Box(Modifier.fillMaxWidth().fillMaxHeight(homeRideBarHeightFraction(mileage, peak))
-                                    .clip(RoundedCornerShape(6.dp)).background(COUITheme.colorScheme.primary.copy(alpha = if (index == days.lastIndex) 1f else 0.45f)))
+                                    .clip(RoundedCornerShape(6.dp)).background(color))
                             }
                         }
                     }

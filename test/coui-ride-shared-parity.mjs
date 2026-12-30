@@ -49,7 +49,7 @@ assert.match(history, /if \(known\) androidRideSum\(shown.map \{ it.mileage \}\)
 assert.match(daily, /onOpen\("ride_trip\/" \+ date \+ "\/" \+ androidRideEncode\(androidRideTripKey\(trip\)\)\)/);
 ordered(trip, ['item("ride_stats")', 'item("ride_speed")', 'item("ride_track")', 'item("ride_more")']);
 assert.match(trip, /var trackExpanded by remember \{ mutableStateOf\(false\) \}/);
-// Ride visibility is explicit per expanded trip; parking retains its independent global preference.
+// Ride visibility is explicit per expanded trip; the Home parking card does not control it.
     const trackDisplayStart = trip.indexOf('if (trackExpanded) {');
     assert.ok(trackDisplayStart >= 0);
     for (const sensitive of ['AndroidRideTripPreview(record.text("trajectory")', 'record.text("startAddr")', 'record.text("endAddr")']) assert.ok(trip.indexOf(sensitive) > trackDisplayStart, sensitive);
@@ -59,20 +59,19 @@ assert.match(trackPage, /val active = rememberUpdatedState\(focused && identityC
 assert.match(trackPage, /if \(identity == null\) return@LaunchedEffect/);
 assert.match(trackPage, /if \(identityCurrent.value\) track = parsed/);
 assert.match(trackPage, /LaunchedEffect\(active\) \{ if \(!active\) \{ playing = false; epoch\+\+ \} \}/);
-assert.match(location, /val parkingSession = parkingSessionPolicy\(/);
-assert.match(parking, /val display = mapVisible && identityCurrent/);
-assert.match(parking, /requestsActive = display && windowFocused/);
-assert.match(location, /val position = parkingPositionForDisplay\(displaySession,/);
-assert.match(parking, /if \(!visible \|\| home == null\) return null/);
-assert.match(data, /internal fun androidRidePosition\(state: AppState\): AndroidRidePosition\? \{\s*if \(!state.mapVisible\) return null/);
-assert.match(location, /val mapVisible = source\.mapVisible \|\| visit\?\.allows\(identity\) == true/);
-assert.match(location, /if \(!mapVisible\) \{/);
-assert.ok(location.indexOf('host.MapSurface(') > location.indexOf('if (!mapVisible)'), 'Map is rendered only in the visible parking branch');
-assert.doesNotMatch(location, /setMapVisible\(/);
-assert.match(read('HistoryHostPort.kt'), /val parkingVisit: ParkingMapVisit\? = null/, 'Ordinary map requests have no temporary visit');
-assert.match(location, /refreshParkingPosition\(identity, visit\)/);
-assert.match(location, /parkingVisit = visit/);
-assert.match(parking, /visibleSession && state\.parkingVisible\(identity, visit\)/);
+assert.ok(location.includes('repository.parkingMapVisit(identity) { scope.isActive }'));
+assert.ok(location.includes('val displaySession = visit?.allows(identity) == true'));
+assert.ok(location.includes('val requestActive = displaySession && window.isWindowFocused'));
+assert.ok(location.includes('val position = parkingPositionForDisplay(displaySession,'));
+assert.ok(location.includes('if (displaySession && identity != null && host != null)'));
+assert.doesNotMatch(location + data, /[.]mapVisible|setMapVisible|parking_hidden/);
+assert.ok(location.includes('refreshParkingPosition(identity, visit)'));
+assert.ok(location.includes('parkingVisit = visit'));
+assert.ok(parking.includes('val display = mapVisible && identityCurrent'));
+assert.ok(parking.includes('requestsActive = display && windowFocused'));
+assert.ok(parking.includes('if (!visible || home == null) return null'));
+assert.ok(parking.includes('visibleSession && visit?.allows(identity) == true'));
+assert.ok(read('HistoryHostPort.kt').includes('visible && (track.isEmpty() || rideVisible) && parkingVisit?.allows(identity) != false'));
 const speedSource = slice(trip, 'internal fun androidRideUiSpeed', '@Composable');
 assert.doesNotMatch(speedSource, /getOrNull\([01]\)|androidRideTrack|longitude|latitude|startAddr|endAddr/);
 assert.match(trip, /androidRideHistory\(span\.state\).map/);
