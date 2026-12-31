@@ -2,6 +2,7 @@
 <resources>
     <string name="profile_update_cuu_download_percent">%1$d% downloaded</string>
     <string name="profile_update_cuu_downloading">Downloading…</string>
+    <string name="profile_update_about">About</string>
     <string name="profile_update_cuu_title">Check for updates</string>
     <string name="profile_update_cuu_current">Installed version</string>
     <string name="profile_update_cuu_check">Check now</string>

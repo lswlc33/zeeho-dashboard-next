@@ -48,9 +48,17 @@ internal fun ProfileUpdateCard(
     val available = model.phase == ProfileUpdatePhase.AVAILABLE && !readOnly && actions.download != null
     fun invoke(action: (() -> Unit)?) { if (action != null) action() else overlays.unavailable = true }
     Column {
-        PreferenceCategory(title = stringResource(Res.string.profile_update_cuu_title))
+        PreferenceCategory(title = stringResource(Res.string.profile_update_about))
         cardSurface(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             CardListGroup {
+                item { ArrowPreference(
+                    title = stringResource(Res.string.profile_update_official_site),
+                    onClick = { uriHandler.openUri("https://zhb.xn--fiqz59cpva341l.top/") },
+                ) }
+                item { ArrowPreference(
+                    title = stringResource(Res.string.profile_update_source_repository),
+                    onClick = { uriHandler.openUri("https://github.com/lswlc33/zeeho-dashboard-next") },
+                ) }
                 item { BasicComponent(title = stringResource(Res.string.profile_update_cuu_current),
                     endActions = { ProfileTrailingValue(model.currentVersion.ifBlank { "—" }) }) }
                 if (model.ciChannel) item { BasicComponent(
@@ -62,14 +70,6 @@ internal fun ProfileUpdateCard(
                     endActions = { ProfileTrailingValue(model.source?.let { profileUpdateSourceLabel(it) } ?: "—") },
                     enabled = !readOnly && !model.busy && actions.selectSource != null,
                     onClick = { overlays.choosing = true },
-                ) }
-                item { ArrowPreference(
-                    title = stringResource(Res.string.profile_update_official_site),
-                    onClick = { uriHandler.openUri("https://zhb.xn--fiqz59cpva341l.top/") },
-                ) }
-                item { ArrowPreference(
-                    title = stringResource(Res.string.profile_update_source_repository),
-                    onClick = { uriHandler.openUri("https://github.com/lswlc33/zeeho-dashboard-next") },
                 ) }
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
