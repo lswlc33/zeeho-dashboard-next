@@ -50,6 +50,7 @@ import io.github.lswlc33.zeehocoui.projection.ProjectionMapKind
 import io.github.lswlc33.zeehocoui.projection.ProjectionMode
 import io.github.lswlc33.zeehocoui.projection.sanitizeProjectionLog
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory

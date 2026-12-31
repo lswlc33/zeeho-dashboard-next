@@ -27,6 +27,7 @@ data class HomeDashboardModel(
     val nearbyPresent: Boolean = false,
     val footer: String? = null,
     val locationTitle: String? = null,
+    val footerTip: String? = null,
 )
 
 /** Optional callbacks keep unavailable entries visible, with the original disabled appearance. */
@@ -46,6 +47,7 @@ class HomeDashboardActions(
     val onCharging: (() -> Unit)? = null,
     val onTire: (() -> Unit)? = null,
     val onFooter: (() -> Unit)? = null,
+    val onEditDashboard: (() -> Unit)? = null,
 )
 
 /** Exact Geometry Home dimensions from Android CouiHomeLayoutPolicy. */

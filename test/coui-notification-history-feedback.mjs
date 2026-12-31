@@ -46,7 +46,7 @@ for (const state of ['Loading', 'Error', 'Unknown', 'Empty', 'Content']) {
   assert.ok(page.includes('NotificationHistoryLoadState.' + state), 'Missing explicit state: ' + state);
 }
 assert.match(page, /projectNotificationHistory\(session\.loaded, session\.data\)/);
-assert.match(page, /onRefresh = \{ session\.refresh\(\) \}/);
+assert.match(page, /onRefresh = pullRefresh/);
 assert.doesNotMatch(page, /session\.run\s*\(|port\.(?:read|perform)\s*\(|markAsRead|markRead|clearHistory/);
 
 const marker = 'internal enum class NotificationHistoryLoadState';

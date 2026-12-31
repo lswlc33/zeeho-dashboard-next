@@ -24,6 +24,7 @@ import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.AppFailure
 import kotlinx.coroutines.*
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
@@ -141,20 +142,22 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
             }
         }) {
         item("share_header") { PreferenceCategory(title = stringResource(Res.string.device_parity_cap_share_list)) }
-        if (rows.isNullOrEmpty()) item("share_empty") {
-            Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                BasicComponent(title = stringResource(when {
-                    state?.vehicle == null -> Res.string.device_parity_cap_choose_vehicle
-                    pageBusy -> Res.string.device_wiring_loading
-                    failed -> Res.string.device_wiring_failed
-                    rows == null -> Res.string.device_parity_list_unread
-                    else -> Res.string.device_parity_cap_share_empty
-                }), summary = if (handle == null) stringResource(Res.string.device_wiring_owner_required) else null)
+        item("share_empty") {
+            DashboardCardVisibility(visible = rows.isNullOrEmpty()) {
+                Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    BasicComponent(title = stringResource(when {
+                        state?.vehicle == null -> Res.string.device_parity_cap_choose_vehicle
+                        pageBusy -> Res.string.device_wiring_loading
+                        failed -> Res.string.device_wiring_failed
+                        rows == null -> Res.string.device_parity_list_unread
+                        else -> Res.string.device_parity_cap_share_empty
+                    }), summary = if (handle == null) stringResource(Res.string.device_wiring_owner_required) else null)
+                }
             }
         }
-        rows.orEmpty().forEachIndexed { index, row -> item("share_" + index) {
+        rows.orEmpty().forEach { row -> item("share_" + row.id.ifBlank { row.phone + ":" + row.userId }) {
             val rowBusy = shareBusyKeys.contains(shareWriteKey(row))
-            Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            Card(Modifier.animateItem().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
                     item { BasicComponent(title = row.name.ifBlank { stringResource(Res.string.device_parity_cap_share_user) },
                         summary = androidDeviceMaskPhone(row.phone), startAction = {
@@ -303,46 +306,50 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
                     })
             }
         }) {
-        if (learnJob != null || cleanupPending) item("nfc_actions") {
-            Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                CardListGroup {
-                    if (learnJob != null) {
-                        item { BasicComponent(title = stringResource(when (stage) {
-                            AndroidDeviceNfcStage.Starting -> Res.string.device_wiring_learn_starting
-                            AndroidDeviceNfcStage.Waiting -> Res.string.device_wiring_learn_waiting
-                            AndroidDeviceNfcStage.Stopping -> Res.string.device_wiring_learn_stopping
-                            AndroidDeviceNfcStage.Naming -> Res.string.device_wiring_learn_naming
-                            AndroidDeviceNfcStage.Idle -> Res.string.device_wiring_loading
-                        }), summary = stringResource(Res.string.device_acceptance_cap_learn_touch_hint)) }
-                        item { BasicComponent(title = stringResource(Res.string.device_wiring_learn_cancel),
-                            enabled = stage in setOf(AndroidDeviceNfcStage.Starting, AndroidDeviceNfcStage.Waiting), onClick = { learnJob?.cancel() }) }
-                    }
-                    if (cleanupPending) item { BasicComponent(title = stringResource(Res.string.device_wiring_exit_retry),
-                        summary = stringResource(Res.string.device_wiring_exit_failed), enabled = !busy, onClick = {
-                            handle?.let { page -> run({
-                                if (!page.nfc.stopLearning()) throw AppFailure("DEVICE_EXIT_FAILED")
-                                page.nfc.load()
+        item("nfc_actions") {
+            DashboardCardVisibility(visible = learnJob != null || cleanupPending) {
+                Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    CardListGroup {
+                        if (learnJob != null) {
+                            item { BasicComponent(title = stringResource(when (stage) {
+                                AndroidDeviceNfcStage.Starting -> Res.string.device_wiring_learn_starting
+                                AndroidDeviceNfcStage.Waiting -> Res.string.device_wiring_learn_waiting
+                                AndroidDeviceNfcStage.Stopping -> Res.string.device_wiring_learn_stopping
+                                AndroidDeviceNfcStage.Naming -> Res.string.device_wiring_learn_naming
+                                AndroidDeviceNfcStage.Idle -> Res.string.device_wiring_loading
+                            }), summary = stringResource(Res.string.device_acceptance_cap_learn_touch_hint)) }
+                            item { BasicComponent(title = stringResource(Res.string.device_wiring_learn_cancel),
+                                enabled = stage in setOf(AndroidDeviceNfcStage.Starting, AndroidDeviceNfcStage.Waiting), onClick = { learnJob?.cancel() }) }
+                        }
+                        if (cleanupPending) item { BasicComponent(title = stringResource(Res.string.device_wiring_exit_retry),
+                            summary = stringResource(Res.string.device_wiring_exit_failed), enabled = !busy, onClick = {
+                                handle?.let { page -> run({
+                                    if (!page.nfc.stopLearning()) throw AppFailure("DEVICE_EXIT_FAILED")
+                                    page.nfc.load()
+                                }) }
                             }) }
-                        }) }
+                    }
                 }
             }
         }
         item("nfc_header") { PreferenceCategory(title = stringResource(Res.string.device_parity_cap_nfc_list)) }
-        if (rows.isNullOrEmpty()) item("nfc_empty") {
-            Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                BasicComponent(title = stringResource(when {
-                    state?.vehicle == null -> Res.string.device_parity_cap_choose_vehicle
-                    busy -> Res.string.device_wiring_loading
-                    failed -> Res.string.device_wiring_failed
-                    rows == null -> Res.string.device_parity_list_unread
-                    else -> Res.string.device_parity_cap_nfc_empty
-                }), summary = if (handle == null) stringResource(Res.string.device_wiring_owner_required) else null)
+        item("nfc_empty") {
+            DashboardCardVisibility(visible = rows.isNullOrEmpty()) {
+                Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    BasicComponent(title = stringResource(when {
+                        state?.vehicle == null -> Res.string.device_parity_cap_choose_vehicle
+                        busy -> Res.string.device_wiring_loading
+                        failed -> Res.string.device_wiring_failed
+                        rows == null -> Res.string.device_parity_list_unread
+                        else -> Res.string.device_parity_cap_nfc_empty
+                    }), summary = if (handle == null) stringResource(Res.string.device_wiring_owner_required) else null)
+                }
             }
         }
-        rows.orEmpty().forEachIndexed { index, row -> item("nfc_$index") {
+        rows.orEmpty().forEach { row -> item("nfc_" + row.id.ifBlank { row.slot }) {
             val canRename = handle != null && !busy && !cleanupPending && row.id.isNotBlank()
             val canDelete = handle != null && !busy && !cleanupPending && row.slot.toIntOrNull()?.let { it > 0 } == true
-            Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            Card(Modifier.animateItem().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Column(Modifier.fillMaxWidth()) {
                     BasicComponent(
                         title = row.name.ifBlank { stringResource(Res.string.device_parity_cap_nfc_default_name, row.slot) },

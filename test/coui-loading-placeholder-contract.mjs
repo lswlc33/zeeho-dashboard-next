@@ -10,7 +10,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = relative => readFile(path.join(root, relative), 'utf8').then(text => text.replaceAll('\r\n', '\n'));
 const ui = 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/';
 
-test('a loading spinner stands in for its content instead of stacking above it', async () => {
+test('first load uses a placeholder and refresh retains its snapshot', async () => {
   const [placeholder, batteryHistory, rideCharge, rangeSettings] = await Promise.all([
     read(ui + 'LoadingPlaceholder.kt'),
     read(ui + 'BatteryHistoryPage.kt'),
@@ -24,7 +24,7 @@ test('a loading spinner stands in for its content instead of stacking above it',
     'The placeholder is the only place that draws the spinner');
 
   const screens = [
-    ['BatteryHistoryPage.kt', batteryHistory, 'if (state.loading) LoadingPlaceholder(height = 240.dp)'],
+    ['BatteryHistoryPage.kt', batteryHistory, 'if (state.loading && !state.hasSnapshot) LoadingPlaceholder(height = 240.dp)'],
     ['AndroidRideCharge.kt', rideCharge, 'if (load?.loading == true) LoadingPlaceholder(height = 160.dp)'],
     ['BatteryChargeRangeSettings.kt', rangeSettings, 'if (loading && data == null) LoadingPlaceholder(height = 96.dp)'],
   ];

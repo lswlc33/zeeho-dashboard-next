@@ -9,6 +9,7 @@ import io.github.lswlc33.zeehocoui.battery.BatteryHistoryState
 import io.github.lswlc33.zeehocoui.battery.batteryHistorySnapshot
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehoshared.batteryNumber
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction

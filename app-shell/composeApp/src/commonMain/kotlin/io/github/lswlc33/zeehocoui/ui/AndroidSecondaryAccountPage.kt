@@ -8,6 +8,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
@@ -107,17 +108,21 @@ internal fun AndroidSecondaryAddAccountPage(
                 )
             }
             item(key = "token_progress") {
-                AndroidSecondaryAuthNotice(task.busy, onCancel = task::cancel)
+                DashboardCardVisibility(task.busy) { active ->
+                    AndroidSecondaryAuthNotice(active, onCancel = task::cancel)
+                }
             }
             item(key = "capture_entry") {
-                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    CardListGroup { item {
-                        BasicComponent(
-                            title = stringResource(Res.string.secondary_ccap_title),
-                            summary = stringResource(Res.string.secondary_ccap_summary),
-                            onClick = { task.cancel(); if (onCapture != null) onCapture() else unsupported("capture") },
-                        )
-                    } }
+                DashboardCardVisibility(onCapture != null) { active ->
+                    if (active) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                        CardListGroup { item {
+                            BasicComponent(
+                                title = stringResource(Res.string.secondary_ccap_title),
+                                summary = stringResource(Res.string.secondary_ccap_summary),
+                                onClick = { task.cancel(); if (onCapture != null) onCapture() else unsupported("capture") },
+                            )
+                        } }
+                    }
                 }
             }
         } else {

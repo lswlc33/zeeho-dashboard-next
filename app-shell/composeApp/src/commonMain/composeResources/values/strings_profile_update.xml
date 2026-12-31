@@ -11,6 +11,8 @@
     <string name="profile_update_cuu_failed">Could not check. Try again later.</string>
     <string name="profile_update_cuu_notes">Release notes</string>
     <string name="profile_update_cuu_download">Download update</string>
+    <string name="profile_update_official_site">APP official website</string>
+    <string name="profile_update_source_repository">Source repository</string>
     <string name="profile_update_cuu_source">Download source</string>
     <string name="profile_update_cuu_route_cloudflare">Cloudflare mirror</string>
     <string name="profile_update_cuu_route_github_file">Official GitHub file</string>

@@ -30,7 +30,9 @@ import io.github.lswlc33.zeehocoui.data.profileSignDays
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
 import io.github.lswlc33.zeehocoui.ui.CouiBottomSheet
+import io.github.lswlc33.zeehocoui.ui.DashboardCardVisibility
 import io.github.lswlc33.zeehocoui.ui.RollingMetric
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Contacts
@@ -864,7 +866,9 @@ private fun ProfileSocialImage(
     Box(modifier.then(if (fitWidth) Modifier.aspectRatio(ratio) else Modifier)
         .clip(RoundedCornerShape(if (fitWidth) 16.dp else 12.dp)).background(COUITheme.colorScheme.container8),
         contentAlignment = Alignment.Center) {
-        if (visible != null) Image(visible, null, Modifier.fillMaxSize(), contentScale = contentScale)
+        if (visible != null) DashboardCardVisibility(visible = true, modifier = Modifier.fillMaxSize(), animateInitial = true) { active ->
+            if (active) Image(visible, null, Modifier.fillMaxSize(), contentScale = contentScale)
+        }
         else Icon(COUIIcons.Contacts, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.labelTertiary)
     }
 }
@@ -881,7 +885,9 @@ private fun ProfileSocialAvatar(state: AppState, url: String, size: Dp, active: 
     Box(modifier.size(size).clip(CircleShape).background(COUITheme.colorScheme.container8)
         .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
         contentAlignment = Alignment.Center) {
-        if (visible != null) Image(visible, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (visible != null) DashboardCardVisibility(visible = true, modifier = Modifier.fillMaxSize(), animateInitial = true) { active ->
+            if (active) Image(visible, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
         else Icon(COUIIcons.Contacts, null, Modifier.size(size / 2.4f), tint = COUITheme.colorScheme.labelSecondary)
     }
 }

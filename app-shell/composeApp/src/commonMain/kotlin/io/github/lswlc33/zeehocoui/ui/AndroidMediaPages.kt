@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.preference.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar

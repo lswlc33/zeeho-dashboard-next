@@ -13,6 +13,7 @@ import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
 import io.github.lswlc33.zeehocoui.profile.ProfileUpdateModel
 import io.github.lswlc33.zeehocoui.profile.ProfileUpdatePhase
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException

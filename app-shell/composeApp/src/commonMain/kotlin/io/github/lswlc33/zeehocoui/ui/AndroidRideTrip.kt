@@ -90,7 +90,7 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
                     }
                 }
             } }
-            item("ride_track") { AndroidRideCard {
+            item("ride_track") { AndroidRideCard(animateHeight = false) {
                 CardListGroup { item { BasicComponent(title = stringResource(Res.string.ride_parity_track),
                     summary = stringResource(if (trackExpanded) Res.string.ride_parity_collapse else Res.string.ride_parity_expand_track),
                     onClick = { trackOpen = false; trackExpanded = !trackExpanded }) } }

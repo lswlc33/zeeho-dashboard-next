@@ -55,10 +55,10 @@ assert.match(core, /port.perform\(action, identity, args\)/);
 assert.match(core, /route == "background" -> BackgroundProtectionPage\(state, onBack, onOpen, modifier\)/);
 assert.match(core, /route == "notification_history" -> AndroidNotificationHistoryPage\(state, onBack, modifier\)/);
 assert.match(utility, /if \(route == "automation"\) \{\s*AutomationSettingsPage\(state, onBack, onOpen, modifier\)\s*return/);
-assert.match(background, /if \(it\) confirmation = "background.set"/);
+assert.match(background, /if \(active && enabled\) confirmation = "background.set"/);
 assert.match(background, /"enable" -> confirmation = "overlay.set"/);
 assert.match(background, /"enable" -> Res.string.bg_feedback_enable_overlay/);
-assert.match(background, /\{ confirmation = "root.request" \}/);
+assert.match(background, /\{ if \(active\) confirmation = "root.request" \}/);
 assert.match(background, /show = confirmation.isNotEmpty\(\)/);
 assert.match(background, /val action = confirmation\s+confirmation = ""\s+if \(action.isNotEmpty\(\) && ready\) session.run\(action,/);
 assert.match(background, /SystemHostIdentity.capture\(state\)/);
@@ -82,7 +82,7 @@ const ordered = (text, labels) => {
   }
 };
 ordered(background, ['item("background_current")', 'item("background_daily")', 'item("background_system")', 'item("background_advanced")']);
-ordered(background.slice(background.indexOf('if (session.loaded) item("background_system")')), ['Res.string.bg_feedback_battery', 'Res.string.bg_feedback_notifications', 'Res.string.bg_feedback_overlay', 'Res.string.bg_feedback_system_help', 'Res.string.bg_feedback_recents']);
+ordered(background.slice(background.indexOf('item("background_system")')), ['Res.string.bg_feedback_battery', 'Res.string.bg_feedback_notifications', 'Res.string.bg_feedback_overlay', 'Res.string.bg_feedback_system_help', 'Res.string.bg_feedback_recents']);
 for (const fact of ['facts.rootGranted', 'facts.supervisorConnected', 'facts.rootWatching', 'facts.heartbeat', 'facts.scheduled']) assert.ok(background.includes(fact), 'Keep distinct protection evidence: ' + fact);
 ordered(utility.slice(utility.indexOf('item("cache_overview")')), ['asp_cu_cache_total', 'asp_cu_temporary', 'asp_cu_battery_history', 'asp_cu_charge_history', 'asp_cu_charge_estimate', 'asp_cu_log_storage', 'asp_cu_webcache', 'asp_cu_battery_archives', 'asp_cu_protected', 'asp_cu_cache_clear_selected']);
 ordered(automation, ['item("automation_state")', 'item("automation_background")', 'item("automation_account_picker")', 'item("automation_schedule")', 'item("automation_account_tasks")', 'item("automation_account_parameters")', 'item("automation_save_status")', 'item("automation_history")']);

@@ -177,12 +177,14 @@ internal fun AutomationSettingsPage(
             BasicComponent(summary = stringResource(Res.string.automation_saving_keys))
         }
         if (notice != null) item("automation_state") {
-            AndroidSystemCard {
+            DashboardCardVisibility(notice != null) { active ->
+            if (active) AndroidSystemCard {
                 item { BasicComponent(summary = stringResource(notice)) }
                 if (model.pendingReadback != null) item {
                     BasicComponent(title = stringResource(Res.string.automation_retry_readback), enabled = !model.busy,
                         onClick = { scope.launch { model.retryReadback(); reportOutcome() } })
                 }
+            }
             }
         }
         if (data != null) {

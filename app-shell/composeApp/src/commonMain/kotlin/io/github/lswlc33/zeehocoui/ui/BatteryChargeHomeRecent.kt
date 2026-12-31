@@ -73,7 +73,7 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
         if (days == 0) stringResource(Res.string.battery_recent_less_day) else stringResource(Res.string.battery_recent_days, days)
     }
     val short = dayText.orEmpty()
-    MediaHomeSurfaceCard(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+    MediaHomeSurfaceCard(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), animateHeight = false) {
         Column {
             BasicComponent(title = stringResource(Res.string.battery_recent_title),
                 summary = short.takeIf { it.isNotBlank() }?.let { stringResource(Res.string.battery_recent_since) + " · " + it },
@@ -90,7 +90,7 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
                         val from = androidRideMillis(row.text("from")); val to = androidRideMillis(row.text("to"))
                         row.text("hidden") != "true" && (row["pts"] as? JsonArray)?.size?.let { it >= 2 } == true && from != null && to != null && to > from && to <= now
                     }
-                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                Column(Modifier.fillMaxWidth().dashboardCardHeight().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (last != null) {
                         BatteryHealthValues(detail?.takeIf { it.localAnalysisAvailable }?.analysis ?: BatteryAnalysis())
@@ -127,7 +127,7 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
                             failed -> Res.string.bsh_read_error
                             else -> Res.string.bsh_no_records
                         }), Modifier.weight(1f), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                        Button(onClick = onOpenHistory, minWidth = 0.dp, minHeight = 32.dp, cornerRadius = 16.dp,
+                        Button(onClick = onOpenHistory, enabled = expanded, minWidth = 0.dp, minHeight = 32.dp, cornerRadius = 16.dp,
                             insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             colors = ButtonDefaults.buttonColors(color = COUITheme.colorScheme.secondaryButton, contentColor = COUITheme.colorScheme.labelPrimary)) {
                             Text(stringResource(Res.string.bsh_records), style = COUITheme.textStyles.bodyS)

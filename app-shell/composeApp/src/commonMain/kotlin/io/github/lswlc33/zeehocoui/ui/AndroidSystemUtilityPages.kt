@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Download
@@ -148,13 +149,15 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
                     ChipTabRow(tabs = listOf(Res.string.asp_cu_all_logs, Res.string.asp_cu_category_network, Res.string.asp_cu_category_task, Res.string.asp_cu_category_action,
                         Res.string.asp_cu_category_background, Res.string.asp_cu_category_notification, Res.string.asp_cu_category_battery, Res.string.asp_cu_category_lifecycle).map { stringResource(it) },
                         selectedTabIndex = category, onTabSelected = { category = it }, modifier = Modifier.padding(bottom = 16.dp))
-                    if (detailedNetworkLogs) AndroidSystemCard {
-                        item { SwitchPreference(title = stringResource(Res.string.asp_cu_log_current_session), checked = currentSession, onCheckedChange = { currentSession = it }) }
-                        item { SwitchPreference(title = stringResource(Res.string.asp_clog_detail_title),
-                            summary = stringResource(if (session.data.systemFlag("detail")) Res.string.asp_clog_detail_on else Res.string.asp_clog_detail_off),
-                            checked = session.data.systemFlag("detail"), enabled = !session.busy, onCheckedChange = {
-                                if (it) confirmation = "logs.detail" else session.run("logs.detail", systemArgs("enabled" to JsonPrimitive(false)))
-                            }) }
+                    DashboardCardVisibility(visible = detailedNetworkLogs) {
+                        AndroidSystemCard {
+                            item { SwitchPreference(title = stringResource(Res.string.asp_cu_log_current_session), checked = currentSession, onCheckedChange = { currentSession = it }) }
+                            item { SwitchPreference(title = stringResource(Res.string.asp_clog_detail_title),
+                                summary = stringResource(if (session.data.systemFlag("detail")) Res.string.asp_clog_detail_on else Res.string.asp_clog_detail_off),
+                                checked = session.data.systemFlag("detail"), enabled = !session.busy, onCheckedChange = {
+                                    if (it) confirmation = "logs.detail" else session.run("logs.detail", systemArgs("enabled" to JsonPrimitive(false)))
+                                }) }
+                        }
                     }
                 }
                 val account = state.accounts.getOrNull(accountIndex - 1)?.id
@@ -168,9 +171,11 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
                 }
                 item("log_count") { Text(stringResource(Res.string.sys_count, rows.size), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
                     modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp)) }
-                rows.forEachIndexed { index, row -> item("log_" + row.systemText("id") + index) {
-                    AndroidSystemCard { item { BasicComponent(title = row.systemText("title"), summary = listOf(systemTime(row.systemLong("at")), row.systemText("category"),
-                        row.systemText("level"), row.systemText("detail")).filter(String::isNotBlank).joinToString(" · "), onClick = { detail = row }) } }
+                rows.forEach { row -> item("log_" + row.systemText("id").ifBlank { row.systemText("at") + ":" + row.systemText("title") }) {
+                    Box(Modifier.animateItem()) {
+                        AndroidSystemCard { item { BasicComponent(title = row.systemText("title"), summary = listOf(systemTime(row.systemLong("at")), row.systemText("category"),
+                            row.systemText("level"), row.systemText("detail")).filter(String::isNotBlank).joinToString(" · "), onClick = { detail = row }) } }
+                    }
                 } }
                 if (rows.isEmpty()) item("log_empty") { EmptyState(title = stringResource(Res.string.asp_cu_empty), modifier = Modifier.fillMaxWidth().padding(16.dp)) }
                 item("log_more") { AndroidSystemCard {

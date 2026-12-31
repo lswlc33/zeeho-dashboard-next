@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import org.jetbrains.compose.resources.stringResource
 import io.github.lswlc33.zeehocoui.ui.CouiBottomSheet
 import io.github.lswlc33.zeehocoui.ui.CouiOverlayDialog
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction

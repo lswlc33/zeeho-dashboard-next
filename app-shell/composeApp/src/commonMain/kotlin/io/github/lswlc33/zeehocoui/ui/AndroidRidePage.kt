@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
@@ -92,8 +93,8 @@ internal fun AndroidRideScaffold(
 }
 
 @Composable
-internal fun AndroidRideCard(content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+internal fun AndroidRideCard(animateHeight: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), animateHeight = animateHeight) {
         Column(Modifier.fillMaxWidth(), content = content)
     }
 }
@@ -131,7 +132,7 @@ internal fun AndroidRideMetrics(cells: List<Triple<String, String, String>>) {
 @Composable
 internal fun AndroidRideFold(title: String, content: @Composable () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    AndroidRideCard {
+    AndroidRideCard(animateHeight = false) {
         CardListGroup { item { BasicComponent(title = title,
             summary = stringResource(if (open) Res.string.ride_parity_collapse else Res.string.ride_parity_expand),
             onClick = { open = !open }) } }

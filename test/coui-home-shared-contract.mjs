@@ -111,7 +111,8 @@ match(commonHome, /repository\.confirmControl\(ticket\.id\)/, 'Common/iOS confir
 match(commonHome, /LaunchedEffect\(state\.accountEpoch, state\.vehicleEpoch\) \{ prepareTask\.cancel\(\); control = null; vehiclePicker = false \}/, 'Common/iOS clears captured controls and unsent preparation on either epoch');
 match(commonHome, /HomeDashboardSections\(\s*dashboard, dashboardActions,/, 'Common/iOS renders the full shared Home section tree with real platform slots');
 wiringChecks++; assert.doesNotMatch(commonHome, /homeLongPress/, 'No page-wide long press steals card actions');
-match(commonHome, /Button\(onClick = \{ editing = true \}\).*home_edit_cards/, 'Editing remains available by button');
+match(commonHome, /onEditDashboard = if \(readOnlyPreview\) null else \(\{ editing = true \}\)/, 'Editing is wired to the shared footer action');
+match(sections, /TextButton\(text = stringResource\(Res\.string\.home_edit_cards\), onClick = onEdit,[\s\S]*?textButtonColorsBorderless\(\)/, 'Editing uses a borderless text button');
 match(components, /detectTapGestures\(onLongPress =[\s\S]*latestSettings\.value\?\.invoke\(\)/, 'SOC offers battery settings');
 match(components, /onLongClick = onBatterySettings, onClick = \{ onPrimaryMetricClick/, 'Long press opens settings without replacing the voltage/range tap');
 match(commonHome, /HomeBatterySettings\(batterySettings && !readOnlyPreview/, 'Battery preferences use a separate real-account overlay');
@@ -134,10 +135,12 @@ match(duoSurface, /!LocalMediaRootWallpaper\.current && isSquircleEnabled\(\)[\s
 match(duoSurface, /surface\(clipped, onClick, content\)[\s\S]*surface\(clipped\.combinedClickable\(.*\), null, content\)/, 'Clip outside both the tap-only and combined gesture indicators');
 match(components, /weight\(1f\)\.clip\(RoundedCornerShape\(18\.dp\)\)\s*\.combinedClickable\(enabled = action\.enabled/, 'Control highlights stay inside their rounded boxes');
 match(commonHome, /appVersionLabel,[\s\S]*home_dashboard_updated_at[\s\S]*joinToString\(" · "\)/, 'Platform version precedes the clock');
-match(commonHome, /footer = footerTitle \+ "\\n\\n" \+ stringResource\(Res\.string\.home_dashboard_tip, stringResource\(tip\)\)/, 'One blank line separates the version and Tips');
+match(commonHome, /footer = footerTitle\.takeIf \{ it\.isNotBlank\(\) \},\s*footerTip = stringResource\(Res\.string\.home_dashboard_tip, stringResource\(tip\)\)/, 'Version and Tips are separate footer entries');
+match(sections, /Arrangement\.spacedBy\(8\.dp\)[\s\S]*?model\.footer\?\.let[\s\S]*?model\.footerTip\?\.let[\s\S]*?actions\.onEditDashboard\?\.let/, 'Version, Tips, and editing share uniform footer spacing');
 const parkingShortcut = between(commonHome, 'val openParking = shortcut {', 'val dashboardActions =');
 match(parkingShortcut, /recentRide\.cancel\(\)\s+onOpen\(AppRoute\.BigMap\)/, 'A current tap or hold opens the map');
-match(sections, /HomeDuoSurface\(surface, modifier\.fillMaxHeight\(\), actions\.onLocation, actions\.onParkingDetail\)/, 'Parking surface wires both tap and hold');
+match(sections, /HomeDuoSurface\(surface, modifier\.fillMaxHeight\(\), actions\.onLocation, actions\.onParkingDetail,\s*showPressIndication = false\)/, 'Parking preserves tap and hold without a whole-card press effect');
+match(duoSurface, /if \(!showPressIndication\) \{[\s\S]*?enabled = onClick != null \|\| onLongClick != null,[\s\S]*?indication = null,[\s\S]*?onClick = \{ currentClick\.value\?\.invoke\(\) \},[\s\S]*?surface\(clipped\.combinedClickable\(/, 'The no-indication gesture wrapper stays mounted while parking callbacks toggle');
 match(commonHome, /onLocation = openParking,\s+onParkingDetail = openParking,/, 'Both parking gestures use the same identity-checked action');
 match(commonHome, /onToggleLocation = if \(readOnlyPreview\) null .*repository\.setMapVisible\(!state\.mapVisible\)/, 'Only the eye changes Home visibility');
 wiringChecks++; assert.equal(commonHome.match(/setMapVisible\(/g)?.length, 1);
@@ -152,13 +155,15 @@ wiringChecks++; assert.doesNotMatch(androidHome, /locationVisibility\.toggle\(/,
 match(commonHome, /latestHomeRide\([\s\S]*if \(!shortcutCurrent\(capture\)\) return@run[\s\S]*AppRoute\.RideTrip\(/, 'A late ride cannot navigate another vehicle');
 match(sections, /onLongClick = actions\.onLatestRide/, 'Rides retain a separate latest-trip callback');
 match(sections, /HomeRideStatisticsCard\(model\.vehicle/, 'Shared section tree renders its ride snapshot with the original shared card');
-for (const name of ['HomeDashboardChargingCard(', 'HomeDashboardLocationCard(', 'HomeDashboardFooter(']) {
+for (const name of ['HomeChargingContent(', 'HomeDashboardLocationCard(', 'HomeDashboardFooter(']) {
   wiringChecks++; assert.ok(sections.includes(name), 'Actual shared section tree renders: ' + name);
 }
 match(androidHome, /mapPreview = if \(visibility\.shown && latLng != null\)/, 'Android injects real map tiles only after location is shown');
 match(androidHome, /surface = \{ cardModifier, click, content -> HomeCardBox\(cardModifier, click, content\) \}/, 'Android keeps wallpaper-aware card surfaces');
 match(androidHome, /previewBackground = \{ it\.homeSurfaceBackground/, 'Android map preview keeps its original wallpaper material');
-match(sections, /if \(!model\.vehicle\.locationVisible\) [\s\S]*?else if \(mapPreview != null\) mapPreview\(\)/, 'Shared hidden location does not invoke a platform map');
+match(sections, /if \(!model\.vehicle\.locationVisible\) [\s\S]*?else if \(mapPreview != null\) Box\(Modifier\.fillMaxWidth\(\)\.wrapContentHeight\(unbounded = true\)\s*\.height\(mapStageHeight\)\.homeResultReveal\(\), content = mapPreview\)/, 'Shared hidden location does not invoke a platform map');
+match(commonHome, /if \(state\.accountsLoaded && \(readOnlyPreview \|\| state\.vehicle != null\)\) HomeDashboardSections/, 'Known vehicles mount the real Home cards without waiting for the refresh');
+wiringChecks++; assert.doesNotMatch(commonHome, /HomeLoadingSkeleton|home_dashboard_loading|LocalResultAnimationsReady provides/);
 for (const source of [androidHome, commonHome]) {
   match(source, /responses\["vehicle_home"\]\?\.takeIf \{ it\.ok \}/, 'Only successful production home responses project into shared UI');
   match(source, /responses\["ride_home"\]\?\.takeIf \{ it\.ok \}/, 'Only successful production ride responses project into shared UI');
@@ -183,7 +188,7 @@ for (const token of ['homeRideRequiredMonths(LocalDate.now().toString())', 'call
 }
 const sharedRepository = await read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppRepository.kt');
 const sharedTransport = await read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppTransport.kt');
-for (const token of ['homeRideRequiredMonths(today)', 'homeRideMonthResponseKey(month) to request("ride_month"', 'requireCurrent(frame); guard();', 'frame.owner?.token', 'queryOverride["month"]']) {
+for (const token of ['homeRideRequiredMonths(today)', 'val key = homeRideMonthResponseKey(month)', 'val reply = request("ride_month"', 'requireCurrent(frame); guard();', 'frame.owner?.token', 'queryOverride["month"]']) {
   wiringChecks++; assert.ok(sharedRepository.includes(token), 'Common month reads preserve identity and requested month: ' + token);
 }
 const featureEndpoints = await read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppFeatureEndpoints.kt');

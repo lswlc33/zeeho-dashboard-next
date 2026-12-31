@@ -145,7 +145,7 @@ import io.github.lswlc33.zeehocoui.resources.proj_log_stop_requested
 import io.github.lswlc33.zeehocoui.resources.proj_log_stop_stopped
 import io.github.lswlc33.zeehocoui.resources.proj_log_stop_rejected
 import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.Card
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.FloatingEditToolbar
 import io.github.suqi8.coui.kmp.basic.FloatingEditToolbarItem

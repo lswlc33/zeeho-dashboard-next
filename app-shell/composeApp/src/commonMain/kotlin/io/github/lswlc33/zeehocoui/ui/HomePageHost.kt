@@ -2,13 +2,11 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -50,7 +48,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import org.jetbrains.compose.resources.stringResource
 
-/** Debug host only. Time the draw of the actual page, including the skeleton when present. */
+/** Debug host only. Time the draw of the actual page, including cached and live data. */
 public val LocalStartupTiming = staticCompositionLocalOf<StartupTiming?> { null }
 
 /** Use the selected local range readout only for its captured account, owner, VIN and epochs. */
@@ -173,8 +171,6 @@ internal fun HomePage(
     val external = rememberHomeExternal(repository, state, parkingIdentity,
         active = pageActive && homeWindowFocused && !readOnlyPreview && !busy && !selectionTask.busy,
         initialTask = initialTask)
-    // Only insert/remove the list item here. Read high-frequency metrics inside the visible card.
-    val showExternal by remember(external) { derivedStateOf { external?.value?.hasHomeTelemetry == true } }
     val currentHomeWindowFocused = rememberUpdatedState(homeWindowFocused)
     val latestHomeState = rememberUpdatedState(state)
     var batterySettings by remember(parkingIdentity) { mutableStateOf(false) }
@@ -352,7 +348,8 @@ internal fun HomePage(
         anomalyLabel = staleDataLabel,
         frontTire = tires.front, rearTire = tires.rear, charging = charging,
         locationTitle = stringResource(Res.string.home_dashboard_location),
-        footer = footerTitle + "\n\n" + stringResource(Res.string.home_dashboard_tip, stringResource(tip)),
+        footer = footerTitle.takeIf { it.isNotBlank() },
+        footerTip = stringResource(Res.string.home_dashboard_tip, stringResource(tip)),
         locationText = nearbyText ?: locationText, locationMeta = locationMeta,
         nearbyPresent = nearbyText != null,
     )
@@ -391,7 +388,9 @@ internal fun HomePage(
         recentRide.cancel()
         onOpen(AppRoute.BigMap)
     }
+    var editing by remember(state.accountEpoch, state.vehicleEpoch) { mutableStateOf(false) }
     val dashboardActions = HomeDashboardActions(
+        onEditDashboard = if (readOnlyPreview) null else ({ editing = true }),
         onPrimaryMetric = if (readOnlyPreview) null else ({ primaryMetric = when (primaryMetric) { "voltage" -> "range"; "range" -> "hidden"; else -> "voltage" } }),
         onBatterySettings = if (historyHost == null) null else shortcut { batterySettings = true },
         onHorn = if (readOnlyPreview) null else ({ request("horn") }),
@@ -466,7 +465,6 @@ internal fun HomePage(
     val vehicleKey = vehicleModeKey(repository, state.selectedVin)
     val wsKeys = preferences.wsVehicles.split(',').filter(String::isNotEmpty).toSet()
     val ws = vehicleKey in wsKeys
-    var editing by remember(state.accountEpoch, state.vehicleEpoch) { mutableStateOf(false) }
     var modeChanged by remember(vehicleKey) { mutableStateOf(false) }
     LaunchedEffect(vehicleRequestId, pageActive) {
         if (vehicleRequestId == null || !pageActive || !consumeLiveCharge()) return@LaunchedEffect
@@ -479,8 +477,7 @@ internal fun HomePage(
         chargeRecords = false
         chargeSheet = true
     }
-    val resultsReady = initialTask.hasFinishedOnce && !busy && !state.vehicleListRefreshing && !selectionTask.busy
-    CompositionLocalProvider(LocalResultAnimationsReady provides resultsReady) { HomeSharedPage(
+    CompositionLocalProvider(LocalHomeProgressiveReveal provides true) { HomeSharedPage(
         title = "", modifier = homeModifier, topBarStyle = CouiTopBarStyle.Small,
         topBarContainer = { topBar -> BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { coordinates ->
             val origin = coordinates.positionInRoot()
@@ -635,133 +632,42 @@ internal fun HomePage(
                 onDismissTire = { tireQueue = tireQueue.dismissTire(it) },
             )
         }
-        if (!state.accountsLoaded || (!readOnlyPreview && state.vehicle == null && state.vehicleListRefreshing)) {
-            if (!busy && state.error.isNotBlank()) item(key = "home_loading_error") {
-                val diagnostic = safeStorageDiagnostic(state.error)
-                EmptyState(title = stringResource(errorResource(state.error)),
-                    subtitle = diagnostic?.let { stringResource(Res.string.ios_storage_diagnostic, it) },
-                    actionText = stringResource(Res.string.ios_retry), onActionClick = { initialTask.run { repository.refreshForUi() } },
-                    modifier = Modifier.fillMaxWidth().height(260.dp))
-            } else item(key = "home_loading_skeleton") {
-                HomeLoadingSkeleton()
+        if (state.accountsLoaded && (readOnlyPreview || state.vehicle != null)) HomeDashboardSections(dashboard, dashboardActions, mapPreview = parkingPreview, heroArt = {
+            io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort.current.VehicleArtwork(
+                parkingIdentity, Modifier.fillMaxSize(), onDoubleTap = openGaugeFromArt,
+            ) { fallback -> HomeOriginalVehicleArtwork(
+                fallback.homeArtworkDoubleTap(homeArtGestureIdentity, openGaugeFromArt), contentDescription = dashboard.vehicleName) }
+        }, order = if (readOnlyPreview) homeOrder("default") else order, platform = HomeDashboardPlatformSlots(recentCharge = if (!readOnlyPreview && !vehicleModel.charging && state.vehicle != null) ({
+            HomeRecentChargeCard(repository, state, onOpenHistory = { chargeRecords = true; chargeSheet = true })
+        }) else null, afterControls = {
+            if (!readOnlyPreview && external != null && parkingIdentity != null) item(key = "external_device") {
+                val snapshot = external.value
+                DashboardCardVisibility(visible = snapshot.hasHomeTelemetry, animateInitial = true) { active ->
+                    if (active) AndroidDeviceExternalTelemetry(snapshot, onClick = {
+                        if (pageActive && currentHomeWindowFocused.value && repository.featureIdentityCurrent(parkingIdentity) &&
+                            external.value.hasHomeTelemetry && external.value.telemetryDevice?.id == snapshot.telemetryDevice?.id) {
+                            haptic(CouiHapticEffect.Switch)
+                            onOpen(AppRoute.ExternalDevices)
+                        }
+                    })
+                }
             }
-        } else if (!readOnlyPreview && state.vehicle == null) item(key = "vehicle_empty") {
-            // 空车库直接引导绑定；账号尚未就绪时仍然只能刷新（绑定需要账号身份）。
+        })) else if (!busy && state.error.isNotBlank()) item(key = "home_loading_error") {
+            val diagnostic = safeStorageDiagnostic(state.error)
+            EmptyState(title = stringResource(errorResource(state.error)),
+                subtitle = diagnostic?.let { stringResource(Res.string.ios_storage_diagnostic, it) },
+                actionText = stringResource(Res.string.ios_retry), onActionClick = { initialTask.run { repository.refreshForUi() } },
+                modifier = Modifier.fillMaxWidth().height(260.dp))
+        } else if (state.accountsLoaded && initialTask.hasFinishedOnce && !busy && !state.vehicleListRefreshing && !selectionTask.busy) item(key = "vehicle_empty") {
+            // Account/garage restoration is not an empty garage.
             val canBind = state.account != null
             EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint),
                 actionText = stringResource(if (canBind) Res.string.vman_add_vehicle else Res.string.ios_refresh),
                 onActionClick = if (canBind) ({ onOpen(AppRoute.VehicleBind) }) else ({ task.run { repository.refreshForUi() } }),
                 modifier = Modifier.fillMaxWidth().height(220.dp).padding(horizontal = 16.dp))
-        } else HomeDashboardSections(dashboard, dashboardActions, mapPreview = parkingPreview, heroArt = {
-            io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort.current.VehicleArtwork(
-                parkingIdentity, Modifier.fillMaxSize(), onDoubleTap = openGaugeFromArt,
-            ) { fallback -> HomeOriginalVehicleArtwork(
-                fallback.homeArtworkDoubleTap(homeArtGestureIdentity, openGaugeFromArt), contentDescription = dashboard.vehicleName) }
-        }, order = if (readOnlyPreview) homeOrder("default") else order.map {
-            if (it == "charging" && !vehicleModel.charging) "last_charge" else it
-        }, platform = HomeDashboardPlatformSlots(afterControls = {
-            if (!readOnlyPreview && external != null && showExternal && parkingIdentity != null) item(key = "external_device") {
-                val snapshot = external.value
-                if (snapshot.hasHomeTelemetry) AndroidDeviceExternalTelemetry(snapshot, onClick = {
-                    if (pageActive && currentHomeWindowFocused.value && repository.featureIdentityCurrent(parkingIdentity) &&
-                        external.value.hasHomeTelemetry && external.value.telemetryDevice?.id == snapshot.telemetryDevice?.id) {
-                        haptic(CouiHapticEffect.Switch)
-                        onOpen(AppRoute.ExternalDevices)
-                    }
-                })
-            }
-        }, afterDuo = {
-            if (!readOnlyPreview && !vehicleModel.charging && state.vehicle != null) item(key = "last_charge") {
-                HomeRecentChargeCard(repository, state, onOpenHistory = { chargeRecords = true; chargeSheet = true })
-            }
-        }))
-        if (!readOnlyPreview && state.vehicle != null) item("edit_home") {
-            Box(Modifier.fillMaxWidth().padding(bottom = 12.dp), contentAlignment = Alignment.Center) {
-                Button(onClick = { editing = true }) { Text(stringResource(Res.string.home_edit_cards)) }
-            }
         }
         if (state.control?.phase == "OUTCOME_UNKNOWN" && !readOnlyPreview) item(key = "vehicle_control_result") {
             RowsCard { item { BasicComponent(title = stringResource(Res.string.ios_control_unknown)) } }
         }
     } }
-}
-
-/** 呼吸感在绘制阶段读取：在组合里读会让整块骨架每帧重组，首次加载反而更卡。 */
-@Composable
-private fun Modifier.skeletonFill(alpha: State<Float>): Modifier {
-    val color = COUITheme.colorScheme.labelTertiary
-    return drawBehind { drawRect(color.copy(alpha = alpha.value)) }
-}
-
-@Composable
-private fun HomeLoadingSkeleton() {
-    val transition = rememberInfiniteTransition(label = "home_skeleton")
-    val shimmerAlpha = transition.animateFloat(
-        initialValue = 0.12f,
-        targetValue = 0.32f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "home_skeleton_alpha",
-    )
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Vehicle hero stage placeholder
-        Card(Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.width(92.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).skeletonFill(shimmerAlpha))
-                    Box(Modifier.width(68.dp).height(24.dp).clip(RoundedCornerShape(12.dp)).skeletonFill(shimmerAlpha))
-                }
-                HomeOriginalVehicleArtwork(Modifier.fillMaxWidth(0.72f).height(124.dp))
-                Text(stringResource(Res.string.home_dashboard_loading),
-                    style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Box(Modifier.width(64.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).skeletonFill(shimmerAlpha))
-                    Box(Modifier.width(64.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).skeletonFill(shimmerAlpha))
-                    Box(Modifier.width(64.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).skeletonFill(shimmerAlpha))
-                }
-            }
-        }
-        // Quick control action row placeholder
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            repeat(3) {
-                Card(Modifier.weight(1f), cornerRadius = 16.dp) {
-                    Box(Modifier.fillMaxWidth().height(54.dp).padding(14.dp), contentAlignment = Alignment.Center) {
-                        Box(Modifier.fillMaxWidth(0.65f).height(14.dp).clip(RoundedCornerShape(7.dp)).skeletonFill(shimmerAlpha))
-                    }
-                }
-            }
-        }
-        // Dual status cards placeholder
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            repeat(2) {
-                Card(Modifier.weight(1f), cornerRadius = 18.dp) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.width(56.dp).height(12.dp).clip(RoundedCornerShape(6.dp)).skeletonFill(shimmerAlpha))
-                        Box(Modifier.width(88.dp).height(22.dp).clip(RoundedCornerShape(8.dp)).skeletonFill(shimmerAlpha))
-                        Box(Modifier.fillMaxWidth(0.8f).height(12.dp).clip(RoundedCornerShape(6.dp)).skeletonFill(shimmerAlpha))
-                    }
-                }
-            }
-        }
-        // Location / recent card placeholder
-        Card(Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.width(72.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).skeletonFill(shimmerAlpha))
-                Box(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(12.dp)).skeletonFill(shimmerAlpha))
-            }
-        }
-    }
 }

@@ -15,6 +15,7 @@ import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort
 import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
 import io.github.lswlc33.zeehocoui.ui.AndroidMediaPublicCloud
+import io.github.lswlc33.zeehocoui.ui.DashboardCardVisibility
 import kotlinx.coroutines.CancellationException
 
 internal fun AppState.profileIdentity() = AppFeatureIdentity(currentAccountId, selectedVehicleAccountId,
@@ -62,7 +63,9 @@ internal fun ProfileRemoteAvatar(identity: AppFeatureIdentity, hasAccount: Boole
     Box(modifier.clip(CircleShape)) {
         val bitmap = image.takeIf { policy.shouldDisplay }
         if (bitmap == null) ProfileAvatarPlaceholder(Modifier.fillMaxSize())
-        else Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else DashboardCardVisibility(visible = true, modifier = Modifier.fillMaxSize(), animateInitial = true) { active ->
+            if (active) Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
     }
 }
 

@@ -32,6 +32,9 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
     val load = rememberAndroidRideLoad(source, androidRideDayRequests(rawDate) + extra)
     val fresh = !load.loading && !load.error
     val state = load.state; val days = androidRideDays(state); val day = days.firstOrNull { it.date == date }
+    var hadResult by remember(state.historyIdentity(), date) { mutableStateOf(false) }
+    if (!load.loading) SideEffect { hadResult = fresh }
+    val showResult = fresh || (load.loading && hadResult)
     val trips = if (date == null) emptyList() else androidRideTrips(state, date)
     val tripBounds = remember(trips) { trips.map(::androidRideTripBounds) }
     val bounds = tripBounds.filterNotNull()
@@ -86,9 +89,9 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
             AndroidRideSection(stringResource(Res.string.ride_parity_trips))
             val openTrip: (JsonObject) -> Unit = { trip -> onOpen("ride_trip/" + date + "/" + androidRideEncode(androidRideTripKey(trip))) }
             AndroidRideCard { CardListGroup {
-                if (load.loading) item { LoadingPlaceholder(height = 120.dp) }
-                else if (trips.isEmpty()) item { BasicComponent(summary = stringResource(if (day?.mileage == 0.0) Res.string.ride_parity_no_rides else Res.string.ride_parity_no_trips)) }
-                trips.forEach { trip -> item {
+                if (load.loading && !hadResult && trips.isEmpty()) item(key = "ride_day_trips_loading") { LoadingPlaceholder(height = 120.dp) }
+                else if (trips.isEmpty()) item(key = "ride_day_trips_empty") { BasicComponent(summary = stringResource(if (day?.mileage == 0.0) Res.string.ride_parity_no_rides else Res.string.ride_parity_no_trips)) }
+                trips.forEach { trip -> item(key = "ride_day_trip_${androidRideTripKey(trip)}") {
                     val energy = androidRideUsed(points, androidRideTripBounds(trip))
                     val duration = androidRideMinutes(trip.number("ridingTimeUnitMinute"))
                     val maximum = androidRideNumber(trip.number("maxSpeed"))
@@ -104,18 +107,22 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
             } }
         }
         item("ride_day_hours") { AndroidRideFold(stringResource(Res.string.ride_parity_hour_split)) {
-            val hours = if (fresh && trips.isNotEmpty()) remember(trips) { androidRideHourBuckets(trips) } else null
-            if (load.loading) LoadingPlaceholder(height = 180.dp)
+            val hours = if (showResult && trips.isNotEmpty()) remember(trips) { androidRideHourBuckets(trips) } else null
+            if (load.loading && !hadResult && hours == null) LoadingPlaceholder(height = 180.dp)
             else if (hours == null) BasicComponent(summary = stringResource(Res.string.ride_parity_no_samples))
             else AndroidRideHourGrid(hours)
         } }
         item("ride_day_more") { AndroidRideFold(stringResource(Res.string.ride_parity_more_stats)) { AndroidRideDrivingStatsOneRow(listOfNotNull(day?.row)) } }
-        if (fresh) item("ride_day_poster") {
-            RidePosterCard(stringResource(Res.string.ride_poster_day)) {
-                remember(date, day, trips) {
-                    RidePosterStats(date ?: rawDate, day?.mileage, day?.minutes, day?.maxSpeed,
-                        RidePosterSeries.Day(trips.map { it.number("rideMileage") }), androidRideCarbon(trips),
-                        themeHour = ridePosterHour(trips.firstOrNull()?.text("startTime")))
+        item("ride_day_poster") {
+            key(state.historyIdentity(), date) {
+                DashboardCardVisibility(visible = showResult, animateInitial = true) {
+                    RidePosterCard(stringResource(Res.string.ride_poster_day)) {
+                        remember(date, day, trips) {
+                            RidePosterStats(date ?: rawDate, day?.mileage, day?.minutes, day?.maxSpeed,
+                                RidePosterSeries.Day(trips.map { it.number("rideMileage") }), androidRideCarbon(trips),
+                                themeHour = ridePosterHour(trips.firstOrNull()?.text("startTime")))
+                        }
+                    }
                 }
             }
         }

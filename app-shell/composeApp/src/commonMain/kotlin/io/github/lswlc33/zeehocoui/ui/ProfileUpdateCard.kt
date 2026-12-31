@@ -3,6 +3,7 @@ package io.github.lswlc33.zeehocoui.profile
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -43,6 +44,7 @@ internal fun ProfileUpdateCard(
     cardSurface: @Composable (Modifier, @Composable () -> Unit) -> Unit,
 ) {
     val downloading = model.phase == ProfileUpdatePhase.DOWNLOADING
+    val uriHandler = LocalUriHandler.current
     val available = model.phase == ProfileUpdatePhase.AVAILABLE && !readOnly && actions.download != null
     fun invoke(action: (() -> Unit)?) { if (action != null) action() else overlays.unavailable = true }
     Column {
@@ -61,6 +63,19 @@ internal fun ProfileUpdateCard(
                     enabled = !readOnly && !model.busy && actions.selectSource != null,
                     onClick = { overlays.choosing = true },
                 ) }
+                item {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { uriHandler.openUri("https://zhb.xn--fiqz59cpva341l.top/") },
+                            modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(), materialBackdrop = false) {
+                            Text(stringResource(Res.string.profile_update_official_site))
+                        }
+                        Button(onClick = { uriHandler.openUri("https://github.com/lswlc33/zeeho-dashboard-next") },
+                            modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(), materialBackdrop = false) {
+                            Text(stringResource(Res.string.profile_update_source_repository))
+                        }
+                    }
+                }
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {

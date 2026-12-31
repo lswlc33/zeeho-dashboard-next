@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
@@ -81,18 +82,23 @@ internal fun AndroidDeviceTirePage(state: AppState?, onBack: () -> Unit, modifie
             SegmentButton(items = listOf(stringResource(Res.string.device_parity_ch_range_day), stringResource(Res.string.device_parity_ch_range_week)),
                 selectedIndex = selectedRange, onSelectedIndexChange = { selectedRange = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp))
         }
-        if (failed && !wheels.isNullOrEmpty()) item("partial") {
+        item("partial") {
+            DashboardCardVisibility(visible = failed && !wheels.isNullOrEmpty(), animateInitial = true) {
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) { BasicComponent(summary = stringResource(Res.string.device_wiring_partial)) }
+            }
         }
-        if (wheels.isNullOrEmpty()) item("tire_empty") {
+        item("tire_empty") {
+            DashboardCardVisibility(visible = wheels.isNullOrEmpty(), animateInitial = true) {
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) { BasicComponent(summary = stringResource(when {
                 busy -> Res.string.device_wiring_loading
                 failed -> Res.string.device_wiring_failed
                 wheels == null -> Res.string.device_parity_list_unread
                 else -> Res.string.device_parity_ch_no_samples
             })) }
+            }
         }
         wheels.orEmpty().forEach { wheel -> item("wheel_${wheel.position}") {
+            DashboardCardVisibility(visible = true, animateInitial = true) {
             val label = stringResource(when (wheel.position) { 1 -> Res.string.device_wiring_front; 2 -> Res.string.device_wiring_rear; else -> Res.string.device_wiring_sensor })
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Column {
@@ -103,6 +109,7 @@ internal fun AndroidDeviceTirePage(state: AppState?, onBack: () -> Unit, modifie
                     if (newest != null) BasicComponent(summary = stringResource(Res.string.device_wiring_last_sample, androidRideTime(newest)))
                     AndroidDeviceTireChart(wheel)
                 }
+            }
             }
         } }
     }
