@@ -254,6 +254,10 @@ internal fun AndroidRideTrackOffline(track: RideTrack, playhead: HistoryMapPoint
     val primary = COUITheme.colorScheme.primary; val secondary = COUITheme.colorScheme.labelSecondary
     val dayOutline = COUITheme.colorScheme.labelPrimary.copy(alpha = 0.88f)
     val showOutline = !COUITheme.colorScheme.isDark
+    val segments = remember(track) { track.geometry.zipWithNext().filter { (_, b) -> !b.gapBefore }.map { (a, b) ->
+        val edge = RideTrackPolicy.speedEdge(track, a, b)
+        Triple(a, b, edge?.let { RideTrackPolicy.speedColorStops(it).map { (fraction, hue) -> fraction to Color.hsv(hue, 0.8f, 0.85f) } })
+    } }
     val endpoints = remember(track) {
         rideTrackEndpoints(track.samples.map { HistoryMapPoint(it.latitude, it.longitude) })
     }
@@ -280,14 +284,14 @@ internal fun AndroidRideTrackOffline(track: RideTrack, playhead: HistoryMapPoint
         }) {
             val current = view ?: return@Canvas
             fun at(x: Double, y: Double) = Offset((size.width / 2 + (x - current.x) * current.scale).toFloat(), (size.height / 2 + (y - current.y) * current.scale).toFloat())
-            if (showOutline) track.geometry.zipWithNext().forEach { (a, b) -> if (!b.gapBefore) {
+            if (showOutline) segments.forEach { (a, b, _) ->
                 drawLine(dayOutline, at(a.x, a.y), at(b.x, b.y), 6.dp.toPx(), StrokeCap.Round)
-            } }
-            track.geometry.zipWithNext().forEach { (a, b) -> if (!b.gapBefore) {
-                val start = at(a.x, a.y); val end = at(b.x, b.y); val edge = RideTrackPolicy.speedEdge(track, a, b)
-                if (edge != null && start != end) drawLine(Brush.linearGradient(*RideTrackPolicy.speedColorStops(edge).map { (fraction, hue) -> fraction to Color.hsv(hue, 0.8f, 0.85f) }.toTypedArray(), start = start, end = end), start, end, 3.dp.toPx(), StrokeCap.Round)
+            }
+            segments.forEach { (a, b, stops) ->
+                val start = at(a.x, a.y); val end = at(b.x, b.y)
+                if (stops != null && start != end) drawLine(Brush.linearGradient(*stops.toTypedArray(), start = start, end = end), start, end, 3.dp.toPx(), StrokeCap.Round)
                 else drawLine(primary, start, end, 3.dp.toPx(), StrokeCap.Round)
-            } }
+            }
             fun marker(point: HistoryMapPoint, color: Color, dx: Dp, dy: Dp, radius: Dp = 5.dp) {
                 val center = at(RideTrackPolicy.normX(point.longitude), RideTrackPolicy.normY(point.latitude)) + Offset(dx.toPx(), dy.toPx())
                 drawCircle(Color.White, radius.toPx() + 2.dp.toPx(), center)

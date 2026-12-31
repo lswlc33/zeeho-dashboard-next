@@ -30,6 +30,31 @@ internal fun androidRideChartSegments(rows: List<AndroidRidePoint>, maxGapMs: Lo
     return segments
 }
 
+/** Drawing-only min/max reduction inside one already-separated segment; probes must use original rows. */
+internal fun androidRideChartDecimateSegment(rows: List<AndroidRidePoint>, pixelColumns: Int): List<AndroidRidePoint> {
+    if (rows.size <= pixelColumns.coerceAtLeast(1) * 2 || pixelColumns <= 0) return rows
+    val from = rows.first().timeMs
+    val span = (rows.last().timeMs - from).toDouble()
+    if (span <= 0.0) return rows
+    val result = ArrayList<AndroidRidePoint>(pixelColumns * 2 + 2)
+    var start = 0
+    while (start < rows.size) {
+        val bucket = ((rows[start].timeMs - from) / span * pixelColumns).toInt().coerceIn(0, pixelColumns - 1)
+        var end = start + 1
+        while (end < rows.size && ((rows[end].timeMs - from) / span * pixelColumns).toInt().coerceIn(0, pixelColumns - 1) == bucket) end++
+        var minimum = start; var maximum = start
+        for (index in start + 1 until end) {
+            if (rows[index].value!! < rows[minimum].value!!) minimum = index
+            if (rows[index].value!! > rows[maximum].value!!) maximum = index
+        }
+        listOf(start, minimum, maximum, end - 1).distinct().sorted().forEach { index ->
+            if (result.lastOrNull()?.timeMs != rows[index].timeMs) result += rows[index]
+        }
+        start = end
+    }
+    return result
+}
+
 /** Visual controls only: fit sampled points without introducing measurements or exceeding adjacent bounds. */
 internal fun androidRideChartFitControlValue(
     previous: AndroidRidePoint?,

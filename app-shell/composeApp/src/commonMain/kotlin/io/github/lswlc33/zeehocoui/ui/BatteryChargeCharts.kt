@@ -68,9 +68,9 @@ internal fun BatteryChargePlot(series: List<BatteryChargeSeries>, modifier: Modi
     val left = (leftLabels.maxOfOrNull { measurer.measure(it, labelStyle).size.width } ?: 0).toFloat() + with(density) { 7.dp.toPx() }
     val rightPad = (rightLabels.maxOfOrNull { measurer.measure(it, labelStyle).size.width } ?: 0).toFloat() + with(density) { 7.dp.toPx() }
     val top = with(density) { 14.dp.toPx() }; val bottomPad = with(density) { 34.dp.toPx() }
-    val runs = remember(prepared, charge) { prepared.map { (_, rows) ->
+    val runs = remember(prepared, charge, size.width) { prepared.map { (_, rows) ->
         val segments = if (charge) batteryChargeChartSegments(rows) else androidRideChartSegments(rows, 15 * 60_000L)
-        segments.flatMap { segment -> couiShapePreservingRuns(segment.map { CouiCurvePoint((it.timeMs - from).toDouble(), it.value!!) }) }
+        segments.flatMap { segment -> couiShapePreservingRuns(canvasMinMaxDecimate(segment.map { CouiCurvePoint((it.timeMs - from).toDouble(), it.value!!) }, size.width)) }
     } }
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         BasicComponent(title = selected?.let(::androidRideTime) ?: stringResource(Res.string.feedback_battery_measured_range))

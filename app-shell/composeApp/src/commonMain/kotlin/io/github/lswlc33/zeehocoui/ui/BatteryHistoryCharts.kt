@@ -14,6 +14,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.ui.canvasMinMaxDecimate
 import io.github.lswlc33.zeehoshared.BatteryHistoryPoint
 import io.github.lswlc33.zeehoshared.BatteryOcvPoint
 import io.github.suqi8.coui.kmp.basic.Text
@@ -100,7 +101,8 @@ internal fun BatteryHistoryChart(points: List<BatteryHistoryPoint>, unit: String
     val lowY = if (fixedSoc) 0.0 else min(0.0, actualMin)
     val highY = if (fixedSoc) 100.0 else if (actualMax == lowY) lowY + max(kotlin.math.abs(lowY) * 0.12, 1.0)
         else actualMax + (actualMax - lowY) * 0.12
-    val runs = remember(points) {
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val runs = remember(points, canvasSize.width) {
         val divided = ArrayList<List<CouiCurvePoint>>()
         var segment = ArrayList<CouiCurvePoint>()
         fun flush() { if (segment.isNotEmpty()) divided += segment; segment = ArrayList() }
@@ -111,9 +113,8 @@ internal fun BatteryHistoryChart(points: List<BatteryHistoryPoint>, unit: String
             segment += CouiCurvePoint(point.timeMs.toDouble(), value)
         }
         flush()
-        divided.flatMap(::couiShapePreservingRuns)
+        divided.flatMap { couiShapePreservingRuns(canvasMinMaxDecimate(it, canvasSize.width)) }
     }
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var selected by remember(points, unit, fixedSoc, connectSamples) { mutableStateOf<Int?>(null) }
     val readout = remember(points, selected) { batteryHistoryReadout(points, selected) }
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -180,15 +181,18 @@ internal fun BatteryOcvChart(curve: List<BatteryOcvPoint>, series: Int) {
     val colors = COUITheme.colorScheme
     val probes = remember(curve) { batteryOcvSamples(curve) }
     if (probes.isEmpty()) return
-    val runs = remember(curve) { couiShapePreservingRuns(curve.map {
-        if (it.soc.isFinite() && it.soc in 0.0..100.0 && it.voltage.isFinite() && it.voltage > 0.0) CouiCurvePoint(it.soc, it.voltage)
-        else CouiCurvePoint(Double.NaN, Double.NaN) // Preserve a missing point as a segment boundary, not a bridge.
-    }) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val runs = remember(curve, size.width) {
+        val source = couiShapePreservingRuns(curve.map {
+            if (it.soc.isFinite() && it.soc in 0.0..100.0 && it.voltage.isFinite() && it.voltage > 0.0) CouiCurvePoint(it.soc, it.voltage)
+            else CouiCurvePoint(Double.NaN, Double.NaN)
+        })
+        source.flatMap { couiShapePreservingRuns(canvasMinMaxDecimate(it.points, size.width)) }
+    }
     val minimumV = probes.minOf { it.voltage }
     val maximumV = probes.maxOf { it.voltage }
     val lowV = if (minimumV == maximumV) minimumV - 0.1 else minimumV
     val highV = if (minimumV == maximumV) maximumV + 0.1 else maximumV
-    var size by remember { mutableStateOf(IntSize.Zero) }
     var selected by remember(curve, series) { mutableStateOf<Int?>(null) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val markerInset = with(density) { 6.dp.toPx() }

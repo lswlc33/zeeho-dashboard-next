@@ -160,6 +160,7 @@ internal fun AndroidRideChart(title: String, points: List<AndroidRidePoint>, uni
             val min = valid.minOf { it.value!! }; val max = valid.maxOf { it.value!! }
             val start = rows.first().timeMs
             val end = rows.last().timeMs
+            val drawingSegments = remember(rows, width) { androidRideChartSegments(rows, 900_000L).map { androidRideChartDecimateSegment(it, width.toInt()) } }
             val range = (max - min).takeIf { it > 0 } ?: 1.0
             val description = title + ": " + valid.size + " · " + androidRideTime(valid.first().timeMs) + "–" + androidRideTime(valid.last().timeMs)
             val track = AndroidRideChartSelectionTrack(rows, min, max, rangeFloor = 0.0, maxGapMs = 900_000L, linear = true)
@@ -189,11 +190,12 @@ internal fun AndroidRideChart(title: String, points: List<AndroidRidePoint>, uni
                     ((time - start) / span * size.width).toFloat(),
                     (size.height - 8.dp.toPx() - (value - min) / range * (size.height - 16.dp.toPx())).toFloat())
                 drawLine(baseline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
-                rows.zipWithNext().forEach { (a, b) ->
-                    if (a.value?.isFinite() == true && b.value?.isFinite() == true && b.timeMs - a.timeMs in 1..900_000L && !b.gapBefore)
+                drawingSegments.forEach { segment ->
+                    segment.zipWithNext().forEach { (a, b) ->
                         drawLine(color, location(a.timeMs, a.value!!), location(b.timeMs, b.value!!), 2.dp.toPx(), StrokeCap.Round)
+                    }
+                    segment.forEach { drawCircle(color, 2.dp.toPx(), location(it.timeMs, it.value!!)) }
                 }
-                valid.forEach { drawCircle(color, 2.dp.toPx(), location(it.timeMs, it.value!!)) }
                 selected?.let { time ->
                     val x = ((time - start) / span * size.width).toFloat()
                     drawLine(baseline, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())

@@ -40,10 +40,10 @@ match(components, /platformMedia:\s*@Composable BoxScope\.\(\) -> Unit/, '3D, ar
 for (const token of ['HomeVehicleStatusRow(model', 'platformMedia()', 'HomeVehicleReadouts(model', 'HomeVehicleMeta(model)']) {
   wiringChecks++; assert.ok(components.includes(token), 'Shared hero must render actual ' + token);
 }
-match(components, /model\.validSoc\?\.let \{ soc ->[\s\S]*?LinearProgressIndicator/, 'Missing SOC must not render a fabricated zero progress');
+match(components, /model\.validSoc\?\.let \{ soc ->[^}]*val progress = \(soc \/ 100\.0\)\.toFloat\(\)[^}]*\.progressSemantics\(progress\)[^}]*\.homeBatteryBar\(progress,/, 'Missing SOC must not render a fabricated zero progress');
 match(components, /enabled = model\.canInteract && onPrimaryMetricClick != null/, 'Primary metric respects active/busy/read-only policy');
 match(components, /combinedClickable\(enabled = action\.enabled, onClick = action\.onClick, onLongClick = action\.onLongClick\)/, 'Short/long press keep independent host callbacks');
-match(components, /homeRideBarHeightFraction\(mileage, peak\)/, 'Ride bars scale from the measured daily mileage');
+match(components, /homeRideBarHeightFraction\(it\.mileageKm\?\.takeIf \{[^}]*\}, peak\)/, 'Ride bars scale from the measured daily mileage');
 for (const field of ['todayMileageKm', 'monthMileageKm', 'monthRideMinutes', 'averageSpeed']) {
   match(components, new RegExp('model\\.' + field + '\\b'), 'Ride card renders production ' + field);
 }

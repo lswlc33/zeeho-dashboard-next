@@ -39,6 +39,15 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private val sustainedRayDirections = List(64) { i ->
+    val angle = (i.toDouble() / 64.0) * 2.0 * PI + (i % 3) * 0.02
+    Offset(cos(angle).toFloat(), sin(angle).toFloat())
+}
+private val warpRayDirections = List(84) { i ->
+    val angle = (i.toDouble() / 84.0) * 2.0 * PI + (i % 5) * 0.015
+    Offset(cos(angle).toFloat(), sin(angle).toFloat())
+}
+
 // Slant the complete reading, not the glyphs inside COUI’s fixed-width rolling cells.
 private val nitroReadoutSlant = Modifier.drawWithCache {
     val slope = 0.22f
@@ -248,14 +257,14 @@ internal fun DeviceGaugeBoostOverlay(
                     if (burstIntensity > 0.03f) {
                         val rayCount = 64
                         for (i in 0 until rayCount) {
-                            val angle = (i.toDouble() / rayCount.toDouble()) * 2.0 * PI + (i % 3) * 0.02
+                            val direction = sustainedRayDirections[i]
                             val phase = ((p * (2.2f + (i % 4) * 0.45f) + i * 0.13f) % 1f)
                             val expPhase = phase.pow(2.0f)
                             val innerR = maxR * (0.14f + expPhase * 0.60f)
                             val len = maxR * (0.10f + expPhase * 0.30f)
                             val outerR = (innerR + len).coerceAtMost(maxR * 1.15f)
-                            val cosA = cos(angle).toFloat()
-                            val sinA = sin(angle).toFloat()
+                            val cosA = direction.x
+                            val sinA = direction.y
                             val startPt = Offset(cx + cosA * innerR, cy + sinA * innerR)
                             val endPt = Offset(cx + cosA * outerR, cy + sinA * outerR)
                             val c = if (i % 2 == 0) Color(0xFFFF5500) else Color(0xFFFFCC33)
@@ -298,15 +307,15 @@ internal fun DeviceGaugeBoostOverlay(
                     // Style 1 ("warp"): 84 layered exponential 3D hyperspace streaks with hot white cores
                     val rayCount = 84
                     for (i in 0 until rayCount) {
-                        val angle = (i.toDouble() / rayCount.toDouble()) * 2.0 * PI + (i % 5) * 0.015
+                        val direction = warpRayDirections[i]
                         val speedMul = 1f + (i % 6) * 0.2f
                         val phase = ((turns * speedMul + i * 0.113f) % 1f)
                         val expPhase = phase.pow(2.15f)
                         val innerR = maxR * (0.14f + expPhase * 0.58f)
                         val streakLen = maxR * (0.09f + expPhase * 0.34f)
                         val outerR = (innerR + streakLen).coerceAtMost(maxR * 1.15f)
-                        val cosA = cos(angle).toFloat()
-                        val sinA = sin(angle).toFloat()
+                        val cosA = direction.x
+                        val sinA = direction.y
                         val startPt = Offset(cx + cosA * innerR, cy + sinA * innerR)
                         val endPt = Offset(cx + cosA * outerR, cy + sinA * outerR)
                         val rayColor = when (i % 4) {

@@ -5,16 +5,23 @@ package io.github.lswlc33.zeehocoui.ui.home
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -22,6 +29,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -29,6 +49,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
 import io.github.lswlc33.zeehocoui.resources.*
@@ -183,33 +204,105 @@ fun HomeVehicleHeroCard(
     platformMedia: @Composable BoxScope.() -> Unit = {},
 ) {
     surface(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(contentGap)) {
-            HomeVehicleStatusRow(model, hideSeatStatus = hideSeatStatus, anomalyLabel = anomalyLabel, onAnomalyClick = onAnomalyClick)
-            Box(Modifier.fillMaxWidth().height(stageHeight)) {
-                platformMedia()
-                // The readouts centre in the band above the tire strip, so their top and bottom
-                // margins stay equal whether or not the vehicle reports tire telemetry.
-                Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxWidth().weight(1f)) {
-                        HomeVehicleReadouts(model, Modifier.align(Alignment.Center)
-                            .heightIn(max = readoutHeight).fillMaxHeight(), onPrimaryMetricClick, onBatterySettings)
+        val chargingPhase = if (model.charging) {
+            rememberInfiniteTransition(label = "home_charging").animateFloat(
+                initialValue = 0f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(2_800, easing = LinearEasing)),
+                label = "home_charging_phase",
+            )
+        } else null
+        Box(Modifier.fillMaxWidth()) {
+            if (chargingPhase != null) {
+                Box(Modifier.matchParentSize().homeChargingGlow(chargingPhase))
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(contentGap)) {
+                HomeVehicleStatusRow(model, hideSeatStatus = hideSeatStatus, anomalyLabel = anomalyLabel, onAnomalyClick = onAnomalyClick)
+                Box(Modifier.fillMaxWidth().height(stageHeight)) {
+                    platformMedia()
+                    // The readouts centre in the band above the tire strip, so their top and bottom
+                    // margins stay equal whether or not the vehicle reports tire telemetry.
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxWidth().weight(1f)) {
+                            HomeVehicleReadouts(model, Modifier.align(Alignment.Center)
+                                .heightIn(max = readoutHeight).fillMaxHeight(), onPrimaryMetricClick, onBatterySettings)
+                        }
+                        // Tire readings live between the readouts and the charge bar, left and right,
+                        // instead of sitting on top of the wheels.
+                        Box(Modifier.fillMaxWidth().animateContentSize(
+                            animationSpec = tween(HOME_HERO_TIRE_MOTION_MILLIS, easing = FastOutSlowInEasing),
+                            alignment = Alignment.BottomCenter,
+                        )) { tireStrip?.invoke(this) }
                     }
-                    // Tire readings live between the readouts and the charge bar, left and right,
-                    // instead of sitting on top of the wheels.
-                    Box(Modifier.fillMaxWidth().animateContentSize(
-                        animationSpec = tween(HOME_HERO_TIRE_MOTION_MILLIS, easing = FastOutSlowInEasing),
-                        alignment = Alignment.BottomCenter,
-                    )) { tireStrip?.invoke(this) }
+                }
+                Box(Modifier.fillMaxWidth().height(6.dp)) {
+                    model.validSoc?.let { soc ->
+                        val colors = COUITheme.colorScheme
+                        val tint = if (!model.charging && soc < 30.0) colors.error else colors.primary
+                        val progress = (soc / 100.0).toFloat()
+                        Box(Modifier.fillMaxSize().homeResultReveal().progressSemantics(progress)
+                            .homeBatteryBar(progress, tint, colors.divider, chargingPhase))
+                    }
+                }
+                HomeVehicleMeta(model)
+            }
+        }
+    }
+}
+
+private fun Modifier.homeChargingGlow(phase: State<Float>) = drawWithCache {
+    val origin = Offset(size.width / 2f, 0f)
+    val radius = minOf(size.width * 0.48f, size.height * 0.80f)
+    val cyan = Color(0xFF24DDF1)
+    val haze = Brush.radialGradient(
+        0f to cyan.copy(alpha = 0.18f), 0.42f to cyan.copy(alpha = 0.08f),
+        1f to cyan.copy(alpha = 0f), center = origin, radius = radius,
+    )
+    val wave = Brush.radialGradient(
+        0f to cyan.copy(alpha = 0f), 0.24f to cyan.copy(alpha = 0.035f),
+        0.57f to cyan.copy(alpha = 0.15f), 1f to cyan.copy(alpha = 0f),
+        center = origin, radius = radius,
+    )
+    onDrawBehind {
+        val travel = ((phase.value - 0.03f) / 0.80f).coerceIn(0f, 1f)
+        val fade = (travel / 0.24f).coerceAtMost(1f) * ((1f - travel) / 0.55f).coerceAtMost(1f)
+        clipRect {
+            scale(1f, 0.62f, pivot = origin) { drawCircle(haze, radius, origin) }
+            if (fade > 0f) {
+                val spread = 0.30f + 0.98f * FastOutSlowInEasing.transform(travel)
+                scale(spread, spread * 0.73f, pivot = origin) {
+                    drawCircle(wave, radius, origin, alpha = fade)
                 }
             }
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
-                model.validSoc?.let { soc ->
-                    val tint = if (!model.charging && soc < 30.0) COUITheme.colorScheme.error else COUITheme.colorScheme.primary
-                    LinearProgressIndicator(progress = (soc / 100.0).toFloat(), modifier = Modifier.fillMaxSize().homeResultReveal(), height = 6.dp,
-                        colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = tint))
+        }
+    }
+}
+
+private fun Modifier.homeBatteryBar(progress: Float, tint: Color, track: Color, phase: State<Float>?) = drawWithCache {
+    val radius = size.height / 2f
+    val width = size.width * progress
+    val left = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
+    val fill = Path().apply {
+        addRoundRect(RoundRect(Rect(left, 0f, left + width, size.height), CornerRadius(minOf(radius, width / 2f))))
+    }
+    val halo = width * 0.30f
+    val sweep = if (phase != null && halo > 0f) Brush.horizontalGradient(
+        0f to Color.White.copy(alpha = 0f), 0.45f to Color.White.copy(alpha = 0.085f),
+        0.67f to Color.White.copy(alpha = 0.17f), 1f to Color.White.copy(alpha = 0f),
+        startX = -halo, endX = halo,
+    ) else null
+    onDrawBehind {
+        drawRoundRect(track, cornerRadius = CornerRadius(radius))
+        if (width > 0f) drawPath(fill, tint)
+        if (phase != null && sweep != null) {
+            val travel = ((phase.value - 0.22f) / 0.58f).coerceIn(0f, 1f)
+            if (travel > 0f && travel < 1f) {
+                val x = left - halo + (width + 2f * halo) * travel
+                clipPath(fill) {
+                    translate(left = x) {
+                        drawRect(sweep, topLeft = Offset(-halo, 0f), size = Size(2f * halo, size.height))
+                    }
                 }
             }
-            HomeVehicleMeta(model)
         }
     }
 }
@@ -316,31 +409,27 @@ fun HomeRideStatisticsCard(model: HomePageModel, modifier: Modifier = Modifier, 
                 }
                 if (days.isNotEmpty()) {
                     val peak = trend.peakKm ?: 0.0
-                    Row(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp).heightIn(min = 40.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
-                        days.forEachIndexed { index, day ->
-                            key(day.label) {
-                                val mileage = day.mileageKm?.takeIf { it.isFinite() && it >= 0.0 }
-                                val isPeak = mileage != null && mileage == trend.peakKm
-                                val description = if (mileage == null) stringResource(Res.string.home_shared_ride_day_missing, day.label)
-                                    else stringResource(Res.string.home_shared_ride_day_distance, day.label, homeSharedNumber(mileage))
-                                val reading = if (isPeak) stringResource(Res.string.home_shared_ride_peak, description) else description
-                                val color = when {
-                                    mileage == null -> COUITheme.colorScheme.labelTertiary.copy(alpha = 0.35f)
-                                    isPeak -> COUITheme.colorScheme.primary
-                                    index == days.lastIndex -> COUITheme.colorScheme.primary.copy(alpha = 0.72f)
-                                    else -> COUITheme.colorScheme.primary.copy(alpha = 0.4f)
-                                }
-                                Box(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = reading }, contentAlignment = Alignment.BottomCenter) {
-                                    val targetHeight = homeRideBarHeightFraction(mileage, peak)
-                                    val height = remember(mileage != null) { Animatable(if (mileage == null) targetHeight else 0f) }
-                                    LaunchedEffect(height, targetHeight) {
-                                        height.animateTo(targetHeight, tween(260, easing = FastOutSlowInEasing))
-                                    }
-                                    Box(Modifier.fillMaxWidth().fillMaxHeight(height.value)
-                                        .clip(RoundedCornerShape(6.dp)).background(color))
-                                }
-                            }
+                    val barTargets = days.map { homeRideBarHeightFraction(it.mileageKm?.takeIf { value -> value.isFinite() && value >= 0.0 }, peak) }
+                    val barProgress = remember(days, peak) { Animatable(0f) }
+                    LaunchedEffect(barProgress) { barProgress.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
+                    val barColors = days.mapIndexed { index, day ->
+                        val mileage = day.mileageKm?.takeIf { it.isFinite() && it >= 0.0 }
+                        when { mileage == null -> COUITheme.colorScheme.labelTertiary.copy(alpha = 0.35f); mileage == trend.peakKm -> COUITheme.colorScheme.primary; index == days.lastIndex -> COUITheme.colorScheme.primary.copy(alpha = 0.72f); else -> COUITheme.colorScheme.primary.copy(alpha = 0.4f) }
+                    }
+                    val descriptions = days.map { day ->
+                        val mileage = day.mileageKm?.takeIf { it.isFinite() && it >= 0.0 }
+                        if (mileage == null) stringResource(Res.string.home_shared_ride_day_missing, day.label)
+                        else stringResource(Res.string.home_shared_ride_day_distance, day.label, homeSharedNumber(mileage))
+                    }
+                    Canvas(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp).heightIn(min = 40.dp).semantics {
+                        contentDescription = descriptions.joinToString("; ")
+                    }) {
+                        val slot = size.width / days.size
+                        val barWidth = (slot - 4.dp.toPx()).coerceAtLeast(1f)
+                        days.indices.forEach { index ->
+                            val target = barTargets[index] * if (days[index].mileageKm?.let { it.isFinite() && it >= 0.0 } != true) 1f else barProgress.value
+                            val barHeight = size.height * target
+                            drawRoundRect(barColors[index], Offset(index * slot + (slot - barWidth) / 2f, size.height - barHeight), Size(barWidth, barHeight), CornerRadius(6.dp.toPx()))
                         }
                     }
                 }

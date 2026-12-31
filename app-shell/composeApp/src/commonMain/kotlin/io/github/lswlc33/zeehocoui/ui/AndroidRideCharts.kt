@@ -68,8 +68,10 @@ internal fun AndroidRideDualChart(
     )
     val a = remember(first, firstUnit, bounds) { window(first, firstUnit) }
     val b = remember(second, secondUnit, bounds) { window(second, secondUnit) }
-    val aSegments = remember(a) { androidRideChartSegments(a) }
-    val bSegments = remember(b) { androidRideChartSegments(b) }
+    var width by remember { mutableFloatStateOf(1f) }
+    var height by remember { mutableFloatStateOf(1f) }
+    val aSegments = remember(a, width) { androidRideChartSegments(a).map { androidRideChartDecimateSegment(it, width.toInt()) } }
+    val bSegments = remember(b, width) { androidRideChartSegments(b).map { androidRideChartDecimateSegment(it, width.toInt()) } }
     val aValid = remember(a) { a.filter { it.value?.isFinite() == true } }
     val bValid = remember(b) { b.filter { it.value?.isFinite() == true } }
     val aPath = remember { Path() }
@@ -79,8 +81,6 @@ internal fun AndroidRideDualChart(
     var selected by (cursor ?: remember(a, b, bounds) { mutableStateOf<Long?>(null) })
     val selectedTime = selected?.takeIf { from != null && to != null && it in from..to }
     val haptic = rememberCouiHaptic()
-    var width by remember { mutableFloatStateOf(1f) }
-    var height by remember { mutableFloatStateOf(1f) }
     val density = LocalDensity.current
     val hitTolerancePx = with(density) { 24.dp.toPx() }
     val verticalPaddingPx = with(density) { 8.dp.toPx() }
