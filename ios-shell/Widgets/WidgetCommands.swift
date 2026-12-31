@@ -114,7 +114,7 @@ struct ZeehoOpenControlIntent: OpenIntent {
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
     @Parameter(title: "动作 · Action") var target: ZeehoWidgetCommand
-    @Parameter(title: "车辆 · Vehicle") var ownerID: String
+    @Parameter(title: "车辆 · Vehicle") var ownerID: String?
 
     init() {}
 
@@ -124,7 +124,8 @@ struct ZeehoOpenControlIntent: OpenIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        .result(dialog: target.requestConfirmation(ownerID: ownerID))
+        guard let ownerID else { return .result(dialog: ZeehoWidgetCommand.unavailable) }
+        return .result(dialog: target.requestConfirmation(ownerID: ownerID))
     }
 }
 

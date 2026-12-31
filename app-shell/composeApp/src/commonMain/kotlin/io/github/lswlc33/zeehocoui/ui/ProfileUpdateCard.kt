@@ -63,19 +63,14 @@ internal fun ProfileUpdateCard(
                     enabled = !readOnly && !model.busy && actions.selectSource != null,
                     onClick = { overlays.choosing = true },
                 ) }
-                item {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { uriHandler.openUri("https://zhb.xn--fiqz59cpva341l.top/") },
-                            modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(), materialBackdrop = false) {
-                            Text(stringResource(Res.string.profile_update_official_site))
-                        }
-                        Button(onClick = { uriHandler.openUri("https://github.com/lswlc33/zeeho-dashboard-next") },
-                            modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(), materialBackdrop = false) {
-                            Text(stringResource(Res.string.profile_update_source_repository))
-                        }
-                    }
-                }
+                item { ArrowPreference(
+                    title = stringResource(Res.string.profile_update_official_site),
+                    onClick = { uriHandler.openUri("https://zhb.xn--fiqz59cpva341l.top/") },
+                ) }
+                item { ArrowPreference(
+                    title = stringResource(Res.string.profile_update_source_repository),
+                    onClick = { uriHandler.openUri("https://github.com/lswlc33/zeeho-dashboard-next") },
+                ) }
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {

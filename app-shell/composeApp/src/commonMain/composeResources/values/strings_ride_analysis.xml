@@ -1,7 +1,0 @@
-<resources>
-    <string name="ride_analysis_per100">Events per 100 km</string>
-    <string name="ride_analysis_soc_hint">Requires positive mileage and a continuous drop in battery level without any increases.</string>
-    <string name="ride_analysis_bands">Time by speed (km/h)</string>
-    <string name="ride_analysis_motion">Moving %1$s · Stopped %2$s</string>
-    <string name="ride_analysis_basis">Based on %1$s min of samples. Each speed is held until the next reading. Gaps and intervals over 5 min are excluded.</string>
-</resources>

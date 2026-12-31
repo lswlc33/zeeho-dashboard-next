@@ -1,7 +1,0 @@
-<resources>
-    <string name="ride_analysis_per100">每百公里驾驶次数</string>
-    <string name="ride_analysis_soc_hint">需要有效里程和连续的电量采样，电量未下降或中途回升时不计算。</string>
-    <string name="ride_analysis_bands">速度区间时长占比（km/h）</string>
-    <string name="ride_analysis_motion">行驶 %1$s · 静止 %2$s</string>
-    <string name="ride_analysis_basis">有效采样 %1$s 分钟。按前一个采样点的速度估算时长，排除缺测及超过 5 分钟的间隔。</string>
-</resources>
