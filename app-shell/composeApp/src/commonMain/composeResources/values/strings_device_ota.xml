@@ -1,0 +1,6 @@
+<resources>
+    <string name="ota_remove_question">Unsubscribe from “%1$s”? You can add this source again later.</string>
+    <string name="ota_flash_port">Flash port</string>
+    <string name="ota_port_reset">Reset to default</string>
+    <string name="ota_port_invalid">Enter a port from 1 to 65535.</string>
+</resources>

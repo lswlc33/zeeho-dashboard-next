@@ -1,0 +1,18 @@
+// Opt-in only. Keep the ordinary launcher and use a separate package and output directory.
+beforeProject { project ->
+    if (project.path == ':webnext') {
+        project.layout.buildDirectory.set(new File(project.rootDir, 'build/empty-first-run/webnext'))
+        project.pluginManager.withPlugin('com.android.application') {
+            def components = project.extensions.getByName('androidComponents')
+            components.finalizeDsl { dsl ->
+                dsl.buildTypes.debug.applicationIdSuffix = '.emptyfirstrun20261130'
+                dsl.sourceSets.debug.manifest.srcFile(new File(project.rootDir.parentFile, 'test/coui-empty-first-run/AndroidManifest.xml'))
+            }
+            components.onVariants(components.selector().withBuildType('debug')) { variant ->
+                if (variant.applicationId.get() != 'io.github.lswlc33.zeehocoui.emptyfirstrun20261130') {
+                    throw new GradleException('Use coui-empty-first-run.init.gradle by itself')
+                }
+            }
+        }
+    }
+}

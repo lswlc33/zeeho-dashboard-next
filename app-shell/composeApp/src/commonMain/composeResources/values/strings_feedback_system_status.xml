@@ -1,0 +1,8 @@
+<resources>
+    <string name="feedback_system_status_reading">Reading current background status…</string>
+    <string name="feedback_system_status_waiting_focus">Status will be read when the app is focused.</string>
+    <string name="feedback_system_status_unreadable">Not readable by this app</string>
+    <string name="feedback_system_status_schedule_read_error">Android could not read the scheduled monitor job.</string>
+    <string name="feedback_system_status_root_read_error">Supervisor status could not be read</string>
+    <string name="feedback_system_status_root_read_error_detail">ROOT authorisation, verified connection, and watch policy are unavailable until the status read succeeds.</string>
+</resources>

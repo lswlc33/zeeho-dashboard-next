@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_feedback_update_check_only">Official app release information only. This test package cannot install it.</string>
+    <string name="profile_feedback_signed">Signed in</string>
+    <string name="profile_feedback_unsigned">Not signed in</string>
+    <string name="profile_feedback_active">Active tasks · Incomplete</string>
+    <string name="profile_feedback_active_done">Active tasks · Complete</string>
+    <string name="profile_feedback_passive">Passive tasks · Incomplete</string>
+    <string name="profile_feedback_passive_done">Passive tasks · Complete</string>
+    <string name="profile_feedback_points">%1$s points</string>
+    <string name="profile_feedback_task_run">Complete</string>
+    <string name="profile_feedback_task_read">Task status refreshed</string>
+    <string name="profile_feedback_log_clear">Clear this account log</string>
+    <string name="profile_feedback_blind_claimed">Claimed today</string>
+    <string name="profile_feedback_blind_claimed_hint">The local record shows this account has already handled the box today.</string>
+    <string name="profile_feedback_blind_ready">Ready to claim</string>
+    <string name="profile_feedback_blind_ready_hint">Today is a 30-day sign-in milestone. Claiming requires confirmation and a fresh eligibility check.</string>
+    <string name="profile_feedback_blind_remaining">Sign in for %1$d more days</string>
+    <string name="profile_feedback_blind_estimate">%1$d consecutive days · Estimated claim date %2$s if the streak continues.</string>
+    <string name="profile_feedback_blind_waiting_hint">Keep signing in daily; a broken streak resets the estimate.</string>
+</resources>

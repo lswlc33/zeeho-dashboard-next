@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="phone_login_captcha_refresh">Refresh puzzle</string>
+    <string name="phone_login_captcha_hint">Slide the puzzle piece into the gap, then submit to send an SMS code.</string>
+    <string name="phone_login_captcha_image">Official image verification puzzle</string>
+    <string name="phone_login_captcha_position">Adjust puzzle position</string>
+    <string name="phone_login_step_left">Move left one step</string>
+    <string name="phone_login_step_right">Move right one step</string>
+    <string name="phone_login_position_value">Position %1$d of %2$d</string>
+    <string name="phone_login_captcha_drag">Drag to align the puzzle</string>
+    <string name="phone_login_captcha_send_hint">Submitting this puzzle requests an SMS code. Keyboard arrows or accessibility controls can adjust the position after you choose Adjust.</string>
+    <string name="phone_login_adjust">Adjust precisely</string>
+    <string name="phone_login_submit_captcha_sms">Submit puzzle and send SMS</string>
+    <string name="phone_login_resend_countdown">Request again in %1$d s</string>
+    <string name="phone_login_resend">Get a new puzzle to resend SMS</string>
+    <string name="phone_login_sms_code">SMS verification code</string>
+    <string name="phone_login_sms_placeholder">Enter the SMS code</string>
+    <string name="phone_login_submit">Log in and verify account</string>
+    <string name="phone_login_loading_captcha">Loading puzzle…</string>
+    <string name="phone_login_sending_sms">Sending SMS…</string>
+    <string name="phone_login_logging_in">Logging in…</string>
+    <string name="phone_login_verifying">Verifying account and vehicles…</string>
+    <string name="phone_login_phone_invalid">Enter a valid 11-digit mainland China mobile number.</string>
+    <string name="phone_login_code_invalid">Enter the 4–8 digit SMS code.</string>
+    <string name="phone_login_captcha_failed">Could not load the official puzzle. Please request a new one.</string>
+    <string name="phone_login_track_invalid">Adjust the puzzle again before submitting.</string>
+    <string name="phone_login_sms_sent">SMS sent. Enter the code to log in and verify the account.</string>
+    <string name="phone_login_sms_failed">The SMS request was not confirmed. Wait before requesting a new puzzle; a request already sent may still take effect.</string>
+    <string name="phone_login_login_failed">Login failed. Check the SMS code and try again.</string>
+    <string name="phone_login_no_token">The login response contained no valid access token. The account was not added.</string>
+    <string name="phone_login_verify_failed">Account verification failed. The account was not added.</string>
+    <string name="phone_login_timeout">The request timed out. It will not be retried automatically. An SMS or login request already sent may still take effect.</string>
+    <string name="phone_login_cancelled">Stopped waiting for this request. An SMS or login request already sent may still take effect; nothing will be retried automatically.</string>
+    <string name="phone_login_cancel_hint">Cancel stops waiting and discards late replies. It cannot undo an SMS or login request already sent.</string>
+    <string name="phone_login_unavailable">Phone login is unavailable on this host. You can still add an account using a token.</string>
+    <string name="phone_login_save_uncertain">Stopped waiting for verification or saving. Check the account list before trying again; a save already in progress may finish.</string>
+</resources>

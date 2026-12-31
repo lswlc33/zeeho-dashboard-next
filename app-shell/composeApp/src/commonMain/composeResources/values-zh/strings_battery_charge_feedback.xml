@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_charge_eta_at">预计 %1$s 充满</string>
+    <string name="battery_charge_elapsed">充电中，已充时间 %1$s</string>
+    <string name="battery_charge_minutes">%1$d 分</string>
+    <string name="battery_charge_hours">%1$d 小时</string>
+    <string name="battery_charge_hours_minutes">%1$d 小时 %2$d 分</string>
+    <string name="battery_charge_duration">充电时长</string>
+    <string name="battery_charge_samples">采样点</string>
+    <string name="battery_charge_samples_value">%1$d 条 · 跨度 %2$s</string>
+    <string name="battery_charge_curve">本段电量曲线</string>
+</resources>

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>$(DEVELOPMENT_LANGUAGE)</string>
+    <key>CFBundleDisplayName</key><string>几何面板</string>
+    <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+    <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>NSSupportsLiveActivities</key><true/>
+    <key>ZeehoAppGroupIdentifier</key><string>group.io.github.lswlc33.zeehocoui.ios</string>
+    <key>ZeehoScreenCastExtensionBundleIdentifier</key><string>io.github.lswlc33.zeehocoui.ios.broadcast</string>
+    <key>NSLocalNetworkUsageDescription</key><string>用于在本地网络向已连接的车机发送屏幕画面。</string>
+    <key>ZeehoWidgetKeychainAccessGroup</key><string>$(AppIdentifierPrefix)io.github.lswlc33.zeehocoui.widgets</string>
+    <key>ZeehoLegacyPrivateKeychainAccessGroup</key><string>$(AppIdentifierPrefix)io.github.lswlc33.zeehocoui.private</string>
+    <key>CFBundleURLTypes</key><array><dict>
+        <key>CFBundleURLName</key><string>io.github.lswlc33.zeehocoui.ios</string>
+        <key>CFBundleURLSchemes</key><array><string>zeehocoui</string></array>
+    </dict></array>
+    <key>NSBluetoothAlwaysUsageDescription</key><string>Connect to explicitly paired vehicle Bluetooth devices and handlebar controls.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>用于在地图上定位当前位置、读取已连接的车机 Wi-Fi，以及在开启后台保活时持续更新车况与实时活动。</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>仅在您开启「后台定位保活」后使用低功耗定位保持后台运行，用于充电期间持续记录电池数据、计算健康度与更新实时活动。</string>
+    <key>UIBackgroundModes</key><array><string>bluetooth-central</string><string>audio</string><string>location</string></array>
+    <key>LSRequiresIPhoneOS</key><true/>
+    <key>CADisableMinimumFrameDurationOnPhone</key><true/>
+    <key>UIApplicationSceneManifest</key>
+    <dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+    <key>UILaunchScreen</key><dict/>
+    <key>UISupportedInterfaceOrientations</key>
+    <array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+</dict>
+</plist>

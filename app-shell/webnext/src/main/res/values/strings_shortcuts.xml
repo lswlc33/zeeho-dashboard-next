@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launcher_shortcut_title">桌面车控确认</string>
+    <string name="launcher_shortcut_find">寻车</string>
+    <string name="launcher_shortcut_horn">喇叭</string>
+    <string name="launcher_shortcut_lock_control">开关锁</string>
+    <string name="launcher_shortcut_lock">锁车</string>
+    <string name="launcher_shortcut_unlock">解锁</string>
+    <string name="launcher_shortcut_seat">开座桶</string>
+    <string name="launcher_shortcut_back">返回面板</string>
+    <string name="launcher_shortcut_preparing">正在核对当前账号与车辆…</string>
+    <string name="launcher_shortcut_sending">正在提交请求，离开本页不会自动重发。</string>
+    <string name="launcher_shortcut_unavailable">当前车辆或登录状态不支持此操作，请返回面板核对。</string>
+    <string name="launcher_shortcut_retired">请使用应用图标的新快捷方式，进入应用后确认操作。</string>
+    <string name="launcher_shortcut_unnamed_account">当前登录账号</string>
+    <string name="launcher_shortcut_vehicle">当前车辆</string>
+    <string name="launcher_shortcut_lock_unknown">锁状态未知，无法判断锁车或解锁。请先返回面板刷新车况。</string>
+</resources>

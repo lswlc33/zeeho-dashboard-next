@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 浅色系统：启动窗口与页面同底色。原来没有 windowBackground，冷启动/窗口重现时
+         先画框架默认浅底，深色主题用户会看到一次白闪；由 values-night 覆盖为 page_dark 后一致。 -->
+    <style name="Theme.ZeehoCoui" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page_light</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowSoftInputMode">adjustResize</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

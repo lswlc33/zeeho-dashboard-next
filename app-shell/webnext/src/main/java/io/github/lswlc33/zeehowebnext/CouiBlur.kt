@@ -1,0 +1,167 @@
+// COUI page recipe: suqi8/coui 550c1c5, Apache-2.0.
+package io.github.lswlc33.zeehowebnext
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.graphics.Color
+import io.github.suqi8.coui.kmp.blur.Backdrop
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
+import io.github.suqi8.coui.kmp.blur.MaterialBlendMode
+import io.github.suqi8.coui.kmp.blur.MaterialBlurStyle
+import io.github.suqi8.coui.kmp.blur.ViewBlurStyle
+import io.github.suqi8.coui.kmp.blur.couiMaterialBlur
+import io.github.suqi8.coui.kmp.blur.couiViewBlur
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
+import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
+import io.github.suqi8.coui.kmp.effect.MaterialBackdropProvider
+import io.github.suqi8.coui.kmp.effect.MaterialBackdropSpec
+import io.github.suqi8.coui.kmp.effect.MaterialBlurBlendMode
+import io.github.suqi8.coui.kmp.effect.MaterialBlurProvider
+import io.github.suqi8.coui.kmp.effect.MaterialBlurSpec
+import io.github.suqi8.coui.kmp.theme.COUITheme
+
+/** Whether the COUI 17 material blur is used at all (wire it to a user setting). */
+val LocalCouiBlurEnabled = staticCompositionLocalOf { true }
+
+/**
+ * The backdrop recording the current page, provided by [CouiPageScaffold] so dialogs, sheets and
+ * menus opened from the page can blur it.
+ */
+val LocalPageBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
+
+/** Records the visible page base as well as its content, including a stationary wallpaper underlay. */
+@Composable
+fun rememberPageBackdrop(
+    underlay: Backdrop? = null,
+    coordinates: () -> LayoutCoordinates? = { null },
+): LayerBackdrop? {
+    if (!LocalCouiBlurEnabled.current || !isRuntimeShaderSupported()) return null
+    val background = COUITheme.colorScheme.backgroundWithCard
+    return rememberLayerBackdrop {
+        drawRect(background)
+        // The wallpaper is a sibling, so drawContent alone cannot capture it. Use the backdrop
+        // API to align its coordinates during pager motion; never record a layer containing us.
+        if (underlay != null) {
+            with(underlay) { drawBackdrop(this@rememberLayerBackdrop, coordinates()) }
+        }
+        drawContent()
+    }
+}
+
+/**
+ * Bridges a backdrop to coui-ui's `LocalMaterialBackdrop` (buttons, floating bars, FAB, toolbar).
+ * The backdrop must record what is behind those elements, never the elements themselves.
+ */
+@Composable
+fun rememberMaterialBackdropProvider(backdrop: Backdrop?): MaterialBackdropProvider? {
+    val active = LocalCouiBlurEnabled.current && backdrop != null && isRuntimeShaderSupported()
+    return remember(backdrop, active) {
+        if (active) {
+            MaterialBackdropProvider { spec, shape ->
+                Modifier.couiViewBlur(backdrop = backdrop, style = spec.toViewBlurStyle(), shape = shape)
+            }
+        } else {
+            null
+        }
+    }
+}
+
+/** Bridges a backdrop to coui-ui's `LocalPopupMaterialBlur` (dropdowns, list popups, context menus). */
+@Composable
+fun rememberPopupMaterialBlur(backdrop: Backdrop?): MaterialBlurProvider? {
+    val active = LocalCouiBlurEnabled.current && backdrop != null && isRuntimeShaderSupported()
+    return remember(backdrop, active) {
+        if (active) {
+            MaterialBlurProvider { spec, shape ->
+                Modifier.couiMaterialBlur(backdrop = backdrop, style = spec.toMaterialBlurStyle(), shape = shape)
+            }
+        } else {
+            null
+        }
+    }
+}
+
+/**
+ * The COUI 17 blurred panel of a dialog or bottom sheet: pass [backgroundModifier] and
+ * [backgroundColor] to the component's `backgroundModifier` / `backgroundColor`.
+ */
+@Immutable
+class PanelBlur(val backgroundModifier: Modifier, val backgroundColor: Color)
+
+/**
+ * Returns the panel blur for the page behind, or null (keep the opaque surface).
+ *
+ * @param style e.g. `MaterialBlurDefaults::dialog` or `MaterialBlurDefaults::bottomSheet`.
+ */
+@Composable
+fun panelBlur(style: (isDark: Boolean) -> MaterialBlurStyle): PanelBlur? {
+    val backdrop = LocalPageBackdrop.current
+    if (!LocalCouiBlurEnabled.current || backdrop == null || !isRuntimeShaderSupported()) return null
+    return PanelBlur(
+        backgroundModifier = Modifier.couiMaterialBlur(
+            backdrop = backdrop,
+            style = style(COUITheme.colorScheme.isDark),
+        ),
+        backgroundColor = Color.Transparent,
+    )
+}
+
+private fun MaterialBackdropSpec.toViewBlurStyle(): ViewBlurStyle = ViewBlurStyle(
+    blurRadiusPx = blurRadiusPx,
+    layer1 = layer1,
+    mode1 = mode1,
+    layer2 = layer2,
+    mode2 = mode2,
+)
+
+private fun MaterialBlurSpec.toMaterialBlurStyle(): MaterialBlurStyle = MaterialBlurStyle(
+    blurRadiusPx = blurRadiusPx,
+    mixColor = mixColor,
+    blendColor = blendColor,
+    blendMode = when (blendMode) {
+        MaterialBlurBlendMode.Overlay -> MaterialBlendMode.Overlay
+        MaterialBlurBlendMode.ColorDodge -> MaterialBlendMode.ColorDodge
+        MaterialBlurBlendMode.GlowOverlay -> MaterialBlendMode.GlowOverlay
+        MaterialBlurBlendMode.GlowColorDodge -> MaterialBlendMode.GlowColorDodge
+    },
+)
+
+/**
+ * 根 Scaffold 的 content 内使用：只录制导航内容，悬浮导航在其同级采样。
+ * 根 Scaffold/popup host 必须留在本容器外，不能把 LocalPopupMaterialBlur 提供到根
+ * Scaffold 上方，否则 COUI 2.1.0 会把根 host 判作处于录制层内并禁用菜单模糊。
+ * 子页面仍通过自己的 CouiPageScaffold 为弹层录制内容，不依赖外壳 backdrop。
+ */
+@Composable
+internal fun CouiNavigationMaterialHost(
+    navigationBar: @Composable BoxScope.() -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val backdrop = rememberPageBackdrop()
+    val material = rememberMaterialBackdropProvider(backdrop)
+    val popup = rememberPopupMaterialBlur(backdrop)
+    Box(modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+            CompositionLocalProvider(LocalMaterialBackdrop provides null) { content() }
+        }
+        CompositionLocalProvider(
+            LocalPageBackdrop provides backdrop,
+            LocalMaterialBackdrop provides material,
+            LocalPopupMaterialBlur provides popup,
+        ) {
+            Box(Modifier.fillMaxSize(), content = navigationBar)
+        }
+    }
+}

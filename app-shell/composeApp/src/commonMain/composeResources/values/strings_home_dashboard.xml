@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_dashboard_horn">Find vehicle</string>
+    <string name="home_dashboard_unlock">Unlock</string>
+    <string name="home_dashboard_lock">Lock</string>
+    <string name="home_dashboard_seat">Open seat</string>
+    <string name="home_dashboard_location">Parking location</string>
+    <string name="home_dashboard_location_hidden">Location hidden</string>
+    <string name="home_dashboard_nearby_present">Your vehicle is nearby\n%1$d dBm</string>
+    <string name="home_dashboard_location_unknown">Location unavailable</string>
+    <string name="home_dashboard_show_location">Show location</string>
+    <string name="home_dashboard_hide_location">Hide location</string>
+    <string name="home_dashboard_charge_power">Charging power</string>
+    <string name="home_dashboard_temperature">Temperature</string>
+    <string name="home_dashboard_charge_current">Charging current</string>
+    <string name="home_dashboard_vehicle_art">Vehicle</string>
+    <string name="home_dashboard_syncing">Syncing vehicle data…</string>
+    <string name="home_dashboard_front_tire">Front tire</string>
+    <string name="home_dashboard_rear_tire">Rear tire</string>
+    <string name="home_dashboard_front_tire_alert">Front tire warning. Check before riding.</string>
+    <string name="home_dashboard_rear_tire_alert">Rear tire warning. Check before riding.</string>
+    <string name="home_dashboard_view_alert">View</string>
+    <string name="home_dashboard_voltage">Voltage</string>
+    <string name="home_dashboard_preview_notice">No account added. You’re viewing sample data. Add an account in Settings at the top right.</string>
+    <string name="home_dashboard_charging">Charging</string>
+    <string name="home_dashboard_charging_duration">Charging · 46 min</string>
+    <string name="home_dashboard_preview_eta">Full around %1$s</string>
+    <string name="home_dashboard_range">Remaining range</string>
+    <string name="home_dashboard_preview_vehicle">Sample vehicle</string>
+    <string name="home_dashboard_synced_at">Synced %1$s</string>
+    <string name="home_dashboard_updated_at">%1$s updated</string>
+    <string name="home_dashboard_location_coordinates">Reported %1$s, %2$s</string>
+    <string name="home_dashboard_location_reported_at">Reported %1$s</string>
+    <string name="home_dashboard_location_altitude">Altitude %1$s m</string>
+    <string name="home_dashboard_location_missing_hint">The vehicle has not reported valid coordinates. Refresh to try again.</string>
+    <string name="home_dashboard_map_unavailable_hint">The map renderer is unavailable. The reported position remains below.</string>
+    <string name="home_dashboard_data_stale_label">Data not updated</string>
+    <string name="home_dashboard_data_stale_title">Vehicle data</string>
+    <string name="home_dashboard_data_stale_detail">The vehicle has not reported fresh data recently. Values shown may be old. Last successful report: %1$s.</string>
+    <string name="home_dashboard_data_stale_refresh">Refresh data</string>
+    <string name="home_dashboard_data_time_unknown">Unknown</string>
+
+    <string name="home_dashboard_tip">Tips: %1$s</string>
+    <string name="home_tip_range">Tap the range on Home to switch to voltage.</string>
+    <string name="home_tip_battery">Press and hold the battery level on Home to open local battery settings.</string>
+    <string name="home_tip_history">Keep background recording on for charging history and range estimates.</string>
+    <string name="home_tip_ride">Press and hold Recent ride to view your last trip.</string>
+    <string name="home_tip_parking">Tap or hold Parking location to open the full map. The eye button only shows or hides the address and map preview on Home.</string>
+    <string name="home_tip_automation">In Automation settings, turn tasks on or off for each account.</string>
+    <string name="home_tip_notifications">Keep the app running in the background to receive notifications.</string>
+    <string name="home_tip_seat">No seat sensor? Hide the seat status under Vehicle settings → Unlock and keys.</string>
+    <string name="home_tip_controller">Some models, including the AE6, support controller tuning.</string>
+    <string name="home_tip_music">When music plays, the twin gauge uses blurred album art as its background.</string>
+    <string name="home_tip_bms">Connect supported battery management boards under Vehicle settings → Connect external device.</string>
+    <string name="home_tip_nearby">When parking is hidden, the card can show Bluetooth signal strength if your vehicle is nearby.</string>
+</resources>

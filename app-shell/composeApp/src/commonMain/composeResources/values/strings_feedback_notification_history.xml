@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nh_history_filter_normal">Regular</string>
+    <string name="nh_history_filter_persistent">Persistent</string>
+    <string name="nh_history_filtered_empty">No notifications in this category.</string>
+    <string name="nh_history_error">Notification history could not be loaded.</string>
+    <string name="nh_history_unknown">Notification history status is unavailable.</string>
+    <string name="nh_history_update_count">Update count: %1$s</string>
+    <string name="nh_history_additional_note">Additional note</string>
+    <string name="nh_history_kind_ride">Ride tracking</string>
+    <string name="nh_history_kind_cast">Screen projection</string>
+    <string name="nh_history_kind_carlife">CarLife projection</string>
+    <string name="nh_history_kind_unknown">Unknown notification type</string>
+</resources>

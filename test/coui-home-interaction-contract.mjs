@@ -1,0 +1,52 @@
+// 离线编译并执行 首页实际使用的 Kotlin 纯策略；不运行 Gradle、不访问设备和真实账号。
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const sourceDir = path.join(root, 'app-shell/webnext/src/main');
+const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');
+function jar(group, artifact, version) {
+  const directory = path.join(cache, group, artifact);
+  for (const candidate of version ? [version] : readdirSync(directory).sort((a,b) => b.localeCompare(a,'en',{numeric:true}))) {
+    for (const hash of readdirSync(path.join(directory, candidate))) {
+      const file = path.join(directory, candidate, hash, artifact + '-' + candidate + '.jar');
+      if (existsSync(file)) return file;
+    }
+  }
+  throw Error('Missing cached jar: ' + artifact);
+}
+const java = path.join(process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1', 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
+assert.ok(existsSync(java), 'Missing local JDK: ' + java);
+const std = jar('org.jetbrains.kotlin', 'kotlin-stdlib', '2.4.20');
+const annotations = jar('org.jetbrains', 'annotations');
+const compiler = [jar('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.4.20'), std, annotations,
+  jar('org.jetbrains.kotlin', 'kotlin-script-runtime', '2.4.20'), jar('org.jetbrains.kotlin', 'kotlin-reflect'),
+  jar('org.jetbrains.kotlinx', 'kotlinx-coroutines-core-jvm')].join(path.delimiter);
+const temp = mkdtempSync(path.join(tmpdir(), 'coui-home-interaction-'));
+const classes = path.join(temp, 'classes'); mkdirSync(classes);
+const source = path.join(sourceDir, 'java/io/github/lswlc33/zeehowebnext/CouiHomeInteractionPolicy.kt');
+const contract = path.join(root, 'test/CouiHomeInteractionContract.kt');
+const commands = [
+  { command: java, args: ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', compiler,
+    'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-classpath', [std, annotations].join(path.delimiter), '-d', classes, source, contract] },
+  { command: java, args: ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', [classes, std].join(path.delimiter),
+    'io.github.lswlc33.zeehowebnext.CouiHomeInteractionContractKt'] },
+];
+if (process.argv[2] === '--prepare') {
+  assert.ok(process.argv[3], 'Provide the command manifest path');
+  writeFileSync(process.argv[3], JSON.stringify(commands, null, 2));
+  console.log('Prepared offline compiler commands:', process.argv[3]);
+} else {
+  try {
+    for (const {command, args} of commands) {
+      const result = spawnSync(command, args, {encoding: 'utf8', timeout: 60000, maxBuffer: 2*1024*1024});
+      if (result.error) throw result.error;
+      if (result.stdout) process.stdout.write(result.stdout);
+      if (result.stderr) process.stderr.write(result.stderr);
+      assert.equal(result.status, 0, 'Kotlin home interaction regression failed');
+    }
+  } finally { rmSync(temp, {recursive: true, force: true}); }
+}

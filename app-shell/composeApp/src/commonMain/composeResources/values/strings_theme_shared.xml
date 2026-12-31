@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_shared_title">Appearance</string>
+    <string name="theme_shared_mode">Color mode</string>
+    <string name="theme_shared_mode_system">Follow system</string>
+    <string name="theme_shared_mode_light">Light</string>
+    <string name="theme_shared_mode_dark">Dark</string>
+    <string name="theme_shared_monet">Monet colors</string>
+    <string name="theme_shared_monet_hint">Apply tonal colors to the entire interface using the selected accent.</string>
+    <string name="theme_shared_accent">Accent color</string>
+    <string name="theme_shared_accent_monet">System colors</string>
+    <string name="theme_shared_accent_blue">Blue</string>
+    <string name="theme_shared_accent_cyan">Cyan</string>
+    <string name="theme_shared_accent_teal">Teal</string>
+    <string name="theme_shared_accent_green">Green</string>
+    <string name="theme_shared_accent_lime">Lime</string>
+    <string name="theme_shared_accent_yellow">Yellow</string>
+    <string name="theme_shared_accent_orange">Orange</string>
+    <string name="theme_shared_accent_red">Red</string>
+    <string name="theme_shared_accent_pink">Pink</string>
+    <string name="theme_shared_accent_purple">Purple</string>
+</resources>

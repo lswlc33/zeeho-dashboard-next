@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vsp_live_summary">Voltage %1$s V · Temp %2$s °C</string>
+</resources>

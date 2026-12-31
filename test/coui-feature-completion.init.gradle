@@ -1,0 +1,28 @@
+// 显式 -I 才启用，验证包和测试账号数据与正式应用完全隔离。
+// app-shell: ./gradlew -I ../test/coui-feature-completion.init.gradle :webnext:assembleDebug :webnext:assembleDebugAndroidTest
+allprojects { project ->
+    if (project.path == ':webnext') {
+        project.plugins.withId('com.android.application') {
+            def probe = new File(project.rootDir.parentFile, 'test/coui-feature-completion')
+            project.android {
+                defaultConfig {
+                    testApplicationId = 'io.github.lswlc33.zeehocoui.featureprobe.test'
+                    testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.CouiFeatureCompletionInstrumentation'
+                }
+                buildTypes.debug.applicationIdSuffix = '.featureprobe'
+                sourceSets {
+                    debug {
+                        java.srcDir(new File(probe, 'debug'))
+                        kotlin.srcDir(new File(probe, 'debug'))
+                        manifest.srcFile(new File(probe, 'debug/AndroidManifest.xml'))
+                    }
+                    androidTest {
+                        java.setSrcDirs([new File(probe, 'androidTest')])
+                        kotlin.setSrcDirs([new File(probe, 'androidTest')])
+                        manifest.srcFile(new File(probe, 'androidTest/AndroidManifest.xml'))
+                    }
+                }
+            }
+        }
+    }
+}

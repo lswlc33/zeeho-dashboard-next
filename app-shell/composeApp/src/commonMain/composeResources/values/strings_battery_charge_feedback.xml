@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_charge_eta_at">Full around %1$s</string>
+    <string name="battery_charge_elapsed">Charging, %1$s elapsed</string>
+    <string name="battery_charge_minutes">%1$d min</string>
+    <string name="battery_charge_hours">%1$d h</string>
+    <string name="battery_charge_hours_minutes">%1$d h %2$d min</string>
+    <string name="battery_charge_duration">Charge time</string>
+    <string name="battery_charge_samples">Samples</string>
+    <string name="battery_charge_samples_value">%1$d · %2$s span</string>
+    <string name="battery_charge_curve">Charge curve of this session</string>
+</resources>

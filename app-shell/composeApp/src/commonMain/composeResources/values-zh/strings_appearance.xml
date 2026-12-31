@@ -1,0 +1,20 @@
+<resources>
+    <string name="appearance_shared_title">外观</string>
+    <string name="appearance_shared_mode">显示模式</string>
+    <string name="appearance_shared_system">跟随系统</string>
+    <string name="appearance_shared_light">浅色</string>
+    <string name="appearance_shared_dark">深色</string>
+    <string name="appearance_shared_accent">主题色</string>
+    <string name="appearance_shared_monet">莫奈配色</string>
+    <string name="appearance_shared_system_accent">系统颜色</string>
+    <string name="appearance_shared_blue">蓝色</string>
+    <string name="appearance_shared_cyan">青色</string>
+    <string name="appearance_shared_teal">蓝绿色</string>
+    <string name="appearance_shared_green">绿色</string>
+    <string name="appearance_shared_lime">青柠色</string>
+    <string name="appearance_shared_yellow">黄色</string>
+    <string name="appearance_shared_orange">橙色</string>
+    <string name="appearance_shared_red">红色</string>
+    <string name="appearance_shared_pink">粉色</string>
+    <string name="appearance_shared_purple">紫色</string>
+</resources>

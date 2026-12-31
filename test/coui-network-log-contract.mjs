@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const data=new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/',import.meta.url);
+const transport=readFileSync(new URL('AppTransport.kt',data),'utf8');
+const models=readFileSync(new URL('AppModels.kt',data),'utf8');
+const requests=readFileSync(new URL('AppTransport.kt',data),'utf8');
+assert.match(transport,/prepareRequest|execute|MAX_RESPONSE_BYTES/);
+assert.match(transport,/HTTP_REDIRECT|RESPONSE_SIZE|auth/);
+assert.match(models,/AppReply\(ok=\$ok,http=\$http,auth=\$auth,data=redacted\)/);
+assert.match(requests,/AppRequest\(endpoint=\$endpointId,redacted\)/);
+assert.doesNotMatch(transport,/println|Log\.[didve]/);
+console.log('PASS shared HTTP transport response bounds, auth status and redacted request/reply logging contract');

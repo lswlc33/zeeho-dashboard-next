@@ -1,0 +1,29 @@
+// Opt-in only. app-shell: ./gradlew -I ../test/coui-map-zoom.init.gradle :webnext:assembleDebug :webnext:assembleDebugAndroidTest
+// Install the resulting debug target and test APK, then run:
+// adb shell am instrument -w io.github.lswlc33.zeehocoui.featureprobe.mapzoom/io.github.lswlc33.zeehowebnext.CouiMapZoomInstrumentation
+allprojects { project ->
+    if (project.path == ':webnext') {
+        project.plugins.withId('com.android.application') {
+            def tests = project.rootDir.parentFile.toPath().resolve('test').toFile()
+            def fixture = new File(tests, 'coui-feature-completion/debug')
+            def probe = new File(tests, 'coui-map-zoom/androidTest')
+            project.android {
+                defaultConfig {
+                    testApplicationId = 'io.github.lswlc33.zeehocoui.featureprobe.mapzoom'
+                    testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.CouiMapZoomInstrumentation'
+                }
+                buildTypes.debug.applicationIdSuffix = '.featureprobe'
+                sourceSets {
+                    debug {
+                        java.srcDir(fixture)
+                        kotlin.srcDir(fixture)
+                        manifest.srcFile(new File(fixture, 'AndroidManifest.xml'))
+                    }
+                    androidTest {
+                        java.setSrcDirs([probe])
+                    }
+                }
+            }
+        }
+    }
+}

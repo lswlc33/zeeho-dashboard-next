@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const root='app-shell/composeApp/src/';
+const ui=readFileSync(root+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidDeviceOtaPages.kt','utf8');
+const api=readFileSync(root+'commonMain/kotlin/io/github/lswlc33/zeehocoui/platform/DeviceHostPort.kt','utf8');
+const host=readFileSync('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/AndroidDeviceHostPort.kt','utf8');
+const wire=readFileSync('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/MeterPackPusher.java','utf8');
+const ios=readFileSync(root+'iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/IosDeviceHostPort.kt','utf8');
+assert.match(api,/defaultFlashPort: Int get\(\) = 10086/);
+assert.match(ui,/InputView\(value = port/); assert.match(ui,/port = defaultPort/);
+assert.match(ui,/val validPort = \(.+\) in 1\.\.65535/); assert.match(ui,/"port" to port/);
+assert.match(host,/MeterPackPusher\.push\(target\.address, port,/);
+assert.match(wire,/InetSocketAddress\(host, port\)/);
+assert.match(ios,/if \(phoneOta\) selectedMeterPort else command\.params\["port"\]/);
+assert.match(ios,/defaultFlashPort: Int get\(\) = 10086/);
+console.log('Firmware flash port contract passed');

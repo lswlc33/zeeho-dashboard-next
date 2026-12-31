@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cwp_canvas">Vehicle canvas</string>
+    <string name="cwp_experimental_canvas_unknown">No wallpaper dimensions match this vehicle model</string>
+    <string name="cwp_canvas_unknown">No reliable wallpaper dimensions yet. Refresh vehicle data.</string>
+    <string name="cwp_manual_mode">Connect manually</string>
+    <string name="cwp_manual_hint">Connect to the vehicle hotspot first. The app checks the Wi-Fi name and vehicle connection. Shared vehicles support local operations only.</string>
+    <string name="cwp_auto_hint">Prepare the image, then connect to the vehicle and confirm transfer.</string>
+    <string name="cwp_connection">Local connection</string>
+    <string name="cwp_connection_missing">Refresh this vehicle’s pairing data. A valid hotspot name and supported vehicle address are required.</string>
+    <string name="cwp_package_confirm">Package and review delivery</string>
+    <string name="cwp_choose_crop">Choose a local image and adjust the crop</string>
+    <string name="cwp_remove_image">Remove this image</string>
+    <string name="cwp_cropping">Preparing crop preview…</string>
+    <string name="cwp_crop_timeout">Crop timed out. The read was cancelled.</string>
+    <string name="cwp_packaging">Packaging and validating images locally…</string>
+    <string name="cwp_prepare_timeout">Preparation timed out and was cancelled. Nothing was sent.</string>
+    <string name="cwp_local_verified">Vehicle confirmed the wallpaper</string>
+    <string name="cwp_cloud_pending">Vehicle confirmed the wallpaper. Cloud status has not synced yet.</string>
+    <string name="cwp_align_speed">Align speed card to full screen</string>
+    <string name="cwp_align_speed_hint">Replace the speed card using the same source image and current full-screen framing. Nothing is uploaded or sent.</string>
+    <string name="cwp_framing_reset">Reset framing for this layer</string>
+    <string name="cwp_framing_edit">Adjust framing</string>
+    <string name="cwp_framing_main">Adjust full-screen wallpaper</string>
+    <string name="cwp_framing_speed">Adjust speed card</string>
+    <string name="cwp_framing_gestures">Drag to move · Pinch to zoom</string>
+    <string name="cwp_framing_empty">Choose an image to frame this layer</string>
+    <string name="cwp_framing_move_step">Move step (px)</string>
+    <string name="cwp_framing_zoom_step">Zoom step (%)</string>
+    <string name="cwp_framing_up">Move image up</string>
+    <string name="cwp_framing_left">Move image left</string>
+    <string name="cwp_framing_right">Move image right</string>
+    <string name="cwp_framing_down">Move image down</string>
+    <string name="cwp_framing_in">Zoom in</string>
+    <string name="cwp_framing_out">Zoom out</string>
+    <string name="cwp_framing_choose">Choose image</string>
+    <string name="cwp_framing_done">Done</string>
+</resources>

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vsp_live_summary">电压 %1$s V · 温度 %2$s ℃</string>
+</resources>

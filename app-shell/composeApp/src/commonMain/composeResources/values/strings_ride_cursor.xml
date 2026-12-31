@@ -1,0 +1,3 @@
+<resources>
+    <string name="ride_cursor_hint">Tap or drag across the chart to select a time.</string>
+</resources>

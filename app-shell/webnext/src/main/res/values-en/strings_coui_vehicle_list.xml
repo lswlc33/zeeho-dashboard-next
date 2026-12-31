@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cvl_token_expired">Token expired. Update sign-in details.</string>
+    <string name="cvl_expired_count">Token expired · %1$d cached vehicles</string>
+    <string name="cvl_refreshing">Refreshing vehicles…</string>
+    <string name="cvl_retry">Refresh vehicles</string>
+</resources>

@@ -1,0 +1,23 @@
+// Exact shared algorithm fixture; synthetic memory records only, no account/vehicle data.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+const shared = new URL('../native-shared/src/commonMain/kotlin/io/github/lswlc33/zeehoshared/BatteryAnalysisAlgorithms.kt', import.meta.url);
+const android = new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiBatteryAlgorithms.kt', import.meta.url);
+const source = readFileSync(shared, 'utf8');
+assert.match(readFileSync(android, 'utf8'), /get\(\)\s*=\s*batteryAnalysisAlgorithmSource/);
+const pieces = [...source.matchAll(/\bappend\(\s*"""([\s\S]*?)"""\s*\)/g)].map(m => m[1]);
+assert.ok(pieces.length > 0);
+const dollar = String.fromCharCode(36);
+const script = pieces.join('').replaceAll(dollar + "{'" + dollar + "'}", dollar);
+const sandbox = {}; sandbox.window = sandbox; sandbox.self = sandbox;
+vm.createContext(sandbox); vm.runInContext(script, sandbox);
+const minute = 60_000, now = Date.UTC(2026, 10, 25, 12);
+const pts = [0, 3, 6].map((n, i) => ({ t: now - (6 - n) * minute, soc: 52 + i * 2, v: 72, a: 6, w: 432, state: 1, pwr: 1 }));
+const summary = sandbox.CHG.summarize(pts, now);
+assert.equal(summary.durMin, 6);
+const raw = sandbox.CHG.energyOf({ ...summary, pts });
+assert.equal(raw.totalKwh, 0.0432);
+assert.equal(sandbox.CHG.projectDisplay(raw, 2).totalKwh, 0.0864);
+assert.equal(sandbox.CHG.projectDisplay(raw, 2).observedKwh, raw.observedKwh * 2);
+console.log('PASS shared battery algorithm fixture matches Android bridge source and display projection');

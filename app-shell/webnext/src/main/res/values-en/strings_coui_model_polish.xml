@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vmp_repo_hint">The list is saved locally for your next visit. Pull down to update it. Selecting an item checks mirror addresses first, then the original source.</string>
+    <string name="vmp_repo_load_failed">Could not load the list. Check your connection and pull down to refresh.</string>
+    <string name="vmp_repo_refresh_failed">Could not refresh. You can still select from the saved list. Pull down to try again later.</string>
+    <string name="vmp_repo_cache_failed">The list loaded, but could not be saved locally. Your next visit uses the previous cache, or reloads the list if no cache is available.</string>
+</resources>

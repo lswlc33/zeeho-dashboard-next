@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 尺寸口径对齐官方 App（2026-10-29）：
+     · minWidth/minHeight 只说"至少占多大"，实际大小由桌面分配的格子决定（卡片填满宿主，见 WidgetTheme.fillsHost）；
+     · targetCellWidth/Height（API 31+）说明占几格；
+     · 不写 maxResize*：写成与 min 相等会让桌面给不出更大的空间，是"某些系统大小不统一"的来源之一；
+     · 保留 resizeMode="none"：每档一个固定 provider，不允许拖拽改档位。 -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="280dp"
+    android:minHeight="125dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:initialLayout="@layout/widget_4x2"
+    android:previewLayout="@layout/widget_4x2_preview_dark"
+    android:previewImage="@drawable/widget_preview_4x2"
+    android:description="@string/widget_4x2_desc"
+    android:updatePeriodMillis="0"
+    android:resizeMode="none"
+    android:widgetCategory="home_screen" />

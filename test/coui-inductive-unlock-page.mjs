@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const dir = new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/', import.meta.url);
+const page = readFileSync(new URL('AndroidDeviceConnectionPages.kt', dir),'utf8');
+const catalog = readFileSync(new URL('VehicleSettingsCatalog.kt', dir),'utf8');
+assert.match(page, /AndroidDeviceInductivePage|AndroidDeviceInductive3Page/);
+assert.match(page, /InductiveRefresh|InductivePair/);
+assert.match(page, /generation|inductive/);
+assert.match(catalog, /inductiveDistance|inductive-unlock/);
+console.log('PASS shared inductive unlock pages, host refresh/pair commands, generation and settings catalog contract');

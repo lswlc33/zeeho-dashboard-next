@@ -1,0 +1,36 @@
+// 仅显式 -I 启用；独立包名与私有目录，标准构建不包含这些组件。
+allprojects { project ->
+    if (project.path == ':webnext') {
+        project.plugins.withId('com.android.application') {
+            def root = project.rootDir
+            def gaugePage = new File(root, 'composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidDeviceGaugePages.kt')
+            def hostPort = new File(root, 'composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/platform/DeviceHostPort.kt')
+            if (!gaugePage.isFile()) throw new GradleException('找不到共享仪表页面')
+            if (!hostPort.isFile()) throw new GradleException('找不到 Android 仪表 host wiring')
+            def pageText = gaugePage.getText('UTF-8')
+            def hostText = hostPort.getText('UTF-8')
+            if (!pageText.contains('deviceHostSnapshot()') || !pageText.contains('DeviceHostAction.GaugeConnect')) throw new GradleException('共享仪表页面未接入 host')
+            if (!hostText.contains('GaugeConnect') || !hostText.contains('GaugeGps')) throw new GradleException('host 未暴露仪表动作')
+            def probe = new File(root.parentFile, 'test/coui-gauge-lifecycle')
+            project.android {
+                defaultConfig {
+                    testApplicationId = 'io.github.lswlc33.zeehocoui.gaugeprobe.test'
+                    testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.CouiGaugeLifecycleInstrumentation'
+                }
+                buildTypes.debug.applicationIdSuffix = '.gaugeprobe'
+                sourceSets {
+                    debug {
+                        java.srcDir(new File(probe, 'debug'))
+                        kotlin.srcDir(new File(probe, 'debug'))
+                        manifest.srcFile(new File(probe, 'debug/AndroidManifest.xml'))
+                    }
+                    androidTest {
+                        java.setSrcDirs([new File(probe, 'androidTest')])
+                        kotlin.setSrcDirs([new File(probe, 'androidTest')])
+                        manifest.srcFile(new File(probe, 'androidTest/AndroidManifest.xml'))
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cgs_title">Gauge settings</string>
+    <string name="cgs_speed_category">Speed</string>
+    <string name="cgs_gps_above_45">Use GPS speed above 45 km/h</string>
+    <string name="cgs_gps_summary">Above 45 km/h, prefer a GPS speed reading no older than 5 seconds. Requires precise foreground location. Location updates stop when leaving the gauge or entering the background.</string>
+    <string name="cgs_gps_permission_denied">Precise location permission was not granted. GPS speed remains off. Turn on the switch again to allow it.</string>
+    <string name="cgs_power_category">Power and current</string>
+    <string name="cgs_power_formula">Power formula (W)</string>
+    <string name="cgs_formula_summary">x is the raw power value. Only decimal numbers, variable x, + - * / and parentheses are allowed, including unary signs. Default: (x - 1500)*20. Maximum 256 characters.</string>
+    <string name="cgs_formula_error">Invalid formula. It cannot be saved.</string>
+    <string name="cgs_formula_cancel">Cancel</string>
+    <string name="cgs_formula_save">Save</string>
+    <string name="cgs_current_summary">Current (A) = power (W) ÷ voltage (V). Undefined formulas, division by zero, non-finite values or invalid voltage display unknown.</string>
+    <string name="cgs_external_devices">External devices</string>
+    <string name="cgs_external_summary">Connect or manage external batteries and controllers</string>
+</resources>

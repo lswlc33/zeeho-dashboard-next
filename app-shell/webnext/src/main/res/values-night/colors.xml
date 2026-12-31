@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 小组件语义色：深色模式 -->
+    <color name="widget_card_bg">#FF0F1116</color>
+    <color name="widget_text_primary">#FFF5F5F7</color>
+    <color name="widget_text_secondary">#FF9AA0A6</color>
+    <color name="widget_chip_bg">#FF1A1D24</color>
+    <color name="widget_action_bg">#FF20242C</color>
+    <color name="widget_line">#FF262B35</color>
+    <color name="widget_icon">#FF6AA4FF</color>
+    <color name="widget_accent">#FF6AA4FF</color>
+    <color name="widget_good">#FF8CE99A</color>
+    <color name="widget_warn">#FFFFB4A2</color>
+
+    <color name="widget_bg">#FF0F1116</color>
+    <color name="widget_btn">#FF20242C</color>
+    <color name="widget_text">#FFF5F5F7</color>
+    <color name="widget_muted">#FF9AA0A6</color>
+    <!-- Recovery 深色 MD3 语义槽位，与浅色同名自动适配系统模式。 -->
+    <color name="recovery_surface">#FF141218</color>
+    <color name="recovery_surface_container">#FF211F26</color>
+    <color name="recovery_on_surface">#FFE6E0E9</color>
+    <color name="recovery_on_surface_variant">#FFCAC4D0</color>
+    <color name="recovery_primary">#FFD0BCFF</color>
+    <color name="recovery_on_primary">#FF381E72</color>
+    <color name="recovery_primary_container">#FF4F378B</color>
+    <color name="recovery_on_primary_container">#FFEADDFF</color>
+    <color name="recovery_error_container">#FF8C1D18</color>
+    <color name="recovery_on_error_container">#FFF9DEDC</color>
+</resources>

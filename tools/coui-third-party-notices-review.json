@@ -1,0 +1,2659 @@
+{
+  "components": {
+    "androidx.activity:activity-compose:1.13.0": {
+      "artifactSha256s": [
+        "2b5da3033d4924e833868e140c3edfc0c03208710b6b9fb2c9d9a47560ba55fa"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "cb6a8ff89ffb7f107f214050e9fb32b0d0b0f665d8de7c9e4e2a4d5fea9951e9"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.activity:activity-ktx:1.13.0": {
+      "artifactSha256s": [
+        "b5541dc5f74e35389f1e9fdca8b5770c49d2c1360de16f398ce5c1e07a003244"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "79d63d7b13c43f92faf63ade9fc6a4ab45e8e42493dbaa138c7a736184a4c775"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.activity:activity:1.13.0": {
+      "artifactSha256s": [
+        "bd4f19a5f00effed0eecad0a310b1f2169b9fc66236a3ba743a222eb77747ee1"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "a5c53e074754835d30621618616e783b5b71875c2e7988ab06082348152e314e"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.annotation:annotation-experimental:1.4.1": {
+      "artifactSha256s": [
+        "6bd4c7c7476f8260cd3bdbb81183583e93fc9f790c27dea7dc314181cbf87aa0"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "fe57b228417f4d7c677903dc61fb4a7cf993d603499de26d8d8113e477cc4f1b"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.annotation:annotation-jvm:1.10.0": {
+      "artifactSha256s": [
+        "ddd072ddbb553178e205517ce777b2f05aa9e412982d9ecb4eedc74f1212f697"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "5eece0903b4810aa1da85414dc4c2746046d878a543aa12dd4f1fe74171f7506"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.arch.core:core-common:2.2.0": {
+      "artifactSha256s": [
+        "65308a06b1c00ee186cb9e19321383f043b993813f1522c47f4a3e3303bdba41"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "1e17d4af8d6425be2a69f8af4d654a87e0456259a9eef1542869bcb023547e28"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.arch.core:core-runtime:2.2.0": {
+      "artifactSha256s": [
+        "a1be5e0caa2b07623862af6ae21b3ab0718123245184d0e30dea81b53f990a47"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "0f953706598140d9d8735cdd5aeb1fa35933f4e2f31c0bf3eb81a053a4c8c1a5"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.autofill:autofill:1.0.0": {
+      "artifactSha256s": [
+        "c9468f56e05006ea151a426c54957cd0799b8b83a579d2846dd22061f33e5ecd"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "3677abead5d4e06cf76cbacb954151e051779c2274494451fb424e375aa9e450"
+      ],
+      "upstream": "http://source.android.com"
+    },
+    "androidx.collection:collection-jvm:1.5.0": {
+      "artifactSha256s": [
+        "70b35924e4babcdffa37d0e575ee039c56a2d97123342624c48b603233704341"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "11c415864d3402f61d426e67210158dce1b04680412526a994f1823ecd3cb388"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.collection:collection-ktx:1.5.0": {
+      "artifactSha256s": [
+        "939b4a8697640e77d83e4e8b4c4a9d18f8130198c5961194af8dd9db9dc7c353"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "983f8d0630d072d5bfcd166a498ac7213f3a44a98c09051004ce96429d867cea"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.animation:animation-android:1.11.2": {
+      "artifactSha256s": [
+        "7bace2411eea5c5a17716f459d19ae2bad3db8e15dfa293fe125806ef7416a2d"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "91ae7afa2b7875e8c062ed19b42a583515a5d92c2d1a99235e4acf2cf5e5997a"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.animation:animation-core-android:1.11.2": {
+      "artifactSha256s": [
+        "a64822c3316949b8050b3f61a88789194b049f65f444f8d8b9bb6183c28bf647"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "40ffc63964c1df1aefa58de71b60091d7542de6691a8632398b95162aa969d61"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.foundation:foundation-android:1.11.2": {
+      "artifactSha256s": [
+        "a0624c33dcac495c41882fd7e8445d1272bd160ac3893a28a66ce14f94fedd45"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "a868e94dcf3074bc3921101da0e6171026a1ab7484062d5094bff04f4cde23df"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.foundation:foundation-layout-android:1.11.2": {
+      "artifactSha256s": [
+        "3e9ee399dea7fb8334dceb6fedf5e20f7e2f619719f68ea056fed1166551ed48"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "dbc7df095649c32b3d5b58a7fb092ef030a76e0ab7a50b1ee4fe6bf01862105a"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.material3:material3-window-size-class-android:1.4.0": {
+      "artifactSha256s": [
+        "97b32a3a7d09c68ccb729ec5dc5b780e4c0f4f5e81d82c64557c6daec2aceb35"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "6ed805bee8d635c17760827e623f033987cc7444e0960c9accd7b24fcfb401d8"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.runtime:runtime-android:1.11.2": {
+      "artifactSha256s": [
+        "57331c640ad33f1f61e0d76d4e0abd637b45dafab37467d50758ec1fd47bb2f4"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "e613c0fa36f906856d586c951da22d38d5ef93415ad2b72a89b1c86a01daa2e6"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.runtime:runtime-annotation-android:1.11.2": {
+      "artifactSha256s": [
+        "cdbd7f8bea4415ea56e9852950a895da15ba59506b0b917b1e21e5607a429844"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "ff9870105011dd462adf2079f64fbda478143a6fb950dd6222e8baf50d651424"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.runtime:runtime-retain-android:1.11.2": {
+      "artifactSha256s": [
+        "28447d90a4a0b47653c1188ae272ffa6784ca0845fff1927bf4afdcf096c13af"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "52d42098f51ef7484939f89e2d3eec109da99e4dcba39e9bc63c5626db896962"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.runtime:runtime-saveable-android:1.11.2": {
+      "artifactSha256s": [
+        "1812ed647bc35af97ea57fc77122a71ae19e9fad69f3623e86ee341b5af08464"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "11df98b49f2486ea5d89b74c89f2aa2a970f576c7d8e14d49e1bbfcc69154e4a"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.ui:ui-android:1.11.2": {
+      "artifactSha256s": [
+        "a0d7f930af2ca775ce5e0e55c83f28a36c3b9b35ee0475190c3ff062f6962572"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "ea349edc679e12ee830e9baed522141ad6bb08dd707f7ce5a2621d94e6ca758a"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.ui:ui-geometry-android:1.11.2": {
+      "artifactSha256s": [
+        "3a8396df3c782f8e57534ef4e7c81b9ccb889bcffcf720e84c7ca2dd100e2dda"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "428403da19c30b459980904b491b51c76d7f71b0f1e8585bd2c8205d0bd7a564"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.ui:ui-graphics-android:1.11.2": {
+      "artifactSha256s": [
+        "5c51077dad8a7216e7b8f2f960d2a82d08a832129ffe69ff073d8fe4ba337b12"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "2f30f83956a285957d5fa94458dba982dcb78ab0972bee21ce4c162f107e5f5d"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.ui:ui-text-android:1.11.2": {
+      "artifactSha256s": [
+        "e39f5e76ed6707d8aedf3d846736c61f11befde05504d18be03f9eb39bab06f0"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "b7629a1b3279844ecba0cbd60592259338682e5cb3c8a9f51f81af91c1b5adb0"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.ui:ui-unit-android:1.11.2": {
+      "artifactSha256s": [
+        "cdfa682d171c8a93096375e236ea5998739c09b93f72fd71eaff099011a168a6"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "d9af7769bc3dce643b473a3d0af763b3ff7961d35d86c36e91357ff722c364a4"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.compose.ui:ui-util-android:1.11.2": {
+      "artifactSha256s": [
+        "06ccfaf7c8bc1c5f6ea263233c47d585b5a5e51afba29c3d2149596f54622597"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "2786a824a60778b0a55ebde236d3cab54b023e2f0d8e52cd632e9d4165a92cc2"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.concurrent:concurrent-futures:1.1.0": {
+      "artifactSha256s": [
+        "0ce067c514a0d1049d1bebdf709e344ed3266fe9744275682937cdcb13334e9e"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "748a34eb5d13d19d187adecaea82667fded5f1b0b98a655e13ed2e4a8b3d8ae6"
+      ],
+      "upstream": "http://source.android.com"
+    },
+    "androidx.core:core-ktx:1.18.0": {
+      "artifactSha256s": [
+        "c7c511e3df838fcbcb61ace36944de6bb7c10eb597be546974f001119939c85d"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "3a5e0009e06517627756b9203d9a8f055fda87b215a17b775bae568697854196"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.core:core-viewtree:1.0.0": {
+      "artifactSha256s": [
+        "dc1b678d58ebcf2bfa1587be68ff826694ce3d221251b9ef30d4d4b36297e6de"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "d4f2ed1176fa8c5612b80f74c952a8799142a9ed36022a1a238fde5b140580d9"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.core:core:1.18.0": {
+      "artifactSha256s": [
+        "311d83ac67d394076ec21d12ed2d10a44b59cb2929b7dce00e5a90a93842e37d"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "57d644ebb37d309ad959d740157d8e8424e273b9c672842e4f4c758edc6d30e7"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.customview:customview-poolingcontainer:1.0.0": {
+      "artifactSha256s": [
+        "3584102fc49bf399c56e3b7be4bfe12000c46112320cd8cf85cc0a8f93f3e752"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "9fa62196c4c4e79b6a58dbb38a8c022bef8db21989d7dae2da0f6f5b66289a9c"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.documentfile:documentfile:1.0.0": {
+      "artifactSha256s": [
+        "865a061ef2fad16522f8433536b8d47208c46ff7c7745197dfa1eeb481869487"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "013288a9317a552706ce625fb24493e8223288529223ec578cf855a5ae9c16e5"
+      ],
+      "upstream": "http://source.android.com"
+    },
+    "androidx.dynamicanimation:dynamicanimation:1.0.0": {
+      "artifactSha256s": [
+        "ce005162c229bf308d2d5b12fb6cad0874069cbbeaccee63a8193bd08d40de04"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "44ce22ee620d28f17301bcc60ad49b69b7d0596c2a87b054ad1e3feac7b4a898"
+      ],
+      "upstream": "http://source.android.com"
+    },
+    "androidx.emoji2:emoji2:1.4.0": {
+      "artifactSha256s": [
+        "433febd3434a45667176c76a64f3f205ca6335a6b544c5b5d57f25a38a375242"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "1f67221484f7d1260eb6e2b490cd4e7046bf5cb536276d79f972ad3f198b474d"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.graphics:graphics-path:1.0.1": {
+      "artifactSha256s": [
+        "8ca4032b6d79b351f0b59ad4b580eddbb9423e1652f7c958830687f1eee2ec03"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "866fb357c7146f5f7678ad44e4bc6c2823d568defce1ed2805bb6c899606b228"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.interpolator:interpolator:1.0.0": {
+      "artifactSha256s": [
+        "33193135a64fe21fa2c35eec6688f1a76e512606c0fc83dc1b689e37add7732a"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "0ddc07cc39699f48ecd9ec894b5830c0f09e22e82959294edf37217224c88b7b"
+      ],
+      "upstream": "http://source.android.com"
+    },
+    "androidx.legacy:legacy-support-core-utils:1.0.0": {
+      "artifactSha256s": [
+        "a7edcf01d5b52b3034073027bc4775b78a4764bb6202bb91d61c829add8dd1c7"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "8fd093008b3ee7c06e52c78da2af980a7b47b69b967fa91dad7af466f7a00a38"
+      ],
+      "upstream": "http://source.android.com"
+    },
+    "androidx.loader:loader:1.0.0": {
+      "artifactSha256s": [
+        "11f735cb3b55c458d470bed9e25254375b518b4b1bad6926783a7026db0f5025"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "c978d550808b47434aa49a63164110a50b55b0bcc6160a93a2e37d5110df8c5e"
+      ],
+      "upstream": "http://source.android.com"
+    },
+    "androidx.localbroadcastmanager:localbroadcastmanager:1.0.0": {
+      "artifactSha256s": [
+        "e71c328ceef5c4a7d76f2d86df1b65d65fe2acf868b1a4efd84a3f34336186d8"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "a000041f5a1f79283c5175e1bb60cf3683780f401c6a9d34fbe9751253fa6ff9"
+      ],
+      "upstream": "http://source.android.com"
+    },
+    "androidx.navigation3:navigation3-runtime-android:1.1.4": {
+      "artifactSha256s": [
+        "7d056b3e13c436891e008738bad54983864cd660c286cc5b8ecdca9878a0391a"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "78daa9dd7453f24e429fde7a7398766adafc6f263228f06e329444d234b81f15"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.navigation3:navigation3-ui-android:1.1.4": {
+      "artifactSha256s": [
+        "c79d164e31da6414d79c509d29b1865e4a02375e5809850a096543fc175659b9"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "bffa1dc6ec3c566c4f63750e42e9d7723c344f0df9e9fff7d332c0dee671f18d"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.navigationevent:navigationevent-android:1.1.2": {
+      "artifactSha256s": [
+        "40a357103ab703762bf434f424a8486be18652b4aa25110f0d635a4cef5dcd63"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "8c0289fe26cad8862128459e4bf67aedbb1bc591c750b664cc3f03553088e8a6"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.navigationevent:navigationevent-compose-android:1.1.2": {
+      "artifactSha256s": [
+        "ac9773dc9076d3b035ccf5494316d78a5f9abc18a8fa73fb211f92957286e1aa"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "dc6c998f133bf53424577c1fbefcfc823a72b44459f4d21bced19982080a076a"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.print:print:1.0.0": {
+      "artifactSha256s": [
+        "1d5c7f3135a1bba661fc373fd72e11eb0a4adbb3396787826dd8e4190d5d9edd"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "62482c0594841bee24bb996abb6cb7b320a6a3b77dca9f0a0ba4fe3be5530aa7"
+      ],
+      "upstream": "http://source.android.com"
+    },
+    "androidx.profileinstaller:profileinstaller:1.4.0": {
+      "artifactSha256s": [
+        "d502141fcce902430f62b674c32aecd0f75262e7ee2cd15c74adb617cd13130a"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "d5fe39981a3b4b7c39585130da0bfc93835054c834a438d3e63e065e5f78be55"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.savedstate:savedstate-android:1.4.0": {
+      "artifactSha256s": [
+        "1656ce62cd233d488bdbbd42e533b80b22435b7a690acae6dbe7302392512c14"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "b44b215b4cce24ca64b5faa58ff463f4b91abc02af95ba405ade488828f4f779"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.savedstate:savedstate-compose-android:1.4.0": {
+      "artifactSha256s": [
+        "0f0ae3032d6c6eea834ee22179c8976160d09d841d30e47f53f56b1b3438774b"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "de19831dabb84a4d0e120e86dceb08cf62c08606b5d99e91a8f8e6b4a4658883"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.savedstate:savedstate-ktx:1.4.0": {
+      "artifactSha256s": [
+        "23593939446bc5a154a1e35fddd87b82f19e2adf072207f115bf29a8b431c1d3"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "b085af7cc4bb297ed0f25ca85d3629613ab253c0b532684c6cf77c2aee7471c5"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.startup:startup-runtime:1.2.0": {
+      "artifactSha256s": [
+        "f51d361d17b30b09cfb9e2aebf301d113f99437cbf462a066092795fb60eddd2"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "69594163d8bb148df97a9fbb5aa8a92486bb8961db5f73871b8a84122616593b"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.tracing:tracing:1.2.0": {
+      "artifactSha256s": [
+        "6faa90390d1fdbf0adb9a99bf99de67b94c6c6f35aea9510593a9d17973736a2"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "f34bec4eb58871d31002901377108aaa1ebfe77fa6d882b8b86200b158e26ea1"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.transition:transition:1.6.0": {
+      "artifactSha256s": [
+        "248c45e1254d31181d2047b0b01394f09a2e539a5d9e89b773d53c62c96860f6"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "070d7795010071edefbef94b8c9d5a2cac5cb5f3b1a2c5e558546438177c8ef8"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.versionedparcelable:versionedparcelable:1.1.1": {
+      "artifactSha256s": [
+        "57e8d93260d18d5b9007c9eed3c64ad159de90c8609ebfc74a347cbd514535a4"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "5f51e65873ca612de3838fa90d2ee95b8d040efd31b9c390a19bf94d615cdb2f"
+      ],
+      "upstream": "http://source.android.com"
+    },
+    "androidx.window:window-core-android:1.5.0": {
+      "artifactSha256s": [
+        "d0d50db0756194a6d49a66ad8dafd17b24b4c5fbd8379375056e2eb9bdfeaf22"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "463c50b22a969c6274ebdb7b5f56ba1ea1dde352e9679f0a0ba90f3971dbcd57"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.window:window:1.5.0": {
+      "artifactSha256s": [
+        "5de2d48aa578402f46deb5294a955cee62f0c7d8c1840ef626fc7afb8abe22f9"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "d4f22b991a69600e2ffc36b42ac199626fd96d5f1648c3beeccd35de06fcc351"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "com.google.guava:listenablefuture:1.0": {
+      "artifactSha256s": [
+        "e4ad7607e5c0477c6f890ef26a49cb8d1bb4dffb650bab4502afee64644e3069"
+      ],
+      "documentIds": [
+        "guava-COPYING"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "listenablefuture 1.0 的 POM 从 guava-parent:26.0-android 继承许可，保留该父 POM；上游 COPYING 取自 v26.0。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "53873caf26bc1ed8a567ea6c939ab2aaa3f47a5e32d5cade95ddf5080d23238a",
+        "f8698ab46ca996ce889c1afc8ca4f25eb8ac6b034dc898d4583742360016cc04"
+      ],
+      "upstream": "https://github.com/google/guava"
+    },
+    "com.squareup.okhttp3:okhttp-android:5.5.1": {
+      "artifactSha256s": [
+        "ce00fd7751cf7e4f28ba73a0287b3cc0c62b8b83f038e428592eeef189513ee1"
+      ],
+      "documentIds": [
+        "okhttp-LICENSE",
+        "okhttp-PSL-NOTICE",
+        "MPL-2.0-LICENSE",
+        "okhttp-PSL-SOURCE"
+      ],
+      "licenseExpression": "Apache-2.0 AND MPL-2.0",
+      "note": "POM 指向 lysine-dev 维护的上游。附带的 PublicSuffixDatabase.list 为 MPL-2.0 数据；完整原始 public_suffix_list.dat 随这些资产离线提供，并给出上游来源 URL；按原格式转换已与 AAR 内数据逐字节匹配。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "d9aa6a615a54146f08ce0e298b382e79ebe310161992040b07ed52ed29de8c3b"
+      ],
+      "upstream": "https://github.com/lysine-dev/okhttp"
+    },
+    "com.squareup.okio:okio-jvm:3.18.2": {
+      "artifactSha256s": [
+        "681fed549d1d2c63710f42c9eab433d642c71af778babd67035c50f8c425aaff"
+      ],
+      "documentIds": [
+        "okio-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按实际 POM 上游 lysine-dev/okio 的 parent-3.18.2 留存 LICENSE。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "94ef678c6c26f04c380a902951174f216bbae4d3f1bfc421e1830f9aac556d28"
+      ],
+      "upstream": "https://github.com/lysine-dev/okio"
+    },
+    "io.ktor:ktor-client-core-jvm:3.6.1": {
+      "artifactSha256s": [
+        "3a288b4d75a52d3b2460765067c2fc035bcd18ffcaa0a2296f4b9983cd2f041f"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "14fe168c13c751cf76d9d923e42b833d8d328b0a90677b6f0fd180568b2414da"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "io.ktor:ktor-client-okhttp-jvm:3.6.1": {
+      "artifactSha256s": [
+        "97645314f6f6be7bf94d475fe5b052285796376b1e2ab8d275536a0f6154a81d"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "fa1ef681e771905a6465df75e99623db3a8f004b81028e0577d98e37ea7c1a5c"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "io.ktor:ktor-events-jvm:3.6.1": {
+      "artifactSha256s": [
+        "9759d0e39dcb8682479c5303625180b90b9cff94d70a5caf78081ba33f78d154"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "50bac3d0c139b63d801a2ec266f5049a33ba0e561a551527224b41f4e4cfb837"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "io.ktor:ktor-http-cio-jvm:3.6.1": {
+      "artifactSha256s": [
+        "cef2c4f69393eea3937bf3deeca4622a048951b76f38f699ea1d706ef5f5d3b7"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "cb7f6153d1b8f223753949719edc687dbc3f893b9f09fe1c182181f0e75a32c4"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "io.ktor:ktor-http-jvm:3.6.1": {
+      "artifactSha256s": [
+        "77bcd2f92be9c226c2434bcda04c95edc5d407fc3d1b3774a6401b8d95b7f671"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "b3110916eb4588547a8721c03b9f0bbac99b67c8c240e9da2c01bd34ce0c70af"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "io.ktor:ktor-io-jvm:3.6.1": {
+      "artifactSha256s": [
+        "94934d96b37c38f17dd7dfaaf9c50cd9c0255bea5ae60fd4cd2476838bd525d8"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "8c8ed416ec453037a95ed8b324b8b44d7268c645afeb58cde1e96e96a3daf0d6"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "io.ktor:ktor-network-jvm:3.6.1": {
+      "artifactSha256s": [
+        "3d1c8dba07e2d8939015fdb8436e2d28f3c7465e578ab938f9ff67cba5a4f535"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "ecf1690fe82a032f7d9e79bf2c6a04be4210c0c3bc8a4f628dbafb36f3d6b35e"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "io.ktor:ktor-serialization-jvm:3.6.1": {
+      "artifactSha256s": [
+        "c453ea5c53456c10b0cca4c86477190885042cfd92c68596bd36e34832da4e57"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "c8a804bb880e7472ae6194640439cbeeddd86be724587f9ac2f53fb54b646eee"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "io.ktor:ktor-sse-jvm:3.6.1": {
+      "artifactSha256s": [
+        "365f54d957081de3a7c4d17937a9ece27ad8cc3140ae35a5e8159ea019508445"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "540ce6a98cac7c20edf8b0ceec8f60abe22fdaf53e1f98b2cbcd26a61c5feaa5"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "io.ktor:ktor-utils-jvm:3.6.1": {
+      "artifactSha256s": [
+        "0df228f4d134facd49218a5a309fb20a16ff53759dbcdf52714b7129572beafc"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "ea89e4eff3faae4d83e47d4d3f0b9097f9b34398d4252d2d2b639c446e8edb0a"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "io.ktor:ktor-websocket-serialization-jvm:3.6.1": {
+      "artifactSha256s": [
+        "d8dd32ed720cd6f940ef5df74a9f081a42c6c537e6b0a3762bc79f68730d868e"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "b3b992a7f8ef4d9a81cf1d9f3540fca1114d415b855eaa38b77c48442427a253"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "io.ktor:ktor-websockets-jvm:3.6.1": {
+      "artifactSha256s": [
+        "58a3b887d3f220bfcf1e6405386409dbc8eccc5072ff9bb1e75c70cf6388fb2d"
+      ],
+      "documentIds": [
+        "ktor-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 3.6.1 上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "daf488ce1d8d59897c2ac4b6495e6d065b2214980c725c34f22afe9c15e847f2"
+      ],
+      "upstream": "https://github.com/ktorio/ktor"
+    },
+    "org.jetbrains.compose.components:components-resources-android:1.11.1": {
+      "artifactSha256s": [
+        "adff60e5b8c40161cd49f8df4c3de2d84465528a8291ffed1596f620c705c132"
+      ],
+      "documentIds": [
+        "compose-LICENSE",
+        "compose-license-scope"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "仅 components-resources-android；上游范围说明中的 IDEA 插件及外部字体不是本 resolved artifact，此处不宣称分发那些源码。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "2d98b29f3666b8ebe267a5f0faf19fa9beae80ff62d91e08287c99258b6f8a54"
+      ],
+      "upstream": "https://github.com/JetBrains/compose-multiplatform"
+    },
+    "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0": {
+      "artifactSha256s": [
+        "c2cb206d27017c7d1bf5ff179787397543d13748dbabb0d7237e1585e0b29044"
+      ],
+      "documentIds": [
+        "coroutines-LICENSE",
+        "coroutines-NOTICE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "保留 LICENSE 与对应 library NOTICE。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "Apache-2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "224567420d3e0ed5fef40f789fded45dfd51b162319e28d77d3c9a8dec4821b8"
+      ],
+      "upstream": "https://github.com/Kotlin/kotlinx.coroutines"
+    },
+    "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0": {
+      "artifactSha256s": [
+        "d1d75aa01dffbb4d1c520e67e4c4e7f5f6174718e7cb4632412503f2f0e604fa"
+      ],
+      "documentIds": [
+        "coroutines-LICENSE",
+        "coroutines-NOTICE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "保留 LICENSE 与对应 library NOTICE。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "Apache-2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "dd54b97aa3fab91fc24f5df2916c22be9429a339d2f45b7ff092332f6c19dc39"
+      ],
+      "upstream": "https://github.com/Kotlin/kotlinx.coroutines"
+    },
+    "org.jetbrains.kotlinx:kotlinx-coroutines-slf4j:1.11.0": {
+      "artifactSha256s": [
+        "1043471e7d5f99680df3a056cf766276e0fe339e48030dea503fc1c94c33743e"
+      ],
+      "documentIds": [
+        "coroutines-LICENSE",
+        "coroutines-NOTICE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "保留 LICENSE 与对应 library NOTICE。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "Apache-2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "20850a2ade75ca8f00c7981b94d659f28ab26a1e27b8666e4b8a3102ee7d238d"
+      ],
+      "upstream": "https://github.com/Kotlin/kotlinx.coroutines"
+    },
+    "org.jetbrains.kotlinx:kotlinx-io-bytestring-jvm:0.9.1": {
+      "artifactSha256s": [
+        "8589de0b7c476bfdd02a24641685f609ade72f5e595cf2909c168acdba7e6ba4"
+      ],
+      "documentIds": [
+        "kotlinx-io-LICENSE",
+        "kotlinx-io-NOTICE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "保留 LICENSE 与对应 library NOTICE。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "Apache-2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "c42f4a2394adbe8a4ae5588528f5f64e5d4eddd74342408c2f253cc6c95c23a5"
+      ],
+      "upstream": "https://github.com/Kotlin/kotlinx-io"
+    },
+    "org.jetbrains.kotlinx:kotlinx-io-core-jvm:0.9.1": {
+      "artifactSha256s": [
+        "765d8851d8ca694706931331b92386844800867e041b720f1f193dbda874d370"
+      ],
+      "documentIds": [
+        "kotlinx-io-LICENSE",
+        "kotlinx-io-NOTICE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "保留 LICENSE 与对应 library NOTICE。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "Apache-2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "69a021389ee2a8294842d3dd1c4008c5c5df20c25d726a6bad6643ef420cdf20"
+      ],
+      "upstream": "https://github.com/Kotlin/kotlinx-io"
+    },
+    "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.12.0": {
+      "artifactSha256s": [
+        "bcfddcac76159058ba0953af05938c17111d238cd41be7191874656454d62f1a"
+      ],
+      "documentIds": [
+        "serialization-LICENSE",
+        "serialization-NOTICE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "保留 LICENSE 与对应 library NOTICE。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "Apache-2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "16483c676ede344e09addfecb4b228238aa8ebd111eef201bbe9e490c0c6e384"
+      ],
+      "upstream": "https://github.com/Kotlin/kotlinx.serialization"
+    },
+    "org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.12.0": {
+      "artifactSha256s": [
+        "879eb73e46cb63253ab0fa7cca4448f5c96bca1a16ff377abcb71ebab60e0631"
+      ],
+      "documentIds": [
+        "serialization-LICENSE",
+        "serialization-NOTICE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "保留 LICENSE 与对应 library NOTICE。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "Apache-2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "4965002d7bc71f7a2db201f07d30c579ff12f20a050f7b307d3e2a2b12d3ded7"
+      ],
+      "upstream": "https://github.com/Kotlin/kotlinx.serialization"
+    },
+    "org.jetbrains:annotations:23.0.0": {
+      "artifactSha256s": [
+        "7b0f19724082cbfcbc66e5abea2b9bc92cf08a1ea11e191933ed43801eb3cd05"
+      ],
+      "documentIds": [
+        "annotations-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 23.0.0 的上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "c9490f655132328df2cfbcfdf743f53fc3916d6c1d10437175a6ca6e3a67771c"
+      ],
+      "upstream": "https://github.com/JetBrains/java-annotations"
+    },
+    "org.jspecify:jspecify:1.0.0": {
+      "artifactSha256s": [
+        "1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab"
+      ],
+      "documentIds": [
+        "jspecify-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "按 v1.0.0 的上游 LICENSE 留存。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "",
+          "name": "The Apache License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "cdab929a3b95211f43d2090c5e2d0dfe8465960e378bc32b35841dab324433a6"
+      ],
+      "upstream": "https://github.com/jspecify/jspecify"
+    },
+    "org.slf4j:slf4j-api:2.0.19": {
+      "artifactSha256s": [
+        "e91ff6d720609e7a194ffe758c3ed5c84e798617ae07b0a0f6a4fe229741b4bb"
+      ],
+      "documentIds": [],
+      "licenseExpression": "MIT",
+      "note": "完整 MIT 许可和 QOS.ch 版权信息直接取自实际 slf4j-api JAR 的 META-INF/LICENSE.txt；保留 POM 及继承链。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "MIT",
+          "url": "https://opensource.org/license/mit"
+        }
+      ],
+      "pomSha256s": [
+        "b04a4843eaa29966807cc9508a9f2513fa563d0d0794cb0edd6a8d2c8f4620d0",
+        "452831ef96fbebe64d855dd5c98ec6086d7478a9e568422c8343c6da00b2750d",
+        "e14a9ab180f60247f347de369b7a44ccd591d0c47f4d96bc644056c4f83b51a0"
+      ],
+      "upstream": "https://github.com/qos-ch/slf4j"
+    },
+    "androidx.lifecycle:lifecycle-common-jvm:2.11.0": {
+      "artifactSha256s": [
+        "e6a66e67b9f63a0fb6344f165c1d872376e5fe6d235bffb138af45122cf452a9"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "421918e01dd8508b0c376207a9e98159ef77fed11eb1d9098294344ed67750c7"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-livedata-core-ktx:2.11.0": {
+      "artifactSha256s": [
+        "408fac99b61a7ca9d0620f4f24891f85c14ee007cfd027abc3df759a31b0086a"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "cf5d8651182e43675968e4bff5b018a7b5d9ad75d777ded594ffc7c2d8c0948a"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-livedata-core:2.11.0": {
+      "artifactSha256s": [
+        "39b26ef1e081fc88d7054ff1a63d0a5d71876373c33a711ab789c8228d025ad1"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "bedbe8c2230f207c7b27c15a67fa85aff7df681b145a45fd4fd9d6ccedafb2d4"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-livedata:2.11.0": {
+      "artifactSha256s": [
+        "1bc28e40e06ff5e0478b9276ca6287ce6993415b70910745ac916b14dec9b72f"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "ec47faea1d2f68625ac49ad260f5f5233d9b40da922253b57aa153d49b5f5ca8"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-process:2.11.0": {
+      "artifactSha256s": [
+        "9743f0c7baf27d34497b7e9a1cd497d8260251b03124507963abfaad66c3f552"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "63f3303cb0f0ece424fedaba55cd3984e44422e7dd5071debca4a4423216c420"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-runtime-android:2.11.0": {
+      "artifactSha256s": [
+        "8711865f8d3603bc05decc03bb42aab2faa8d8bc55b3b12a0a8e516b562b60ca"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "1dfd1f739d71957166a0511a6fb2cbfc8da766c1840d5664063898ed6dac8aa6"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-runtime-compose-android:2.11.0": {
+      "artifactSha256s": [
+        "7b31489e6e162143c481f14e1ae5a4dc089f8ec58e65976a0502b910c641987f"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "006872b13e979a262c15b40e1422eaebce90bab240b1a08ac9fd7f6020fcca8e"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-runtime-ktx-android:2.11.0": {
+      "artifactSha256s": [
+        "1fead96607f8b4ebd2bc5840c6fcf08b09fc47ceb1665e4b381dce80b19f32a0"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "a5e598838f5ce314cff3b7b5cd4ed53119ae7a307a51a9a519fef9f1fe95d57f"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-viewmodel-android:2.11.0": {
+      "artifactSha256s": [
+        "509aa5c0711e61a1571024b4f8431dc9aa20960d23cbadb01f21a33fd864352a"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "c6d78741c43ccf10d5da5f0e040dedfffda20b9748caa038dc58be25d35c90a3"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-viewmodel-compose-android:2.11.0": {
+      "artifactSha256s": [
+        "2bafd402807bd4af05c06cf58c48cbdad09521e2145273faae90908b7712f689"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "350daf4884944f4f0c82edd3e66ea195342bcffd4945689057a5fada9cd79f4c"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.0": {
+      "artifactSha256s": [
+        "230af6c866076d320d92c22c7c44bb52afca97f6892ddf987e2906ef2919998f"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "98cee40062344063eef3f71f9d66032d69e6304ba0858561fc823d73c61b63b4"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.11.0": {
+      "artifactSha256s": [
+        "1761707c1ddee002bd97e1a0889a5016f7cd6bd8e0b6b069bcba8b2523d63723"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "658d326b66a0768ccd35df85c7487494569c63951e090c3a1b019b97bb8a0110"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "androidx.lifecycle:lifecycle-viewmodel:2.11.0": {
+      "artifactSha256s": [
+        "4b809cf9eb7323d200504e95921feb777ff080215cadb8237742d5ed0ba5b792"
+      ],
+      "documentIds": [
+        "androidx-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "官方 Google Maven POM 与 AndroidX 上游 LICENSE；归档中的原有文本另外原样保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "e22ea0fca36eed3f649120fdadcf1d96f7f9a47d58472059d234b0cc62c9f570"
+      ],
+      "upstream": "https://cs.android.com/androidx/platform/frameworks/support"
+    },
+    "com.materialkolor:material-color-utilities-android:6.1.0": {
+      "artifactSha256s": [
+        "5513acb63dd714c8fe55258ac61d1d4a66511b8b5731626b01e0fa7d606b95ff"
+      ],
+      "documentIds": [
+        "materialkolor-LICENSE",
+        "materialkolor-google-LICENSE"
+      ],
+      "licenseExpression": "MIT AND Apache-2.0",
+      "note": "根 LICENSE 为 MIT；本 artifact 对应的 material-color-utilities 模块另含 Google Apache-2.0 LICENSE，两者均保留。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The MIT License",
+          "url": "https://github.com/jordond/materialkolor/blob/master/LICENSE"
+        },
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "Apache License, Version 2.0 (upstream Material Color Utilities)",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0"
+        }
+      ],
+      "pomSha256s": [
+        "b9c193506902d2fc74881d9dab459abe783c4b4e06ee6977f8c0b4e1fffe7546"
+      ],
+      "upstream": "https://github.com/jordond/materialkolor"
+    },
+    "dev.drewhamilton.poko:poko-annotations-jvm:0.23.2": {
+      "artifactSha256s": [
+        "9042e6da375ffa8e201d349e7ac926d1bab7694a818102c3a6a2f7d6e014bcc8"
+      ],
+      "documentIds": [
+        "poko-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "仅本次 resolved poko-annotations-jvm artifact，非编译插件。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "86363e8e1af79be7bb6c2beddd475274b00f56a7688df78e35e13523406f8b1f"
+      ],
+      "upstream": "https://github.com/drewhamilton/Poko"
+    },
+    "io.github.suqi8.coui.kmp:coui-blur-android:2.3.0": {
+      "artifactSha256s": [
+        "87cb0166ac3becd67214a5b2a137c4fef5175bde533709fdfad9e41777b0c02a"
+      ],
+      "documentIds": [
+        "coui-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "COUI POM 指向该上游；LICENSE 文本固定取自工程已记录的上游 commit 550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0，不把 skill 来源 commit 冒称为二进制的源码构建 commit。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://github.com/suqi8/coui/blob/main/LICENSE"
+        }
+      ],
+      "pomSha256s": [
+        "ccd82b9c234f7c440d076e6bba4e53e7091f61a1528eae536f97f6cd9a5cc031"
+      ],
+      "upstream": "https://github.com/suqi8/coui"
+    },
+    "io.github.suqi8.coui.kmp:coui-core-android:2.3.0": {
+      "artifactSha256s": [
+        "5e00e5b43b370f478e31df57f6d44cb677e9008fb6491fd785ea9a7792e12205"
+      ],
+      "documentIds": [
+        "coui-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "COUI POM 指向该上游；LICENSE 文本固定取自工程已记录的上游 commit 550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0，不把 skill 来源 commit 冒称为二进制的源码构建 commit。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://github.com/suqi8/coui/blob/main/LICENSE"
+        }
+      ],
+      "pomSha256s": [
+        "d63b02e17848b921ab6d888ec4d5f2a4dad91911b0285238aefb9cc16d7edf54"
+      ],
+      "upstream": "https://github.com/suqi8/coui"
+    },
+    "io.github.suqi8.coui.kmp:coui-icons-android:2.3.0": {
+      "artifactSha256s": [
+        "b1bce14ee15143500ef874b7dc3f918d5aae5ad573aa4bb7886c82310f417435"
+      ],
+      "documentIds": [
+        "coui-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "COUI POM 指向该上游；LICENSE 文本固定取自工程已记录的上游 commit 550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0，不把 skill 来源 commit 冒称为二进制的源码构建 commit。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://github.com/suqi8/coui/blob/main/LICENSE"
+        }
+      ],
+      "pomSha256s": [
+        "8c603dadf50bfa93d856970de314f8dd3ac40a1130f0c2591c83c943caf3a383"
+      ],
+      "upstream": "https://github.com/suqi8/coui"
+    },
+    "io.github.suqi8.coui.kmp:coui-nav-android:2.3.0": {
+      "artifactSha256s": [
+        "076d207d8fd3f8117a5c2ef1a4ce91d70695a1df389e2d07a0521f48e81aabf6"
+      ],
+      "documentIds": [
+        "coui-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "COUI POM 指向该上游；LICENSE 文本固定取自工程已记录的上游 commit 550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0，不把 skill 来源 commit 冒称为二进制的源码构建 commit。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://github.com/suqi8/coui/blob/main/LICENSE"
+        }
+      ],
+      "pomSha256s": [
+        "986094aef0795d301f710341fc23361c9d991da5e6d4d761eda0938f69104aab"
+      ],
+      "upstream": "https://github.com/suqi8/coui"
+    },
+    "io.github.suqi8.coui.kmp:coui-preference-android:2.3.0": {
+      "artifactSha256s": [
+        "80174d82ef19cb40d03c13d5e7bcc821df32a0265581e95c98e1aec16a6f1c7d"
+      ],
+      "documentIds": [
+        "coui-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "COUI POM 指向该上游；LICENSE 文本固定取自工程已记录的上游 commit 550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0，不把 skill 来源 commit 冒称为二进制的源码构建 commit。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://github.com/suqi8/coui/blob/main/LICENSE"
+        }
+      ],
+      "pomSha256s": [
+        "f22a4901bb8a25e40dc8820d6dc357e383edfa793bb8586bb509eceaa7f7ce98"
+      ],
+      "upstream": "https://github.com/suqi8/coui"
+    },
+    "io.github.suqi8.coui.kmp:coui-shader-android:2.3.0": {
+      "artifactSha256s": [
+        "562e9bd8d78446d08d62211b36f903938404c96265316dab5554a430665b42b0"
+      ],
+      "documentIds": [
+        "coui-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "COUI POM 指向该上游；LICENSE 文本固定取自工程已记录的上游 commit 550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0，不把 skill 来源 commit 冒称为二进制的源码构建 commit。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://github.com/suqi8/coui/blob/main/LICENSE"
+        }
+      ],
+      "pomSha256s": [
+        "dff6a035e2893282b080bd281fd98e5467eed751fc830ee1f4542f30e4f92915"
+      ],
+      "upstream": "https://github.com/suqi8/coui"
+    },
+    "io.github.suqi8.coui.kmp:coui-squircle-android:2.3.0": {
+      "artifactSha256s": [
+        "504b791a89822a46263f8a06bf74dec9f88e1b894933ae178585fda536cd609f"
+      ],
+      "documentIds": [
+        "coui-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "COUI POM 指向该上游；LICENSE 文本固定取自工程已记录的上游 commit 550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0，不把 skill 来源 commit 冒称为二进制的源码构建 commit。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://github.com/suqi8/coui/blob/main/LICENSE"
+        }
+      ],
+      "pomSha256s": [
+        "d3965e65d1d7f6a7408ecef6f006cb76381f7e9719754877813ebb909023e49e"
+      ],
+      "upstream": "https://github.com/suqi8/coui"
+    },
+    "io.github.suqi8.coui.kmp:coui-ui-android:2.3.0": {
+      "artifactSha256s": [
+        "4a149d96fefcd9f64b12471f03875392fb4065aa6870071f965d6efa6eff1188"
+      ],
+      "documentIds": [
+        "coui-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "COUI POM 指向该上游；LICENSE 文本固定取自工程已记录的上游 commit 550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0，不把 skill 来源 commit 冒称为二进制的源码构建 commit。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://github.com/suqi8/coui/blob/main/LICENSE"
+        }
+      ],
+      "pomSha256s": [
+        "c2c2709ba2971ca45cc510779763839f1229c9a565ae14eae2206fce015021b7"
+      ],
+      "upstream": "https://github.com/suqi8/coui"
+    },
+    "org.jetbrains.androidx.lifecycle:lifecycle-common-jvm:2.11.0": {
+      "artifactSha256s": [
+        "50a826ef0d1bd27ff384e4dd9d147bd1f343cc78d044f7b32a7ec6ce9b3fd2ba"
+      ],
+      "documentIds": [
+        "compose-LICENSE",
+        "compose-license-scope"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "JetBrains Compose Multiplatform POM 与上游许可证；仅记录本次 resolved artifact 的分发范围。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "0fb681b0cbf0df024f7815bc107a878be8bcbdc3521085878245cda05ea9497d"
+      ],
+      "upstream": "https://github.com/JetBrains/compose-multiplatform"
+    },
+    "org.jetbrains.androidx.lifecycle:lifecycle-runtime-android:2.11.0": {
+      "artifactSha256s": [
+        "add9ef2b1874d8dd5a8615c8930f9f54d3ddd69b2b2c9d83a226470ed401e32c"
+      ],
+      "documentIds": [
+        "compose-LICENSE",
+        "compose-license-scope"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "JetBrains Compose Multiplatform POM 与上游许可证；仅记录本次 resolved artifact 的分发范围。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "4fad20a8369710a04bf449f4d2cf81bee947e05a8c8a6680f93dd322d5d465e4"
+      ],
+      "upstream": "https://github.com/JetBrains/compose-multiplatform"
+    },
+    "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose-android:2.11.0": {
+      "artifactSha256s": [
+        "101ca4dc4e93a1a523f0db94b3360a7c05c8bbb34e0f314f59f113e913596eec"
+      ],
+      "documentIds": [
+        "compose-LICENSE",
+        "compose-license-scope"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "JetBrains Compose Multiplatform POM 与上游许可证；仅记录本次 resolved artifact 的分发范围。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "fe42777cf62cf3e5fe506b88f523aa032ca49e4609f06a8e81096c1f3206233d"
+      ],
+      "upstream": "https://github.com/JetBrains/compose-multiplatform"
+    },
+    "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-android:2.11.0": {
+      "artifactSha256s": [
+        "51095d4b45bece5a670c5e5f9fb7f4d7e5f57f7f7c2ac02e14b3bd7ada76f528"
+      ],
+      "documentIds": [
+        "compose-LICENSE",
+        "compose-license-scope"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "JetBrains Compose Multiplatform POM 与上游许可证；仅记录本次 resolved artifact 的分发范围。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "085b709a6f12c339dba894d0b1d0ebb98f17dd714cebf34baca4174a9837047f"
+      ],
+      "upstream": "https://github.com/JetBrains/compose-multiplatform"
+    },
+    "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose-android:2.11.0": {
+      "artifactSha256s": [
+        "7d95da503008c16db1966e9f8aa01047fc93ddda28f4b8635f39bda5d4f4f54c"
+      ],
+      "documentIds": [
+        "compose-LICENSE",
+        "compose-license-scope"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "JetBrains Compose Multiplatform POM 与上游许可证；仅记录本次 resolved artifact 的分发范围。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "d331c8fa70f1b2eff876a7808975696fb7905bcebf360946c1f8e2664bc4fb10"
+      ],
+      "upstream": "https://github.com/JetBrains/compose-multiplatform"
+    },
+    "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.11.0": {
+      "artifactSha256s": [
+        "b0c8fd0d9d582c487f841dc8a2476a86c8495d7b96f2737718a7c94fec27de2b"
+      ],
+      "documentIds": [
+        "compose-LICENSE",
+        "compose-license-scope"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "JetBrains Compose Multiplatform POM 与上游许可证；仅记录本次 resolved artifact 的分发范围。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "The Apache Software License, Version 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "d427f6d4aca8491c65c293787e973e4d7c92a9a8463934ab18c271890a6992aa"
+      ],
+      "upstream": "https://github.com/JetBrains/compose-multiplatform"
+    },
+    "org.jetbrains.kotlin:kotlin-stdlib:2.4.21": {
+      "artifactSha256s": [
+        "bd8250210584cb659847dce9cda660f8e9906e5def7fbebcea93dc6dcb6a88a3"
+      ],
+      "documentIds": [
+        "kotlin-LICENSE",
+        "kotlin-COPYRIGHT",
+        "kotlin-license-scope",
+        "kotlin-gwt-LICENSE",
+        "kotlin-guava-LICENSE",
+        "kotlin-threeten-LICENSE",
+        "kotlin-boost-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0 AND BSD-3-Clause AND BSL-1.0",
+      "note": "仅 JVM stdlib。上游 scope 文档明确 collections 的 GWT、UnsignedJVM 的 Guava、time 的 ThreeTen、MathJVM 的 Boost 来源；完整保留对应版权/许可。scope 文档涵盖的编译器、JS、Native、测试等不据此列为 APK 分发物。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "",
+          "name": "Apache-2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "b92b23ec9c444b2578b9852447565efc72c24b3ea77b4c3bf4e644f685eeef07"
+      ],
+      "upstream": "https://github.com/JetBrains/kotlin"
+    },
+    "org.jetbrains.kotlinx:kotlinx-collections-immutable-jvm:0.5.1": {
+      "artifactSha256s": [
+        "d5e4bb25d6e90f7471662b3500259e247523a410e6a820dcc4000d386b0c248c"
+      ],
+      "documentIds": [
+        "kotlinx-collections-LICENSE"
+      ],
+      "licenseExpression": "Apache-2.0",
+      "note": "仅本次 resolved artifact；许可证文本取自该组件上游仓库。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "",
+          "name": "Apache-2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "pomSha256s": [
+        "96efde31046fb12538b888f6a94138bf8a9b0f289cf77899e0350b89b5d9f2c5"
+      ],
+      "upstream": "https://github.com/Kotlin/kotlinx.collections.immutable"
+    },
+    "org.bouncycastle:bcprov-jdk18on:1.87": {
+      "artifactSha256s": [
+        "12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa"
+      ],
+      "documentIds": [],
+      "licenseExpression": "MIT",
+      "note": "完整 MIT 许可与 Bouncy Castle 版权信息直接取自实际 bcprov JAR 的 META-INF/LICENSE.md；保留 POM 及继承链。",
+      "pomLicenses": [
+        {
+          "comments": "",
+          "distribution": "repo",
+          "name": "Bouncy Castle Licence",
+          "url": "https://www.bouncycastle.org/licence.html"
+        }
+      ],
+      "pomSha256s": [
+        "5f47acac9808ce09227323c51fb0d2301b1a985bfb8fb8eefdfd3c0dd9825a0c"
+      ],
+      "upstream": "https://www.bouncycastle.org/download/bouncy-castle-java/"
+    }
+  },
+  "documents": {
+    "MPL-2.0-LICENSE": {
+      "bytes": 16727,
+      "role": "license",
+      "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172",
+      "url": "https://raw.githubusercontent.com/publicsuffix/list/master/LICENSE"
+    },
+    "androidx-LICENSE": {
+      "bytes": 10175,
+      "role": "license",
+      "sha256": "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0",
+      "url": "https://raw.githubusercontent.com/androidx/androidx/androidx-main/LICENSE.txt"
+    },
+    "annotations-LICENSE": {
+      "bytes": 11352,
+      "role": "license",
+      "sha256": "8c1e966c7855fb54027bcaf6ebe7a43abe4785791e8cf9148c363761d493d097",
+      "url": "https://raw.githubusercontent.com/JetBrains/java-annotations/23.0.0/LICENSE.txt"
+    },
+    "compose-LICENSE": {
+      "bytes": 11394,
+      "role": "license",
+      "sha256": "f9a85c61ba4fe8bacc300053b3384b5fc7d9f585a08dc7b9a465b7c0716c4f50",
+      "url": "https://raw.githubusercontent.com/JetBrains/compose-multiplatform/v1.11.1/LICENSE.txt"
+    },
+    "compose-license-scope": {
+      "bytes": 819,
+      "role": "scope-evidence",
+      "sha256": "b6766b3ef3dfa63d3cb3598170d07e5fdcc4e7d97f1bb694e6583ae0ac9d658d",
+      "url": "https://raw.githubusercontent.com/JetBrains/compose-multiplatform/v1.11.1/license/README.md"
+    },
+    "coroutines-LICENSE": {
+      "bytes": 11398,
+      "role": "license",
+      "sha256": "b1febe6399dffb10d19d35e7663ab16300c93cb0476a94115df1cc0097a8ffd8",
+      "url": "https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/LICENSE.txt"
+    },
+    "coroutines-NOTICE": {
+      "bytes": 452,
+      "role": "notice",
+      "sha256": "1ab6de67ef738bffae63f9aa6a8798a35e87341c83ea28d09c8dc8ca6993232a",
+      "url": "https://raw.githubusercontent.com/Kotlin/kotlinx.coroutines/1.11.0/license/NOTICE.txt"
+    },
+    "coui-LICENSE": {
+      "bytes": 11358,
+      "role": "license",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/suqi8/coui/550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0/LICENSE"
+    },
+    "guava-COPYING": {
+      "bytes": 11358,
+      "role": "license",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/google/guava/v26.0/COPYING"
+    },
+    "jspecify-LICENSE": {
+      "bytes": 11358,
+      "role": "license",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/jspecify/jspecify/v1.0.0/LICENSE"
+    },
+    "kotlin-COPYRIGHT": {
+      "bytes": 647,
+      "role": "copyright",
+      "sha256": "8f1a1700adb5490604c6094fb137bf73f6c28d3ee554b58f3ff8ef975a79672d",
+      "url": "https://raw.githubusercontent.com/JetBrains/kotlin/v2.4.20/license/COPYRIGHT.txt"
+    },
+    "kotlin-LICENSE": {
+      "bytes": 11358,
+      "role": "license",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/JetBrains/kotlin/v2.4.20/license/LICENSE.txt"
+    },
+    "kotlin-boost-LICENSE": {
+      "bytes": 1337,
+      "role": "license",
+      "sha256": "8d8291caf1cee26d23acf3eb67c9f9a2d58f1c681b16a4fbe8cbfb9e3c0b5a9b",
+      "url": "https://raw.githubusercontent.com/JetBrains/kotlin/v2.4.20/license/third_party/boost_LICENSE.txt"
+    },
+    "kotlin-guava-LICENSE": {
+      "bytes": 11358,
+      "role": "license",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/JetBrains/kotlin/v2.4.20/license/third_party/guava_license.txt"
+    },
+    "kotlin-gwt-LICENSE": {
+      "bytes": 11358,
+      "role": "license",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/JetBrains/kotlin/v2.4.20/license/third_party/gwt_license.txt"
+    },
+    "kotlin-license-scope": {
+      "bytes": 20842,
+      "role": "scope-evidence",
+      "sha256": "d6967b20368eabd6d5a57f810543d6ed6941c28170eacd92c47f63dc6cae9afb",
+      "url": "https://raw.githubusercontent.com/JetBrains/kotlin/v2.4.20/license/README.md"
+    },
+    "kotlin-threeten-LICENSE": {
+      "bytes": 1520,
+      "role": "license",
+      "sha256": "d1bc53b493a3ab387b42717ed5c4b1976a5048996f81154278100bff86d39331",
+      "url": "https://raw.githubusercontent.com/JetBrains/kotlin/v2.4.20/license/third_party/threetenbp_license.txt"
+    },
+    "kotlinx-io-LICENSE": {
+      "bytes": 11358,
+      "role": "license",
+      "sha256": "9e29096c161f416b13ff13696307880761a7f43aee10ca2823f8ba17c708f4ed",
+      "url": "https://raw.githubusercontent.com/Kotlin/kotlinx-io/0.9.1/LICENSE"
+    },
+    "kotlinx-io-NOTICE": {
+      "bytes": 486,
+      "role": "notice",
+      "sha256": "a126623d2c0c1ca21814828749243869ae2c44c7f6a56ef6074bb87f430b659e",
+      "url": "https://raw.githubusercontent.com/Kotlin/kotlinx-io/0.9.1/NOTICE"
+    },
+    "ktor-LICENSE": {
+      "bytes": 11351,
+      "role": "license",
+      "sha256": "883b820629750db15375940d0581ea74bad8b685c8b0ef5b098c3cc631c74515",
+      "url": "https://raw.githubusercontent.com/ktorio/ktor/3.6.1/LICENSE"
+    },
+    "materialkolor-LICENSE": {
+      "bytes": 1071,
+      "role": "license",
+      "sha256": "8c6e9406804f46a424c033510a28d02c64a0d94862a27c71af231a91cc1504d3",
+      "url": "https://raw.githubusercontent.com/jordond/materialkolor/5.0.0/LICENSE"
+    },
+    "materialkolor-google-LICENSE": {
+      "bytes": 10755,
+      "role": "license",
+      "sha256": "8ded460ad5bd3ab9082eaa2f7502cc9bb621eaff87cecc55d823f21758707cea",
+      "url": "https://raw.githubusercontent.com/jordond/materialkolor/5.0.0/material-color-utilities/src/commonMain/kotlin/com/materialkolor/LICENSE"
+    },
+    "okhttp-LICENSE": {
+      "bytes": 11358,
+      "role": "license",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/lysine-dev/okhttp/parent-5.5.1/LICENSE.txt"
+    },
+    "okhttp-PSL-NOTICE": {
+      "bytes": 223,
+      "role": "notice",
+      "sha256": "362ad8b05fc7042f86ac08a5747452052fe422d35cd19a36a28da3f42efffa01",
+      "url": "https://raw.githubusercontent.com/lysine-dev/okhttp/parent-5.5.1/okhttp/src/jvmTest/resources/okhttp3/internal/publicsuffix/NOTICE"
+    },
+    "okhttp-PSL-SOURCE": {
+      "bytes": 317157,
+      "role": "source-code",
+      "sha256": "986879fc41f0a5cc65f5e7d88fa68f6f0d9c366bb620418b8b8045f61a134077",
+      "url": "https://raw.githubusercontent.com/lysine-dev/okhttp/parent-5.5.1/okhttp/src/jvmTest/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat"
+    },
+    "okio-LICENSE": {
+      "bytes": 11358,
+      "role": "license",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/lysine-dev/okio/parent-3.18.2/LICENSE.txt"
+    },
+    "poko-LICENSE": {
+      "bytes": 11357,
+      "role": "license",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "url": "https://raw.githubusercontent.com/DrewHamilton/Poko/0.23.1/LICENSE"
+    },
+    "serialization-LICENSE": {
+      "bytes": 11356,
+      "role": "license",
+      "sha256": "c5accbbd8546e94c34aed24afe689a617627d18eed5a6c48277e48db57c23851",
+      "url": "https://raw.githubusercontent.com/Kotlin/kotlinx.serialization/v1.12.0/LICENSE.txt"
+    },
+    "serialization-NOTICE": {
+      "bytes": 497,
+      "role": "notice",
+      "sha256": "ec77bba5c852830abfdefcdefbf4a22577ff4df79ec323a898d5100ca1d6f8d6",
+      "url": "https://raw.githubusercontent.com/Kotlin/kotlinx.serialization/v1.12.0/license/NOTICE.txt"
+    },
+    "kotlinx-collections-LICENSE": {
+      "bytes": 11358,
+      "role": "license",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://raw.githubusercontent.com/Kotlin/kotlinx.collections.immutable/master/LICENSE.txt"
+    }
+  },
+  "schema": 1,
+  "scope": "仅覆盖当前 releaseRuntimeClasspath 逐 artifact SHA-256 匹配的第三方依赖；POM 名称不作为完整许可。"
+}

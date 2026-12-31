@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_feedback_update_check_only">仅展示正式应用版本信息，测试包不能安装此更新。</string>
+    <string name="profile_feedback_signed">今日已签</string>
+    <string name="profile_feedback_unsigned">今日未签</string>
+    <string name="profile_feedback_active">主动任务 · 未完成</string>
+    <string name="profile_feedback_active_done">主动任务 · 已完成</string>
+    <string name="profile_feedback_passive">被动任务 · 未完成</string>
+    <string name="profile_feedback_passive_done">被动任务 · 已完成</string>
+    <string name="profile_feedback_points">%1$s 积分</string>
+    <string name="profile_feedback_task_run">完成</string>
+    <string name="profile_feedback_task_read">已刷新任务状态</string>
+    <string name="profile_feedback_log_clear">清空本账号日志</string>
+    <string name="profile_feedback_blind_claimed">今天已领取</string>
+    <string name="profile_feedback_blind_claimed_hint">本机记账显示今天的连签宝箱已处理，不会重复领取。</string>
+    <string name="profile_feedback_blind_ready">可领取</string>
+    <string name="profile_feedback_blind_ready_hint">今天已签到满 30 天，确认领取后会再次核对当天资格。</string>
+    <string name="profile_feedback_blind_remaining">还需签到 %1$d 天</string>
+    <string name="profile_feedback_blind_estimate">已连签 %1$d 天 · 按每日连续签到估算，预计 %2$s 可领；中断后重新计算。</string>
+    <string name="profile_feedback_blind_waiting_hint">请每日连续签到，中断后重新计算。</string>
+</resources>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_shared_title">外观</string>
+    <string name="theme_shared_mode">明暗模式</string>
+    <string name="theme_shared_mode_system">跟随系统</string>
+    <string name="theme_shared_mode_light">浅色</string>
+    <string name="theme_shared_mode_dark">深色</string>
+    <string name="theme_shared_monet">莫奈取色</string>
+    <string name="theme_shared_monet_hint">使用所选主题色为整个界面生成协调的色板。</string>
+    <string name="theme_shared_accent">主题色</string>
+    <string name="theme_shared_accent_monet">系统取色</string>
+    <string name="theme_shared_accent_blue">蓝色</string>
+    <string name="theme_shared_accent_cyan">青色</string>
+    <string name="theme_shared_accent_teal">水鸭色</string>
+    <string name="theme_shared_accent_green">绿色</string>
+    <string name="theme_shared_accent_lime">青柠色</string>
+    <string name="theme_shared_accent_yellow">黄色</string>
+    <string name="theme_shared_accent_orange">橙色</string>
+    <string name="theme_shared_accent_red">红色</string>
+    <string name="theme_shared_accent_pink">粉色</string>
+    <string name="theme_shared_accent_purple">紫色</string>
+</resources>

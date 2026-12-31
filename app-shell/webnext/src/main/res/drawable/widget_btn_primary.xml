@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主车控按钮（解锁）：深底强调，浅色主题下用浅色文字。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FF23303C" />
+    <corners android:radius="16dp" />
+</shape>

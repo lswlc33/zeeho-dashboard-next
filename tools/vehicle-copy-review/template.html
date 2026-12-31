@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>车辆文案审校 · 本地工作台</title>
+<style>
+:root{color-scheme:light;--bg:#f4f6f8;--panel:#fff;--text:#192332;--muted:#687586;--line:#e5eaf0;--accent:#18735b;--tint:#eaf5f0;--danger:#ad3438;--amber:#8c5b16;--shadow:0 3px 18px #24334706;font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:14px}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}button,input,select,textarea{font:inherit}button{cursor:pointer;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 12px;line-height:1.4}button:hover:not(:disabled){background:#f1f5f4;border-color:#accabb}button:disabled{opacity:.45;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #7bbdff;outline-offset:2px}.primary{background:var(--accent);border-color:var(--accent);color:#fff}.primary:hover:not(:disabled){background:#115640;border-color:#115640}.danger{color:var(--danger)}.quiet{color:var(--muted)}.small{font-size:12px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}.stack{display:grid;gap:12px}.muted{color:var(--muted)}.sr-only{position:absolute;clip:rect(0,0,0,0);width:1px;height:1px;overflow:hidden}.skip{position:fixed;top:-60px;left:12px;background:#fff;padding:12px;z-index:9}.skip:focus{top:12px}h1,h2,h3,p{margin:0}h1{font-size:22px;letter-spacing:.02em}h2{font-size:16px}h3{font-size:14px}p{line-height:1.65}code{font:12px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.app-header{padding:23px 26px 17px;border-bottom:1px solid var(--line);background:var(--panel)}.brand{display:flex;gap:12px;align-items:center}.mark{background:var(--accent);color:#fff;width:42px;height:42px;display:grid;place-items:center;border-radius:12px;font-size:20px}.eyebrow{font-size:10px;letter-spacing:.13em;color:var(--muted);margin-bottom:4px}.subtitle{color:var(--muted);font-size:12px;margin-top:5px}.toolbar{padding:14px 26px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}.search-wrap{flex:1;min-width:210px;max-width:580px}input[type=search]{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text)}select{padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);max-width:100%}.segmented{display:flex;padding:3px;border:1px solid var(--line);border-radius:10px;background:#eaf0ed}.segmented button{border:0;background:transparent}.segmented button[aria-pressed=true]{background:#fff;color:var(--accent);box-shadow:0 1px 4px #203c3520}.workspace{display:grid;grid-template-columns:245px minmax(285px,1fr) minmax(370px,1.22fr);gap:15px;padding:0 26px 22px;align-items:start}.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);min-width:0;overflow:hidden}.panel-head{padding:17px 18px 13px;border-bottom:1px solid var(--line)}.panel-body{padding:16px 18px}.sidebar{position:sticky;top:14px;max-height:calc(100vh - 30px);overflow:auto}.sidebar .panel-body{padding:10px}.nav-list{display:grid;gap:5px}.nav-button{width:100%;text-align:left;border:1px solid transparent;background:transparent;padding:10px;display:grid;gap:4px;overflow-wrap:anywhere}.nav-button[aria-pressed=true]{background:var(--tint);border-color:#bfded0;color:#145e48}.group-button{display:flex;justify-content:space-between;gap:8px}.nav-separator{border-top:1px solid var(--line);padding-top:14px;margin:14px 0 8px;font-size:12px;color:var(--muted)}.nav-title{font-weight:600;line-height:1.45}.nav-sub{font-size:11px;color:var(--muted);line-height:1.45}.list-scroll{max-height:calc(100vh - 285px);overflow:auto;padding:12px}.variant-card{padding:14px;margin-bottom:9px;border:1px solid var(--line);border-radius:10px;cursor:pointer;background:var(--panel);text-align:left;width:100%;display:grid;gap:9px}.variant-card[aria-pressed=true]{border-color:#70ad95;background:#f5fbf7;box-shadow:inset 3px 0 var(--accent)}.tag{display:inline-flex;align-items:center;font-size:11px;line-height:1.5;padding:2px 7px;border-radius:5px;background:#eff3f7;color:#58667a}.tag.changed{background:#e2f3ea;color:var(--accent)}.tag.deleted{background:#fcecee;color:var(--danger)}.tag.warning{background:#fff2dc;color:var(--amber)}.copy-preview{line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}.copy-en{color:var(--muted);font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}.editor{position:sticky;top:14px;max-height:calc(100vh - 30px);overflow:auto}.editor .panel-body{display:grid;gap:18px}.scope{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;display:grid;gap:10px}.scope legend{font-size:12px;padding:0 5px;color:var(--muted)}.radio-label{display:flex;gap:8px;align-items:flex-start;line-height:1.6}.radio-label input{margin-top:5px;accent-color:var(--accent)}.impact{padding:11px 12px;border-radius:8px;background:#f1f6f4;font-size:12px;line-height:1.65;color:#375b4e}.language{display:grid;gap:8px}.language-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.text-label{color:var(--muted);font-size:12px}.original{background:#f6f8fa;border:1px solid var(--line);border-radius:8px;min-height:65px;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.6}textarea{width:100%;min-height:103px;resize:vertical;border:1px solid #cbd5df;border-radius:8px;padding:10px;color:var(--text);background:#fff;line-height:1.65}.field-error{color:var(--danger);font-size:12px;min-height:16px;line-height:1.5}.source{font-size:11px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}.references{display:grid;gap:6px;margin-top:9px}.reference{padding:9px 10px;text-align:left;background:#f7f9fb;display:grid;gap:4px}.empty{padding:36px 18px;text-align:center;color:var(--muted);line-height:1.8}.notification{margin:0 26px 13px;padding:11px 14px;border-radius:9px;border:1px solid #d8e8e0;background:#eff8f3;line-height:1.6;overflow-wrap:anywhere}.notification.warning{background:#fff7e9;border-color:#f0d8ac;color:#795312}.notification.error{background:#fff0f1;border-color:#e9bfc2;color:var(--danger)}[hidden]{display:none!important}.footer{padding:0 26px 22px;color:var(--muted);font-size:12px;line-height:1.7}details summary{cursor:pointer;line-height:1.6}.notes{margin-top:8px;padding-left:19px;line-height:1.75}.header-actions{max-width:760px;justify-content:flex-end}.scope-info{font-size:12px;color:var(--muted);line-height:1.6}.notice-inline{border-top:1px solid var(--line);padding-top:12px}.editor-heading{overflow-wrap:anywhere}.editor-empty{padding:40px 18px;color:var(--muted)}.list-heading-en{font-size:12px;color:var(--muted);margin-top:5px}.hint-line{margin-top:7px;color:var(--muted);font-size:12px}
+@media(min-width:1500px){.workspace{grid-template-columns:270px minmax(350px,1fr) minmax(450px,1.15fr);max-width:1900px;margin:auto}}@media(max-width:1080px){.workspace{grid-template-columns:210px minmax(240px,1fr)}.editor{grid-column:1/-1;position:static;max-height:none}.editor .panel-body{grid-template-columns:1fr 1fr}.editor .editor-meta,.editor .editor-tools{grid-column:1/-1}.sidebar{max-height:680px}.list-scroll{max-height:620px}.app-header .between{align-items:flex-start}.header-actions{margin-top:12px;justify-content:flex-start}}@media(max-width:640px){.app-header{padding:18px 14px}.toolbar{padding:12px 14px}.workspace{display:flex;flex-direction:column;padding:0 14px 16px;gap:12px}.panel{width:100%}.sidebar,.editor{position:static;max-height:none}.sidebar .panel-body{display:grid;grid-template-columns:1fr 1.5fr;gap:10px}.nav-separator{display:none}#group-list{align-content:start}.entry-region{min-width:0;max-height:270px;overflow:auto}.list-scroll{max-height:480px}.editor .panel-body{grid-template-columns:1fr}.editor .editor-meta,.editor .editor-tools{grid-column:auto}.notification{margin:0 14px 12px}.footer{padding:0 14px 20px}.header-actions{gap:6px}.header-actions button{font-size:12px;padding:7px 9px}.search-wrap{max-width:none;flex-basis:100%}h1{font-size:20px}}
+</style>
+</head>
+<body>
+<a class="skip" href="#editor">跳到文案编辑器</a>
+<header class="app-header">
+  <div class="row between">
+    <div class="brand"><span class="mark" aria-hidden="true">文</span><div><div class="eyebrow">LOCAL COPY REVIEW</div><h1>车辆文案审校</h1><p class="subtitle">独立离线工作台 · 草稿仅保存在当前浏览器 · 不写入生产文件</p></div></div>
+    <div class="row header-actions" aria-label="草稿操作">
+      <button id="undo" type="button" disabled>撤销</button><button id="redo" type="button" disabled>重做</button>
+      <button id="import-json" type="button">导入 JSON</button><input id="import-file" type="file" accept=".json,application/json" hidden>
+      <button id="export-json" type="button" class="primary">导出改动 JSON</button><button id="export-md" type="button">导出审校单</button><button id="reset-all" type="button" class="danger">全部恢复</button>
+    </div>
+  </div>
+  <p id="dataset-summary" class="hint-line"></p>
+</header>
+<div class="toolbar" aria-label="筛选审校范围">
+  <div class="search-wrap"><label class="sr-only" for="search">搜索中文、英文、资源 key 或条件</label><input id="search" type="search" placeholder="搜索中文、英文、资源 key 或条件…" autocomplete="off"></div>
+  <div class="segmented" role="group" aria-label="浏览方式"><button id="view-settings" type="button" aria-pressed="true">按设置</button><button id="view-resources" type="button" aria-pressed="false">同源文案</button></div>
+  <label for="visibility-filter" class="sr-only">条目范围</label><select id="visibility-filter"><option value="all">全部条目（含隐藏）</option><option value="visible">当前布局可见</option><option value="hidden">当前布局未展示</option><option value="changed">已有草稿改动</option></select>
+  <span id="change-count" class="tag changed">0 项改动</span>
+</div>
+<div id="storage-warning" class="notification warning" role="alert" hidden></div>
+<div id="status" class="notification" role="status" aria-live="polite" aria-atomic="true">选择条目开始审校。动态值保留原模板，不填入示例读数。</div>
+<main class="workspace">
+  <nav class="panel sidebar" aria-label="设置分组和条目">
+    <div class="panel-head"><h2>审校范围</h2><p id="navigation-count" class="hint-line"></p></div>
+    <div class="panel-body"><div id="group-list" class="nav-list" aria-label="设置分组"></div><div class="entry-region"><div id="entry-list-title" class="nav-separator">设置条目</div><div id="entry-list" class="nav-list" aria-label="设置条目"></div></div></div>
+  </nav>
+  <section class="panel" aria-labelledby="list-title"><div class="panel-head"><h2 id="list-title">文案列表</h2><p id="list-subtitle" class="list-heading-en"></p><p id="entry-notes" class="hint-line"></p></div><div id="variant-list" class="list-scroll"></div></section>
+  <section class="panel editor" id="editor" tabindex="-1" aria-labelledby="editor-title">
+    <div class="panel-head"><div class="row between"><h2 id="editor-title">文案编辑器</h2><span id="editor-state" class="tag">原文</span></div><p id="editor-key" class="hint-line editor-heading"></p></div>
+    <div id="editor-empty" class="editor-empty" hidden>当前范围没有文案，请调整搜索或筛选。</div>
+    <div id="editor-content" class="panel-body">
+      <div class="editor-meta stack">
+        <p id="usage-context" class="scope-info"></p>
+        <fieldset class="scope"><legend>本次保存或删除的范围</legend><label class="radio-label"><input id="scope-usage" type="radio" name="scope" value="usage" checked><span>仅该条目、该条件的文案用途</span></label><label class="radio-label"><input id="scope-resource" type="radio" name="scope" value="resource"><span>修改所有引用相同 key 的用途</span></label></fieldset>
+        <div id="impact" class="impact"></div>
+        <div id="duplicate-warning" class="scope-info" hidden></div>
+      </div>
+      <section class="language" aria-labelledby="zh-heading">
+        <div class="language-heading"><h3 id="zh-heading">中文</h3><span id="state-zh" class="tag">原文</span></div>
+        <div class="text-label" id="original-zh-label">原文</div><pre id="original-zh" class="original" aria-labelledby="original-zh-label"></pre><div id="source-zh" class="source"></div>
+        <label class="text-label" for="draft-zh">草稿（动态占位符须保留）</label><textarea id="draft-zh" spellcheck="false" aria-describedby="validation-zh"></textarea><p id="validation-zh" class="field-error" aria-live="polite"></p>
+        <div class="row"><button id="save-zh" class="primary" type="button">保存中文草稿</button><button id="delete-zh" class="danger" type="button">删除中文用途</button><button id="restore-zh" type="button">恢复所选范围</button></div>
+      </section>
+      <section class="language" aria-labelledby="en-heading">
+        <div class="language-heading"><h3 id="en-heading">English</h3><span id="state-en" class="tag">原文</span></div>
+        <div class="text-label" id="original-en-label">原文</div><pre id="original-en" class="original" aria-labelledby="original-en-label"></pre><div id="source-en" class="source"></div>
+        <label class="text-label" for="draft-en">草稿（动态占位符须保留）</label><textarea id="draft-en" spellcheck="false" aria-describedby="validation-en"></textarea><p id="validation-en" class="field-error" aria-live="polite"></p>
+        <div class="row"><button id="save-en" class="primary" type="button">保存英文草稿</button><button id="delete-en" class="danger" type="button">删除英文用途</button><button id="restore-en" type="button">恢复所选范围</button></div>
+      </section>
+      <div class="editor-tools stack">
+        <p class="scope-info">共享资源修改可能同时影响应用中其他引用；导出后统一评估回写。</p>
+        <p class="scope-info">删除是可撤销的文案用途草稿，不会删除设置条目。局部草稿优先于同源草稿；恢复局部草稿后会继承同源状态。保存后自动存入本机，尚未保存的输入在切换前会提示。</p>
+        <div class="row"><button id="restore-usage" type="button">恢复此用途的双语局部草稿</button><button id="restore-resource" type="button">恢复同源双语草稿</button></div>
+        <details open><summary id="references-title">同源引用与条件</summary><div id="references" class="references"></div></details>
+        <details class="notice-inline"><summary>审校范围与模板说明</summary><ul id="scope-notes" class="notes"></ul><p class="scope-info">每个用途表示组成片段或动态模板，不表示所有状态组合。JSON 含原文、来源和关联条件，供后续人工回填；导入仅在你选择文件并确认后进行。</p></details>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="footer"><span id="local-save-state">本机草稿尚无改动。</span> · 快捷键：Ctrl / ⌘ + S 保存当前语言，Ctrl / ⌘ + Z 撤销（输入框内保留原生撤销）。<br><span id="fingerprint"></span></footer>
+<script type=application/json id=review-data>__REVIEW_DATA__</script>
+<script type="module">
+__REVIEW_STATE_CODE__
+
+const uiById = id => document.getElementById(id);
+const uiEl = (tag, className, text) => { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; };
+const uiButton = (text, className, action) => { const button = uiEl('button', className, text); button.type = 'button'; button.addEventListener('click', action); return button; };
+let uiData, uiDraft, uiState, uiStorageKey;
+let uiUndoStack = [], uiRedoStack = [], uiEditorDirty = false;
+const uiRefs = new Map();
+const uiVariants = new Map();
+const uiDuplicates = { zh: new Map(), en: new Map() };
+
+function uiMessage(text, error = false) { const node = uiById('status'); node.textContent = text; node.classList.toggle('error', error); }
+function uiStorageWarning(text) { const node = uiById('storage-warning'); node.hidden = false; node.textContent = text; }
+function uiPersist() {
+  try {
+    localStorage.setItem(uiStorageKey, JSON.stringify(uiDraft));
+    uiById('storage-warning').hidden = true;
+    uiById('local-save-state').textContent = '已自动保存到当前浏览器 · ' + new Date().toLocaleTimeString('zh-CN');
+  } catch (error) {
+    uiStorageWarning('本机自动保存失败：' + error.message + '。当前草稿仍在本页内存中，请立即导出 JSON 备份。');
+    uiById('local-save-state').textContent = '本机保存失败，请导出备份。';
+  }
+}
+function uiEditorText(locale) {
+  const variant = uiVariants.get(uiState.variantId)?.variant;
+  if (!variant) return '';
+  if (uiState.scope === 'usage') return effectiveText(uiData, uiDraft, variant, locale);
+  const shared = uiDraft.changes.find(change => change.scope === 'resource' && change.key === variant.key && change.locale === locale);
+  return shared ? (shared.deleted ? '' : shared.value) : uiData.resources[variant.key][locale];
+}
+function uiHasUnsaved() {
+  return uiVariants.has(uiState.variantId) && ['zh', 'en'].some(locale => uiById('draft-' + locale).value !== uiEditorText(locale));
+}
+function uiMayLeave() { return !uiEditorDirty || confirm('有尚未保存的编辑。切换将放弃这些输入，已保存草稿会保留。继续？'); }
+function uiCommit(next, message) {
+  if (JSON.stringify(next) === JSON.stringify(uiDraft)) { uiEditorDirty = false; uiRender(); uiMessage('内容与当前草稿相同，无需重复保存。'); return; }
+  uiUndoStack.push(uiDraft); if (uiUndoStack.length > 100) uiUndoStack.shift();
+  uiRedoStack = []; uiDraft = next; uiEditorDirty = false; uiPersist(); uiRender(); uiMessage(message);
+}
+function uiUndo() {
+  if (!uiUndoStack.length || !uiMayLeave()) return;
+  uiRedoStack.push(uiDraft); uiDraft = uiUndoStack.pop(); uiEditorDirty = false; uiPersist(); uiRender(); uiMessage('已撤销上一项草稿操作。');
+}
+function uiRedo() {
+  if (!uiRedoStack.length || !uiMayLeave()) return;
+  uiUndoStack.push(uiDraft); uiDraft = uiRedoStack.pop(); uiEditorDirty = false; uiPersist(); uiRender(); uiMessage('已重做草稿操作。');
+}
+function uiEntryChanged(entry) { return uiDraft.changes.some(change => entry.variants.some(variant => variant.key === change.key && (change.scope === 'resource' || variant.id === change.id))); }
+function uiMatches(entry) {
+  if (uiState.group !== '*' && (entry.group ?? '') !== uiState.group) return false;
+  if (uiState.filter === 'visible' && !entry.visibleInLayout) return false;
+  if (uiState.filter === 'hidden' && entry.visibleInLayout) return false;
+  if (uiState.filter === 'changed' && !uiEntryChanged(entry)) return false;
+  if (!uiState.query) return true;
+  const strings = [entry.id, entry.title.zh, entry.title.en, entry.visibility, ...(entry.notes || [])];
+  for (const variant of entry.variants) {
+    const resource = uiData.resources[variant.key];
+    strings.push(variant.key, variant.role, variant.condition, variant.placement, resource.zh, resource.en);
+    for (const change of uiDraft.changes) if (change.key === variant.key && (change.scope === 'resource' || change.id === variant.id)) strings.push(change.value);
+  }
+  return strings.join('\n').toLocaleLowerCase().includes(uiState.query);
+}
+function uiGroupSelect(id) { if (!uiMayLeave()) return; uiEditorDirty = false; uiState.group = id; uiRender(); }
+function uiSelectUsage(id, focus = false) {
+  const item = uiVariants.get(id); if (!item || !uiMayLeave()) return false;
+  uiEditorDirty = false; uiState.mode = 'settings'; uiState.scope = 'usage'; uiState.variantId = id; uiState.entryId = item.entry.id; uiState.resourceKey = item.variant.key;
+  uiState.group = '*'; uiState.query = ''; uiState.filter = 'all'; uiById('search').value = ''; uiById('visibility-filter').value = 'all';
+  uiRender(); if (focus) uiById('editor').focus(); return true;
+}
+function uiSelectResource(key, focus = false) {
+  const refs = uiRefs.get(key); if (!refs?.length || !uiMayLeave()) return false;
+  uiEditorDirty = false; uiState.mode = 'resources'; uiState.resourceKey = key; uiState.variantId = refs[0].variant.id; uiState.entryId = refs[0].entry.id; uiState.scope = 'resource';
+  uiState.group = '*'; uiState.query = ''; uiState.filter = 'all'; uiById('search').value = ''; uiById('visibility-filter').value = 'all'; uiRender();
+  if (focus) uiById('editor').focus(); return true;
+}
+function uiRenderNavigation() {
+  const groupNodes = [];
+  const groups = [{ id: '*', title: { zh: '全部分组', en: 'All groups' } }, ...uiData.groups];
+  if (uiData.entries.some(entry => entry.group === null)) groups.push({ id: '', title: { zh: '未分组条目', en: 'Ungrouped' } });
+  for (const group of groups) {
+    const count = group.id === '*' ? uiData.entries.length : uiData.entries.filter(entry => (entry.group ?? '') === group.id).length;
+    const button = uiButton('', 'nav-button group-button', () => uiGroupSelect(group.id));
+    button.append(uiEl('span', '', group.title.zh || group.title.en || group.id), uiEl('span', 'quiet small', String(count))); button.setAttribute('aria-pressed', String(uiState.group === group.id)); groupNodes.push(button);
+  }
+  uiById('group-list').replaceChildren(...groupNodes);
+  const entries = uiData.entries.filter(uiMatches);
+  const navNodes = [];
+  if (uiState.mode === 'settings') {
+    if (!entries.some(entry => entry.id === uiState.entryId)) { uiState.entryId = entries[0]?.id; uiState.variantId = entries[0]?.variants[0]?.id; }
+    for (const entry of entries) {
+      const button = uiButton('', 'nav-button', () => { if (!uiMayLeave()) return; uiEditorDirty = false; uiState.entryId = entry.id; uiState.variantId = entry.variants[0]?.id; uiRender(); });
+      button.setAttribute('aria-pressed', String(entry.id === uiState.entryId)); button.append(uiEl('span', 'nav-title', entry.title.zh || entry.id), uiEl('span', 'nav-sub', entry.title.en));
+      const tags = uiEl('span', 'row'); if (!entry.visibleInLayout) tags.append(uiEl('span', 'tag', '布局未展示')); if (uiEntryChanged(entry)) tags.append(uiEl('span', 'tag changed', '有草稿')); button.append(tags); navNodes.push(button);
+    }
+    uiById('navigation-count').textContent = entries.length + ' / ' + uiData.entries.length + ' 个条目'; uiById('entry-list-title').textContent = '设置条目';
+  } else {
+    const keys = [...new Set(entries.flatMap(entry => entry.variants.map(variant => variant.key)))];
+    if (!keys.includes(uiState.resourceKey)) { uiState.resourceKey = keys[0]; uiState.variantId = uiRefs.get(keys[0])?.[0]?.variant.id; }
+    for (const key of keys) {
+      const button = uiButton('', 'nav-button', () => { if (!uiMayLeave()) return; uiEditorDirty = false; uiState.resourceKey = key; uiState.variantId = uiRefs.get(key)[0].variant.id; uiRender(); });
+      button.setAttribute('aria-pressed', String(key === uiState.resourceKey)); button.append(uiEl('code', 'nav-title', key), uiEl('span', 'nav-sub', uiData.resources[key].zh || '（中文为空）'), uiEl('span', 'nav-sub', uiRefs.get(key).length + ' 个用途 · 按 key 关联')); navNodes.push(button);
+    }
+    uiById('navigation-count').textContent = keys.length + ' 个同源资源'; uiById('entry-list-title').textContent = '同源资源 key';
+  }
+  if (!navNodes.length) navNodes.push(uiEl('p', 'empty', '没有匹配结果。'));
+  uiById('entry-list').replaceChildren(...navNodes); uiById('view-settings').setAttribute('aria-pressed', String(uiState.mode === 'settings')); uiById('view-resources').setAttribute('aria-pressed', String(uiState.mode === 'resources'));
+}
+function uiRenderVariants() {
+  let items = [];
+  if (uiState.mode === 'settings') {
+    const entry = uiData.entries.find(item => item.id === uiState.entryId);
+    if (entry) items = entry.variants.map(variant => ({ entry, variant }));
+    uiById('list-title').textContent = entry?.title.zh || '文案列表'; uiById('list-subtitle').textContent = entry?.title.en || '';
+    uiById('entry-notes').textContent = entry ? (entry.notes || []).concat([entry.visibility, '类型：' + entry.kind]).filter(Boolean).join(' · ') : '';
+  } else {
+    items = uiRefs.get(uiState.resourceKey) || []; uiById('list-title').textContent = '同源文案 · 全部关联用途'; uiById('list-subtitle').textContent = uiState.resourceKey || ''; uiById('entry-notes').textContent = items.length ? '按资源 key 共享。这里显示全部 ' + items.length + ' 个用途，包括其他分组和隐藏条目。' : '';
+  }
+  if (!items.some(item => item.variant.id === uiState.variantId)) uiState.variantId = items[0]?.variant.id;
+  const nodes = [];
+  for (const { entry, variant } of items) {
+    const button = uiButton('', 'variant-card', () => { if (!uiMayLeave()) return; uiEditorDirty = false; uiState.variantId = variant.id; uiRender(); }); button.setAttribute('aria-pressed', String(variant.id === uiState.variantId));
+    const tags = uiEl('div', 'row'); tags.append(uiEl('span', 'tag', variant.role || '文案片段')); if (!entry.visibleInLayout) tags.append(uiEl('span', 'tag', '布局未展示'));
+    for (const locale of ['zh', 'en']) { const change = effectiveChange(uiData, uiDraft, variant, locale); if (change) tags.append(uiEl('span', 'tag ' + (change.deleted ? 'deleted' : 'changed'), (locale === 'zh' ? '中' : '英') + (change.deleted ? '已删除' : '有草稿'))); }
+    button.append(tags);
+    if (uiState.mode === 'resources') button.append(uiEl('strong', '', entry.title.zh + ' · ' + entry.title.en));
+    button.append(uiEl('p', 'copy-preview', effectiveText(uiData, uiDraft, variant, 'zh') || '（中文为空或已删除）'), uiEl('p', 'copy-en', effectiveText(uiData, uiDraft, variant, 'en') || '（英文为空或已删除）'), uiEl('code', 'quiet', variant.key), uiEl('p', 'small muted', '条件：' + (variant.condition || '无附加条件') + ' · 位置：' + (variant.placement || '未标注')));
+    const duplicate = ['zh', 'en'].some(locale => (uiDuplicates[locale].get(uiData.resources[variant.key][locale]) || []).length > 1);
+    if (duplicate) button.append(uiEl('span', 'tag warning', '同字不同 key · 不自动合并')); nodes.push(button);
+  }
+  uiById('variant-list').replaceChildren(...(nodes.length ? nodes : [uiEl('p', 'empty', '当前范围没有文案。')]));
+}
+function uiRenderImpact() {
+  const variant = uiVariants.get(uiState.variantId)?.variant; if (!variant) return;
+  const refs = uiRefs.get(variant.key); const masked = {};
+  for (const locale of ['zh', 'en']) masked[locale] = refs.filter(item => uiDraft.changes.some(change => change.scope === 'usage' && change.id === item.variant.id && change.locale === locale)).length;
+  uiById('impact').textContent = uiState.scope === 'usage'
+    ? '仅影响当前条目、当前条件的 1 个用途；同 key 的另外 ' + (refs.length - 1) + ' 个用途保持各自状态。当前文案可能继承同源草稿。'
+    : '同源范围：共 ' + refs.length + ' 个用途。中文 ' + (refs.length - masked.zh) + ' 个、英文 ' + (refs.length - masked.en) + ' 个用途将继承同源编辑；其余已有局部草稿优先。编辑框显示同源草稿，不使用当前用途的局部覆盖。共享资源修改可能同时影响应用中其他引用；导出后统一评估回写。';
+  uiById('scope-usage').checked = uiState.scope === 'usage'; uiById('scope-resource').checked = uiState.scope === 'resource';
+  for (const locale of ['zh', 'en']) { const has = uiDraft.changes.some(change => change.scope === uiState.scope && change.key === variant.key && change.id === (uiState.scope === 'usage' ? variant.id : variant.key) && change.locale === locale); uiById('restore-' + locale).disabled = !has; }
+}
+function uiRenderEditor() {
+  const item = uiVariants.get(uiState.variantId); uiById('editor-content').hidden = !item; uiById('editor-empty').hidden = Boolean(item);
+  if (!item) { uiById('editor-key').textContent = ''; return; }
+  const { entry, variant } = item; const resource = uiData.resources[variant.key]; const refs = uiRefs.get(variant.key);
+  uiById('editor-key').textContent = variant.key; uiById('usage-context').textContent = entry.title.zh + ' / ' + (variant.role || '文案片段') + ' · 条件：' + (variant.condition || '无附加条件') + ' · 位置：' + (variant.placement || '未标注') + ' · ' + entry.visibility;
+  let changed = false;
+  for (const locale of ['zh', 'en']) {
+    const change = uiState.scope === 'usage' ? effectiveChange(uiData, uiDraft, variant, locale) : uiDraft.changes.find(change => change.scope === 'resource' && change.key === variant.key && change.locale === locale); changed ||= Boolean(change);
+    uiById('original-' + locale).textContent = resource[locale] || '（原文为空）'; uiById('draft-' + locale).value = uiEditorText(locale);
+    const badge = uiById('state-' + locale); badge.textContent = change ? (change.scope === 'usage' ? '局部' : '同源') + (change.deleted ? ' · 已软删除' : ' · 草稿') : '原文'; badge.className = 'tag' + (change ? (change.deleted ? ' deleted' : ' changed') : '');
+    const source = resource.source?.[locale]; uiById('source-' + locale).textContent = '资源来源：' + (source ? source.path + ':' + source.line : '未提供'); uiById('validation-' + locale).textContent = '';
+    uiById('draft-' + locale).setAttribute('aria-invalid', 'false');
+  }
+  uiById('editor-state').textContent = changed ? '已有草稿' : '原文'; uiById('editor-state').className = 'tag' + (changed ? ' changed' : '');
+  const duplicateNotes = [];
+  for (const locale of ['zh', 'en']) { const keys = (uiDuplicates[locale].get(resource[locale]) || []).filter(key => key !== variant.key); if (keys.length) duplicateNotes.push((locale === 'zh' ? '中文' : '英文') + '同字不同 key：' + keys.join('、')); }
+  uiById('duplicate-warning').hidden = !duplicateNotes.length; uiById('duplicate-warning').textContent = duplicateNotes.join('；') + '。这些资源独立审校，修改不会按文字传播。';
+  uiById('references-title').textContent = '同源引用与条件 · ' + refs.length + ' 个用途';
+  uiById('references').replaceChildren(...refs.map(reference => {
+    const button = uiButton('', 'reference', () => uiSelectUsage(reference.variant.id, true));
+    button.append(uiEl('strong', 'small', reference.entry.title.zh + ' · ' + reference.entry.id), uiEl('span', 'small muted', '条件：' + (reference.variant.condition || '无附加条件') + ' · ' + reference.variant.role + ' · ' + reference.variant.placement), uiEl('code', 'source', reference.variant.source.path + ':' + reference.variant.source.line));
+    const local = uiDraft.changes.filter(change => change.scope === 'usage' && change.id === reference.variant.id).map(change => change.locale === 'zh' ? '中文' : '英文');
+    if (local.length) button.append(uiEl('span', 'tag warning', local.join('、') + '局部草稿优先'));
+    return button;
+  }));
+  const external = Array.isArray(resource.externalReferences) ? resource.externalReferences : [];
+  if (external.length) {
+    uiById('references').append(uiEl('p', 'scope-info', '另有 ' + external.length + ' 个审校范围外引用，导出后统一评估：'));
+    for (const reference of external) uiById('references').append(uiEl('code', 'source', typeof reference === 'string' ? reference + '（未定位行号）' : reference.path + (reference.line ? ':' + reference.line : '（未定位行号）')));
+  }
+  uiById('restore-usage').disabled = !uiDraft.changes.some(change => change.scope === 'usage' && change.id === variant.id); uiById('restore-resource').disabled = !uiDraft.changes.some(change => change.scope === 'resource' && change.key === variant.key);
+  uiRenderImpact();
+}
+function uiRender() {
+  uiRenderNavigation(); uiRenderVariants(); uiRenderEditor(); uiEditorDirty = false;
+  uiById('change-count').textContent = uiDraft.changes.length + ' 项改动'; uiById('undo').disabled = !uiUndoStack.length; uiById('redo').disabled = !uiRedoStack.length; uiById('reset-all').disabled = !uiDraft.changes.length;
+}
+function uiOperation(locale, value, deleted = false) { const variant = uiVariants.get(uiState.variantId).variant; return { scope: uiState.scope, id: uiState.scope === 'resource' ? variant.key : variant.id, key: variant.key, locale, value, deleted }; }
+function uiSave(locale) {
+  try {
+    const operation = uiOperation(locale, uiById('draft-' + locale).value);
+    const next = applyChange(uiData, uiDraft, operation);
+    const other = locale === 'zh' ? 'en' : 'zh'; const otherValue = uiById('draft-' + other).value;
+    const otherDirty = otherValue !== uiEditorText(other);
+    uiCommit(next, '已保存' + (locale === 'zh' ? '中文' : '英文') + (uiState.scope === 'resource' ? '同源' : '局部') + '草稿，并尝试自动保存到本机。');
+    if (otherDirty) { uiById('draft-' + other).value = otherValue; uiEditorDirty = true; }
+  } catch (error) { uiById('validation-' + locale).textContent = error.message; uiById('draft-' + locale).setAttribute('aria-invalid', 'true'); uiById('draft-' + locale).focus(); uiMessage(error.message, true); }
+}
+function uiDelete(locale) {
+  if (!uiMayLeave()) return;
+  const operation = uiOperation(locale, '', true); const count = uiState.scope === 'resource' ? uiRefs.get(operation.key).length : 1;
+  if (!confirm('将' + (locale === 'zh' ? '中文' : '英文') + '文案标记为软删除，范围涉及 ' + count + ' 个用途（已有局部草稿仍优先）。设置条目保留，可撤销或恢复。继续？')) return;
+  uiCommit(applyChange(uiData, uiDraft, operation), '已记录软删除。可撤销，或恢复所选范围。');
+}
+function uiRestore(scope, locale) {
+  if (!uiMayLeave()) return;
+  const variant = uiVariants.get(uiState.variantId).variant;
+  if (scope === 'resource' && !confirm('恢复相同 key 的' + (locale ? (locale === 'zh' ? '中文' : '英文') : '双语') + '同源草稿，涉及 ' + uiRefs.get(variant.key).length + ' 个用途；局部草稿继续保留。继续？')) return;
+  uiCommit(restoreChange(uiData, uiDraft, { scope, id: scope === 'resource' ? variant.key : variant.id, key: variant.key, ...(locale ? { locale } : {}) }), '已恢复所选范围。局部恢复后会重新继承同源状态。');
+}
+function uiDownload(filename, content, type) { const blob = new Blob([content], { type }); const url = URL.createObjectURL(blob); const link = uiEl('a'); link.href = url; link.download = filename; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+function uiExportJson() {
+  if (uiEditorDirty && !confirm('导出仅包含已保存的草稿，尚未保存的输入不会包含在文件中。继续导出？')) return;
+  const output = { ...uiDraft, generatedFrom: uiData.generatedFrom, exportedAt: new Date().toISOString(), review: summarizeChanges(uiData, uiDraft) };
+  uiDownload('vehicle-copy-review-changes.json', JSON.stringify(output, null, 2) + '\n', 'application/json;charset=utf-8'); uiMessage('已导出 JSON：包含原文、来源及所有受影响引用。');
+}
+function uiMarkdown() {
+  const rows = summarizeChanges(uiData, uiDraft); const lines = ['# 车辆文案审校单', '', '- 数据指纹：' + uiData.fingerprint, '- 生成来源：' + uiData.generatedFrom, '- 改动数：' + rows.length, '- 删除仅表示文案用途草稿，不表示删除设置条目。', ''];
+  const quote = text => String(text).split(/\r?\n/).map(line => '> ' + line.replaceAll('<', '&lt;').replaceAll('>', '&gt;')).join('\n');
+  rows.forEach((row, index) => { lines.push('## ' + (index + 1) + '. ' + row.key + ' · ' + row.locale, '', '- 范围：' + (row.scope === 'resource' ? '同源全部用途' : '仅当前用途') + ' / ' + row.id, '- 状态：' + (row.deleted ? '软删除' : '文案修改'), '- 来源：' + row.source.path + ':' + row.source.line, '', '原文：', '', quote(row.original), '', '草稿：', '', row.deleted ? '> （软删除）' : quote(row.value), '', '全部关联用途：', ''); row.affected.forEach(ref => lines.push('- ' + ref.entryTitle.zh + ' (' + ref.entryId + ') / ' + ref.variantId + '；条件：' + (ref.condition || '无附加条件') + '；位置：' + ref.placement + '；来源：' + ref.source.path + ':' + ref.source.line + (ref.overridden ? '；已有局部草稿优先，本次同源改动被覆盖' : ''))); if (row.externalReferences.length) { lines.push('', '审校范围外引用（需统一评估）：', ''); row.externalReferences.forEach(reference => lines.push('- ' + reference.path + (reference.line ? ':' + reference.line : '（未定位行号）'))); } lines.push(''); });
+  return lines.join('\n');
+}
+async function uiImportFile(file) {
+  if (!file) return;
+  try {
+    if (file.size > 10 * 1024 * 1024) throw new Error('JSON 超过 10 MB，请核对文件。');
+    const input = JSON.parse(await file.text()); const result = validateImport(uiData, input);
+    if (!result.ok) throw new Error(result.errors.join('\n'));
+    if (!confirm('验证通过：' + result.draft.changes.length + ' 项改动，数据指纹匹配。导入将替换当前已保存草稿（可撤销），并放弃尚未保存的输入。确认导入？')) return;
+    uiCommit(result.draft, '已显式导入并验证草稿。可以撤销此次导入。');
+  } catch (error) { uiMessage('导入失败，现有草稿保持不变：' + error.message, true); }
+  finally { uiById('import-file').value = ''; }
+}
+function uiBind() {
+  uiById('search').addEventListener('input', event => { if (!uiMayLeave()) { event.target.value = uiState.query; return; } uiState.query = event.target.value.trim().toLocaleLowerCase(); uiRender(); });
+  uiById('visibility-filter').addEventListener('change', event => { if (!uiMayLeave()) { event.target.value = uiState.filter; return; } uiState.filter = event.target.value; uiRender(); });
+  for (const mode of ['settings', 'resources']) uiById('view-' + mode).addEventListener('click', () => { if (!uiMayLeave()) return; uiState.mode = mode; uiState.scope = mode === 'resources' ? 'resource' : 'usage'; uiRender(); });
+  for (const scope of ['usage', 'resource']) uiById('scope-' + scope).addEventListener('change', () => { if (!uiMayLeave()) { uiRenderImpact(); return; } uiState.scope = scope; uiEditorDirty = false; uiRenderEditor(); });
+  for (const locale of ['zh', 'en']) {
+    uiById('draft-' + locale).addEventListener('input', () => { uiEditorDirty = uiHasUnsaved(); const original = uiData.resources[uiVariants.get(uiState.variantId).variant.key][locale]; const validation = validateText(original, uiById('draft-' + locale).value); uiById('validation-' + locale).textContent = validation.ok ? '' : validation.errors.join(' '); uiById('draft-' + locale).setAttribute('aria-invalid', String(!validation.ok)); });
+    uiById('save-' + locale).addEventListener('click', () => uiSave(locale)); uiById('delete-' + locale).addEventListener('click', () => uiDelete(locale)); uiById('restore-' + locale).addEventListener('click', () => uiRestore(uiState.scope, locale));
+  }
+  uiById('restore-usage').addEventListener('click', () => uiRestore('usage')); uiById('restore-resource').addEventListener('click', () => uiRestore('resource'));
+  uiById('undo').addEventListener('click', uiUndo); uiById('redo').addEventListener('click', uiRedo);
+  uiById('reset-all').addEventListener('click', () => { if (!confirm('将全部 ' + uiDraft.changes.length + ' 项草稿恢复为原文，并放弃尚未保存的输入。可通过撤销找回。确认全部恢复？')) return; uiCommit(createDraft(uiData), '全部草稿已恢复为原文，可撤销。'); });
+  uiById('import-json').addEventListener('click', () => uiById('import-file').click()); uiById('import-file').addEventListener('change', event => uiImportFile(event.target.files[0])); uiById('export-json').addEventListener('click', uiExportJson);
+  uiById('export-md').addEventListener('click', () => { if (uiEditorDirty && !confirm('审校单仅包含已保存的草稿。继续导出？')) return; uiDownload('vehicle-copy-review.md', uiMarkdown(), 'text/markdown;charset=utf-8'); uiMessage('已导出 Markdown 审校单。'); });
+  document.addEventListener('keydown', event => { if (!(event.ctrlKey || event.metaKey) || event.altKey) return; const tag = event.target.tagName; if (event.key.toLowerCase() === 's') { event.preventDefault(); if (uiVariants.has(uiState.variantId)) uiSave(event.target.id === 'draft-en' ? 'en' : 'zh'); } else if (event.key.toLowerCase() === 'z' && !['TEXTAREA', 'INPUT'].includes(tag)) { event.preventDefault(); event.shiftKey ? uiRedo() : uiUndo(); } });
+  window.addEventListener('beforeunload', event => { if (uiEditorDirty) { event.preventDefault(); event.returnValue = ''; } });
+}
+function uiInit() {
+  try {
+    uiData = JSON.parse(uiById('review-data').textContent); uiDraft = createDraft(uiData); uiStorageKey = 'vehicle-copy-review:v1:' + uiData.fingerprint;
+    for (const entry of uiData.entries) for (const variant of entry.variants) { const item = { entry, variant }; uiVariants.set(variant.id, item); if (!uiRefs.has(variant.key)) uiRefs.set(variant.key, []); uiRefs.get(variant.key).push(item); }
+    for (const key of uiRefs.keys()) for (const locale of ['zh', 'en']) { const text = uiData.resources[key][locale]; if (!text) continue; if (!uiDuplicates[locale].has(text)) uiDuplicates[locale].set(text, []); uiDuplicates[locale].get(text).push(key); }
+    const first = uiData.entries[0]; uiState = { mode: 'settings', scope: 'usage', group: '*', query: '', filter: 'all', entryId: first?.id, variantId: first?.variants[0]?.id, resourceKey: first?.variants[0]?.key };
+    try { const saved = localStorage.getItem(uiStorageKey); if (saved) { const result = validateImport(uiData, JSON.parse(saved)); if (!result.ok) throw new Error(result.errors.join(' ')); uiDraft = result.draft; uiById('local-save-state').textContent = '已恢复当前数据版本的本机草稿。'; } } catch (error) { uiStorageWarning('无法恢复本机草稿：' + error.message + '。当前从原文开始；可显式导入已导出的 JSON。'); }
+    const summary = uiData.summary; uiById('dataset-summary').textContent = summary.entries + ' 个条目 · 当前布局可见 ' + summary.visibleEntries + ' · 未展示 ' + summary.hiddenEntries + ' · ' + summary.groups + ' 个分组 · ' + summary.settings + ' 个设置'; uiById('fingerprint').textContent = '来源：' + uiData.generatedFrom + ' · 指纹：' + uiData.fingerprint;
+    uiById('scope-notes').replaceChildren(...uiData.scopeNotes.map(note => uiEl('li', '', note))); uiBind(); uiRender();
+    window.COPY_REVIEW = { data: uiData, storageKey: uiStorageKey, getDraft: () => JSON.parse(JSON.stringify(uiDraft)), getState: () => ({ ...uiState }), selectUsage: uiSelectUsage, selectResource: uiSelectResource, applyChange: operation => { const next = applyChange(uiData, uiDraft, operation); uiCommit(next, '已应用验证操作。'); return JSON.parse(JSON.stringify(uiDraft)); }, validateImport: input => validateImport(uiData, input), validateText, effectiveText: (variant, locale) => effectiveText(uiData, uiDraft, variant, locale), summarizeChanges: () => summarizeChanges(uiData, uiDraft), undo: uiUndo, redo: uiRedo, markdown: uiMarkdown };
+  } catch (error) { uiMessage('页面初始化失败：' + error.message + '。请使用生成器产出的完整 HTML。', true); uiById('editor-content').hidden = true; console.error(error); }
+}
+uiInit();
+</script>
+</body>
+</html>

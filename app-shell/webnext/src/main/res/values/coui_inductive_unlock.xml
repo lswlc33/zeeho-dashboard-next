@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ciu_title">感应解锁</string>
+    <string name="ciu_vehicle_label">当前车辆名称</string>
+    <string name="ciu_version_label">当前车辆版本</string>
+    <string name="ciu_version_10">感应解锁 1.0</string>
+    <string name="ciu_version_20">感应解锁 2.0</string>
+    <string name="ciu_version_30">感应解锁 3.0</string>
+    <string name="ciu_state_off">未开启</string>
+    <string name="ciu_status_unknown">未读取</string>
+    <string name="ciu_no_vehicle">未选择车辆</string>
+    <string name="ciu_pair_step_pair">配对本手机</string>
+    <string name="ciu_request_started">配对请求已发起，请在系统提示中确认。</string>
+    <string name="ciu_request_not_started">未能发起配对请求，请检查蓝牙与车辆资料后重试。</string>
+</resources>

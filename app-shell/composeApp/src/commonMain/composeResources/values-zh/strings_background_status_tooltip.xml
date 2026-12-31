@@ -1,0 +1,4 @@
+<resources>
+    <string name="bg_status_info">查看状态说明</string>
+    <string name="bg_status_root_active">ROOT 守护已连接并监视</string>
+</resources>

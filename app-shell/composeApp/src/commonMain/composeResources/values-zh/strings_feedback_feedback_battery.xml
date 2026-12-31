@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feedback_battery_measured_range">实测范围</string>
+    <string name="feedback_battery_range_value">%1$s–%2$s %3$s</string>
+    <string name="feedback_battery_selected_sample">所选采样</string>
+</resources>

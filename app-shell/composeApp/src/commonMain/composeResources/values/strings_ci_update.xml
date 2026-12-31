@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_update_ci_source">GitHub Actions · CI builds</string>
+    <string name="profile_update_ci_open">View release</string>
+    <string name="profile_update_stable_source">Release · artifact repo</string>
+    <string name="profile_update_stable_open">Download installer</string>
+</resources>

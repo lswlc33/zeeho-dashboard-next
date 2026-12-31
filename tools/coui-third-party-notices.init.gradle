@@ -1,0 +1,64 @@
+// 独立导出最终 Android Release 的真实运行时 artifact；不修改构建依赖或签名。
+// 在 app-shell 中运行：gradlew.bat -I ../tools/coui-third-party-notices.init.gradle :webnext:couiExportReleaseRuntime
+// 输出默认为仓库 .state/release-runtime.json；可用 COUI_RUNTIME_EXPORT 显式指定本机路径。
+gradle.projectsEvaluated {
+    def app = rootProject.findProject(':webnext')
+    def shared = rootProject.findProject(':composeApp')
+    if (app == null || shared == null) return // 共享模块的 included build 不注册 Android 任务。
+    def releaseRuntime = app.configurations.getByName('releaseRuntimeClasspath')
+    def buildType = org.gradle.api.attributes.Attribute.of('com.android.build.api.attributes.BuildTypeAttr', String)
+    def artifactType = org.gradle.api.attributes.Attribute.of('artifactType', String)
+    shared.configurations.getByName('androidRuntimeElements').attributes.attribute(buildType, 'release')
+    // 先用 Android classes 变体消歧 project(':composeApp')，artifactView 再分别请求原始 AAR/JAR。
+    releaseRuntime.attributes.attribute(artifactType, 'android-classes-jar')
+    app.tasks.register('couiExportReleaseRuntime') {
+        doLast {
+            def componentKey = { cid ->
+                if (cid instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier) return cid.group + ':' + cid.module + ':' + cid.version
+                if (cid instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier) return cid.projectPath
+                return cid.toString()
+            }
+            def artifactView = { kind -> releaseRuntime.incoming.artifactView { lenient(true); attributes { attribute(artifactType, kind) } }.artifacts.artifacts }
+            def aarArtifacts = artifactView('aar')
+            def aarComponents = aarArtifacts.collect { componentKey(it.id.componentIdentifier) }.toSet()
+            def rows = [:]
+            def add = { artifact, kind ->
+                def cid = artifact.id.componentIdentifier
+                def key = componentKey(cid)
+                if (key == "${rootProject.name}:composeApp" || key == ':composeApp') return
+                def group; def name; def version; def artifactName
+                if (cid instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier) {
+                    group = cid.group; name = cid.module; version = cid.version
+                    artifactName = artifact.file.name.replaceFirst(/\.(aar|jar)$/, '')
+                    def versionSuffix = '-' + version
+                    if (artifactName.endsWith(versionSuffix)) artifactName = artifactName.substring(0, artifactName.length() - versionSuffix.length())
+                    if (artifact.file.name == 'library-release.aar') artifactName = name
+                } else if (cid instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier && cid.projectPath == ":native-shared") {
+                    group = 'io.github.lswlc33'; name = 'zeeho-native-shared'; version = '1.0.0'; artifactName = 'zeeho-native-shared-jvm'
+                } else return
+                def coordinate = group + ':' + name + ':' + version
+                def row = [group: group, name: name, version: version, artifact: artifactName, classifier: null, type: kind, file: artifact.file.absolutePath]
+                def identity = coordinate + '|' + artifactName + '|' + kind + '|' + artifact.file.absolutePath
+                rows[identity] = row
+            }
+            aarArtifacts.each { add(it, 'aar') }
+            artifactView('jar').each { artifact ->
+                def key = componentKey(artifact.id.componentIdentifier)
+                if (!aarComponents.contains(key)) add(artifact, 'jar')
+            }
+            def nativeJar = new File(rootProject.projectDir.parentFile, 'native-shared/build/libs/zeeho-native-shared-jvm-1.0.0.jar')
+            if (nativeJar.isFile()) {
+                rows['io.github.lswlc33:zeeho-native-shared:1.0.0|zeeho-native-shared-jvm|jar|' + nativeJar.absolutePath] = [
+                    group: 'io.github.lswlc33', name: 'zeeho-native-shared', version: '1.0.0',
+                    artifact: 'zeeho-native-shared-jvm', classifier: null, type: 'jar', file: nativeJar.absolutePath
+                ]
+            }
+            def artifacts = rows.values().sort { a, b -> (a.group + ':' + a.name + ':' + a.version + ':' + a.type + ':' + a.artifact) <=> (b.group + ':' + b.name + ':' + b.version + ':' + b.type + ':' + b.artifact) }
+            def override = System.getenv('COUI_RUNTIME_EXPORT')
+            def output = override ? new File(override) : new File(rootProject.projectDir.parentFile, '.state/release-runtime.json')
+            output.parentFile.mkdirs()
+            output.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(artifacts)), 'UTF-8')
+            println('Resolved release runtime artifacts: ' + artifacts.size() + ' (' + aarArtifacts.size() + ' AAR candidates, ' + artifactView('jar').size() + ' JAR candidates)')
+        }
+    }
+}

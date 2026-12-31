@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cr_common_messages_not_loaded">还没取到</string>
+    <string name="cr_common_messages_list_missing">%1$d 条未读 · 列表暂未取到</string>
+    <string name="cr_common_messages_unread">%1$d 条未读</string>
+    <string name="cr_common_messages_recent">最近 %1$d 条</string>
+    <string name="cr_common_messages_read">消息已全部标记为已读</string>
+    <string name="cr_common_messages_read_failed">一键已读失败，请重试</string>
+    <string name="cr_common_recovery">欢迎与恢复</string>
+    <string name="cr_common_recovery_hint">迁移旧面板账号、设置与历史记录</string>
+</resources>

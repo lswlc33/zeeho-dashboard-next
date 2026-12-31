@@ -1,0 +1,23 @@
+// Explicit -I only. Offline isolated app; never used in ordinary Debug/Release.
+beforeProject { project ->
+ if (project.path == ':webnext') {
+  project.layout.buildDirectory.set(new File(project.rootDir, 'build/mumu-visual/webnext'))
+  project.pluginManager.withPlugin('com.android.application') {
+   def probe = new File(project.rootDir.parentFile, 'test')
+   def generated = project.layout.buildDirectory.dir('generated/mumuVisualSrc')
+   def stage = project.tasks.register('stageMumuVisualSource', org.gradle.api.tasks.Sync) {
+    from(probe) { include 'CouiMumuVisualActivity.kt' }; into(generated); includeEmptyDirs = false
+   }
+   def components = project.extensions.getByName('androidComponents')
+   components.finalizeDsl { dsl ->
+    dsl.buildTypes.debug.applicationIdSuffix = '.mumuaccept20261208'
+    dsl.sourceSets.debug.java.setSrcDirs([generated]); dsl.sourceSets.debug.kotlin.setSrcDirs([generated])
+    dsl.sourceSets.debug.manifest.srcFile(new File(probe,'coui-mumu-visual-AndroidManifest.xml'))
+   }
+   project.tasks.configureEach { task -> if(task.name in ['preDebugBuild','compileDebugKotlin','compileDebugJavaWithJavac']) task.dependsOn(stage) }
+   components.onVariants(components.selector().withBuildType('debug')) { variant ->
+    if(variant.applicationId.get() != 'io.github.lswlc33.zeehocoui.mumuaccept20261208') throw new GradleException('Visual acceptance must use its own isolated package')
+   }
+  }
+ }
+}

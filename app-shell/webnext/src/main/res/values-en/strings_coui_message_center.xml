@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cmc_channel_vehicle">Vehicle messages</string>
+    <string name="cmc_channel_system">System messages</string>
+    <string name="cmc_channel_interact">Interaction messages</string>
+    <string name="cmc_channel_deal">Transaction messages</string>
+    <string name="cmc_channel_chat">Chats</string>
+    <string name="cmc_total_unread">%1$d unread messages in total</string>
+    <string name="cmc_total_pending">Checking the unread count</string>
+    <string name="cmc_empty">No messages in this category</string>
+    <string name="cmc_not_loaded">This category has not loaded yet</string>
+    <string name="cmc_load_failed">This category could not load. Existing records are retained.</string>
+    <string name="cmc_retry_hint">Tap to refresh and retry</string>
+    <string name="cmc_end">All messages in this category are loaded</string>
+    <string name="cmc_unread_row">Unread</string>
+    <string name="cmc_read_row">Read</string>
+    <string name="cmc_read_all_confirm">Mark every message in this category for this account as read, then verify the unread count.</string>
+    <string name="cmc_read_all_ok">This category is confirmed read.</string>
+    <string name="cmc_read_all_failed">The read request failed. Refresh to check before retrying.</string>
+    <string name="cmc_read_all_unconfirmed">Read status is not confirmed. Refresh to check.</string>
+    <string name="cmc_mark_read">Mark as read</string>
+    <string name="cmc_mark_read_ok">Read submitted; the unread count was read back.</string>
+    <string name="cmc_mark_read_failed">Single-message read is unconfirmed. Refresh to check.</string>
+    <string name="cmc_delete">Delete</string>
+    <string name="cmc_delete_confirm">Delete this message? The category will be reloaded and its unread count verified.</string>
+    <string name="cmc_delete_ok">Deleted; the category was reloaded.</string>
+    <string name="cmc_delete_failed">Delete is unconfirmed. Refresh to check.</string>
+    <string name="cmc_clear_all">Clear this category</string>
+    <string name="cmc_clear_confirm">Clear every message in this category? This is sent to the server and the unread count is reloaded.</string>
+    <string name="cmc_clear_ok">Category cleared and reloaded.</string>
+    <string name="cmc_clear_failed">Clear is unconfirmed. Refresh to check.</string>
+    <string name="cmc_chat_title">Private chats</string>
+    <string name="cmc_chat_gap">This build does not bundle the RongCloud IM SDK</string>
+    <string name="cmc_chat_gap_detail">Official private chat uses RongCloud conversation and chat screens, which need the IM SDK, the official appKey and a RongCloud token issued after sign-in. The panel does not embed third-party credentials, so no conversation or message is fabricated here.</string>
+    <string name="cmc_chat_levels">Levels: chat channel → conversation list (avatar, name, last message, time, unread) → chat detail (text, images, location, share cards) → single-message view (large image, map, share detail).</string>
+    <string name="cmc_chat_requirements">To integrate: RongCloud IM SDK (5.6.7 series in the official app), a token from rongCloudToken, and two levels of screens: conversation list and chat detail.</string>
+    <string name="cmc_detail_time">Time</string>
+    <string name="cmc_message_fallback">Message</string>
+    <string name="cmc_channel_switched">Category switched</string>
+</resources>

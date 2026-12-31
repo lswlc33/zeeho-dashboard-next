@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_studio_title">组件工作室</string>
+    <string name="widget_studio_preview">示例预览 · 标签为虚拟数据</string>
+    <string name="widget_studio_section_layout">布局与外观</string>
+    <string name="widget_studio_small_style">小号样式</string>
+    <string name="widget_studio_medium_style">中号样式</string>
+    <string name="widget_studio_large_style">大号样式</string>
+    <string name="widget_studio_style_garage">车库</string>
+    <string name="widget_studio_style_line">线条</string>
+    <string name="widget_studio_style_digital">数字</string>
+    <string name="widget_studio_style_controls">控制</string>
+    <string name="widget_studio_accent">强调色</string>
+    <string name="widget_studio_accent_auto">自动</string>
+    <string name="widget_studio_accent_mint">薄荷绿</string>
+    <string name="widget_studio_accent_blue">蓝色</string>
+    <string name="widget_studio_accent_amber">琥珀色</string>
+    <string name="widget_studio_show_art">显示车辆插画</string>
+    <string name="widget_studio_section_trip">行程目标</string>
+    <string name="widget_studio_trip">行程距离</string>
+    <string name="widget_studio_reserve">保留续航</string>
+    <string name="widget_studio_target">含保留续航的目标</string>
+    <string name="widget_studio_target_value">%1$d 公里</string>
+    <string name="widget_studio_target_none">未设置</string>
+    <string name="widget_studio_section_activity">实时活动</string>
+    <string name="widget_studio_gauge_activity">仪表实时活动</string>
+    <string name="widget_studio_section_privacy">隐私与灵动岛紧凑态</string>
+    <string name="widget_studio_lock_privacy">锁屏隐藏敏感数值</string>
+    <string name="widget_studio_smart_compact">智能紧凑态数值</string>
+    <string name="widget_studio_receipt">充电结束后保留充电收据</string>
+    <string name="widget_studio_section_stats">日常与充电统计项</string>
+    <string name="widget_studio_small">小号 · 2×2</string>
+    <string name="widget_studio_medium">中号 · 4×2</string>
+    <string name="widget_studio_large">大号 · 4×4</string>
+    <string name="widget_studio_sample_vehicle">示例车辆</string>
+    <string name="widget_studio_sample_ready">就绪 · 148 公里</string>
+    <string name="widget_studio_sample_charging">充电中 · 实测状态</string>
+    <string name="widget_studio_sample_range">续航目标 · %1$d 公里</string>
+    <string name="widget_studio_sample_range_unknown">续航目标 · 未设置</string>
+    <string name="widget_studio_sample_updated">更新时间 · 示例标签</string>
+    <string name="widget_studio_source_sync">源快照</string>
+    <string name="widget_studio_not_synced">尚未同步</string>
+    <string name="widget_studio_refresh_hint">获取源数据并重新发布</string>
+    <string name="widget_studio_runtime_hint">读取原生运行时回执</string>
+</resources>

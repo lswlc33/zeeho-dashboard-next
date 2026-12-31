@@ -1,0 +1,1 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="COUI material probe" /><instrumentation android:name="io.github.lswlc33.zeehowebnext.CouiMaterialInstrumentation" android:targetPackage="io.github.lswlc33.zeehocoui.materialprobe" /></manifest>

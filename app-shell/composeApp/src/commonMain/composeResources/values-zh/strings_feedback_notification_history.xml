@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nh_history_filter_normal">普通通知</string>
+    <string name="nh_history_filter_persistent">持续通知</string>
+    <string name="nh_history_filtered_empty">此分类暂无通知。</string>
+    <string name="nh_history_error">无法读取通知历史。</string>
+    <string name="nh_history_unknown">通知历史状态不可用。</string>
+    <string name="nh_history_update_count">更新次数：%1$s</string>
+    <string name="nh_history_additional_note">附加说明</string>
+    <string name="nh_history_kind_ride">骑行状态</string>
+    <string name="nh_history_kind_cast">投屏状态</string>
+    <string name="nh_history_kind_carlife">CarLife 投屏</string>
+    <string name="nh_history_kind_unknown">未知通知类型</string>
+</resources>

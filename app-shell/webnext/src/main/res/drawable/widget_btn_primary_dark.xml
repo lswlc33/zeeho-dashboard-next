@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 黑主题主车控按钮：浅底强调，文字用深色。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FFDBE4EA" />
+    <corners android:radius="16dp" />
+</shape>

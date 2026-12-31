@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="external_probe_preview_title">外设共享卡 · 合成预览</string>
+    <string name="external_probe_preview_note">仅合成数值；无账号、凭据、无线连接或实体设备。</string>
+    <string name="external_probe_device_name">合成外设界面样例</string>
+    <string name="external_probe_device_other">合成列表布局样例</string>
+</resources>

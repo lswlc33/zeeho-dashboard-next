@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 导航栏图标属性从 API 27 起可用；其余属性继承原有深浅主题。 -->
+    <style name="Theme.ZeehoWebNext" parent="Theme.ZeehoWebNext.Base">
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="InductiveThemeLight" parent="InductiveThemeLightBase">
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="InductiveThemeDark" parent="InductiveThemeDarkBase">
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

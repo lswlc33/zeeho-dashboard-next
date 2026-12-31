@@ -1,0 +1,14 @@
+<resources>
+    <string name="home_edit_cards">编辑爱车</string>
+    <string name="home_edit_hint">拖动右侧手柄调整顺序</string>
+    <string name="home_visible_cards">已显示 · %1$d</string>
+    <string name="home_add_cards">可添加 · %1$d</string>
+    <string name="home_control_group">快捷车控</string>
+    <string name="home_duo_group">停车位置与骑行</string>
+    <string name="home_done_edit">完成</string>
+    <string name="home_move">拖动调整%1$s的位置</string>
+    <string name="home_remove_card">移除 %1$s</string>
+    <string name="home_add_card">添加 %1$s</string>
+    <string name="home_up">上移</string>
+    <string name="home_down">下移</string>
+</resources>

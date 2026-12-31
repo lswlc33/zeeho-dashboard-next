@@ -1,0 +1,16 @@
+// 仅用于模拟器像素契约；独立包名、私有缓存和构建目录，不覆盖普通 Debug 产物。
+// app-shell 内：gradlew.bat --project-cache-dir build/wallpaper-render-cache -I ../test/coui-wallpaper-render.init.gradle :webnext:assembleDebug :webnext:assembleDebugAndroidTest
+beforeProject { p ->
+    if (p.path == ':webnext') {
+        p.layout.buildDirectory.set(new File(p.rootDir, 'build/wallpaper-render-probe'))
+        p.pluginManager.withPlugin('com.android.application') {
+            p.extensions.getByName('androidComponents').finalizeDsl { dsl ->
+                dsl.buildTypes.debug.applicationIdSuffix = '.wallpaperprobe'
+                dsl.defaultConfig.testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.WallpaperRenderInstrumentation'
+                def testSources = new File(p.rootDir.parentFile, 'test/coui-wallpaper-render')
+                dsl.sourceSets.androidTest.java.setSrcDirs([testSources])
+                dsl.sourceSets.androidTest.kotlin.setSrcDirs([testSources])
+            }
+        }
+    }
+}

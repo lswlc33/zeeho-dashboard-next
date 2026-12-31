@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ciu_title">Inductive unlock</string>
+    <string name="ciu_vehicle_label">Current vehicle name</string>
+    <string name="ciu_version_label">Current vehicle version</string>
+    <string name="ciu_version_10">Inductive unlock 1.0</string>
+    <string name="ciu_version_20">Inductive unlock 2.0</string>
+    <string name="ciu_version_30">Inductive unlock 3.0</string>
+    <string name="ciu_state_off">Off</string>
+    <string name="ciu_status_unknown">Not loaded</string>
+    <string name="ciu_no_vehicle">No vehicle selected</string>
+    <string name="ciu_pair_step_pair">Pair this phone</string>
+    <string name="ciu_request_started">Pairing request started. Confirm in the system prompt.</string>
+    <string name="ciu_request_not_started">Could not start pairing. Check Bluetooth and vehicle data, then try again.</string>
+</resources>

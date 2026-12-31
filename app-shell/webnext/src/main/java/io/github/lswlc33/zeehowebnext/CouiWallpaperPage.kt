@@ -1,0 +1,992 @@
+@file:OptIn(ExperimentalScrollBarApi::class)
+
+package io.github.lswlc33.zeehowebnext
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.CompProgressIndicator
+import io.github.suqi8.coui.kmp.basic.CompProgressIndicatorType
+import io.github.suqi8.coui.kmp.basic.EmptyState
+import io.github.suqi8.coui.kmp.basic.FloatingEditToolbar
+import io.github.suqi8.coui.kmp.basic.FloatingEditToolbarItem
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
+import io.github.suqi8.coui.kmp.basic.TabRowWithContour
+import io.github.suqi8.coui.kmp.basic.TagView
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.VerticalScrollBar
+import io.github.suqi8.coui.kmp.basic.rememberScrollBarAdapter
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.UploadCloud
+import io.github.suqi8.coui.kmp.icon.extended.Add
+import io.github.suqi8.coui.kmp.icon.extended.Reset
+
+import io.github.suqi8.coui.kmp.interfaces.ExperimentalScrollBarApi
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import java.security.MessageDigest
+import io.github.suqi8.coui.kmp.basic.PullToRefresh
+import io.github.suqi8.coui.kmp.icon.extended.Refresh
+
+private data class WallRow(
+    val id: String,
+    val name: String,
+    val raw: JSONObject,
+    /** 是否为当前车机正在使用的壁纸（原版 useState/isUse/using）。 */
+    val inUse: Boolean = false,
+    /** 16:9 缩略图地址（thumbUrl 优先，官方 OSS 追加 resize 参数）。 */
+    val thumb: String = "",
+)
+private typealias WallFrame = WallpaperIdentity
+private data class WallAction(
+    val kind: String, val frame: WallFrame, val row: WallRow? = null,
+)
+private data class WallPage(val rows: List<WallRow>, val complete: Boolean, val using: Boolean? = null)
+
+/** Upload, review and application are separate explicit actions, all bound to the captured owner. */
+@Composable
+fun CouiWallpaperPage(
+    repository: CouiRepository,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenExperimental: (() -> Unit)? = null,
+) {
+    val state by repository.state.collectAsState()
+    val requestScope = rememberCouiFeatureRequestScope(repository, state.account, state.accountEpoch, state.demo)
+    val marketInbox = rememberCouiMarketInbox(repository, requestScope)
+    CompositionLocalProvider(LocalCouiMarketInbox provides marketInbox) {
+        CouiWallpaperPageContent(repository, onBack, requestScope, modifier, onOpenExperimental)
+    }
+}
+
+@Composable
+private fun CouiWallpaperPageContent(
+    repository: CouiRepository,
+    onBack: () -> Unit,
+    requestScope: CouiFeatureRequestScope,
+    modifier: Modifier,
+    onOpenExperimental: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val state by repository.state.collectAsState()
+    val lifecycleScope = rememberCoroutineScope()
+    val nativeSession = rememberWallpaperSession(state)
+    val canvas = couiWallpaperCanvas(state)
+    val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
+    val frameKey = listOf(state.demo, state.account, owner, state.selectedVin, state.accountEpoch, state.vehicleEpoch, nativeSession?.epoch, nativeSession?.vehicleEpoch)
+    val scope = remember(frameKey) { CoroutineScope(lifecycleScope.coroutineContext + SupervisorJob(lifecycleScope.coroutineContext[Job])) }
+    DisposableEffect(scope) { onDispose { scope.cancel() } }
+    var frame by remember(frameKey) { mutableStateOf<WallFrame?>(null) }
+    var rows by remember(frameKey) { mutableStateOf(emptyList<WallRow>()) }
+    var selected by remember(frameKey) { mutableStateOf<WallRow?>(null) }
+    var feedback by remember(frameKey) { mutableStateOf(0) }
+    var reason by remember(frameKey) { mutableStateOf("") }
+    var loading by remember(frameKey) { mutableStateOf(false) }
+    var busy by remember(frameKey) { mutableStateOf(false) }
+    var refresh by remember(frameKey) { mutableIntStateOf(0) }
+    // 发布到车友商城：选中要发布的作品后弹人机验证面板（Turnstile），验证通过才提交。
+    var publishTarget by remember(frameKey) { mutableStateOf<Pair<WallFrame, WallRow>?>(null) }
+    var publishSiteKey by remember(frameKey) { mutableStateOf("") }
+    var publishBusy by remember(frameKey) { mutableStateOf(false) }
+    var publishFeedback by remember(frameKey) { mutableStateOf(0) }
+    var publishMessage by remember(frameKey) { mutableStateOf("") }
+    // 子页保留当前页签与列表位置，不切换全局路由。
+    var editorOpen by remember(frameKey, canvas) { mutableStateOf(false) }
+    var transferRow by remember(frameKey) { mutableStateOf<WallRow?>(null) }
+    var queuedTransfer by remember(frameKey) { mutableStateOf<WallRow?>(null) }
+    // 0 = 我的壁纸，1 = 壁纸商城（原 marketOpen 布尔量换成页签索引，行为仍是整页切换）。
+    var tab by rememberSaveable(frameKey) { mutableIntStateOf(0) }
+    var pending by remember(frameKey) { mutableStateOf<WallAction?>(null) }
+    var operationJob by remember { mutableStateOf<Job?>(null) }
+    val listState = rememberLazyListState()
+    DisposableEffect(frameKey) { onDispose { operationJob?.cancel() } }
+
+    LaunchedEffect(frameKey) {
+        val account = state.account
+        if (state.demo || account == null || owner == null || state.vehicle == null) return@LaunchedEffect
+        val session = nativeSession ?: return@LaunchedEffect
+        val captured = captureWallpaperIdentity(state, session) ?: return@LaunchedEffect
+        if (wallCurrent(repository, captured)) frame = captured
+    }
+    fun localRows(list: List<WallRow>, cloud: Boolean = false, cloudUsing: Boolean? = null): List<WallRow> {
+        val session = nativeSession ?: return list
+        if (cloud) CouiWallpaperReceipt.reconcile(session, list.filter { it.inUse }.map { it.id }.toSet())
+        val effective = if (cloudUsing == false) list.map { it.copy(inUse = false) } else list
+        val id = CouiWallpaperReceipt.using(session) ?: return effective
+        return effective.map { it.copy(inUse = it.id == id) }
+    }
+    LaunchedEffect(frame, refresh, state.demo) {
+        if (state.vehicle == null) return@LaunchedEffect
+        if (!state.demo && frame == null) return@LaunchedEffect
+        loading = true
+        try {
+            val captured = frame
+            val reply = repository.call("wallpaper_page", mapOf("pageNum" to "1", "pageSize" to "50"))
+            if (!state.demo && (captured == null || !wallCurrent(repository, captured))) return@LaunchedEffect
+            val page = if (reply.ok) wallPage(reply.data) else null
+            if (page == null) feedback = R.string.cw_error else rows = localRows(page.rows, cloud = true, cloudUsing = page.using)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { feedback = R.string.cw_error }
+        finally { loading = false }
+    }
+    LaunchedEffect(selected?.id, frame) {
+        val captured = frame ?: return@LaunchedEffect
+        val item = selected ?: return@LaunchedEffect
+        try {
+            if (!wallCurrent(repository, captured)) return@LaunchedEffect
+            val result = repository.call("wallpaper_detail", mapOf("wallpaperId" to item.id))
+            if (result.ok && wallCurrent(repository, captured) && selected?.id == item.id) {
+                val raw = wallDetail(result.data)
+                if (raw != null && wallId(raw) == item.id) selected = item.copy(raw = raw)
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { feedback = R.string.cw_error }
+    }
+    suspend fun execute(action: WallAction) {
+        val captured = action.frame
+        fun checkCurrent() {
+            check(wallCurrent(repository, captured)) { "STALE_WALLPAPER" }
+            check(wallpaperCloudWritable(repository.state.value, captured)) { "SHARED_WALLPAPER" }
+        }
+        busy = true; feedback = 0; reason = ""
+        try {
+            checkCurrent()
+            when (action.kind) {
+                "delete" -> {
+                    val item = action.row ?: return
+                    val sent = repository.call("wallpaper_delete", mapOf("wallpaperId" to item.id), isCurrent = { wallpaperCloudWritable(repository.state.value, captured) })
+                    checkCurrent()
+                    if (!wallpaperMutationAccepted(sent)) { feedback = R.string.cw_delete_failed; return }
+                    val reply = repository.call("wallpaper_page", mapOf("pageNum" to "1", "pageSize" to "50"))
+                    checkCurrent()
+                    val page = if (reply.ok) wallPage(reply.data) else null
+                    if (page != null && page.complete && page.rows.none { it.id == item.id }) CouiWallpaperReceipt.deleted(captured.session, item.id)
+                    if (page != null) rows = localRows(page.rows, cloud = true, cloudUsing = page.using)
+                    feedback = if (page != null && page.complete && page.rows.none { it.id == item.id }) R.string.cw_deleted else R.string.cw_delete_unconfirmed
+                    selected = null
+                }
+                "restore" -> {
+                    // 原版恢复默认就是同一条 wallpaper_use，wallpaperId 是官方 Long 字段，传数字 0。
+                    val sent = repository.call("wallpaper_use", body = JSONObject().put("wallpaperId", 0L).put("vinNo", captured.vin), isCurrent = { wallpaperCloudWritable(repository.state.value, captured) })
+                    checkCurrent()
+                    feedback = if (wallpaperMutationAccepted(sent)) R.string.cw_restore_sent else R.string.cw_progress_unknown
+                    if (wallpaperMutationAccepted(sent)) { CouiWallpaperReceipt.clear(captured.session); refresh++ }
+                }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { feedback = if (wallCurrent(repository, captured)) R.string.cw_progress_unknown else R.string.cw_stale }
+        finally { busy = false }
+    }
+
+    val localWritable = frame != null && !state.demo && !busy && !loading
+    val writable = localWritable && state.vehicle?.raw?.optString("sharedFlag") !in setOf("1", "true")
+
+    val activeTransfer = transferRow
+    if (activeTransfer != null) {
+        val captured = frame
+        val transfer = rememberCouiWallpaperTransfer(repository, captured, local = false, wallpaperId = activeTransfer.id) {
+            if (captured != null && wallCurrent(repository, captured)) {
+                rows = localRows(rows)
+                selected = selected?.let { it.copy(inUse = it.id == activeTransfer.id) }
+                operationJob = scope.launch {
+                    val updated = runCatching {
+                        syncVerifiedWallpaper(repository, captured.session, activeTransfer.id) { wallCurrent(repository, captured) }
+                    }.getOrElse { if (it is CancellationException) throw it else false }
+                    if (wallCurrent(repository, captured)) {
+                        feedback = if (updated || !wallpaperCloudWritable(repository.state.value, captured))
+                            R.string.cwp_local_verified else R.string.cwp_cloud_pending
+                        refresh++
+                    }
+                }
+            }
+        }
+        val closeTransfer = { transfer?.close(); transferRow = null }
+        BackHandler { if (transfer?.confirm == true) transfer.confirm = false else closeTransfer() }
+        CouiPage(title = stringResource(R.string.cwt_transfer_title), subtitle = activeTransfer.name,
+            onBack = closeTransfer, modifier = modifier,
+            overlays = { WallpaperTransferConfirmation(transfer) }) {
+            wallpaperTransferSteps(transfer, local = false, prepareEnabled = captured != null, onPrepare = {
+                if (captured != null) operationJob = scope.launch {
+                    transfer?.prepare { home ->
+                        val isCurrent = { wallCurrent(repository, captured) && transferRow == activeTransfer }
+                        val detail = repository.call("wallpaper_detail", mapOf("wallpaperId" to activeTransfer.id), isCurrent = isCurrent)
+                        val raw = requireNotNull(if (detail.ok) wallDetail(detail.data) else null)
+                        check(isCurrent() && wallId(raw) == activeTransfer.id && wallAudit(raw) == 1)
+                        WallpaperTransferInput(couiWallpaperNativeSpec(raw, home, captured.vin))
+                    }
+                }
+            })
+        }
+        return
+    }
+    val editorFrame = frame
+    if (editorOpen && editorFrame != null && canvas != null) {
+        androidx.compose.runtime.key(editorFrame, canvas) {
+            CouiWallpaperCloudEditor(repository, editorFrame, canvas, writable, modifier) { message, detail, reload ->
+                editorOpen = false; feedback = message; reason = detail
+                if (reload) refresh++
+            }
+        }
+        return
+    }
+    // 试验性壁纸应用入口：两个页签共用同一个回调；未注入时先切到商城页让入口可见。
+    val openExperimental: () -> Unit = { onOpenExperimental?.invoke() ?: run { tab = 1 } }
+    // 壁纸商城是同一页的第二个页签（原版 bindPageTabs），不是独立页面：
+    // 所以商城侧也画同一个标题与页签栏，切页签不换标题、不多一个返回箭头。
+    if (tab == 1) {
+        CouiWallpaperMarketTab(
+            repository = repository,
+            requestScope = requestScope,
+            onSwitchTab = { tab = 0; rows = localRows(rows); refresh++ },
+            onOpenExperimental = openExperimental,
+            onBack = onBack,
+            modifier = modifier,
+        )
+        return
+    }
+    val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loading || busy) { refresh++ }
+    CouiPageScaffold(
+        title = stringResource(R.string.cw_title),
+        onBack = onBack,
+        modifier = modifier,
+        actions = {
+            // 刷新统一放顶栏（用户要求取消按钮式刷新）；「我的壁纸」页同时支持下拉刷新。
+            if (tab == 0) IconButton(onClick = { refresh++ }, enabled = !loading) {
+                Icon(COUIIcons.Refresh, stringResource(R.string.cw_refresh))
+            }
+            IconButton(onClick = openExperimental) {
+                Icon(COUIIcons.UploadCloud, stringResource(R.string.cw_exp_entry))
+            }
+        },
+        topBarBottomContent = {
+            // 两个页签：我的壁纸 / 壁纸商城（COUI 轮廓页签，胶囊底 + 选中滑块）。
+            TabRowWithContour(
+                tabs = listOf(stringResource(R.string.cw_tab_mine), stringResource(R.string.cw_tab_market)),
+                selectedTabIndex = tab,
+                onTabSelected = { tab = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 10.dp),
+            )
+        },
+        floatingToolbar = {
+            // 工具栏按压会缩放胶囊；CouiPageScaffold 的 floatingToolbar 槽不提供页面材质模糊，
+            // materialEffect = true 回退为不透明的 COUI 胶囊填充，避免背后内容随按压一起缩放透出。
+            FloatingEditToolbar(
+                visible = true,
+                materialEffect = true,
+                defaultWindowInsetsPadding = false,
+            ) {
+                // FloatingEditToolbar 的胶囊自己按 item 数量测量排布（FloatingNavigationBar 那套
+                // 固定等宽 + 间距的几何），所以每个 item 必须是胶囊的**直接子节点**。
+                // 之前把两个 item 包进一个 Row，胶囊只看到一个子节点 → 按「单项宽度」排版，
+                // 里面的两个 item 又各自按自身宽度摆放，结果互相挤压、越出胶囊。这里直接平铺。
+                FloatingEditToolbarItem(
+                    onClick = { frame?.let { pending = WallAction("restore", it) } },
+                    icon = COUIIcons.Reset,
+                    label = stringResource(R.string.cw_restore_default),
+                    enabled = writable,
+                )
+                FloatingEditToolbarItem(
+                    onClick = { feedback = 0; editorOpen = true },
+                    icon = COUIIcons.Add,
+                    label = stringResource(R.string.cw_new),
+                    enabled = writable && canvas != null,
+                )
+            }
+        },
+    ) { page ->
+        Box(Modifier.fillMaxSize()) {
+            CouiPullToRefresh(isRefreshing = pullRefreshing, onRefresh = onPullRefresh, indicatorPadding = page.contentPadding) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.couiPageScroll(page),
+                contentPadding = page.contentPadding,
+                flingBehavior = rememberCOUIFlingBehavior(),
+            ) {
+                if (loading || feedback != 0 || busy) item("refresh") {
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // 刷新只走顶栏图标 + 下拉手势：这里不再放「点一下刷新」的按钮，
+                            // 只留加载/进度/结果这类状态提示（页内多一个刷新入口就是重复）。
+                            if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), progress = null)
+                            if (feedback != 0) BasicComponent(summary = if (feedback == R.string.cw_audit_rejected) context.getString(feedback, reason) else stringResource(feedback))
+                            if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), progress = null)
+                        }
+                    }
+                }
+                if (state.demo) item("demo") { EmptyState(title = stringResource(R.string.cw_demo_readonly)) }
+                else if (state.vehicle == null) item("missing") { EmptyState(title = stringResource(R.string.cw_no_vehicle)) }
+                // ---- 壁纸网格：三列缩略图（16:9 + 名称 + 审核态），提高同屏展示效率 ----
+                item("grid_head") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cw_count, rows.size),
+                            style = COUITheme.textStyles.bodyS,
+                            color = COUITheme.colorScheme.labelSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (loading) CompProgressIndicator(type = CompProgressIndicatorType.Small)
+                    }
+                }
+                if (rows.isEmpty() && !loading) item("empty") { EmptyState(title = stringResource(R.string.cw_empty)) }
+                item("grid") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        // LazyColumn 里嵌 LazyVerticalGrid 会失去父级滚动权重；按 3 张一行分块，
+                        // 每块 Row + weight(1f) 三等分，列宽必定一致（FlowRow 的 weight 会挤成一行）。
+                        rows.sortedByDescending { it.inUse }.chunked(3).forEach { group ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                group.forEach { row ->
+                                    WallCard(
+                                        row = row,
+                                        auditText = wallAuditText(context, row.raw),
+                                        onClick = { selected = row },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                repeat(3 - group.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+                // 悬浮工具栏会盖住底部内容，尾留白保证最后一行能滚出来。
+                item(key = "coui_page_tail") { Spacer(Modifier.height(110.dp)) }
+            }
+            }
+            VerticalScrollBar(
+                adapter = rememberScrollBarAdapter(listState),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                trackPadding = page.contentPadding,
+            )
+            // ---- 详情：原版是全屏 sheet，这里用底部面板承载（点三列网格的任意卡片即打开）----
+            val active = selected
+            CouiBottomSheet(
+                show = active != null,
+                title = active?.name?.ifBlank { context.getString(R.string.cw_unnamed) },
+                onDismiss = { selected = null },
+                onDismissFinished = {
+                    val target = queuedTransfer
+                    queuedTransfer = null
+                    if (target != null && frame?.let { wallCurrent(repository, it) } == true) transferRow = target
+                },
+            ) {
+                if (active != null) WallDetailCard(
+                    row = active,
+                    auditText = wallAuditText(context, active.raw),
+                    mainUrl = wallAreaUrl(active.raw, 2).ifBlank { wallImageUrls(active.raw).firstOrNull().orEmpty() },
+                    speedUrl = wallAreaUrl(active.raw, 1).ifBlank { wallImageUrls(active.raw).getOrNull(1).orEmpty() },
+                    canvas = canvas,
+                    writable = writable,
+                    applyEnabled = localWritable && wallAudit(active.raw) == 1,
+                    publishable = writable && wallAudit(active.raw) == 1,
+                    // 发布面板与详情面板是两层底部面板：先关详情再开发布，
+                    // 否则两个 sheet 叠在一起（双份遮罩、返回路径也错）。
+                    onPublish = {
+                        frame?.let { target ->
+                            selected = null
+                            publishTarget = target to active
+                        }
+                    },
+                    onApply = { queuedTransfer = active; selected = null },
+                    onDelete = { frame?.let { pending = WallAction("delete", it, active) } },
+                )
+            }
+            // 对话框放在 Scaffold 内的列表旁（不能进 lazy item，否则滚走就消失）。
+            // 发布面板：先取站点配置（siteKey），再用内嵌 Turnstile 控件拿 token，最后提交。
+            // 面板只在用户主动点「发布到商城」后出现；取消不发任何请求。
+            val publishNow = publishTarget
+            CouiBottomSheet(
+                show = publishNow != null,
+                title = stringResource(R.string.cw_publish),
+                onDismiss = { if (!publishBusy) { publishTarget = null; publishMessage = "" } },
+            ) {
+                val target = publishNow
+                if (target != null) Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        context.getString(R.string.cw_publish_body, target.second.name.ifBlank { target.second.id }),
+                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                    )
+                    Text(
+                        stringResource(R.string.cw_publish_audit_note),
+                        style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary,
+                    )
+                    when {
+                        publishBusy -> io.github.suqi8.coui.kmp.basic.CompProgressIndicator(
+                            type = io.github.suqi8.coui.kmp.basic.CompProgressIndicatorType.LargeWithTextVertical,
+                            text = stringResource(R.string.cw_publishing),
+                            modifier = Modifier.fillMaxWidth().height(84.dp),
+                        )
+                        publishSiteKey.isNotEmpty() -> MarketChallengeView(siteKey = publishSiteKey) { token, reason ->
+                            if (token == null) {
+                                publishMessage = when (reason) {
+                                    "expired" -> context.getString(R.string.cw_publish_challenge_expired)
+                                    "timeout" -> context.getString(R.string.cw_publish_challenge_timeout)
+                                    else -> context.getString(R.string.cw_publish_challenge_failed)
+                                }
+                            } else {
+                                val frame = target.first
+                                val row = target.second
+                                scope.launch {
+                                    publishBusy = true
+                                    publishMessage = ""
+                                    try {
+                                        // 发布前重新核对官方审核状态：审核只在提交那一刻有效，
+                                        // 之后被拒的作品不能进商城。
+                                        val read = repository.call("wallpaper_detail", mapOf("wallpaperId" to row.id))
+                                        if (!wallCurrent(repository, frame)) {
+                                            publishMessage = context.getString(R.string.cw_publish_stale)
+                                            return@launch
+                                        }
+                                        val raw = if (read.ok) wallDetail(read.data) else null
+                                        if (raw == null || wallAudit(raw) != 1) {
+                                            publishMessage = context.getString(R.string.cw_publish_audit_note)
+                                            return@launch
+                                        }
+                                        // 取图会发 HTTPS 请求并解码位图，必须离开主线程；
+                                        // 在主线程做网络会抛 NetworkOnMainThreadException。
+                                        val images = withContext(Dispatchers.IO) { wallPublishImages(context, row, raw, canvas ?: return@withContext null, requestScope) }
+                                        if (images == null) {
+                                            publishMessage = context.getString(R.string.cw_publish_no_source)
+                                            return@launch
+                                        }
+                                        val manifest = CouiWallpaperPublish.manifest(
+                                            row.name.ifBlank { context.getString(R.string.cw_unnamed) },
+                                            images.second != null,
+                                            canvas ?: return@launch,
+                                        )
+                                        val marketBase = "https://" + MarketRoute.HOST
+                                        val owner = frame.owner
+                                        val publishLog = AppLog.application(context.applicationContext, "wallpaper-publish").withRun(java.util.UUID.randomUUID().toString())
+                                        val publishingJob = currentCoroutineContext().job
+                                        val outcome = CouiWallpaperPublish.publish(
+                                                base = marketBase,
+                                                accountToken = owner.token,
+                                                manifest = manifest,
+                                                challenge = token,
+                                                author = owner.userid,
+                                                officialId = row.id,
+                                                createdDay = CouiWallpaperPublish.createdDay(),
+                                                main = images.first,
+                                                speed = images.second,
+                                                diagnostic = { event ->
+                                                    AppLog.event(publishLog, "network", "壁纸发布", event.phase,
+                                                        if (event.error.isEmpty()) "info" else "warn",
+                                                        JSONObject().put("transport", event.transport).put("elapsedMs", event.elapsedMs)
+                                                            .put("fileBytes", event.fileBytes).put("sentBytes", event.sentBytes)
+                                                            .put("responseBytes", event.responseBytes).put("httpStatus", event.httpStatus)
+                                                            .put("attempt", event.attempt).put("retries", event.retries)
+                                                            .put("timeout", event.timeout).put("error", event.error).toString())
+                                                },
+                                                requestScope = requestScope,
+                                                guard = { publishingJob.ensureActive(); requestScope.checkCurrent(); check(wallCurrent(repository, frame) && wallpaperCloudWritable(repository.state.value, frame)) { "STALE_WALLPAPER" } },
+                                            )
+                                        if (!wallCurrent(repository, frame)) {
+                                            publishMessage = context.getString(R.string.cw_publish_stale)
+                                            return@launch
+                                        }
+                                        publishMessage = when {
+                                            outcome.ok && outcome.duplicate -> context.getString(R.string.cw_publish_duplicate)
+                                            outcome.ok -> context.getString(R.string.cw_publish_ok)
+                                            outcome.unknown -> context.getString(R.string.cw_publish_unknown)
+                                            else -> context.getString(R.string.cw_publish_failed, outcome.message)
+                                        }
+                                        if (outcome.ok) {
+                                            publishTarget = null
+                                            publishFeedback = R.string.cw_publish_ok
+                                        }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (failure: Exception) {
+                                        publishMessage = context.getString(
+                                            R.string.cw_publish_failed,
+                                            failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName,
+                                        )
+                                    } finally {
+                                        publishBusy = false
+                                    }
+                                }
+                            }
+                        }
+                        else -> Text(
+                            stringResource(R.string.cw_publish_unavailable),
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                        )
+                    }
+                    if (publishMessage.isNotBlank()) Text(
+                        publishMessage, style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary,
+                    )
+                    Button(
+                        onClick = { publishTarget = null; publishMessage = "" },
+                        enabled = !publishBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        minHeight = 44.dp,
+                        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
+                            color = COUITheme.colorScheme.secondaryButton,
+                            contentColor = COUITheme.colorScheme.labelPrimary,
+                        ),
+                    ) { Text(stringResource(R.string.coui_cancel), style = COUITheme.textStyles.bodyM) }
+                }
+            }
+            LaunchedEffect(publishNow, requestScope) {
+                if (publishNow == null || !requestScope.isActive) {
+                    publishSiteKey = ""
+                    return@LaunchedEffect
+                }
+                val config = withContext(Dispatchers.IO) {
+                    CouiWallpaperPublish.config("https://" + MarketRoute.HOST, requestScope)
+                }
+                val key = MarketChallenge.siteKey(config)
+                publishSiteKey = key ?: ""
+                if (key.isNullOrEmpty()) {
+                    publishMessage = context.getString(R.string.cw_publish_unavailable)
+                }
+            }
+
+            val action = pending
+            CouiOverlayDialog(show = action != null, title = stringResource(when (action?.kind) {
+                "restore" -> R.string.cw_restore_default
+                else -> R.string.cw_delete_confirm_title
+            }), summary = if (action?.kind == "delete") context.getString(R.string.cw_delete_confirm_body, action.row?.id.orEmpty())
+            else context.getString(R.string.cw_apply_confirm_body), onDismissRequest = { pending = null }) {
+                DialogButtonBar(negative = DialogButtonBarAction(stringResource(R.string.cw_cancel)) { pending = null },
+                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = writable && !busy, recommended = true) {
+                        val accepted = pending ?: return@DialogButtonBarAction
+                        pending = null
+                        operationJob = scope.launch { execute(accepted) }
+                    })
+            }
+            }
+        }
+    }
+
+@Composable
+internal fun WallPreview(image: CouiWallpaperUpload.Image, description: Int, modifier: Modifier) {
+    // 性能：大图解码不能放主线程（remember{} 里 decode 会在组合期同步解码 → 掉帧）。
+    // 改成 IO 解码后回填状态，未解码前先占位。
+    var bitmap by remember(image) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(image) {
+        bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size) }.getOrNull()
+        }
+    }
+    val bmp = bitmap
+    if (bmp != null) Image(bitmap = bmp.asImageBitmap(), contentDescription = stringResource(description),
+        modifier = modifier, contentScale = ContentScale.Crop)
+}
+internal fun ByteArray.sha256Hex(): String = MessageDigest.getInstance("SHA-256").digest(this)
+    .joinToString("") { byte -> "%02x".format(java.util.Locale.ROOT, byte.toInt() and 255) }
+
+private fun wallCurrent(repository: CouiRepository, frame: WallFrame): Boolean =
+    wallpaperIdentityCurrent(repository.state.value, frame)
+private fun wallId(raw: JSONObject): String = (raw.opt("id") ?: raw.opt("wallpaperId"))?.toString().orEmpty()
+    .takeIf { it.matches(Regex("[0-9]+")) }.orEmpty()
+private fun wallPage(data: Any?): WallPage? {
+    val root = data as? JSONObject
+    val array = if (data is JSONArray) data else root?.optJSONArray("list") ?: root?.optJSONArray("records") ?: root?.optJSONArray("rows") ?: return null
+    fun flag(value: Any?): Boolean? = when (value) {
+        is Boolean -> value
+        is Number -> when (value.toDouble()) { 1.0 -> true; 0.0 -> false; else -> null }
+        is String -> when (value.trim().lowercase()) { "1", "true" -> true; "0", "false" -> false; else -> null }
+        else -> null
+    }
+    val using = flag(root?.opt("isUsingWallpaper"))
+    val result = (0 until array.length()).mapNotNull(array::optJSONObject).mapNotNull { raw ->
+        wallId(raw).takeIf(String::isNotEmpty)?.let { id ->
+            // 官方逐项字段是 useState（1=当前使用）；旧布尔字段仅作兼容回退。
+            val inUse = flag(raw.opt("useState")) == true || listOf("isUse", "using", "inUse", "usingFlag", "useFlag").any { flag(raw.opt(it)) == true }
+            WallRow(id, raw.optString("wallpaperName").ifBlank { raw.optString("name") }, raw, inUse, wallThumb(raw))
+        }
+    }.distinctBy(WallRow::id)
+    val total = root?.optInt("total", -1) ?: -1
+    return WallPage(result, if (total >= 0) total <= array.length() else array.length() < 50, using)
+}
+private fun wallDetail(data: Any?): JSONObject? = (data as? JSONObject)?.let { it.optJSONObject("wallpaper") ?: it.optJSONObject("detail") ?: it }
+private fun wallAudit(raw: JSONObject): Int? {
+    val value = raw.opt("state") ?: raw.opt("auditState") ?: raw.opt("reviewState") ?: raw.opt("status")
+    return when (value) { is Number -> value.toDouble().takeIf { it == 1.0 || it == 2.0 }?.toInt(); is String -> value.toIntOrNull()?.takeIf { it in 1..2 }; else -> null }
+}
+/**
+ * 列表/详情里只展示「审核未通过」这一种状态，并且一定带上官方给出的原因。
+ *
+ * 为什么不再显示「审核通过 / 状态未知」：审核通过是正常态，用户看自己的壁纸时只要知道名称就够，
+ * 再加一行「审核通过」纯属噪音；状态未确认也只是「暂时不能操作」，不是用户需要处理的错误。
+ * 只有审核失败才必须解释「为什么这张图不能用」，所以其余情况返回空串表示不占位。
+ */
+/** 官方保存受理后只采用同一个壁纸 ID 的审核回读；未出结论不等于通过。 */
+internal fun wallpaperUploadAudit(data: Any?, expectedId: String): Pair<Int, String> {
+    val raw = wallDetail(data)?.takeIf { wallId(it) == expectedId }
+    return when (raw?.let(::wallAudit)) {
+        1 -> 0 to ""
+        2 -> R.string.cw_audit_rejected to raw.optString("reason").takeUnless { it == "null" }.orEmpty()
+        else -> R.string.cw_audit_unknown to ""
+    }
+}
+
+private fun wallAuditText(context: Context, raw: JSONObject): String = when (wallAudit(raw)) {
+    2 -> context.getString(
+        R.string.cw_audit_rejected,
+        // optString 对 JSON null 会返回字面量 "null"，不能让它出现在原因里。
+        raw.optString("reason").takeUnless { it == "null" }.orEmpty().ifBlank { context.getString(R.string.cw_audit_wait) },
+    )
+    else -> ""
+}
+/** 取 16:9 缩略图：thumbUrl 优先；官方 OSS 域名追加 resize 参数（与原版一致）。 */
+private fun wallThumb(raw: JSONObject): String {
+    val direct = listOf("thumbUrl", "thumbnailUrl", "coverUrl", "imageUrl").firstNotNullOfOrNull { raw.optString(it).takeIf(String::isNotBlank) }
+    val url = direct ?: wallImageUrls(raw).firstOrNull().orEmpty()
+    if (url.isBlank()) return ""
+    val safe = runCatching { URI(url).let { it.scheme == "https" && it.host != null && it.userInfo == null } }.getOrDefault(false)
+    if (!safe) return ""
+    val host = runCatching { URI(url).host }.getOrNull().orEmpty()
+    return if (host.contains("aliyuncs.com") && !url.contains("x-oss-process")) {
+        if (url.contains('?')) "$url&x-oss-process=image/resize,w_320" else "$url?x-oss-process=image/resize,w_320"
+    } else url
+}
+
+/** 按 type 分区域：1=速度卡，2=整屏（原版 parseWallpaperAreas 口径）。 */
+private fun wallAreaUrl(raw: JSONObject, type: Int): String {
+    val value = raw.opt("wallpaperContent")
+    val content = when (value) { is JSONArray -> value; is String -> runCatching { JSONArray(value) }.getOrNull(); else -> null } ?: return ""
+    return (0 until content.length()).mapNotNull(content::optJSONObject).firstOrNull { row ->
+        (row.opt("type")?.toString()?.toIntOrNull() ?: row.opt("areaType")?.toString()?.toIntOrNull()) == type
+    }?.let { row -> row.optString("url").ifBlank { row.optString("subjectUrl") } }.orEmpty()
+}
+
+private fun wallImageUrls(raw: JSONObject): List<String> {
+    val value = raw.opt("wallpaperContent")
+    val content = when (value) { is JSONArray -> value; is String -> runCatching { JSONArray(value) }.getOrNull(); else -> null }
+    return content?.let { array -> (0 until array.length()).mapNotNull(array::optJSONObject).mapNotNull {
+        (it.optString("url").ifBlank { it.optString("subjectUrl") }).takeIf { url -> runCatching { URI(url).let { u -> u.scheme == "https" && u.host != null && u.userInfo == null } }.getOrDefault(false) }
+    } }.orEmpty().take(2)
+}
+internal fun couiWallpaperNativeSpec(detail: JSONObject, home: JSONObject, vin: String): String {
+    require(home.optString("vinNo") == vin && wallAudit(detail) == 1)
+    val original = detail.opt("wallpaperContentZip")
+    val decoded = if (original is String) runCatching { org.json.JSONTokener(original).nextValue() }.getOrNull() ?: original else original
+    val zip = when (decoded) {
+        is JSONArray -> { require(decoded.length() == 1); decoded.getJSONObject(0) }
+        is JSONObject -> decoded
+        is String -> JSONObject().put("url", decoded)
+        null, JSONObject.NULL -> detail
+        else -> error("PACKAGE_METADATA")
+    }
+    val url = zip.optString("url").ifBlank { zip.optString("fileUrl") }
+    val parsed = URI(url)
+    require(parsed.scheme == "https" && parsed.host in setOf("oss-cfmoto-private.zeehoev.com", "zeeho-user.oss-cn-hangzhou.aliyuncs.com") &&
+        parsed.path.lowercase().endsWith(".zip") && parsed.userInfo == null && parsed.fragment == null && parsed.port in setOf(-1, 443))
+    val num = (zip.opt("wallpaperNum") ?: detail.opt("wallpaperNum") ?: detail.opt("wallpaperNo"))?.toString().orEmpty()
+    val display = (zip.opt("displayWallpaperSet") ?: detail.opt("displayWallpaperSet"))?.toString().orEmpty()
+    val pairing = home.opt("wifiAddress") as? String ?: error("PAIRING_METADATA")
+    require(num.isNotBlank() && num != "null" && display.isNotBlank() && display != "null" && pairing.isNotBlank())
+    val spec = JSONObject().put("url", url).put("wallpaperNum", num).put("displayWallpaperSet", display).put("wifiAddress", pairing)
+    for (key in listOf("fileName", "md5")) if (zip.has(key) && !zip.isNull(key)) spec.put(key, zip.getString(key))
+    if (zip.has("fileSize") && !zip.isNull("fileSize")) spec.put("fileSize", zip.getString("fileSize").toLong())
+    val ip = home.opt("mmiWifiIp")
+    if (ip != null && ip != JSONObject.NULL) { require(ip is String); spec.put("carIp", ip) }
+    return spec.toString()
+}
+
+
+/** 壁纸网格卡（原版 .wall-item）：16:9 缩略图 + 名称 + 未通过原因；三列布局用紧凑内边距。 */
+@Composable
+private fun WallCard(
+    row: WallRow,
+    auditText: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // 用 COUI 的 Card（带 onClick 的按压反馈版本）而不是自己 clip + background：
+    // 表面色、圆角、按压反馈全部由主题提供，不会出现和别的页面不一样的「自造卡片」。
+    Card(
+        modifier = modifier,
+        insideMargin = PaddingValues(6.dp),
+        onClick = onClick,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(8.dp))
+                .background(COUITheme.colorScheme.backgroundWithCard),
+            contentAlignment = Alignment.Center,
+        ) {
+            WallThumb(url = row.thumb)
+            if (row.inUse) {
+                TagView(
+                    text = stringResource(R.string.cw_in_use),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                    insideMargin = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(row.name.ifBlank { stringResource(R.string.cw_unnamed) }, style = COUITheme.textStyles.bodyS,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // 只有审核未通过才有第二行（原因）；审核通过 / 未知都不占位，卡片只显示壁纸名称。
+        if (auditText.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(auditText, style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** 缩略图：复用车辆图缓存（HTTPS-only、限 3MiB、禁跳转），失败留空不炸布局。 */
+@Composable
+private fun WallThumb(url: String, modifier: Modifier = Modifier.fillMaxSize(), description: String? = null) {
+    val context = LocalContext.current
+    var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
+    LaunchedEffect(url) {
+        if (url.isNotBlank() && bitmap == null) bitmap = runCatching { HomeVehicleImageCache.load(context, url) }.getOrNull()
+    }
+    val image = bitmap?.asImageBitmap()
+    if (image != null) {
+        androidx.compose.foundation.Image(
+            bitmap = image,
+            contentDescription = description,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+    }
+}
+
+/** 壁纸详情卡：整屏 + 速度卡预览，底部「应用到车机 / 删除壁纸」。 */
+@Composable
+private fun WallDetailCard(
+    row: WallRow,
+    auditText: String,
+    mainUrl: String,
+    speedUrl: String,
+    canvas: WallpaperCanvas?,
+    writable: Boolean,
+    applyEnabled: Boolean,
+    publishable: Boolean = false,
+    onPublish: () -> Unit = {},
+    onApply: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(row.name.ifBlank { stringResource(R.string.cw_unnamed) },
+                    style = COUITheme.textStyles.headlineS, modifier = Modifier.weight(1f), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                if (row.inUse) {
+                    TagView(
+                        text = stringResource(R.string.cw_in_use),
+                        insideMargin = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            // 审核未通过时这一行已经带着官方原因（cw_audit_rejected），不再额外重复一段 reason。
+            // 审核通过 / 状态未知不显示任何审核文案。
+            if (auditText.isNotBlank()) Text(auditText, style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary)
+            if (mainUrl.isNotBlank() || speedUrl.isNotBlank()) WallpaperInstrumentPreview(canvas, speedUrl.isNotBlank(),
+                main = { WallThumb(mainUrl, it, stringResource(R.string.cw_main_area)) },
+                speed = { WallThumb(speedUrl, it, stringResource(R.string.cw_speed_area)) })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                WallActionButton(
+                    text = stringResource(R.string.cw_delete),
+                    enabled = writable,
+                    onClick = onDelete,
+                    modifier = Modifier.weight(1f),
+                )
+                WallActionButton(
+                    text = stringResource(if (row.inUse) R.string.cw_reapply else R.string.cw_apply),
+                    enabled = applyEnabled,
+                    onClick = onApply,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            // 发布到车友商城：只有审核通过、且可写的作品才出现（商城不允许绕过官方审核）。
+            if (publishable) {
+                WallActionButton(
+                    text = stringResource(R.string.cw_publish),
+                    enabled = true,
+                    onClick = onPublish,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 取发布用的两张图（车辆整屏与对应速度卡），从作品自身的区域图重新编码成 JPEG。
+ *
+ * 为什么重新编码：市场 v2 方案要求源图就是最终图（zoom 1 / pan 0），尺寸必须严格等于
+ * canvas / speedBox；接口下发的原图尺寸不定，所以这里按 cover 裁切到目标尺寸再压 JPEG。
+ * 任一步失败返回 null —— 发布不做「尺寸凑合也能传」的妥协。
+ */
+private fun wallPublishImages(context: Context, row: WallRow, raw: JSONObject, canvas: WallpaperCanvas, requestScope: CouiFeatureRequestScope): Pair<CouiWallpaperUpload.Image, CouiWallpaperUpload.Image?>? {
+    fun fetch(url: String): android.graphics.Bitmap? {
+        if (url.isBlank()) return null
+        return runCatching {
+            requestScope.checkCurrent()
+            val target = java.net.URI(url)
+            if (target.scheme != "https" || target.host.isNullOrBlank() || target.userInfo != null) return null
+            val connection = NetworkHttp.open(java.net.URL(url), "wallpaper_original")
+            requestScope.attach(connection)
+            val bytes = try {
+                requestScope.checkCurrent()
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 20_000
+                connection.instanceFollowRedirects = false
+                connection.setRequestProperty("User-Agent", "okhttp/4.9.2")
+                if (connection.responseCode != java.net.HttpURLConnection.HTTP_OK) return null
+                requestScope.checkCurrent()
+                if (connection.contentLengthLong > CouiWallpaperUpload.MAX_SOURCE_BYTES.toLong()) return null
+                connection.inputStream.use { input ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        requestScope.checkCurrent()
+                        val count = input.read(buffer)
+                        requestScope.checkCurrent()
+                        if (count < 0) break
+                        check(count <= CouiWallpaperUpload.MAX_SOURCE_BYTES - output.size()) { "SOURCE_TOO_LARGE" }
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                }
+            } finally {
+                requestScope.release(connection)
+            }
+            if (bytes.isEmpty()) return null
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0 ||
+                bounds.outWidth.toLong() * bounds.outHeight.toLong() > 32_000_000L) return null
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+
+    fun encode(source: android.graphics.Bitmap?, width: Int, height: Int): CouiWallpaperUpload.Image? {
+        if (source == null) return null
+        var output: android.graphics.Bitmap? = null
+        return try {
+            if (width !in 1..4096 || height !in 1..4096) return null
+            // cover：只分配目标画布，以居中目标矩形绘制，避免极端长宽比放大中间图。
+            val scale = maxOf(width.toDouble() / source.width, height.toDouble() / source.height)
+            val scaledW = source.width * scale
+            val scaledH = source.height * scale
+            val left = ((width - scaledW) / 2).toFloat()
+            val top = ((height - scaledH) / 2).toFloat()
+            val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+            output = bitmap
+            android.graphics.Canvas(bitmap).apply {
+                drawColor(android.graphics.Color.BLACK)
+                drawBitmap(source, null, android.graphics.RectF(left, top, left + scaledW.toFloat(), top + scaledH.toFloat()),
+                    android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            }
+            val out = java.io.ByteArrayOutputStream()
+            if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)) return null
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return null
+            CouiWallpaperUpload.Image(
+                fileName = "wallpaper-${width}x$height.jpg",
+                bytes = bytes, width = width, height = height,
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            output?.recycle()
+            source.recycle()
+        }
+    }
+
+    val mainUrl = wallAreaUrl(raw, 2).ifBlank { wallImageUrls(raw).firstOrNull().orEmpty() }
+    val speedUrl = wallAreaUrl(raw, 1).ifBlank { wallImageUrls(raw).getOrNull(1).orEmpty() }
+    requestScope.checkCurrent()
+    val main = encode(fetch(mainUrl), canvas.width, canvas.height) ?: return null
+    requestScope.checkCurrent()
+    val speed = if (speedUrl.isBlank()) null else encode(fetch(speedUrl), canvas.speed.pixelWidth, canvas.speed.pixelHeight) ?: return null
+    return main to speed
+}
+
+/** 底部实际操作按钮（主色实心）。 */
+@Composable
+private fun WallActionButton(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier,
+        minWidth = 0.dp,
+        minHeight = 44.dp,
+        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColorsPrimary(),
+    ) { Text(text, style = COUITheme.textStyles.bodyM) }
+}

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nh_loading">Loading notification history…</string>
+    <string name="nh_no_title">Notification without a title</string>
+    <string name="nh_text">Content</string>
+    <string name="nh_expanded_title">Expanded title</string>
+    <string name="nh_expanded">Expanded content</string>
+    <string name="nh_summary">Summary</string>
+    <string name="nh_subtext">Additional text</string>
+    <string name="nh_time">Time: %1$s</string>
+    <string name="nh_type">Type: %1$s</string>
+    <string name="nh_id">Notification ID: %1$s</string>
+    <string name="nh_submitted">Posted</string>
+    <string name="nh_failed">Posting failed</string>
+    <string name="nh_status_unknown">Submission result was not recorded</string>
+    <string name="nh_updates">Latest of %1$s status updates · first submitted %2$s</string>
+    <string name="nh_legacy_count">%1$s legacy status records grouped</string>
+    <string name="nh_legacy_missing">The older version did not save this notification’s content. It cannot be recovered.</string>
+    <string name="nh_no_body">This notification did not include body text.</string>
+    <string name="nh_not_captured">No built notification content was captured for this attempt.</string>
+    <string name="nh_updates_compact">Updated %1$s times</string>
+</resources>

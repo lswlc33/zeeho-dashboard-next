@@ -1,0 +1,25 @@
+// Synthetic regression for widget field availability and typed battery readings.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { compileKotlinOffline } from './coui-offline-kotlin-runner.mjs';
+import json from './CouiMigrationJsonStubs.mjs';
+const source='app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/';
+const stats=readFileSync(source+'WidgetStats.java','utf8');
+const widget=readFileSync(source+'BaseWidget.java','utf8');
+const poller=readFileSync(source+'Poller.java','utf8');
+const feed=readFileSync(source+'StatusFeed.java','utf8');
+const shared=readFileSync('native-shared/src/commonMain/kotlin/io/github/lswlc33/zeehoshared/BatteryReading.kt','utf8');
+const cell=widget.slice(widget.indexOf('private static StatCell statCell('),widget.indexOf('private static final int[] STAT_LABEL_IDS'));
+for(const match of stats.matchAll(/static final Field (\w+) = add\(\"[^\"]+\", R\.string\.\w+(, true)?\);/g)){if(match[2])continue;assert.ok(cell.includes('WidgetStats.'+match[1]),'active widget field has no renderer: '+match[1]);}
+assert.match(poller,/sample\.put\(\"chargeSource\", chargeSource\)\.put\(\"chargeCode\", sampleCode\)\.put\(\"chargeText\", batteryText\)/);
+assert.match(poller,/String chargeSource = !batteryCodeMissing \|\| batteryTextKnown \? \"battery\"/);
+assert.match(feed,/BatteryReading\.chargeState\(null, null, sample\.optString\(\"chargeText\", \"\"\)\) != state/);
+const between=(text,start,end)=>{const a=text.indexOf(start),b=text.indexOf(end,a+start.length);assert.ok(a>=0&&b>a,'missing production seam '+start);return text.slice(a,b).trim();};
+const batteryMethods=between(poller,'private static double numeric(JSONObject j, String key) {','private static double voltageOf(');
+const chargeGate=between(feed,'private static int sampleCharge(JSONObject sample, Merge m) {','private static long chargeRequestAt(');
+assert.match(poller,/double temp = batteryInfoValue\(b, \"batteryTemp\"\);[\s\S]*double soh = batteryInfoValue\(b, \"soh\"\);/);
+assert.match(poller,/double temp = batteryInfoValue\(b, \"batteryTemp\"\), soh = batteryInfoValue\(b, \"soh\"\);/);
+const chargeMethods=between(shared,'fun chargeState(raw: String?, text: String?): Int {','fun reading(json: JsonObject): JsonObject {');
+const java=['import org.json.*;','class Merge { boolean battery,vehicle; long batteryAt,vehicleAt; }','public class WidgetDataProbe {',chargeGate,'  static Object value(JSONObject j,String key){ return j==null||j.isNull(key)?null:j.opt(key); }',batteryMethods,'  public static double read(JSONObject value,String key){ return batteryInfoValue(value,key); }','  static class BatteryReading { static double number(Object value) { if(value instanceof Number) return ((Number)value).doubleValue(); try { return value == null ? Double.NaN : Double.parseDouble(String.valueOf(value)); } catch (NumberFormatException ignored) { return Double.NaN; } } static int chargeState(String code,String desc,String text) { if(\"1\".equals(code)) return 1; if(text.contains(\"充满\")) return 2; if(text.contains(\"充电中\")||text.contains(\"正在充电\")||text.equalsIgnoreCase(\"charging\")) return 1; return code==null||code.isEmpty()||code.equals(\"-1\") ? -1 : 0; } }','  public static int accepted(String code,String text,int state){ JSONObject sample=new JSONObject().put(\"batteryAt\",100).put(\"chargeSource\",\"battery\").put(\"chargeCode\",code).put(\"chargeText\",text).put(\"charging\",state); Merge m=new Merge(); m.battery=true; m.batteryAt=100; return sampleCharge(sample,m); }','}'].join('\n');
+const kotlin=['object ChargeStateProbe {',chargeMethods,'}','fun main() {','  check(ChargeStateProbe.chargeState(null, \"充电中\") == 1)','  check(ChargeStateProbe.chargeState(null, \"正在充电\") == 1)','  check(ChargeStateProbe.chargeState(null, \"Charging\") == 1)','  check(ChargeStateProbe.chargeState(null, \"已充满\") == 2)','  check(ChargeStateProbe.chargeState(null, \"未知状态\") == -1)','  check(ChargeStateProbe.chargeState(\"-1\", \"Charging\") == 1)','  check(ChargeStateProbe.chargeState(\"0\", \"Charging\") == 0)','  val packs=org.json.JSONObject().put(\"batteryInfoList\",org.json.JSONArray().put(org.json.JSONObject().put(\"batteryTemp\",0)).put(org.json.JSONObject().put(\"batteryTemp\",28.5)).put(org.json.JSONObject().put(\"soh\",88)))','  check(WidgetDataProbe.read(packs,\"batteryTemp\") == 28.5)','  check(WidgetDataProbe.read(packs,\"soh\") == 88.0)','  check(WidgetDataProbe.accepted(\"\",\"充电中\",1) == 1)','  check(WidgetDataProbe.accepted(\"\",\"未知状态\",0) == -1)','  check(WidgetDataProbe.accepted(\"0\",\"Charging\",0) == 0)','  println(\"PASS charging text, multi-pack metrics, and all active widget renderer coverage\")','}'].join('\n');
+const run=compileKotlinOffline({sources:[],generated:{'WidgetDataAudit.kt':kotlin},javaSources:{...json,'WidgetDataProbe.java':java},mainClass:'WidgetDataAuditKt',prefix:'coui-widget-data-regression-'});let output;try{output=run.run()}finally{run.dispose()}assert.match(output,/PASS charging text, multi-pack metrics, and all active widget renderer coverage/);console.log(output.trim());

@@ -1,0 +1,19 @@
+<resources>
+    <string name="ride_poster_heading">MY RIDE</string>
+    <string name="ride_poster_day">MY DAY</string>
+    <string name="ride_poster_month">MY MONTH</string>
+    <string name="ride_poster_title">Ride poster</string>
+    <string name="ride_poster_day_title">Daily ride poster</string>
+    <string name="ride_poster_month_title">Monthly ride poster</string>
+    <string name="ride_poster_trip_privacy">Includes the date, start and end times, and ride data. No route, address or vehicle ID.</string>
+    <string name="ride_poster_privacy">Only ride data for the selected day or month is shared. No route, address or vehicle ID.</string>
+    <string name="ride_poster_no_time">Time not recorded</string>
+    <string name="ride_poster_segments">Trips: %1$d</string>
+    <string name="ride_poster_days">Active days: %1$d</string>
+    <string name="ride_poster_best">Best day: %1$s km</string>
+    <string name="ride_poster_speed">Speed profile</string>
+    <string name="ride_poster_trip_km">Distance by trip</string>
+    <string name="ride_poster_daily_km">Daily distance</string>
+    <string name="ride_poster_share">Share image</string>
+    <string name="ride_poster_failed">Could not open the share sheet. Try again.</string>
+</resources>

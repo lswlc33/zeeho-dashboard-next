@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      每日签到与任务页（CouiTasksPage）专用。通用键（cat_cancel / cat_confirm / cat_busy /
+      cat_task_* 既有条目）仍在 strings_coui_auth_tasks.xml，这里不重复定义。
+    -->
+    <string name="cat_task_none_short">未选账号</string>
+    <string name="cat_task_quick">一键完成</string>
+    <string name="cat_task_quick_confirm">将先签到，再尝试完成待办任务：发动态、点赞、分享和领积分。动态可能公开，只有能确认是本次发布的才会删除，否则会保留并提示。操作不会自动重试；完成状态以极核为准，不会把需手动完成的任务标为完成。</string>
+    <string name="cat_task_content_optional">本次动态正文（可留空）</string>
+    <string name="cat_task_action_complete">完成</string>
+    <string name="cat_task_section_active">主动任务 · 未完成</string>
+    <string name="cat_task_section_active_done">主动任务 · 已完成</string>
+    <string name="cat_task_section_passive">被动任务 · 未完成</string>
+    <string name="cat_task_section_passive_done">被动任务 · 已完成</string>
+    <string name="cat_task_empty">还没有读到任务列表</string>
+    <string name="cat_task_blind_title">连签盲盒</string>
+    <string name="cat_task_blind_unknown">状态未知</string>
+    <string name="cat_task_blind_unknown_hint">签到状态待刷新，确认后才会给出盲盒进度</string>
+    <string name="cat_task_blind_claimed">今天已领取</string>
+    <string name="cat_task_blind_claimed_hint">本机记账显示今天的连签宝箱已处理，不会重复领取</string>
+    <string name="cat_task_blind_ready">可领取</string>
+    <string name="cat_task_blind_ready_hint">今天已签到满 30 天；请在官方 App 领取（只限当天，次日消失）</string>
+    <string name="cat_task_blind_remaining">还需签到 %1$d 天</string>
+    <string name="cat_task_blind_remaining_hint">已连签 %1$d 天 · 按每日连续签到估算，预计 %2$s 可领；中断后重新计算</string>
+    <string name="cat_task_log_title">任务日志</string>
+    <string name="cat_task_log_empty">还没有日志</string>
+    <string name="cat_task_log_clear">清空本账号日志</string>
+    <string name="cat_task_log_read">已读取签到与任务状态</string>
+    <string name="cat_task_log_switch">已切换到该账号视图</string>
+    <string name="cat_task_scope_hint">以上只切换本页的查看与操作目标，不会改变应用当前账号与车辆</string>
+</resources>

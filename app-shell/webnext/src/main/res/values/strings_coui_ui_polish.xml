@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cui_polish_image_failed">图片加载失败，请关闭后重试</string>
+    <string name="cui_polish_market_delete_title">删除商城壁纸</string>
+    <string name="cui_polish_market_delete_body">确定删除「%1$s」？此操作无法撤销。</string>
+</resources>

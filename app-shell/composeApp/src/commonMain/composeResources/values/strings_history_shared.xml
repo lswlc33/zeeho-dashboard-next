@@ -1,0 +1,7 @@
+<resources>
+    <string name="history_shared_read_error">Some history could not be read. Pull to refresh and try again.</string>
+    <string name="history_shared_eta">Estimated time remaining: %1$s</string>
+    <string name="history_shared_eta_pending">An estimate needs enough recent charging measurements.</string>
+    <string name="history_shared_locating">Finding your location…</string>
+    <string name="history_shared_locate_failed">Location is unavailable. Check precise location permission and location services, then try again.</string>
+</resources>

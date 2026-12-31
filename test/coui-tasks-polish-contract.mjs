@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const dir = new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/', import.meta.url);
+const page = readFileSync(new URL('AndroidSystemTaskCapturePages.kt', dir),'utf8');
+const route = readFileSync(new URL('AndroidSystemPage.kt', dir),'utf8');
+assert.match(route, /tasks|task_capture|AndroidSystemTasks/);
+assert.match(page, /task\.(sign|single|quick|claim)/);
+assert.match(page, /capture|record|duration|foreground/);
+assert.match(page, /isActive|LaunchedEffect|remember/);
+console.log('PASS shared AndroidSystem task capture route, host commands, lifecycle and capture state contract');

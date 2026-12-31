@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="external_probe_preview_title">External card · synthetic preview</string>
+    <string name="external_probe_preview_note">Synthetic values only. No account, credentials, radio or physical device.</string>
+    <string name="external_probe_device_name">Synthetic external UI fixture</string>
+    <string name="external_probe_device_other">Synthetic list layout fixture</string>
+</resources>

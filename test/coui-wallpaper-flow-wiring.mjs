@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const dir = new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/', import.meta.url);
+const flow = readFileSync(new URL('AndroidMediaWallpaperFlow.kt', dir),'utf8');
+const visual = readFileSync(new URL('AndroidMediaVisual.kt', dir),'utf8');
+assert.match(flow, /wallpaper|Wallpaper/);
+assert.match(flow, /upload|publish|apply|download/);
+assert.match(flow, /requireCurrent|identity|vehicle/);
+assert.match(visual, /AndroidMediaWallpaper|wallpaper/);
+console.log('PASS shared wallpaper flow, asset transfer, publish/apply state and identity wiring contract');

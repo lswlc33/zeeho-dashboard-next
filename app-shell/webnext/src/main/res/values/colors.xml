@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与网页端 bg-page / 强调色同一套，启动遮罩和系统栏跟页面不打架 -->
+    <color name="page_dark">#FF141218</color>
+    <color name="page_light">#FFF3EDF7</color>
+    <color name="text_dark">#FFE6E0E9</color>
+    <color name="text_light">#FF1D1B20</color>
+    <color name="muted_dark">#FFCAC4D0</color>
+    <color name="muted_light">#FF49454F</color>
+    <color name="accent_dark">#FFCFBDF7</color>
+    <color name="accent_light">#FF7457B8</color>
+    <color name="inductive_button_dark">#FF2B2930</color>
+    <color name="inductive_button_light">#FFFFFFFF</color>
+    <color name="brand_purple">#FF7457B8</color>
+    <color name="brand_blue">#FF2F7BF6</color>
+    <color name="ic_launcher_background">#FF0A0A0C</color>
+
+    <!-- 小组件语义色：浅色模式。深色覆盖在 values-night/colors.xml -->
+    <color name="widget_card_bg">#FFF6F8FD</color>
+    <color name="widget_text_primary">#FF131720</color>
+    <color name="widget_text_secondary">#FF5F6B7A</color>
+    <color name="widget_chip_bg">#FFFFFFFF</color>
+    <color name="widget_action_bg">#FFFFFFFF</color>
+    <color name="widget_line">#FFE2E8F2</color>
+    <color name="widget_icon">#FF2F7BF6</color>
+    <color name="widget_accent">#FF2F7BF6</color>
+    <color name="widget_good">#FF0E8A5F</color>
+    <color name="widget_warn">#FFC2410C</color>
+
+    <!-- 兼容旧布局/旧代码里的名字 -->
+    <color name="widget_bg">#FFF6F8FD</color>
+    <color name="widget_btn">#FFFFFFFF</color>
+    <color name="widget_text">#FF131720</color>
+    <color name="widget_muted">#FF5F6B7A</color>
+    <!-- 感应测试页显式选深浅色，不能被系统夜间资源覆盖；三层纯色与网页 MD3 槽位对应。 -->
+    <color name="inductive_page_light">#FFF3EDF7</color>
+    <color name="inductive_page_dark">#FF141218</color>
+    <color name="inductive_surface_light">#FFFFFFFF</color>
+    <color name="inductive_surface_dark">#FF1D1B20</color>
+    <color name="inductive_inset_light">#FFECE6F0</color>
+    <color name="inductive_inset_dark">#FF36343B</color>
+    <color name="inductive_text_light">#FF1D1B20</color>
+    <color name="inductive_text_dark">#FFE6E0E9</color>
+    <color name="inductive_muted_light">#FF49454F</color>
+    <color name="inductive_muted_dark">#FFCAC4D0</color>
+    <color name="inductive_primary_light">#FF7457B8</color>
+    <color name="inductive_primary_dark">#FFCFBDF7</color>
+    <color name="inductive_on_primary_light">#FFFFFFFF</color>
+    <color name="inductive_on_primary_dark">#FF3A2A63</color>
+    <color name="inductive_primary_container_light">#FFE7DDFF</color>
+    <color name="inductive_primary_container_dark">#FF4B3A80</color>
+    <color name="inductive_on_primary_container_light">#FF452D7A</color>
+    <color name="inductive_on_primary_container_dark">#FFE7DDFF</color>
+    <color name="inductive_success_light">#FF2E7D32</color>
+    <color name="inductive_success_dark">#FF81C784</color>
+    <color name="inductive_warning_light">#FFB26A00</color>
+    <color name="inductive_warning_dark">#FFFFB74D</color>
+    <color name="inductive_danger_light">#FFB3261E</color>
+    <color name="inductive_danger_dark">#FFF2B8B5</color>
+    <!-- Recovery 独立 MD3 语义槽位，不改主面板与既有原生页面配色。 -->
+    <color name="recovery_surface">#FFFEF7FF</color>
+    <color name="recovery_surface_container">#FFF3EDF7</color>
+    <color name="recovery_on_surface">#FF1D1B20</color>
+    <color name="recovery_on_surface_variant">#FF49454F</color>
+    <color name="recovery_primary">#FF6750A4</color>
+    <color name="recovery_on_primary">#FFFFFFFF</color>
+    <color name="recovery_primary_container">#FFEADDFF</color>
+    <color name="recovery_on_primary_container">#FF21005D</color>
+    <color name="recovery_error_container">#FFF9DEDC</color>
+    <color name="recovery_on_error_container">#FF410E0B</color>
+</resources>

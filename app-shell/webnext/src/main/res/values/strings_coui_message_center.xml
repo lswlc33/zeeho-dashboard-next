@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cmc_channel_vehicle">车辆消息</string>
+    <string name="cmc_channel_system">系统消息</string>
+    <string name="cmc_channel_interact">互动消息</string>
+    <string name="cmc_channel_deal">交易消息</string>
+    <string name="cmc_channel_chat">私聊</string>
+    <string name="cmc_total_unread">全部消息共 %1$d 条未读</string>
+    <string name="cmc_total_pending">未读数正在核对</string>
+    <string name="cmc_empty">该分类暂无消息</string>
+    <string name="cmc_not_loaded">该分类尚未加载</string>
+    <string name="cmc_load_failed">该分类加载失败，已保留已有记录。</string>
+    <string name="cmc_retry_hint">点按刷新后重试</string>
+    <string name="cmc_end">该分类已加载完毕</string>
+    <string name="cmc_unread_row">未读</string>
+    <string name="cmc_read_row">已读</string>
+    <string name="cmc_read_all_confirm">将当前账号该分类的消息全部标为已读，并回读核对未读数。</string>
+    <string name="cmc_read_all_ok">该分类已确认全部已读。</string>
+    <string name="cmc_read_all_failed">标记已读请求失败，请刷新核对后重试。</string>
+    <string name="cmc_read_all_unconfirmed">尚未确认全部已读，请刷新核对。</string>
+    <string name="cmc_mark_read">标为已读</string>
+    <string name="cmc_mark_read_ok">已提交已读，并回读未读数。</string>
+    <string name="cmc_mark_read_failed">单条已读未确认，请刷新核对。</string>
+    <string name="cmc_delete">删除</string>
+    <string name="cmc_delete_confirm">删除这条消息？删除后会重新读取该分类并核对未读数。</string>
+    <string name="cmc_delete_ok">已删除并重新读取该分类。</string>
+    <string name="cmc_delete_failed">删除未确认，请刷新核对。</string>
+    <string name="cmc_clear_all">清空该分类消息</string>
+    <string name="cmc_clear_confirm">清空该分类的全部消息？此操作会发送到服务端，并重新读取未读数。</string>
+    <string name="cmc_clear_ok">已清空该分类并重新读取。</string>
+    <string name="cmc_clear_failed">清空未确认，请刷新核对。</string>
+    <string name="cmc_chat_title">私聊消息</string>
+    <string name="cmc_chat_gap">当前构建未内置融云 IM SDK</string>
+    <string name="cmc_chat_gap_detail">官方私聊使用融云会话列表与聊天页，需要 IM SDK、官方 appKey 以及登录后获取的融云 token。面板不内置第三方凭据，因此这里不会伪造会话或消息。</string>
+    <string name="cmc_chat_levels">层级设计：私聊频道 → 会话列表（头像、名称、最后一条、时间、未读）→ 聊天详情（文字、图片、位置、分享卡片）→ 单条消息查看（大图、地图、分享详情）。</string>
+    <string name="cmc_chat_requirements">接入时需要：融云 IM SDK（官方为 5.6.7 系列）、rongCloudToken 接口签发的 token、会话列表与聊天详情两层页面。</string>
+    <string name="cmc_detail_time">时间</string>
+    <string name="cmc_message_fallback">消息</string>
+    <string name="cmc_channel_switched">已切换分类</string>
+</resources>

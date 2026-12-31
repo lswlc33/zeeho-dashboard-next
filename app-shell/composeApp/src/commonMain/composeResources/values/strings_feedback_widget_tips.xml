@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feedback_widget_tips_info_label">Widget setting information</string>
+    <string name="feedback_widget_tips_global_title">Inherited widget defaults</string>
+    <string name="feedback_widget_tips_global_summary">Applies to instances without overrides; statistics are saved by size.</string>
+    <string name="feedback_widget_tips_global_help">These values are defaults for instances that do not override them. Appearance and vehicle selection apply to every size; statistics layouts are saved separately for each size.</string>
+    <string name="feedback_widget_tips_preview_summary">Preview only; opening or refreshing it does not request vehicle data.</string>
+    <string name="feedback_widget_tips_preview_help">This uses the same renderer as the home screen widget and keeps its aspect ratio. The launcher background, scaling, and system layout can change the final appearance.</string>
+    <string name="feedback_widget_tips_unknown_summary">Missing vehicle measurements remain unknown.</string>
+    <string name="feedback_widget_tips_stats_help">The 4x2 and 4x4 layouts are configured separately. Selecting a statistic already used in another slot swaps the two positions.</string>
+    <string name="feedback_widget_tips_wallpaper_title">Wallpaper color adaptation</string>
+    <string name="feedback_widget_tips_wallpaper_summary">Translucent themes use wallpaper color; no wallpaper image is stored.</string>
+    <string name="feedback_widget_tips_wallpaper_help">The widget samples the home wallpaper color to keep text readable. If unavailable, it uses the selected base color; the preview does not include the wallpaper.</string>
+</resources>

@@ -1,0 +1,14 @@
+<resources>
+    <string name="home_edit_cards">Edit dashboard</string>
+    <string name="home_edit_hint">Drag the handles to reorder cards.</string>
+    <string name="home_visible_cards">On dashboard · %1$d</string>
+    <string name="home_add_cards">Available · %1$d</string>
+    <string name="home_control_group">Controls</string>
+    <string name="home_duo_group">Parking and rides</string>
+    <string name="home_done_edit">Done</string>
+    <string name="home_move">Drag to reorder %1$s</string>
+    <string name="home_remove_card">Remove %1$s</string>
+    <string name="home_add_card">Add %1$s</string>
+    <string name="home_up">Move up</string>
+    <string name="home_down">Move down</string>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="market_inbox_loading">正在加载壁纸回复…</string>
+    <string name="market_inbox_marking">正在标记已读并核对…</string>
+    <string name="market_inbox_config_error">壁纸市场地址不可用，未读数量未知</string>
+    <string name="market_inbox_load_error">壁纸回复加载失败，未读数量尚未更新</string>
+    <string name="market_inbox_write_error">已读操作未能核实，请刷新后重试</string>
+    <string name="market_inbox_partial">仍有壁纸回复未读，未能全部标记已读</string>
+    <string name="market_inbox_older">还有较早的未读回复；服务端目前只返回最近 100 条</string>
+</resources>

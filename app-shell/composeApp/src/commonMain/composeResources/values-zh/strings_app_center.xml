@@ -1,0 +1,29 @@
+<resources>
+    <string name="hk_wifi">连接仪表 Wi-Fi</string>
+    <string name="hk_help">停车挂 P 挡，连接当前车辆的仪表热点。需要已集成应用中心的 WS 固件（如 WS.2.93），无需进入升级模式。</string>
+    <string name="hk_key">选择认证密钥</string>
+    <string name="hk_change_key">已选择密钥，点按更换</string>
+    <string name="hk_key_hint">选择与仪表配对的无口令 OpenSSH Ed25519 私钥。仅在本页使用，离开后清除。</string>
+    <string name="hk_refresh">连接并读取应用</string>
+    <string name="hk_working">正在处理，请保持本页打开…</string>
+    <string name="hk_pick">选择 HKP 应用包</string>
+    <string name="hk_package_hint">仅安装来源可信的应用，最大 8 MiB。</string>
+    <string name="hk_refresh_first">请先连接并读取应用。</string>
+    <string name="hk_install">安装应用</string>
+    <string name="hk_remove">卸载应用</string>
+    <string name="hk_apps">已安装应用</string>
+    <string name="hk_unread">尚未读取应用列表</string>
+    <string name="hk_empty">尚未安装应用</string>
+    <string name="hk_app_detail">%1$s · %2$s · 点按卸载</string>
+    <string name="hk_confirm_install">%1$s\n\n安装会覆盖同名 ID 的已有版本。请核对仪表和来源，传输期间保持供电。\nSHA-256\n%2$s</string>
+    <string name="hk_confirm_remove">%1$s\n\n确认从仪表卸载此应用？</string>
+    <string name="hk_installed">已安装，已核对仪表应用列表。</string>
+    <string name="hk_removed">已卸载，已核对仪表应用列表。</string>
+    <string name="hk_auth_failed">认证失败，请检查密钥与仪表是否匹配。</string>
+    <string name="hk_key_invalid">无法读取密钥，请选择无口令的 OpenSSH Ed25519 私钥文件。</string>
+    <string name="hk_package_invalid">无法读取应用包。请选择有效的 HKP 应用包，不支持运行时更新包。</string>
+    <string name="hk_space">仪表可用空间不足。</string>
+    <string name="hk_read_failed">未读到有效应用列表。请检查仪表网络和 WS 固件是否支持应用中心。</string>
+    <string name="hk_rejected">仪表拒绝了请求，请重新读取应用列表。</string>
+    <string name="hk_unknown">未确认操作结果。请重新读取应用列表，核对前不要重复操作。</string>
+</resources>

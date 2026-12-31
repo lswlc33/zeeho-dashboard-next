@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const dir=new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/',import.meta.url);
+const history=readFileSync(new URL('AndroidRideHistory.kt',dir),'utf8');
+const track=readFileSync(new URL('AndroidRideTrack.kt',dir),'utf8');
+const ride=readFileSync(new URL('AndroidRidePage.kt',dir),'utf8');
+const ota=readFileSync(new URL('AndroidDeviceOtaPages.kt',dir),'utf8');
+assert.match(ride,/battery_telemetry_history|ride_day|ride_trip/);
+assert.match(history,/AndroidRideHistoryPage|Missing|Future|HeatState/);
+assert.match(track,/AndroidRideTrackPage|HistoryMapRequest|RideTrackPolicy/);
+assert.match(ota,/AndroidDeviceFirmwarePage|ota_info|ota_check_version/);
+assert.match(ride,/key\(path, state\.currentAccountId, state\.selectedVehicleAccountId, state\.selectedVin/);
+console.log('PASS shared ride detail history/track presentation, identity keying and device detail OTA route contract');

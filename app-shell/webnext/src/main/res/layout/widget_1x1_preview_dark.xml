@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 固定主题和示意数据，不绑定操作。 -->
+<!-- 透明宿主不拉伸卡片；紧凑内容保持居中。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_host"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent">
+
+    <LinearLayout
+        android:id="@+id/w_root"
+        android:layout_width="68dp"
+        android:layout_height="68dp"
+        android:layout_gravity="center"
+        android:background="@drawable/widget_card_dark"
+        android:clipToOutline="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="8dp">
+
+        <!-- 1×1 只有 68dp 见方，内容必须压到两行：
+             ① 百分比 + % + 电压（电压做"小尾巴"，不再单独占一行——
+                单独一行时 padding 8dp 会溢出 0.8dp，正是用户看到的"电压被挤掉"）；
+             ② 电量横条。 -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="bottom"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/w_soc"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_preview_soc"
+                android:textColor="#FFF0F2F4"
+                android:textSize="26sp" />
+
+            <TextView
+                android:id="@+id/w_unit"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="1dp"
+                android:layout_marginBottom="3dp"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="%"
+                android:textColor="#FFA8AFB6"
+                android:textSize="9sp" />
+
+            <TextView
+                android:id="@+id/w_voltage"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="3dp"
+                android:layout_marginBottom="3dp"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:text="@string/widget_preview_voltage_short"
+                android:textColor="#FFA8AFB6"
+                android:textSize="9sp" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/w_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/widget_chip"
+            android:backgroundTint="#FF262C36"
+            android:clipToOutline="true"
+            android:indeterminate="false"
+            android:max="100"
+            android:maxHeight="6dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:progressBackgroundTint="#FF262C36"
+            android:progressTint="#FF7FB0FF" />
+    </LinearLayout>
+</FrameLayout>

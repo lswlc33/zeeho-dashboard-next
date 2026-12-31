@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cc_title">控制器调节</string>
+    <string name="cc_entry_supported">电压与电流档位 · 自动连接</string>
+    <string name="cc_entry_test">当前车型未验证 · 仍可进入调试</string>
+    <string name="cc_vehicle">当前车辆</string>
+    <string name="cc_test_note">当前车型尚未验证，请确认控制器兼容后再保存。</string>
+    <string name="cc_read_only">仅可试调档位，请选择有效的自有车辆后保存。</string>
+    <string name="cc_preparing">正在准备连接…</string>
+    <string name="cc_permission">允许蓝牙访问</string>
+    <string name="cc_permission_note">允许蓝牙访问后，将自动连接车辆。</string>
+    <string name="cc_enable_bluetooth">开启蓝牙</string>
+    <string name="cc_enable_location">开启定位服务</string>
+    <string name="cc_location_note">此系统版本需开启定位服务，才能自动连接蓝牙。</string>
+    <string name="cc_retry">重新连接</string>
+    <string name="cc_no_devices">暂未找到车辆，请靠近车辆并确认已通电。</string>
+    <string name="cc_not_readings">以上为待保存的目标档位，并非车辆当前读数。请停车后按车辆额定规格调节。</string>
+    <string name="cc_voltage_steps">48 V · 60 V · 72 V</string>
+    <string name="cc_current_steps">50–120 A · 原厂档位</string>
+    <string name="cc_nitro_preset">一键氮气</string>
+    <string name="cc_save">保存</string>
+    <string name="cc_confirm_title">保存控制器设置</string>
+    <string name="cc_confirm_body">车辆：%3$s\n档位：%1$s / %2$s\n已连接：%4$s\n请停车后确认设备与车辆额定规格。</string>
+    <string name="cc_sent">设置指令已发送</string>
+    <string name="cc_sent_note">指令已发送，请在车辆上确认调节结果。原厂档位仅调整电流，不会恢复整车出厂设置。</string>
+    <string name="cc_scanning">正在查找车辆…</string>
+    <string name="cc_connecting">正在连接车辆…</string>
+    <string name="cc_ready">已连接，可以保存设置</string>
+    <string name="cc_writing">正在发送…</string>
+    <string name="cc_error">连接未完成，请重试</string>
+    <string name="cc_bluetooth_unavailable">蓝牙未开启，开启后将自动连接。</string>
+    <string name="cc_transport_busy">蓝牙正在被其他车辆功能使用，请稍后重试。</string>
+    <string name="cc_identity_changed">车辆或账号状态已更新，请重新连接。</string>
+    <string name="cc_scan_failed">暂未找到车辆，请靠近后重试。</string>
+    <string name="cc_timeout">连接超时，请靠近车辆后重试。</string>
+    <string name="cc_write_uncertain">发送结果未确认，请先检查车辆状态，再决定是否重新保存。</string>
+    <string name="cc_select_characteristic">此控制器暂不兼容，无法保存设置。</string>
+    <string name="cc_ble_error">操作未完成，请检查车辆状态后重新连接。</string>
+</resources>

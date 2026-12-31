@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const dir=new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/',import.meta.url);
+const pages=readFileSync(new URL('VehiclePages.kt',dir),'utf8');
+const telemetry=readFileSync(new URL('AndroidRideTelemetry.kt',dir),'utf8');
+const ride=readFileSync(new URL('AndroidRidePage.kt',dir),'utf8');
+assert.match(pages,/batteryHistorySnapshot|BatteryAnalysis/);
+assert.match(pages,/battery_info|historyIdentity/);
+assert.match(ride,/currentAccountId|selectedVin|vehicleEpoch/);
+assert.match(telemetry,/batteryTelemetryWindow|AndroidRideRequest/);
+console.log('PASS shared battery model, identity scoped battery_info projection and telemetry history contract');

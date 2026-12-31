@@ -1,0 +1,27 @@
+// Static source contract for current shared Android secondary catalog scroll ownership.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+const catalog = readFileSync(fileURLToPath(new URL("../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidSecondaryCatalogPage.kt", import.meta.url)), "utf8").replaceAll("\r\n", "\n");
+assert.match(catalog, /val catalogScrollState = rememberScrollState\(\)/, "Catalog scroll state is hoisted above visibility branches");
+assert.match(catalog, /AndroidSecondaryCatalogContent\([\s\S]*?scrollState = catalogScrollState\)/, "Catalog content receives the hoisted scroll state");
+const contentStart = catalog.indexOf("private fun AndroidSecondaryCatalogContent(");
+const resultsStart = catalog.indexOf("private fun AndroidSecondaryCatalogResults(");
+assert.ok(contentStart >= 0 && resultsStart > contentStart, "Catalog content and results composables remain inspectable");
+const contentBody = catalog.slice(contentStart, resultsStart);
+assert.match(contentBody, /scrollState: ScrollState = rememberScrollState\(\)/, "Catalog scroll state remains an optional parameter");
+assert.match(contentBody, /verticalScroll\(scrollState\)/, "Catalog content uses supplied state");
+assert.doesNotMatch(contentBody, /verticalScroll\(rememberScrollState\(\)\)/, "Catalog content does not recreate hidden scroll state");
+const resultsBody = catalog.slice(resultsStart);
+assert.match(catalog, /if \(searchState\.isContentVisible\)/, "Search content visibility branch remains separate");
+assert.match(catalog, /if \(searchState\.isResultsVisible\)/, "Search results visibility branch remains separate");
+const contentBranch = catalog.indexOf("if (searchState.isContentVisible)");
+const resultsBranch = catalog.indexOf("if (searchState.isResultsVisible)");
+assert.ok(contentBranch >= 0 && resultsBranch > contentBranch, "Content and results visibility branches remain independent");
+assert.doesNotMatch(resultsBody, /catalogScrollState/, "Search results do not share catalog scroll state");
+assert.match(resultsBody, /verticalScroll\(rememberScrollState\(\)\)/, "Search results retain independent scroll state");
+assert.match(catalog, /rememberTopAppBarSearchState\(active = searching\)/);
+assert.match(catalog, /topBarSearchState = searchState/);
+assert.match(catalog, /topAppBarSearchContent\(searchState\)/);
+assert.match(catalog, /topAppBarSearchResults\(searchState\)/);
+console.log("PASS: shared catalog scroll ownership static contract (Compose runtime behavior not exercised).");
