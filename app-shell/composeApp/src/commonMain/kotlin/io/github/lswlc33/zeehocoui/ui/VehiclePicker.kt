@@ -22,6 +22,10 @@ internal fun VehiclePickerContent(state: AppState, busy: Boolean, onSelect: (App
 ) {
     val vehicles = state.vehiclePickerVehicles(aggregate = io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort.current.aggregateVehicles())
     Column(modifier.fillMaxWidth()) {
+        if (vehicles.isEmpty() && state.vehicleListRefreshing) {
+            LoadingPlaceholder(height = 180.dp)
+            return@Column
+        }
         if (vehicles.isEmpty()) {
             // Binding is always available through the plus icon in the sheet/page header.
             EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint),

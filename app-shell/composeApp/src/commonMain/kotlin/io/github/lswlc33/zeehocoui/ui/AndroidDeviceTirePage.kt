@@ -48,11 +48,11 @@ internal fun AndroidDeviceTirePage(state: AppState?, onBack: () -> Unit, modifie
     var selectedRange by remember { mutableIntStateOf(0) }
     var refresh by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var wheels by remember { mutableStateOf<List<AndroidDeviceTireWheel>?>(null) }
+    var failed by remember(handle, selectedRange) { mutableStateOf(false) }
+    var wheels by remember(handle, selectedRange) { mutableStateOf<List<AndroidDeviceTireWheel>?>(null) }
     LaunchedEffect(handle, selectedRange, refresh) {
         val page = handle ?: return@LaunchedEffect
-        busy = true; failed = false
+        busy = true
         try {
             coroutineScope {
                 suspend fun read(id: String) = try { page.read(id) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
@@ -61,8 +61,9 @@ internal fun AndroidDeviceTirePage(state: AppState?, onBack: () -> Unit, modifie
                 val statistics = stats.await(); val now = monitoring.await()
                 currentCoroutineContext().ensureActive()
                 if (page.active()) {
-                    wheels = androidDeviceTireWheels(statistics?.data, now?.data, state?.selectedVin.orEmpty())
+                    val next = androidDeviceTireWheels(statistics?.data, now?.data, state?.selectedVin.orEmpty())
                     failed = statistics == null || now == null || statistics.data !is JsonArray && (statistics.data as? JsonObject)?.get("data") !is JsonArray
+                    if (!failed || wheels == null) wheels = next
                 }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -82,6 +83,10 @@ internal fun AndroidDeviceTirePage(state: AppState?, onBack: () -> Unit, modifie
             SegmentButton(items = listOf(stringResource(Res.string.device_parity_ch_range_day), stringResource(Res.string.device_parity_ch_range_week)),
                 selectedIndex = selectedRange, onSelectedIndexChange = { selectedRange = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp))
         }
+        if (handle != null && wheels == null && (!failed || busy)) {
+            item("tire_loading") { LoadingPlaceholder(height = 200.dp) }
+            return@CouiPage
+        }
         item("partial") {
             DashboardCardVisibility(visible = failed && !wheels.isNullOrEmpty(), animateInitial = true) {
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) { BasicComponent(summary = stringResource(Res.string.device_wiring_partial)) }
@@ -90,7 +95,6 @@ internal fun AndroidDeviceTirePage(state: AppState?, onBack: () -> Unit, modifie
         item("tire_empty") {
             DashboardCardVisibility(visible = wheels.isNullOrEmpty(), animateInitial = true) {
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) { BasicComponent(summary = stringResource(when {
-                busy -> Res.string.device_wiring_loading
                 failed -> Res.string.device_wiring_failed
                 wheels == null -> Res.string.device_parity_list_unread
                 else -> Res.string.device_parity_ch_no_samples

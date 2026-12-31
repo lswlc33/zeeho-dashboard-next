@@ -49,10 +49,7 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
     val state = load.state
     val days = remember(state.responses, today) { androidRideDays(state).filter { it.date <= today } }
     val ready = state.account != null && state.vehicle != null
-    val fresh = ready && !load.loading && !load.error
-    var hadResult by remember(state.historyIdentity(), view, month, today) { mutableStateOf(false) }
-    if (!load.loading) SideEffect { hadResult = fresh }
-    val showResult = fresh || (load.loading && hadResult)
+    val showResult = ready && load.hasSnapshot
     val known = ready && if (view == 0) androidRideMonthKnown(state, month, days) else androidRideYearComplete(state, today, days)
     val successfulMonths = remember(state.responses, requests, view) {
         if (view == 1) requests.filter { it.endpoint == "ride_month" && state.responses[it.key]?.ok == true }.map { it.key.removePrefix("ride_month/") } else emptyList()
@@ -67,7 +64,7 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
     val openDay: (String) -> Unit = { onOpen("ride_day/$it") }
     val listState = rememberLazyListState()
     val openMonth: (String) -> Unit = { month = it; view = 0; listState.requestScrollToItem(0) }
-    CompositionLocalProvider(LocalResultAnimationsReady provides fresh) { AndroidRideScaffold(
+    CompositionLocalProvider(LocalResultAnimationsReady provides showResult) { AndroidRideScaffold(
         stringResource(Res.string.ride_parity_history), state, onBack, modifier, rememberAndroidRideFeedback(load),
         showVehicleSubtitle = false, listState = listState,
     ) {
@@ -88,7 +85,7 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
         }
         if (!ready) item("ride_need_vehicle") { AndroidRideNotice(stringResource(Res.string.ride_parity_need_vehicle)) }
         item("ride_partial") {
-            DashboardCardVisibility(visible = ready && (!load.loading || hadResult) && !known, animateInitial = true) {
+            DashboardCardVisibility(visible = ready && !known, animateInitial = true) {
                 AndroidRideNotice(stringResource(Res.string.ride_parity_incomplete_period), stringResource(Res.string.ride_parity_incomplete_hint))
             }
         }

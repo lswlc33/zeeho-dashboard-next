@@ -99,6 +99,7 @@ internal class AutomationSettingsModel(
     var draft by mutableStateOf<JsonObject?>(null); private set
     var selectedAccountId by mutableStateOf(identity.accountId.takeIf { it in accountIds }); private set
     var busy by mutableStateOf(false); private set
+    var refreshing by mutableStateOf(false); private set
     var outcome by mutableStateOf<AutomationSettingsOutcome?>(null); private set
     var pendingReadback by mutableStateOf<JsonObject?>(null); private set
     private var active = true
@@ -108,7 +109,7 @@ internal class AutomationSettingsModel(
     private var pendingKeyReadbacks by mutableStateOf<Map<AutomationSettingKey, JsonObject>>(emptyMap())
     val dirty: Boolean get() = draft?.let { automationEditableSettings(it) != baseline?.let(::automationEditableSettings) } == true
     val issue: AutomationSettingsIssue? get() = draft?.let { automationSettingsIssue(it, accountIds) }
-    val canSave: Boolean get() = active && isCurrent() && !busy && savingCounts.isEmpty() && dirty && issue == null && pendingReadback == null
+    val canSave: Boolean get() = active && isCurrent() && !busy && !refreshing && savingCounts.isEmpty() && dirty && issue == null && pendingReadback == null
     val hasPendingKeyReadbacks: Boolean get() = pendingKeyReadbacks.isNotEmpty()
     val hasSavingKeys: Boolean get() = savingCounts.isNotEmpty()
     private fun current() = active && isCurrent()
@@ -186,7 +187,7 @@ internal class AutomationSettingsModel(
     }
 
     suspend fun retryKeyReadbacks() {
-        if (!current() || busy || pendingKeyReadbacks.isEmpty()) return
+        if (!current() || refreshing || busy || pendingKeyReadbacks.isEmpty()) return
         for ((key, submitted) in pendingKeyReadbacks.entries.toList()) {
             if (!current()) return
             saveMutex.withLock {
@@ -202,20 +203,21 @@ internal class AutomationSettingsModel(
     }
 
     suspend fun reload(discardDraft: Boolean = false) {
-        if (busy || hasSavingKeys || !current() || (dirty || pendingReadback != null || hasPendingKeyReadbacks) && !discardDraft) return
-        busy = true
+        if (refreshing || busy || hasSavingKeys || !current() || (dirty || pendingReadback != null || hasPendingKeyReadbacks) && !discardDraft) return
+        val revisions = keyRevisions
+        refreshing = true
         try {
             val next = port.read("automation", identity)
             currentCoroutineContext().ensureActive()
-            if (!current()) return
+            if (!current() || revisions != keyRevisions) return
             baseline = next
             draft = next
             pendingReadback = null
             pendingKeyReadbacks = emptyMap()
             outcome = null
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (current()) outcome = AutomationSettingsOutcome.ReadFailed }
-        finally { busy = false }
+        catch (_: Exception) { if (current() && revisions == keyRevisions) outcome = AutomationSettingsOutcome.ReadFailed }
+        finally { refreshing = false }
     }
 
     /** A read failure after perform is an unconfirmed write, not permission to silently retry it. */
@@ -239,7 +241,7 @@ internal class AutomationSettingsModel(
 
     suspend fun retryReadback() {
         val submitted = pendingReadback ?: return
-        if (busy || hasSavingKeys || !current()) return
+        if (refreshing || busy || hasSavingKeys || !current()) return
         busy = true
         try { verify(submitted) }
         catch (cancelled: CancellationException) { throw cancelled }

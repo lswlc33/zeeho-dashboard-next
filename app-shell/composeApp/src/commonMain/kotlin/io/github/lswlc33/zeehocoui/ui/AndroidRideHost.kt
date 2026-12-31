@@ -10,6 +10,7 @@ internal val LocalAndroidRideRepository = staticCompositionLocalOf<AppRepository
 
 internal data class AndroidRideLoad(
     val state: AppState, val loading: Boolean, val error: Boolean, val refresh: () -> Unit,
+    val hasSnapshot: Boolean,
     val socBreaks: Set<Long> = emptySet(),
 )
 
@@ -59,7 +60,7 @@ internal fun rememberAndroidRideLoad(
                 val result = host.read(HistoryReadRequest(identity, range, fromMs, toMs, includeAnalysis, generation > 0, telemetryOnly))
                 currentCoroutineContext().ensureActive()
                 if (current() && result?.identity == identity) {
-                    local = result
+                    if (!result.error || local?.error != false) local = result
                     failed = failed || result.error
                 } else if (current()) failed = true
             }
@@ -82,7 +83,12 @@ internal fun rememberAndroidRideLoad(
             temperatureC = scoped.asReversed().firstNotNullOfOrNull { it.temperatureC })
     }.filterNotNull().sortedBy { it.timeMs }
     val pending = repository != null && identity != null && repository.featureIdentityCurrent(identity) && completedKey != requestKey
+    val hasSnapshot = when {
+        repository == null -> true
+        range != null && host != null -> readout != null && (!readout.error || readout.chargeHistory != null || readout.samples.isNotEmpty())
+        else -> requests.all { replies[it.key]?.ok == true }
+    }
     return AndroidRideLoad(source.copy(responses = responses + charge, history = history), loading || pending, failed, refresh = {
         if (repository != null && identity != null && repository.featureIdentityCurrent(identity) && !loading) generation++
-    }, socBreaks = readout?.socBreaks.orEmpty())
+    }, hasSnapshot = hasSnapshot, socBreaks = readout?.socBreaks.orEmpty())
 }

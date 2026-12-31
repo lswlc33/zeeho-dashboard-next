@@ -23,16 +23,17 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun VehiclesPage(repository: AppRepository, state: AppState, onBack: () -> Unit, onOpen: (String) -> Unit) {
     val task = rememberUiTask(replies = state.responses)
-    val busy = task.busy || state.busy
-    val (pulling, pull) = rememberCouiPullRefresh(busy) { task.run { repository.refreshForUi() } }
+    val refreshTask = rememberUiTask(replies = state.responses)
+    val busy = task.busy || refreshTask.busy || state.busy
+    val (pulling, pull) = rememberCouiPullRefresh(busy) { refreshTask.run { repository.refreshForUi() } }
     CouiPage(title = stringResource(Res.string.ios_vehicles), onBack = onBack, refreshing = pulling, onRefresh = pull,
         actions = {
-            IconButton(enabled = state.account != null && !busy, onClick = { onOpen("vehicle_bind") }) {
+            IconButton(enabled = state.account != null && !task.busy, onClick = { onOpen("vehicle_bind") }) {
                 Icon(COUIIcons.Add, stringResource(Res.string.vman_add_vehicle), Modifier.size(24.dp))
             }
         }) {
         item {
-            VehiclePickerContent(state, busy,
+            VehiclePickerContent(state, task.busy,
                 onSelect = { vehicle -> task.run { repository.selectVehicle(vehicle.ownerAccountId, vehicle.vin); onBack() } },
                 onOpenDetail = { vehicle -> onOpen("vehicles/" + vehicle.ownerAccountId + "/" + vehicle.vin) })
         }

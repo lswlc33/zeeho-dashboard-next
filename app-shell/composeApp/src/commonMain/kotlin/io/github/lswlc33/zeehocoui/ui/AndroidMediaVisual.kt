@@ -60,7 +60,7 @@ internal fun AndroidMediaWallpaperPage(state:AppState,onBack:()->Unit,onOpen:(St
     val rows=session.rows("wallpaper_page");val review=stringResource(Res.string.media_host_review);val writeNote=stringResource(Res.string.media_host_write_note)
     val listUsing=androidMediaWallpaperListUsing(session.records["wallpaper_page"] as? JsonObject)
     val anyCloudActive=when(listUsing) { true -> true;false -> false;else -> rows.any(::androidMediaWallpaperRowInUse) }
-    fun refresh() { session.launch { try { read("vehicle_home");read("vehicle_set_items");read("wallpaper_page",mapOf("pageNum" to "1","pageSize" to "50")) } finally { mineLoaded=true } } }
+    fun refresh() { session.launch("read") { try { read("vehicle_home");read("vehicle_set_items");read("wallpaper_page",mapOf("pageNum" to "1","pageSize" to "50")) } finally { mineLoaded=true } } }
     LaunchedEffect(session) { if(state.vehicle!=null) refresh() }
     AndroidMediaFloatingPage(
         title=stringResource(Res.string.media_cw_title),
@@ -83,7 +83,7 @@ internal fun AndroidMediaWallpaperPage(state:AppState,onBack:()->Unit,onOpen:(St
             androidMediaWallpaperMarketItems(session,state,canvas,onOpen)
         } else {
             if(state.vehicle==null) item("missing") { AndroidMediaCard { item { BasicComponent(summary=stringResource(Res.string.media_cw_no_vehicle)) } } }
-            if(rows.isEmpty() && state.vehicle!=null && (!mineLoaded || session.busy)) {
+            if(rows.isEmpty() && state.vehicle!=null && (!mineLoaded || session.readBusy)) {
                 item("loading") { LoadingPlaceholder(height = 160.dp) }
             } else {
                 item("grid_head") { AndroidMediaNote(stringResource(Res.string.media_cw_count,rows.size)) }
@@ -257,7 +257,7 @@ internal fun AndroidMediaWallpaperNewPage(state:AppState,onBack:()->Unit,onOpen:
     val activeType=slots[activeIndex].type
     val activeDraft=drafts.getValue(activeType)
     val activeRaster=slotRasters.getValue(activeType)
-    LaunchedEffect(session) { if(state.vehicle!=null) session.launch { read("vehicle_home");read("vehicle_set_items") } }
+    LaunchedEffect(session) { if(state.vehicle!=null) session.launch("read") { read("vehicle_home");read("vehicle_set_items") } }
     AndroidMediaFloatingPage(title=stringResource(Res.string.media_cw_new),modifier=modifier,onBack=onBack,overlays={ AndroidMediaSessionOverlays(session) },snackbarHostState=session.snackbar) {
         item("name") {
             AndroidMediaCard { item { InputPreference(title=stringResource(Res.string.media_cw_name),value=name,hint=stringResource(Res.string.media_host_wallpaper_name_hint),maxCount=ANDROID_WALLPAPER_NAME_MAX,onValueChange={ name=it.take(ANDROID_WALLPAPER_NAME_MAX);session.dismissReview() }) } }
@@ -351,9 +351,9 @@ internal fun AndroidMediaWallpaperNewPage(state:AppState,onBack:()->Unit,onOpen:
                     )
                 }
                 if (activeDraft.source != null) {
-                    item { SliderPreference(title=stringResource(Res.string.media_host_zoom),value=activeDraft.zoom,valueRange=1f..4f,enabled=!session.busy,onValueChange={ activeDraft.zoom=it;session.dismissReview() }) }
-                    item { SliderPreference(title=stringResource(Res.string.media_host_pan_x),value=activeDraft.panX,valueRange=-1f..1f,enabled=!session.busy,onValueChange={ activeDraft.panX=it;session.dismissReview() }) }
-                    item { SliderPreference(title=stringResource(Res.string.media_host_pan_y),value=activeDraft.panY,valueRange=-1f..1f,enabled=!session.busy,onValueChange={ activeDraft.panY=it;session.dismissReview() }) }
+                    item { SliderPreference(title=stringResource(Res.string.media_host_zoom),value=activeDraft.zoom,valueRange=1f..4f,enabled=!session.writing,onValueChange={ activeDraft.zoom=it;session.dismissReview() }) }
+                    item { SliderPreference(title=stringResource(Res.string.media_host_pan_x),value=activeDraft.panX,valueRange=-1f..1f,enabled=!session.writing,onValueChange={ activeDraft.panX=it;session.dismissReview() }) }
+                    item { SliderPreference(title=stringResource(Res.string.media_host_pan_y),value=activeDraft.panY,valueRange=-1f..1f,enabled=!session.writing,onValueChange={ activeDraft.panY=it;session.dismissReview() }) }
                 }
             }
         }
@@ -369,7 +369,7 @@ internal fun AndroidMediaWallpaperNewPage(state:AppState,onBack:()->Unit,onOpen:
                             alignSpeedDraftToMain(mainDraft, speedDraft, effectiveCanvas, if (iw > 0) iw else effectiveCanvas.width, if (ih > 0) ih else effectiveCanvas.height)
                             session.dismissReview()
                         },
-                        enabled = mainDraft.source != null && !session.busy,
+                        enabled = mainDraft.source != null && !session.writing,
                         modifier = Modifier.weight(1f),
                     ) { Text("一键对齐") }
                 }
@@ -420,7 +420,7 @@ internal fun AndroidMediaWallpaperDetailPage(wallpaperId:String,state:AppState,o
     val canvas=mediaWallpaperCanvas(home,state)
     val review=stringResource(Res.string.media_host_review)
     LaunchedEffect(session,wallpaperId) {
-        session.launch {
+        session.launch("read") {
             try {
                 if(state.vehicle!=null) read("vehicle_home")
                 detail=mediaDetail(read("wallpaper_detail",mapOf("wallpaperId" to wallpaperId)).data)
@@ -454,7 +454,7 @@ internal fun AndroidMediaWallpaperDetailPage(wallpaperId:String,state:AppState,o
         snackbarHostState=session.snackbar,
     ) {
         if(row==null) {
-            item("loading") { if(!loaded || session.busy) LoadingPlaceholder(height=200.dp) else AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_cw_empty),onClick=onBack) } } }
+            item("loading") { if(!loaded || session.readBusy) LoadingPlaceholder(height=200.dp) else AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_cw_empty),onClick=onBack) } } }
         } else {
             val reason=row.text("reason")
             item("detail_header") {
@@ -521,7 +521,7 @@ internal fun AndroidMediaWallpaperApplyPage(wallpaperId:String,state:AppState,on
     val themeConflict=androidMediaWallpaperThemeConflict(home)
     val themeNote=if(themeConflict) stringResource(Res.string.media_host_wallpaper_theme_conflict) else ""
     LaunchedEffect(session,wallpaperId) {
-        session.launch {
+        session.launch("read") {
             try {
                 if(state.vehicle!=null) read("vehicle_home")
                 detail=mediaDetail(read("wallpaper_detail",mapOf("wallpaperId" to wallpaperId)).data)
@@ -538,7 +538,7 @@ internal fun AndroidMediaWallpaperApplyPage(wallpaperId:String,state:AppState,on
         onBack=onBack,
         actions={
             IconButton(onClick={
-                if (session.busy) return@IconButton
+                if (session.writing) return@IconButton
                 session.dismissReview()
                 val next = !isGen3Meter
                 meterOverride = next
@@ -551,7 +551,7 @@ internal fun AndroidMediaWallpaperApplyPage(wallpaperId:String,state:AppState,on
         snackbarHostState=session.snackbar,
     ) {
         if(row==null) {
-            item("loading") { if(!loaded || session.busy) LoadingPlaceholder(height=200.dp) else AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_cw_empty),onClick=onBack) } } }
+            item("loading") { if(!loaded || session.readBusy) LoadingPlaceholder(height=200.dp) else AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_cw_empty),onClick=onBack) } } }
         } else {
             val mainUrl=mediaWallpaperMainUrl(row)
             val speedUrl=mediaWallpaperSpeedUrl(row)
@@ -701,7 +701,7 @@ internal fun AndroidMediaWallpaperApplyPage(wallpaperId:String,state:AppState,on
                     SegmentButton(
                         items = listOf(stringResource(Res.string.media_cwt_auto), stringResource(Res.string.media_cwt_manual)),
                         selectedIndex = if (manual) 1 else 0,
-                        onSelectedIndexChange = { if (!session.busy) { manual = it == 1; session.dismissReview() } },
+                        onSelectedIndexChange = { if (!session.writing) { manual = it == 1; session.dismissReview() } },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
                     )
                     if (manual) {
@@ -966,7 +966,7 @@ internal fun AndroidMediaWallpaperExperimentalPage(state:AppState,onBack:()->Uni
     val speedBox=effectiveCanvas.speed
     val isGen3Meter=meterInductiveGeneration(home,state.vehicle?.raw)==3
     val review=stringResource(Res.string.media_host_review);val note=stringResource(Res.string.media_host_write_note)
-    fun refresh() { if(!session.busy) { invalidatePrepared();session.launch { read("vehicle_home") } } }
+    fun refresh() { if(!session.busy) { invalidatePrepared();session.launch("read") { read("vehicle_home") } } }
     LaunchedEffect(session,home,canvas) { invalidatePrepared() }
     LaunchedEffect(session) { if(state.vehicle!=null) refresh() }
     CouiPage(

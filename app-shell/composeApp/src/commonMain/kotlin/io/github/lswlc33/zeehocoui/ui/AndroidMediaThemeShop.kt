@@ -84,7 +84,7 @@ internal fun AndroidMediaThemePage(
         banners = androidMediaRows(reply.data).filter { androidThemeHttpsUrl(it.text("picUrl")) != null }.take(5)
     }
     fun refresh() {
-        session.launch {
+        session.launch("read") {
             try {
                 session.read("vehicle_home")
                 if (!androidThemeShopEnabled(state, session.obj("vehicle_home").ifEmpty { home })) return@launch
@@ -153,7 +153,7 @@ internal fun AndroidMediaThemePage(
         if (state.vehicle == null) item("missing") { AndroidMediaNote(stringResource(Res.string.tshop_need_vehicle)) }
         if (stage != ThemeApplyStage.Idle) item("apply_state") { AndroidThemeApplyState(stage, percent) }
         if (tab == 0) {
-            if (mineRows.isEmpty() && (!mineLoaded || session.busy)) {
+            if (mineRows.isEmpty() && (!mineLoaded || session.readBusy)) {
                 item("loading") { LoadingPlaceholder(height = 160.dp) }
             } else if (mineRows.isEmpty()) {
                 item("empty") { EmptyState(title = stringResource(Res.string.tshop_empty_mine), modifier = Modifier.fillMaxWidth().padding(16.dp)) }
@@ -186,7 +186,7 @@ internal fun AndroidMediaThemePage(
                     }
                 }
             }
-            if (marketRows.isEmpty() && (!marketLoaded || session.busy)) {
+            if (marketRows.isEmpty() && (!marketLoaded || session.readBusy)) {
                 item("loading") { LoadingPlaceholder(height = 160.dp) }
             } else if (marketRows.isEmpty()) {
                 item("empty") { EmptyState(title = stringResource(Res.string.tshop_empty_shop), modifier = Modifier.fillMaxWidth().padding(16.dp)) }
@@ -205,7 +205,7 @@ internal fun AndroidMediaThemePage(
                 if (marketCount > marketRows.size || (marketRows.size > 0 && marketRows.size % 20 == 0)) {
                     item("more") {
                         AndroidMediaAction(stringResource(Res.string.tshop_load_more), onClick = {
-                            session.launch { loadMarket(marketPage + 1, true) }
+                            session.launch("read") { loadMarket(marketPage + 1, true) }
                         }, enabled = !session.busy)
                     }
                 }
@@ -303,7 +303,7 @@ internal fun AndroidMediaThemeDetailPage(
     val home = session.obj("vehicle_home").ifEmpty { androidMediaVehicleHome(state) }
     val enabled = androidThemeShopEnabled(state, home)
     LaunchedEffect(session, themeId, source) {
-        session.launch {
+        session.launch("read") {
             try {
                 session.read("vehicle_home")
                 if (!androidThemeShopEnabled(state, session.obj("vehicle_home").ifEmpty { home })) return@launch
@@ -324,7 +324,7 @@ internal fun AndroidMediaThemeDetailPage(
     ) {
         if (row == null) {
             item("loading") {
-                if (!loaded || session.busy) LoadingPlaceholder(height = 200.dp)
+                if (!loaded || session.readBusy) LoadingPlaceholder(height = 200.dp)
                 else AndroidMediaCard { item { BasicComponent(title = stringResource(Res.string.tshop_detail_missing), onClick = onBack) } }
             }
             return@AndroidMediaFloatingPage

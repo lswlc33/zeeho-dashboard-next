@@ -153,13 +153,13 @@ private fun AndroidMediaWallpaperMarketContent(
         if (cached != null) {
             rows = cached.first; next = cached.second; marketLoaded = true
         } else {
-            rows = emptyList(); marketLoaded = false; while(session.busy) delay(50); session.launch { load(requestedFilter = currentFilter) }
+            rows = emptyList(); marketLoaded = false; while(session.busy) delay(50); session.launch("read") { load(requestedFilter = currentFilter) }
         }
     }
     Column(Modifier.fillMaxWidth()) {
         SegmentButton(items=listOf(stringResource(Res.string.media_host_all),stringResource(Res.string.media_cw_tab_market),stringResource(Res.string.media_host_favorite)),selectedIndex=filter,onSelectedIndexChange={ filter=it;cursor="" },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp))
-        if(rows.isEmpty() && (!marketLoaded || session.busy)) LoadingPlaceholder(height = 160.dp)
-        else if(rows.isEmpty()) AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_mk_empty_shared),enabled=!session.busy,onClick={ session.launch { load() } }) } }
+        if(rows.isEmpty() && (!marketLoaded || session.readBusy)) LoadingPlaceholder(height = 160.dp)
+        else if(rows.isEmpty()) AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_mk_empty_shared),enabled=!session.busy,onClick={ session.launch("read") { load() } }) } }
         rows.chunked(3).forEach { group -> key("market-grid:"+mediaId(group.first())) {
             Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 group.forEach { row -> AndroidMediaWallpaperGridTile(
@@ -172,7 +172,7 @@ private fun AndroidMediaWallpaperMarketContent(
                 repeat(3-group.size) { Spacer(Modifier.weight(1f)) }
             }
         } }
-        if(next.isNotBlank()) AndroidMediaAction(stringResource(Res.string.media_host_next),{ cursor=next;session.launch { load(true) } },enabled=!session.busy)
+        if(next.isNotBlank()) AndroidMediaAction(stringResource(Res.string.media_host_next),{ cursor=next;session.launch("read") { load(true) } },enabled=!session.busy)
     }
 }
 
@@ -189,7 +189,7 @@ internal fun AndroidMediaWallpaperMarketDetailPage(wallpaperId:String,state:AppS
     val review=stringResource(Res.string.media_host_review)
     val writeNote=stringResource(Res.string.media_host_write_note)
     LaunchedEffect(session,wallpaperId) {
-        session.launch {
+        session.launch("read") {
             try {
                 val cloud=checkNotNull(publicCloud)
                 coroutineScope {
@@ -265,7 +265,7 @@ internal fun AndroidMediaWallpaperMarketDetailPage(wallpaperId:String,state:AppS
         snackbarHostState=session.snackbar,
     ) {
         if(row==null) {
-            item("loading") { if(!loaded || session.busy) LoadingPlaceholder(height=200.dp) else AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_mk_empty_shared),onClick=onBack) } } }
+            item("loading") { if(!loaded || session.readBusy) LoadingPlaceholder(height=200.dp) else AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_mk_empty_shared),onClick=onBack) } } }
         } else {
             val authorText=row.text("author_name","authorName")
             item("gallery") {

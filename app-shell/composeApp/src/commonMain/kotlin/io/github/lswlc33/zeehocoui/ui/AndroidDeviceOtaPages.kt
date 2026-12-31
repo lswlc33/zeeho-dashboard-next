@@ -138,7 +138,6 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
     fun check() {
         if (refreshing || downloading != null) return
         refreshing = true
-        result = null
         scope.launch {
             try {
                 coroutineScope {
@@ -220,13 +219,16 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
         }
     }
 
-    val metadata = firmwareCheck.metadata ?: center?.lastOfficial?.takeIf { it.first == handle?.identity }?.second
+    // Keep the last complete set visible until both metadata and feed reads finish.
+    val feeds = if (refreshing) remember { center?.feeds?.toMap() } else center?.feeds
+    val latestMetadata = firmwareCheck.metadata ?: center?.lastOfficial?.takeIf { it.first == handle?.identity }?.second
+    val metadata = if (refreshing) remember { latestMetadata } else latestMetadata
     val installed = metadata?.info?.text("softwareVersion", "currentVersion").orEmpty()
-    val stock = center?.feeds?.get(model to stockFeedUrl)
-    val feed = center?.feeds?.get(model to tab)
+    val stock = feeds?.get(model to stockFeedUrl)
+    val feed = feeds?.get(model to tab)
     val official = mergeOfficialFirmware(metadata?.instrumentPackages.orEmpty() + metadata?.officialPackages.orEmpty(), stock?.packages.orEmpty(), model)
     val packages = if (source == null) official else feed?.packages.orEmpty()
-    val checked = center?.feeds?.containsKey(model to tab) == true || (source == null && metadata != null)
+    val checked = feeds?.containsKey(model to tab) == true || (source == null && metadata != null)
     val unavailable = if (source != null) feed == null
         else stock == null && (metadata == null || (metadata.infoFailed && metadata.contentFailed))
 
@@ -250,8 +252,11 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
                 onTabSelected = { selected = sources.getOrNull(it - 1)?.url ?: stockFeedUrl },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).searchFocusFlashOverlay(flashAlpha, highlightColor, 14.dp))
         }
-        if (refreshing) item("checking") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) }
-        if (packages.isEmpty() && !refreshing) item("firmware_empty") {
+        if (!checked && (refreshing || center?.checkedModels?.contains(model) == false)) {
+            item("firmware_loading") { LoadingPlaceholder(height = 200.dp) }
+            return@CouiPage
+        }
+        if (packages.isEmpty()) item("firmware_empty") {
             val text = when {
                 model.isBlank() -> Res.string.device_acceptance_fwc_no_vehicle
                 !checked -> Res.string.device_parity_firmware_unchecked
@@ -276,9 +281,9 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
                     FirmwareVersionStatus.Available -> Res.string.ota_available
                 }
                 val active = downloadTab == tab && downloading == pkg
-                var cached by remember(files, pkg.sha256) { mutableStateOf(false) }
-                LaunchedEffect(files, pkg.sha256, refreshing) {
-                    cached = false
+                var cached by remember(files, pkg.name, pkg.sha256) { mutableStateOf(false) }
+                LaunchedEffect(files, pkg.name, pkg.sha256, refreshing) {
+                    if (refreshing) return@LaunchedEffect
                     val local = files?.cachedFirmware(pkg.name, pkg.sha256)
                     cached = local != null
                     local?.discard()

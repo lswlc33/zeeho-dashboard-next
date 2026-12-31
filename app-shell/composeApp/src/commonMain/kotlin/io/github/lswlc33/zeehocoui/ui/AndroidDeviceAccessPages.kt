@@ -50,7 +50,7 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
         row?.id?.takeIf { it.isNotBlank() }?.let { "id:" + it } ?: row?.let { "identity:" + it.phone + ":" + it.userId } ?: "new"
     fun load(operation: suspend () -> List<AndroidDeviceShareRow>) {
         val page = handle ?: return
-        if (pageBusy || !page.active()) return
+        if (pageBusy || shareBusyKeys.isNotEmpty() || !page.active()) return
         pageBusy = true
         page.scope.launch {
             try {
@@ -58,21 +58,24 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
                 if (page.active()) { rows = next; failed = false }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                if (page.active()) { rows = null; failed = true; feedback.notice((failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED") }
+                if (page.active()) { failed = true; feedback.notice((failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED") }
             } finally { pageBusy = false }
         }
     }
-    fun write(key: String, operation: suspend () -> List<AndroidDeviceShareRow>, saved: Boolean = false) {
+    fun canWrite(row: AndroidDeviceShareRow?) = !pageBusy && !failed && rows != null &&
+        (row == null || row in rows.orEmpty()) && shareWriteKey(row) !in shareBusyKeys
+    fun write(row: AndroidDeviceShareRow?, operation: suspend () -> List<AndroidDeviceShareRow>) {
         val page = handle ?: return
-        if (pageBusy || shareBusyKeys.contains(key) || !page.active()) return
+        if (!canWrite(row) || !page.active()) return
+        val key = shareWriteKey(row)
         shareBusyKeys = shareBusyKeys + key
         page.scope.launch {
             try {
                 val next = operation()
-                if (page.active()) { rows = next; failed = false; if (saved) feedback.notice("DEVICE_SAVED") }
+                if (page.active()) { rows = next; failed = false; feedback.notice("DEVICE_SAVED") }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                if (page.active()) feedback.notice((failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED")
+                if (page.active()) { failed = true; feedback.notice((failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED") }
             } finally { shareBusyKeys = shareBusyKeys - key }
         }
     }
@@ -84,7 +87,7 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
     var positioning by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
     fun openEditor(row: AndroidDeviceShareRow?) {
-        if (pageBusy || handle == null || shareBusyKeys.contains(shareWriteKey(row))) return
+        if (handle == null || shareBusyKeys.contains(shareWriteKey(row))) return
         edit = row; phone = row?.phone.orEmpty()
         positioning = row?.positioning ?: false; history = row?.rideHistory ?: false; editor = true
     }
@@ -93,7 +96,7 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
         floatingToolbar = {
             FloatingEditToolbar(visible = true, materialEffect = true, defaultWindowInsetsPadding = false) {
                 FloatingEditToolbarItem(onClick = { openEditor(null) }, icon = COUIIcons.Add,
-                    label = stringResource(Res.string.device_parity_cap_share_add), enabled = handle != null && !pageBusy && !shareBusyKeys.contains("new"))
+                    label = stringResource(Res.string.device_parity_cap_share_add), enabled = handle != null && !shareBusyKeys.contains("new"))
                 FloatingEditToolbarItem(onClick = { handle?.let { page -> load({ page.shares.load() }) } }, icon = COUIIcons.Refresh,
                     label = stringResource(Res.string.device_parity_cap_refresh), enabled = handle != null && !pageBusy && shareBusyKeys.isEmpty())
             }
@@ -117,12 +120,11 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_cancel)) { editor = false },
                     positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_confirm),
-                        enabled = !pageBusy && handle != null && !shareBusyKeys.contains(shareWriteKey(edit)) && phone.matches(Regex("[0-9]{11}")), recommended = true) {
+                        enabled = canWrite(edit) && phone.matches(Regex("[0-9]{11}")), recommended = true) {
                         val draft = edit?.copy(positioning = positioning, rideHistory = history)
                             ?: AndroidDeviceShareRow("", phone, "", "", positioning, history)
-                        val key = shareWriteKey(edit)
                         editor = false
-                        handle?.let { page -> write(key, { page.shares.save(draft) }, saved = true) }
+                        handle?.let { page -> write(edit) { page.shares.save(draft) } }
                     })
             }
             CouiOverlayDialog(show = cancel != null, title = stringResource(Res.string.device_parity_cap_share_cancel),
@@ -132,22 +134,22 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_keep)) { cancel = null },
                     positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_share_cancel),
-                        enabled = handle != null && !pageBusy && row != null && row.phone.isNotBlank() && row.userId.isNotBlank() && !shareBusyKeys.contains(shareWriteKey(row)), recommended = true) {
-                        val current = cancel; cancel = null
-                        if (current != null) {
-                            val key = shareWriteKey(current)
-                            handle?.let { page -> write(key, { page.shares.cancel(current) }, saved = true) }
-                        }
+                        enabled = row != null && canWrite(row) && row.phone.isNotBlank() && row.userId.isNotBlank(), recommended = true) {
+                        cancel = null
+                        if (row != null) handle?.let { page -> write(row) { page.shares.cancel(row) } }
                     })
             }
         }) {
+        if (handle != null && rows == null && (!failed || pageBusy)) {
+            item("share_loading") { LoadingPlaceholder(height = 200.dp) }
+            return@CouiPage
+        }
         item("share_header") { PreferenceCategory(title = stringResource(Res.string.device_parity_cap_share_list)) }
         item("share_empty") {
             DashboardCardVisibility(visible = rows.isNullOrEmpty()) {
                 Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                     BasicComponent(title = stringResource(when {
                         state?.vehicle == null -> Res.string.device_parity_cap_choose_vehicle
-                        pageBusy -> Res.string.device_wiring_loading
                         failed -> Res.string.device_wiring_failed
                         rows == null -> Res.string.device_parity_list_unread
                         else -> Res.string.device_parity_cap_share_empty
@@ -162,13 +164,13 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
                     item { BasicComponent(title = row.name.ifBlank { stringResource(Res.string.device_parity_cap_share_user) },
                         summary = androidDeviceMaskPhone(row.phone), startAction = {
                             DeviceShareAvatar(row.avatar, handle)
-                        }, enabled = handle != null && !pageBusy && !rowBusy && row.id.isNotBlank(), onClick = { openEditor(row) }) }
+                        }, enabled = handle != null && !rowBusy && row.id.isNotBlank(), onClick = { openEditor(row) }) }
                     item { SwitchPreference(title = stringResource(Res.string.device_parity_cap_positioning), checked = row.positioning,
-                        enabled = handle != null && !pageBusy && !rowBusy && row.id.isNotBlank(), onCheckedChange = { value -> openEditor(row); positioning = value }) }
+                        enabled = handle != null && !rowBusy && row.id.isNotBlank(), onCheckedChange = { value -> openEditor(row); positioning = value }) }
                     item { SwitchPreference(title = stringResource(Res.string.device_parity_cap_ride_history), checked = row.rideHistory,
-                        enabled = handle != null && !pageBusy && !rowBusy && row.id.isNotBlank(), onCheckedChange = { value -> openEditor(row); history = value }) }
+                        enabled = handle != null && !rowBusy && row.id.isNotBlank(), onCheckedChange = { value -> openEditor(row); history = value }) }
                     item { BasicComponent(title = stringResource(Res.string.device_parity_cap_share_cancel),
-                        enabled = handle != null && !pageBusy && !rowBusy && row.phone.isNotBlank() && row.userId.isNotBlank(), onClick = { cancel = row }) }
+                        enabled = handle != null && !rowBusy && row.phone.isNotBlank() && row.userId.isNotBlank(), onClick = { cancel = row }) }
                 }
             }
         } }
@@ -210,6 +212,7 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
     val handle = LocalAndroidDeviceCloud.current
     var rows by remember(handle) { mutableStateOf<List<AndroidDeviceNfcRow>?>(null) }
     var busy by remember(handle) { mutableStateOf(false) }
+    var reading by remember(handle) { mutableStateOf(false) }
     var failed by remember(handle) { mutableStateOf(false) }
     var cleanupPending by remember(handle) { mutableStateOf(false) }
     var stage by remember(handle) { mutableStateOf(AndroidDeviceNfcStage.Idle) }
@@ -218,23 +221,26 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
     val home = state?.responses?.get("vehicle_home")?.takeIf { it.ok }?.data as? JsonObject
     val online = (home?.get("online") as? JsonPrimitive)?.content
     val knownOffline = online in setOf("false", "0")
-    fun run(operation: suspend () -> List<AndroidDeviceNfcRow>, saved: Boolean = false) {
+    fun canWrite(row: AndroidDeviceNfcRow?) = !busy && !reading && !failed && !cleanupPending &&
+        rows != null && (row == null || row in rows.orEmpty())
+    fun run(operation: suspend () -> List<AndroidDeviceNfcRow>, target: AndroidDeviceNfcRow? = null) {
         val page = handle ?: return
-        if (busy || !page.active()) return
-        busy = true
+        if (busy || reading || !page.active() || (target != null && !canWrite(target))) return
+        reading = target == null && !cleanupPending
+        busy = !reading
         page.scope.launch {
             try {
                 val next = operation()
-                if (page.active()) { rows = next; failed = false; if (saved) feedback.notice("DEVICE_SAVED") }
+                if (page.active()) { rows = next; failed = false; if (target != null) feedback.notice("DEVICE_SAVED") }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                if (page.active()) { rows = null; failed = true; feedback.notice((failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED") }
-            } finally { busy = false; cleanupPending = page.nfc.needsCleanup }
+                if (page.active()) { failed = true; feedback.notice((failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED") }
+            } finally { busy = false; reading = false; cleanupPending = page.nfc.needsCleanup }
         }
     }
     fun startLearning() {
         val page = handle ?: return
-        if (busy || cleanupPending || !page.active()) return
+        if (!canWrite(null) || !page.active()) return
         busy = true
         val job = page.scope.launch(start = CoroutineStart.LAZY) {
             var notice = "CANCELLED"
@@ -246,7 +252,7 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
                 val next = page.nfc.load()
                 if (page.active()) { rows = next; failed = false }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { notice = (failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED"; if (page.active()) rows = null }
+            catch (failure: Exception) { notice = (failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED"; if (page.active()) failed = true }
             finally {
                 busy = false; stage = AndroidDeviceNfcStage.Idle; learnJob = null
                 cleanupPending = page.nfc.needsCleanup
@@ -270,7 +276,7 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
                 FloatingEditToolbarItem(onClick = { confirmLearn = true }, icon = COUIIcons.Add,
                     label = stringResource(Res.string.device_parity_cap_nfc_add), enabled = handle != null && !busy && !cleanupPending && !knownOffline)
                 FloatingEditToolbarItem(onClick = { handle?.let { page -> run({ page.nfc.load() }) } }, icon = COUIIcons.Refresh,
-                    label = stringResource(Res.string.device_parity_cap_refresh), enabled = handle != null && !busy)
+                    label = stringResource(Res.string.device_parity_cap_refresh), enabled = handle != null && !busy && !reading)
             }
         },
         overlays = {
@@ -278,7 +284,7 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
                 summary = stringResource(Res.string.device_parity_cap_learn_confirm), onDismissRequest = { confirmLearn = false }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_cancel)) { confirmLearn = false },
-                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_start), enabled = handle != null && !busy && !cleanupPending && !knownOffline, recommended = true) {
+                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_start), enabled = canWrite(null) && !knownOffline, recommended = true) {
                         confirmLearn = false; if (!knownOffline) startLearning()
                     })
             }
@@ -291,18 +297,18 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
                 }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_cancel)) { rename = null },
-                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_confirm), enabled = !busy && !cleanupPending && draft.trim().isNotEmpty(), recommended = true) {
+                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_confirm), enabled = rename != null && canWrite(rename) && draft.trim().isNotEmpty(), recommended = true) {
                         val row = rename; val name = draft; rename = null
-                        if (row != null) handle?.let { page -> run({ page.nfc.rename(row, name) }, saved = true) }
+                        if (row != null) handle?.let { page -> run({ page.nfc.rename(row, name) }, target = row) }
                     })
             }
             CouiOverlayDialog(show = remove != null, title = stringResource(Res.string.device_parity_cap_nfc_delete),
                 summary = stringResource(Res.string.device_parity_cap_nfc_delete_confirm, remove?.name.orEmpty()), onDismissRequest = { remove = null }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_keep)) { remove = null },
-                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_nfc_delete), enabled = !busy && !cleanupPending, recommended = true) {
+                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_nfc_delete), enabled = remove != null && canWrite(remove), recommended = true) {
                         val row = remove; remove = null
-                        if (row != null) handle?.let { page -> run({ page.nfc.remove(row) }, saved = true) }
+                        if (row != null) handle?.let { page -> run({ page.nfc.remove(row) }, target = row) }
                     })
             }
         }) {
@@ -332,13 +338,16 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
                 }
             }
         }
+        if (handle != null && rows == null && (!failed || reading)) {
+            item("nfc_loading") { LoadingPlaceholder(height = 200.dp) }
+            return@CouiPage
+        }
         item("nfc_header") { PreferenceCategory(title = stringResource(Res.string.device_parity_cap_nfc_list)) }
         item("nfc_empty") {
             DashboardCardVisibility(visible = rows.isNullOrEmpty()) {
                 Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                     BasicComponent(title = stringResource(when {
                         state?.vehicle == null -> Res.string.device_parity_cap_choose_vehicle
-                        busy -> Res.string.device_wiring_loading
                         failed -> Res.string.device_wiring_failed
                         rows == null -> Res.string.device_parity_list_unread
                         else -> Res.string.device_parity_cap_nfc_empty

@@ -575,7 +575,7 @@ internal fun HomePage(
                 },
                 endAction = {
                     IconButton(
-                        enabled = state.account != null && !busy && !selectionTask.busy,
+                        enabled = state.account != null && !selectionTask.busy,
                         onClick = { vehiclePicker = false; onOpen(AppRoute.VehicleBind) },
                     ) {
                         Icon(COUIIcons.Add, stringResource(Res.string.vman_add_vehicle), Modifier.size(24.dp))

@@ -66,12 +66,15 @@ internal class AndroidSystemSession(
     private var commandBusy by mutableStateOf(false)
     private val operationBusy = mutableStateMapOf<String, Boolean>()
     private var activeReads by mutableStateOf(0)
+    val refreshing: Boolean get() = commandBusy || activeReads > 0
     val busy: Boolean get() = commandBusy || activeReads > 0
+    var initialReadFinished by mutableStateOf(false); private set
     fun isBusy(operationKey: String): Boolean = operationBusy[operationKey] == true
     var loaded by mutableStateOf(false); private set
     var readArgs by mutableStateOf(JsonObject(emptyMap())); private set
     private fun current() = port.repository?.state?.value?.let(identity::matches) != false
     private var readGeneration = 0L
+    private var requestedArgs = readArgs
     suspend fun load(args: JsonObject = readArgs, operationKey: String? = null) {
         if (operationKey == null) activeReads++
         try {
@@ -79,9 +82,15 @@ internal class AndroidSystemSession(
             val next = port.read(section, identity, args)
             currentCoroutineContext().ensureActive()
             if (current() && generation == readGeneration) { data = next; readArgs = args; loaded = true }
-        } finally { if (operationKey == null) activeReads-- }
+        } finally {
+            if (operationKey == null) {
+                activeReads--
+                initialReadFinished = true
+            }
+        }
     }
     fun refresh(args: JsonObject = readArgs) {
+        requestedArgs = args
         scope.launch(start = CoroutineStart.UNDISPATCHED) { protect { load(args) } }
     }
     fun run(action: String, args: JsonObject = JsonObject(emptyMap()), operationKey: String? = null, after: (JsonObject) -> Unit = {}) {
@@ -102,9 +111,9 @@ internal class AndroidSystemSession(
                 currentCoroutineContext().ensureActive()
                 if (current()) {
                     after(result)
-                    if (action == "logs.clear") readArgs = JsonObject(emptyMap())
+                    if (action == "logs.clear") requestedArgs = JsonObject(requestedArgs - "after")
                     if (!action.startsWith("settings.")) {
-                        if (operationKey == null) load() else load(readArgs, operationKey)
+                        if (operationKey == null) load(requestedArgs) else load(readArgs, operationKey)
                         val partial = (result["failed"] as? JsonArray)?.isNotEmpty() == true
                         message = if (partial) Res.string.sys_partial_clear else Res.string.sys_done
                     }
@@ -132,7 +141,9 @@ internal fun rememberAndroidSystemSession(section: String, state: AppState, snac
     val port = LocalSystemHostPort.current
     val scope = rememberCoroutineScope()
     val identity = SystemHostIdentity.capture(state)
-    val session = remember(port, identity, section, snackbar) { AndroidSystemSession(port, identity, section, scope, snackbar) }
+    val session = remember(port, identity, section, snackbar) {
+        AndroidSystemSession(port, identity, section, scope, snackbar)
+    }
     LaunchedEffect(session) { session.protect { session.load() } }
     // Only cached facts are polled. No permission requests or service starts occur here.
     LaunchedEffect(session, section) {
@@ -142,6 +153,12 @@ internal fun rememberAndroidSystemSession(section: String, state: AppState, snac
         }
     }
     return session
+}
+
+@Composable
+internal fun SystemInitialRead(session: AndroidSystemSession, retry: () -> Unit) {
+    if (!session.initialReadFinished || session.refreshing) LoadingPlaceholder(height = 240.dp)
+    else AndroidSystemAction(Res.string.asp_cu_refresh, retry)
 }
 
 internal fun JsonObject.systemText(key: String): String = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()

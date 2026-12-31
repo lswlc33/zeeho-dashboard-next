@@ -111,10 +111,12 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
             MallScreen.OrderDetail -> session.order(destination.id); MallScreen.Order -> Unit
         }
     }
-    LaunchedEffect(destination) {
-        if (destination.screen != MallScreen.Checkout && destination.screen != MallScreen.Order) {
+    var awaitingRead by remember(session, destination) { mutableStateOf(destination.screen != MallScreen.Checkout && destination.screen != MallScreen.Order) }
+    LaunchedEffect(session, destination) {
+        if (awaitingRead) {
             snapshotFlow { session.busy }.first { !it }
             reload()
+            awaitingRead = false
         }
     }
     LaunchedEffect(session.cart) { selectedCart = selectedCart.intersect(session.cart.orEmpty().map { it.id }.toSet()) }
@@ -199,11 +201,21 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
             },
         ) { layout ->
             val listState = rememberLazyListState()
+            val hasContent = when (current.screen) {
+                MallScreen.Browse -> session.products != null && session.categories != null && session.productsCategory == session.category
+                MallScreen.Detail -> detail != null
+                MallScreen.Cart -> session.cart != null
+                MallScreen.Addresses, MallScreen.Checkout -> session.addresses != null
+                MallScreen.MyOrders -> session.orderList != null && session.orderListFilter == session.orderFilter
+                MallScreen.OrderDetail -> session.orderDetail?.order?.id == current.id
+                MallScreen.Ledger -> session.ledger != null
+                MallScreen.Order -> session.orderId.isNotBlank()
+            }
+            val initialLoading = !hasContent && (session.busy || (current == destination && awaitingRead))
             val list: @Composable () -> Unit = {
                 LazyColumn(state = listState, modifier = Modifier.couiPageScroll(layout), contentPadding = layout.contentPadding,
                     flingBehavior = io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior()) {
-                    if (session.busy) item("loading") { MallCard { item { BasicComponent(title = stringResource(Res.string.media_cmall_loading)) } } }
-                    if (feedback == null && session.failure.isNotBlank()) item("failure") { MallCard { item { BasicComponent(title = stringResource(Res.string.media_cmall_failed),
+                    if ((!hasContent || feedback == null) && !initialLoading && current.screen != MallScreen.Order && (!hasContent || session.failure.isNotBlank())) item("failure") { MallCard { item { BasicComponent(title = stringResource(Res.string.media_cmall_failed),
                         summary = stringResource(mallFailure(session.failure)), onClick = ::reload, enabled = !session.busy) } } }
                     if (!session.host.durableWrites) item("host") { AndroidMediaNote(stringResource(Res.string.mall_host_readonly)) }
                     if (session.writeUncertain) item("uncertain_write") { MallCard {
@@ -211,7 +223,8 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                         item { BasicComponent(title = stringResource(Res.string.media_cmall_reconcile), enabled = !session.busy, onClick = session::reconcile) }
                     } }
                     if (session.orderUncertain) item("uncertain_order") { MallCard { item { BasicComponent(title = stringResource(Res.string.media_cmall_order_unknown), summary = stringResource(Res.string.media_cmall_order_unknown_hint)) } } }
-                    when (current.screen) {
+                    if (initialLoading) item("initial_loading") { LoadingPlaceholder(height = 240.dp) }
+                    if (hasContent) when (current.screen) {
                         MallScreen.Browse -> {
                             item("balance") { MallCard {
                                 item { BasicComponent(title = stringResource(Res.string.media_cmall_balance), summary = session.totalPoints ?: stringResource(Res.string.media_cmall_unknown), onClick = { push(MallScreen.Ledger) }) }
@@ -312,9 +325,9 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                     MallReviewDialog(session)
                     MallAddressEditor(addressEditor, editing, session.regions, !session.writable, onDismiss = { addressEditor = false }, onSave = { addressEditor = false; session.offerSave(it) })
                     MallSkuSheet(cartEditor != null, Res.string.media_cmall_toolbar_edit, session.cartEdit, cartEditor?.skuId.orEmpty(), cartEditor?.quantity ?: 1,
-                        !session.writable, true, onDismiss = { cartEditor = null }, onSave = { sku, count -> val row = cartEditor; cartEditor = null; row?.let { session.offerCartLine(it, sku, count) } })
-                    MallSkuSheet(purchase != null && detail != null, if (purchase == MallPurchase.Buy) Res.string.media_cmall_buy else Res.string.media_cmall_add_cart,
-                        detail, "", 1, !session.writable, false, onDismiss = { purchase = null }, onSave = { sku, count ->
+                        !session.writable, session.busy, true, onDismiss = { cartEditor = null }, onSave = { sku, count -> val row = cartEditor; cartEditor = null; row?.let { session.offerCartLine(it, sku, count) } })
+                    MallSkuSheet(purchase != null, if (purchase == MallPurchase.Buy) Res.string.media_cmall_buy else Res.string.media_cmall_add_cart,
+                        detail, "", 1, !session.writable, session.busy, false, onDismiss = { purchase = null }, onSave = { sku, count ->
                             val intent = purchase; purchase = null
                             detail?.let { val line = MallOrderLine(it.product.id, it.product.name, sku, count); if (intent == MallPurchase.Buy) checkout(listOf(line)) else session.offerAdd(line) }
                         })
@@ -439,7 +452,7 @@ private fun MallReviewDialog(session: MallSession) {
 
 @Composable
 private fun MallSkuSheet(show: Boolean, title: StringResource, detail: MallDetail?, initialSku: String, initialCount: Int,
-    busy: Boolean, changedOnly: Boolean, onDismiss: () -> Unit, onSave: (String, Int) -> Unit) {
+    busy: Boolean, loading: Boolean, changedOnly: Boolean, onDismiss: () -> Unit, onSave: (String, Int) -> Unit) {
     var skuId by remember(show, initialSku, initialCount) { mutableStateOf(initialSku) }
     var count by remember(show, initialSku, initialCount) { mutableStateOf(initialCount.coerceAtLeast(1)) }
     val skus = detail?.skus.orEmpty()
@@ -449,6 +462,9 @@ private fun MallSkuSheet(show: Boolean, title: StringResource, detail: MallDetai
     val ready = !busy && detail?.saleFlag == "1" && chosen != null && maximum != null && count in 1..maximum && (!changedOnly || skuId != initialSku || count != initialCount)
     CouiBottomSheet(show = show, title = stringResource(title), onDismiss = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            if (detail == null && loading) {
+                LoadingPlaceholder(height = 180.dp)
+            } else {
             Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) { CardListGroup {
                 item { StepperPreference(value = count, onValueChange = { count = it }, title = stringResource(Res.string.media_cmall_quantity), minValue = 1, maxValue = (maximum ?: 1).coerceAtLeast(1), enabled = !busy && maximum != null && maximum > 0) }
             } }
@@ -460,6 +476,7 @@ private fun MallSkuSheet(show: Boolean, title: StringResource, detail: MallDetai
                     selected = skuId == sku.id, onClick = { skuId = sku.id; count = count.coerceAtMost((detail?.maximum(sku) ?: 1).coerceAtLeast(1)) },
                     radioButtonLocation = RadioButtonLocation.End, enabled = !busy && detail != null && detail.saleFlag == "1" && (detail.maximum(sku) ?: 0) > 0) } }
             } }
+            }
             DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.media_cmall_cancel)) { onDismiss() },
                 positive = DialogButtonBarAction(stringResource(Res.string.media_cmall_save), recommended = true, enabled = ready) { if (ready) onSave(skuId, count) })
         }

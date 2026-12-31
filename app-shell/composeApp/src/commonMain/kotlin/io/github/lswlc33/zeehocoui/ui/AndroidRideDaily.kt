@@ -30,11 +30,8 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
         androidRideMonthRequests(listOf(previousMonth)).filter { it.endpoint == "ride_month" }
     } else emptyList()
     val load = rememberAndroidRideLoad(source, androidRideDayRequests(rawDate) + extra)
-    val fresh = !load.loading && !load.error
     val state = load.state; val days = androidRideDays(state); val day = days.firstOrNull { it.date == date }
-    var hadResult by remember(state.historyIdentity(), date) { mutableStateOf(false) }
-    if (!load.loading) SideEffect { hadResult = fresh }
-    val showResult = fresh || (load.loading && hadResult)
+    val showResult = load.hasSnapshot
     val trips = if (date == null) emptyList() else androidRideTrips(state, date)
     val tripBounds = remember(trips) { trips.map(::androidRideTripBounds) }
     val bounds = tripBounds.filterNotNull()
@@ -43,7 +40,7 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
     val points = remember(local.state.history, local.socBreaks) {
         androidRideHistory(local.state).map { AndroidRidePoint(it.timeMs, it.soc, gapBefore = it.timeMs in local.socBreaks) }
     }
-    val socDrop = if (fresh && !local.loading && !local.error) remember(points, tripBounds) {
+    val socDrop = if (showResult && local.hasSnapshot) remember(points, tripBounds) {
         androidRideDaySocDrop(points, tripBounds)
     } else null
     val monthMiles = date?.let { androidRideMonthMetric(state, it.take(7), "rideMileage", days) }
@@ -72,7 +69,7 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
                     row.forEach { (label, value, unit) -> AndroidRideMetricValue(label, value, unit, Modifier.weight(1f)) }
                 } }
                 val km = day?.mileage
-                val mean = if (fresh && date != null && km != null) androidRidePriorActiveMean(date, days) else null
+                val mean = if (showResult && date != null && km != null) androidRidePriorActiveMean(date, days) else null
                 if (mean != null && km != null) {
                     val delta = round((km - mean) * 10.0) / 10.0
                     val change = (if (delta > 0.0) "+" else "") + androidRideNumber(delta)
@@ -89,8 +86,7 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
             AndroidRideSection(stringResource(Res.string.ride_parity_trips))
             val openTrip: (JsonObject) -> Unit = { trip -> onOpen("ride_trip/" + date + "/" + androidRideEncode(androidRideTripKey(trip))) }
             AndroidRideCard { CardListGroup {
-                if (load.loading && !hadResult && trips.isEmpty()) item(key = "ride_day_trips_loading") { LoadingPlaceholder(height = 120.dp) }
-                else if (trips.isEmpty()) item(key = "ride_day_trips_empty") { BasicComponent(summary = stringResource(if (day?.mileage == 0.0) Res.string.ride_parity_no_rides else Res.string.ride_parity_no_trips)) }
+                if (trips.isEmpty()) item(key = "ride_day_trips_empty") { BasicComponent(summary = stringResource(if (day?.mileage == 0.0) Res.string.ride_parity_no_rides else Res.string.ride_parity_no_trips)) }
                 trips.forEach { trip -> item(key = "ride_day_trip_${androidRideTripKey(trip)}") {
                     val energy = androidRideUsed(points, androidRideTripBounds(trip))
                     val duration = androidRideMinutes(trip.number("ridingTimeUnitMinute"))
@@ -108,8 +104,7 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
         }
         item("ride_day_hours") { AndroidRideFold(stringResource(Res.string.ride_parity_hour_split)) {
             val hours = if (showResult && trips.isNotEmpty()) remember(trips) { androidRideHourBuckets(trips) } else null
-            if (load.loading && !hadResult && hours == null) LoadingPlaceholder(height = 180.dp)
-            else if (hours == null) BasicComponent(summary = stringResource(Res.string.ride_parity_no_samples))
+            if (hours == null) BasicComponent(summary = stringResource(Res.string.ride_parity_no_samples))
             else AndroidRideHourGrid(hours)
         } }
         item("ride_day_more") { AndroidRideFold(stringResource(Res.string.ride_parity_more_stats)) { AndroidRideDrivingStatsOneRow(listOfNotNull(day?.row)) } }

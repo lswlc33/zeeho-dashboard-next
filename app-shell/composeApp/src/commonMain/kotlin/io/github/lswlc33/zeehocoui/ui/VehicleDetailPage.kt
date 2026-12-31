@@ -29,8 +29,9 @@ internal fun VehicleDetailPage(
 ) {
     val snackbar = remember { SnackbarHostState() }
     val task = rememberUiTask(snackbar, state.responses)
-    val busy = task.busy || state.busy
-    val (pulling, pull) = rememberCouiPullRefresh(busy) { task.run { repository.refreshForUi() } }
+    val refreshTask = rememberUiTask(snackbar, state.responses)
+    val busy = task.busy || refreshTask.busy || state.busy
+    val (pulling, pull) = rememberCouiPullRefresh(busy) { refreshTask.run { repository.refreshForUi() } }
     val vehicle = state.vehicles.firstOrNull { it.ownerAccountId == ownerAccountId && it.vin == vin }
     val current = state.vehicle?.let { it.ownerAccountId == ownerAccountId && it.vin == vin } == true
     var confirmUnbind by remember(ownerAccountId, vin) { mutableStateOf(false) }
@@ -64,7 +65,7 @@ internal fun VehicleDetailPage(
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(Res.string.ios_cancel)) { aliasDraft = null },
                     positive = DialogButtonBarAction(stringResource(Res.string.ios_confirm),
-                        enabled = !busy && !aliasDraft.isNullOrBlank(), recommended = true) {
+                        enabled = current && !busy && !aliasDraft.isNullOrBlank(), recommended = true) {
                         val name = aliasDraft?.trim().orEmpty()
                         aliasDraft = null
                         if (name.isNotEmpty()) task.run {
@@ -80,8 +81,8 @@ internal fun VehicleDetailPage(
                 onDismissRequest = { confirmUnbind = false }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(Res.string.ios_cancel)) { confirmUnbind = false },
-                    positive = DialogButtonBarAction(stringResource(Res.string.ios_confirm), enabled = !busy) { confirmUnbind = false },
-                    neutral = DialogButtonBarAction(stringResource(Res.string.vman_unbind_confirm), enabled = !busy) {
+                    positive = DialogButtonBarAction(stringResource(Res.string.ios_confirm)) { confirmUnbind = false },
+                    neutral = DialogButtonBarAction(stringResource(Res.string.vman_unbind_confirm), enabled = !busy && current && vehicle?.shared == false) {
                         confirmUnbind = false
                         task.run {
                             val reply = repository.unbindVehicle(ownerAccountId, vin)
@@ -93,11 +94,15 @@ internal fun VehicleDetailPage(
                 )
             }
         }) {
+        if (vehicle == null && state.vehicleListRefreshing) {
+            item { LoadingPlaceholder(height = 240.dp) }
+            return@CouiPage
+        }
         if (vehicle == null) {
             item("detached") {
                 EmptyState(title = stringResource(Res.string.vman_detached),
                     actionText = stringResource(Res.string.ios_refresh),
-                    onActionClick = { task.run { repository.refreshForUi() } },
+                    onActionClick = { refreshTask.run { repository.refreshForUi() } },
                     modifier = Modifier.fillMaxWidth().height(240.dp).padding(horizontal = 16.dp))
             }
             return@CouiPage
@@ -131,13 +136,13 @@ internal fun VehicleDetailPage(
                 item {
                     BasicComponent(title = stringResource(Res.string.vman_set_current),
                         summary = if (current) stringResource(Res.string.vman_current) else "",
-                        enabled = !busy && !current && !vehicle.retained && !vehicle.stale,
+                        enabled = !task.busy && !current && !vehicle.retained && !vehicle.stale,
                         onClick = { task.run { repository.selectVehicle(ownerAccountId, vin) } })
                 }
                 item {
                     BasicComponent(title = stringResource(Res.string.vman_alias_edit),
                         summary = if (current) null else stringResource(Res.string.vman_unbind_select_first),
-                        enabled = !busy && current,
+                        enabled = !task.busy && current,
                         onClick = { aliasDraft = vehicle.name })
                 }
                 item {
@@ -148,7 +153,7 @@ internal fun VehicleDetailPage(
                             else -> stringResource(Res.string.ios_vehicle_id, vin)
                         },
                         titleColor = BasicComponentDefaults.titleColor(color = COUITheme.colorScheme.error),
-                        enabled = !busy && current && !vehicle.shared,
+                        enabled = !task.busy && current && !vehicle.shared,
                         onClick = { confirmUnbind = true })
                 }
             }

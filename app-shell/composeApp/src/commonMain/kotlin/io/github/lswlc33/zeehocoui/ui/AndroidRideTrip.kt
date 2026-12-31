@@ -64,8 +64,7 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
             Triple(stringResource(Res.string.ride_parity_max_speed), androidRideNumber(record?.number("maxSpeed")), "km/h"),
             Triple(stringResource(Res.string.ride_parity_average_speed), androidRideNumber(averageSpeed), "km/h"))) }
         if (record == null) item("ride_missing") {
-            if (load.loading) LoadingPlaceholder(height = 240.dp)
-            else AndroidRideNotice(stringResource(Res.string.ride_parity_no_trip))
+            AndroidRideNotice(stringResource(Res.string.ride_parity_no_trip))
         }
         if (record != null) {
             item("ride_speed") { AndroidRideCard {
@@ -108,9 +107,9 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
             } }
             item("ride_more") { AndroidRideFold(stringResource(Res.string.ride_parity_more_stats)) {
                 AndroidRideDrivingStatsOneRow(listOf(record))
-                RideDrivingAnalysis(record, speed, if (span.error || span.loading) emptyList() else soc, bounds)
+                RideDrivingAnalysis(record, speed, if (span.hasSnapshot) soc else emptyList(), bounds)
             } }
-            if (!load.loading && !load.error) item("ride_poster") {
+            if (load.hasSnapshot) item("ride_poster") {
                 key(state.historyIdentity(), date, rawKey) {
                     RidePosterCard(stringResource(Res.string.ride_poster_title)) {
                         remember(record, bounds, speed) {

@@ -112,7 +112,7 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
             ?.takeIf(String::isNotBlank)?.let { runCatching { Base64.decode(it).decodeToImageBitmap() }.getOrNull() }
     }
     val samplePreview = preview?.systemText("source") == "sample"
-    val (pulling, onPullRefresh) = rememberCouiPullRefresh(session.busy || previewLoading) {
+    val (pulling, onPullRefresh) = rememberCouiPullRefresh(session.refreshing || previewLoading) {
         session.refresh()
         requestPreview()
     }
@@ -123,6 +123,10 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
                     positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm)) { reset = false; session.run("widget.reset", systemArgs("id" to JsonPrimitive(id))) })
             }
         }) {
+        if (!session.loaded) {
+            item("widget_initial") { SystemInitialRead(session) { session.refresh() } }
+            return@CouiPage
+        }
         item("widget_target_tabs") {
             val tabLabels = targetTabs.map { tab ->
                 when {
@@ -143,7 +147,8 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (image != null) Image(bitmap = image, contentDescription = stringResource(Res.string.asp_cws_preview), modifier = Modifier.widthIn(max = when (effectiveSize) { "1x1" -> 68.dp; "2x2" -> 140.dp; else -> 280.dp }).fillMaxWidth().aspectRatio(image.width.toFloat() / image.height).heightIn(max = 400.dp))
-                    else if (!previewLoading) Text(stringResource(Res.string.asp_widget_preview_unavailable), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    else if (previewLoading) LoadingPlaceholder(height = 200.dp)
+                    else Text(stringResource(Res.string.asp_widget_preview_unavailable), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
                     if (image != null) Text(stringResource(if (samplePreview) Res.string.sys_panel_preview_sample else Res.string.sys_panel_preview_snapshot), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
                 }
             }

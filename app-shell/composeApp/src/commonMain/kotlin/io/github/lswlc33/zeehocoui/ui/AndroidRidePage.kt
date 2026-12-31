@@ -57,7 +57,7 @@ internal fun AndroidRidePage(
 }
 
 internal class AndroidRideFeedback(val snackbar: SnackbarHostState, val unavailable: () -> Unit,
-    val refresh: () -> Unit, val loading: Boolean = false, val error: Boolean = false)
+    val refresh: () -> Unit, val loading: Boolean, val error: Boolean, val hasSnapshot: Boolean)
 
 @Composable
 internal fun rememberAndroidRideFeedback(load: AndroidRideLoad? = null): AndroidRideFeedback {
@@ -65,7 +65,8 @@ internal fun rememberAndroidRideFeedback(load: AndroidRideLoad? = null): Android
     val scope = rememberCoroutineScope()
     val message = stringResource(Res.string.ride_parity_action_unavailable)
     val unavailable: () -> Unit = { scope.launch { snackbar.showSnackbar(message) }; Unit }
-    return AndroidRideFeedback(snackbar, unavailable, if (LocalAndroidRideRepository.current == null) unavailable else load?.refresh ?: unavailable, load?.loading == true, load?.error == true)
+    return AndroidRideFeedback(snackbar, unavailable, if (LocalAndroidRideRepository.current == null) unavailable else load?.refresh ?: unavailable,
+        load?.loading == true, load?.error == true, load?.hasSnapshot == true)
 }
 
 @Composable
@@ -81,13 +82,21 @@ internal fun AndroidRideScaffold(
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     val (refreshing, refresh) = rememberCouiPullRefresh(feedback.loading, feedback.refresh)
+    if (feedback.error && !feedback.loading && feedback.hasSnapshot) {
+        val message = stringResource(Res.string.history_shared_read_error)
+        LaunchedEffect(feedback.snackbar) { feedback.snackbar.showSnackbar(message) }
+    }
     CouiPage(title = title, subtitle = if (showVehicleSubtitle) state.vehicle?.name.orEmpty() else "", onBack = onBack,
         modifier = modifier, wide = isWideWindow(), snackbarHostState = feedback.snackbar,
         refreshing = refreshing, onRefresh = refresh, overlays = overlays, listState = listState,
         actions = { IconButton(onClick = feedback.refresh) {
             Icon(COUIIcons.Refresh, stringResource(Res.string.ride_parity_refresh))
         } }, content = {
-            if (feedback.error) item("history_read_error") { AndroidRideNotice(stringResource(Res.string.history_shared_read_error)) }
+            if (feedback.loading && !feedback.hasSnapshot) {
+                item("history_loading") { LoadingPlaceholder(height = 240.dp) }
+                return@CouiPage
+            }
+            if (feedback.error && !feedback.hasSnapshot) item("history_read_error") { AndroidRideNotice(stringResource(Res.string.history_shared_read_error)) }
             content()
         })
 }

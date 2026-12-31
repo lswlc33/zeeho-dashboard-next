@@ -57,7 +57,10 @@ internal class AndroidMediaSession(
     val identity = repository?.captureFeatureIdentity()
     val snackbar = SnackbarHostState()
     private var busyKeys by mutableStateOf<Set<String>>(emptySet())
+    private fun isReadKey(key: String): Boolean = key == "read" || key.startsWith("read:")
     val busy: Boolean get() = busyKeys.isNotEmpty()
+    val readBusy: Boolean get() = busyKeys.any(::isReadKey)
+    val writing: Boolean get() = busyKeys.any { !isReadKey(it) }
     fun isBusy(key: String): Boolean = key in busyKeys
     suspend fun cancelOperation(key: String) { operations[key]?.cancelAndJoin() }
     var unconfirmed by mutableStateOf(false); private set
@@ -120,7 +123,8 @@ internal class AndroidMediaSession(
     fun current(): Boolean = open && (identity == null || repository?.featureIdentityCurrent(identity) == true)
     fun requireCurrent() { if (!current()) throw CancellationException("media_identity_changed") }
     fun launch(key: String = "global", block: suspend AndroidMediaSession.() -> Unit) {
-        if (!current() || key in busyKeys || (key == "global" && busy) || (key != "global" && "global" in busyKeys)) return
+        val read = isReadKey(key)
+        if (!current() || key in busyKeys || (read && busy) || (!read && ((key == "global" && busy) || (key != "global" && ("global" in busyKeys || readBusy))))) return
         busyKeys = busyKeys + key
         val job = scope.launch {
             try { requireCurrent(); block(); requireCurrent() }

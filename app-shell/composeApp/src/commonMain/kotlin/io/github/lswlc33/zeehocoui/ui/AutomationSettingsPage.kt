@@ -80,7 +80,7 @@ internal fun AutomationSettingsPage(
         else navigate(target)
     }
     fun refresh() {
-        if (model.busy || model.hasSavingKeys) return
+        if (model.refreshing || model.busy || model.hasSavingKeys) return
         if (model.dirty || model.pendingReadback != null || model.hasPendingKeyReadbacks) confirmation = "reload"
         else scope.launch { model.reload(); reportOutcome() }
     }
@@ -95,7 +95,7 @@ internal fun AutomationSettingsPage(
         registerBack { back() }
         onDispose { registerBack(null) }
     }
-    val (refreshing, onRefresh) = rememberCouiPullRefresh(model.busy, ::refresh)
+    val (refreshing, onRefresh) = rememberCouiPullRefresh(model.refreshing || model.busy, ::refresh)
     val data = model.draft
     LaunchedEffect(model, data != null) {
         if (initialScrollPolicy.shouldScrollToTop(data != null)) listState.scrollToItem(0)
@@ -128,7 +128,7 @@ internal fun AutomationSettingsPage(
         snackbarHostState = snackbar,
         onBack = { requestLeave("back") },
         actions = {
-            IconButton(onClick = ::refresh, enabled = !model.busy) {
+            IconButton(onClick = ::refresh, enabled = !model.refreshing && !model.busy && !model.hasSavingKeys) {
                 Icon(COUIIcons.Refresh, stringResource(Res.string.asp_cu_refresh))
             }
         },
@@ -173,6 +173,12 @@ internal fun AutomationSettingsPage(
             }
         },
     ) {
+        if (data == null) {
+            item("automation_initial") {
+                if (model.refreshing || model.outcome != AutomationSettingsOutcome.ReadFailed) LoadingPlaceholder(height = 240.dp)
+                else AndroidSystemAction(Res.string.asp_cu_refresh, ::refresh)
+            }
+        }
         if (savingNotice) item("automation_saving") {
             BasicComponent(summary = stringResource(Res.string.automation_saving_keys))
         }
@@ -181,7 +187,7 @@ internal fun AutomationSettingsPage(
             if (active) AndroidSystemCard {
                 item { BasicComponent(summary = stringResource(notice)) }
                 if (model.pendingReadback != null) item {
-                    BasicComponent(title = stringResource(Res.string.automation_retry_readback), enabled = !model.busy,
+                    BasicComponent(title = stringResource(Res.string.automation_retry_readback), enabled = !model.refreshing && !model.busy,
                         onClick = { scope.launch { model.retryReadback(); reportOutcome() } })
                 }
             }
@@ -280,7 +286,7 @@ internal fun AutomationSettingsPage(
                     }))
                 }
                 if (model.hasPendingKeyReadbacks) AndroidSystemCard {
-                    item { BasicComponent(title = stringResource(Res.string.automation_retry_readback), enabled = !model.hasSavingKeys,
+                    item { BasicComponent(title = stringResource(Res.string.automation_retry_readback), enabled = !model.refreshing && !model.hasSavingKeys,
                         onClick = { scope.launch { model.retryKeyReadbacks(); reportOutcome() } }) }
                 }
             }

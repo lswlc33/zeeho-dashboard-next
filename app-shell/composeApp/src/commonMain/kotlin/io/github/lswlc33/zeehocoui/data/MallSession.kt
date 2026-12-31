@@ -43,6 +43,7 @@ internal class MallSession(val repository: AppRepository, val host: MallHostPort
     var categories by mutableStateOf<List<MallCategory>?>(null); private set
     var category by mutableStateOf(""); private set
     var products by mutableStateOf<List<MallProduct>?>(null); private set
+    var productsCategory by mutableStateOf<String?>(null); private set
     var productTotal by mutableStateOf(0); private set
     private var productPage = 0
     var detail by mutableStateOf<MallDetail?>(null); private set
@@ -61,6 +62,7 @@ internal class MallSession(val repository: AppRepository, val host: MallHostPort
     private var revision = 0L
     var orderId by mutableStateOf(""); private set
     var orderList by mutableStateOf<List<MallOrder>?>(null); private set
+    var orderListFilter by mutableStateOf<Int?>(null); private set
     var orderFilter by mutableStateOf(0); private set
     private var orderPage = 0
     var orderMore by mutableStateOf(false); private set
@@ -184,20 +186,20 @@ internal class MallSession(val repository: AppRepository, val host: MallHostPort
         val next = MallContract.categories(read("mall_categories").data)
         categories = next
         category = category.takeIf { value -> next.any { it.id == value } } ?: next.firstOrNull()?.id.orEmpty()
-        if (category.isNotBlank()) loadProducts(category, false) else { products = emptyList(); productTotal = 0; productPage = 1 }
+        if (category.isNotBlank()) loadProducts(category, false) else { products = emptyList(); productsCategory = category; productTotal = 0; productPage = 1 }
         totals()
     }
     private suspend fun loadProducts(id: String, more: Boolean) {
         val page = if (more) productPage + 1 else 1
         val next = MallContract.products(read("mall_products", mapOf("productCategoryId" to id, "page" to page.toString())).data)
         products = (if (more) products.orEmpty() + next.products else next.products).distinctBy { it.id }
-        next.products.forEach(::authorize); category = id; productTotal = next.total; productPage = page
+        next.products.forEach(::authorize); productsCategory = id; category = id; productTotal = next.total; productPage = page
     }
-    fun category(id: String) = launch { require(categories.orEmpty().any { it.id == id }); products = null; loadProducts(id, false) }
+    fun category(id: String) = launch { require(categories.orEmpty().any { it.id == id }); category = id; loadProducts(id, false) }
     fun moreProducts() = launch { if (category.isNotBlank() && products.orEmpty().size < productTotal) loadProducts(category, true) }
     private suspend fun readDetail(id: String): MallDetail = MallContract.detail(id, read("mall_detail", mapOf("productId" to id)).data,
         read("mall_skus", mapOf("productId" to id)).data).also(::authorize)
-    fun detail(id: String) = launch { detail = null; detail = readDetail(id) }
+    fun detail(id: String) = launch { detail = readDetail(id) }
     private suspend fun validateLine(line: MallOrderLine): MallDetail {
         val fresh = readDetail(line.productId)
         val sku = fresh.skus.singleOrNull { it.id == line.skuId } ?: throw MallFailure("STOCK")
@@ -386,16 +388,15 @@ internal class MallSession(val repository: AppRepository, val host: MallHostPort
     }
     fun orders(status: Int = 0, more: Boolean = false) = launch {
         require(status in 0..4)
-        if (!more || status != orderFilter) { orderList = null; orderPage = 0; orderMore = false }
         orderFilter = status
-        val page = orderPage + 1
+        val page = if (more && orderListFilter == status) orderPage + 1 else 1
         val next = MallContract.orders(read("mall_orders", mapOf("page" to page.toString(), "status" to status.toString())).data)
         next.forEach { row -> row.items.forEach { if (it.image.isNotBlank()) images += it.image } }
-        orderList = ((if (more) orderList.orEmpty() else emptyList()) + next).distinctBy { it.id }
+        orderList = ((if (page > 1) orderList.orEmpty() else emptyList()) + next).distinctBy { it.id }
+        orderListFilter = status
         orderPage = page; orderMore = next.size >= 10
     }
     fun order(id: String) = launch {
-        orderDetail = null
         orderDetail = MallContract.orderDetail(id, read("mall_order_detail", mapOf("orderId" to id)).data).also { row ->
             row.order.items.forEach { if (it.image.isNotBlank()) images += it.image }
         }

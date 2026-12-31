@@ -49,7 +49,7 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
     val searchState = rememberToolbarSearchState()
     val detailedNetworkLogs = "logs.detail" in session.port.capabilities
     val title = stringResource(when (route) { "logs" -> Res.string.asp_cu_logs; "cache" -> Res.string.asp_cu_cache; else -> Res.string.asp_cu_automation })
-    LaunchedEffect(session.data) {
+    LaunchedEffect(session.data, session.readArgs) {
         if (route == "logs") {
             val generation = session.data.systemLong("generation")
             val page = session.data.systemRows("rows")
@@ -58,9 +58,14 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
             logGeneration = generation
         }
     }
-    LaunchedEffect(search) { if (route == "logs") { delay(250); session.refresh(systemArgs("search" to JsonPrimitive(search))) } }
+    LaunchedEffect(search) {
+        if (route == "logs") {
+            delay(250)
+            session.refresh(systemArgs("search" to JsonPrimitive(search)))
+        }
+    }
     fun refresh() { session.refresh(systemArgs("search" to JsonPrimitive(search))) }
-    val (pulling, pullRefresh) = rememberCouiPullRefresh(session.busy, ::refresh)
+    val (pulling, pullRefresh) = rememberCouiPullRefresh(session.refreshing, ::refresh)
     CouiPage(title = title, modifier = modifier, onBack = onBack, snackbarHostState = feedback.snackbar,
         actions = {
             if (route == "logs") IconButton(onClick = { searchState.expand() }, modifier = Modifier.toolbarSearchEntry(searchState)) { Icon(COUIIcons.Search, stringResource(Res.string.asp_cu_search_hint)) }
@@ -136,6 +141,10 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
                 }
             }
         }) {
+        if (!session.loaded) {
+            item("utility_initial") { SystemInitialRead(session, ::refresh) }
+            return@CouiPage
+        }
         item("status") { PreferenceCategory(title = title) }
         when (route) {
             "logs" -> {
@@ -180,7 +189,7 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
                 if (rows.isEmpty()) item("log_empty") { EmptyState(title = stringResource(Res.string.asp_cu_empty), modifier = Modifier.fillMaxWidth().padding(16.dp)) }
                 item("log_more") { AndroidSystemCard {
                     if (session.data.systemText("next").isNotEmpty()) item { AndroidSystemAction(Res.string.sys_load_more,
-                        { session.refresh(systemArgs("after" to JsonPrimitive(session.data.systemText("next")), "search" to JsonPrimitive(search))) }, !session.busy) }
+                        { session.refresh(systemArgs("after" to JsonPrimitive(session.data.systemText("next")), "search" to JsonPrimitive(search))) }, !session.refreshing) }
                     item { AndroidSystemAction(Res.string.asp_cu_clear_logs, { confirmation = "logs.clear" }, !session.busy) }
                 } }
             }
@@ -189,7 +198,7 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
                 val complete = rows.isNotEmpty() && rows.all { it["bytes"] is JsonPrimitive && it["bytes"] != JsonNull }
                 item("cache_overview") { AndroidSystemCard {
                     item { BasicComponent(title = stringResource(Res.string.asp_cu_cache_total), summary = if (complete) systemByteSize(rows.sumOf { it.systemLong("bytes") }) else stringResource(Res.string.asp_unknown)) }
-                    item { AndroidSystemAction(Res.string.asp_cu_cache_recount, { session.refresh() }, !session.busy) }
+                    item { AndroidSystemAction(Res.string.asp_cu_cache_recount, { session.refresh() }, !session.refreshing) }
                 } }
                 item("cache_notice") { AndroidSystemCard { item { BasicComponent(summary = stringResource(Res.string.asp_cu_storage_notice)) } } }
                 val specs = listOf(

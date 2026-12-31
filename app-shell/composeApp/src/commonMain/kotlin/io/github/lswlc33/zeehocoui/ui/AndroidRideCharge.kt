@@ -32,7 +32,7 @@ internal fun AndroidRideChargePage(source: AppState, onBack: () -> Unit, modifie
     AndroidRideScaffold(stringResource(Res.string.bsh_records), load.state, onBack, modifier, rememberAndroidRideFeedback(load), overlays = {
         CouiBottomSheet(show = selectedKey != null, title = stringResource(Res.string.battery_parity_session),
             onDismiss = { selectedKey = null }, startAction = { BatteryChargeBackToRecords { selectedKey = null } }) {
-            if (load.loading) LoadingPlaceholder(height = 240.dp)
+            if (load.loading && !load.hasSnapshot) LoadingPlaceholder(height = 240.dp)
             else if (selected != null) BatteryChargeSessionContent(selected, load.state)
             else BasicComponent(summary = stringResource(Res.string.battery_parity_missing_session))
         }
@@ -52,7 +52,7 @@ internal fun AndroidRideChargePage(source: AppState, onBack: () -> Unit, modifie
                 Triple(stringResource(Res.string.ride_parity_duration), androidRideMinutes(ended?.let { androidRideSum(it.map(::androidRideSessionMinutes)) }), ""),
                 Triple(stringResource(Res.string.ride_parity_last_charge), androidRideTime(ended?.firstOrNull()?.let { androidRideMillis(it.text("to")) }), "")))
         }
-        item("charge_records") { BatteryChargeRecords(ended, load.loading, load.error) { selectedKey = androidRideSessionKey(it) } }
+        item("charge_records") { BatteryChargeRecords(ended, load.loading && !load.hasSnapshot, load.error) { selectedKey = androidRideSessionKey(it) } }
     }
 }
 
@@ -119,13 +119,12 @@ private fun BatteryChargeBackToRecords(onBack: () -> Unit) {
 @Composable
 private fun BatteryChargeRecords(sessions: List<JsonObject>?, loading: Boolean, error: Boolean, onOpen: (JsonObject) -> Unit) {
     val visible = batteryChargeVisibleSessions(sessions)
-    if (loading) {
+    if (loading && sessions == null) {
         LoadingPlaceholder(height = 160.dp)
         return
     }
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) { CardListGroup {
         if (visible.isEmpty()) item { BasicComponent(summary = stringResource(when {
-            loading -> Res.string.bsh_loading
             error -> Res.string.bsh_read_error
             sessions == null -> Res.string.bsh_records_unavailable
             else -> Res.string.bsh_no_records

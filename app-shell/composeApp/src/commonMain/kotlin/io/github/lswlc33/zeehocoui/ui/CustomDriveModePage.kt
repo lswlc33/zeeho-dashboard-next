@@ -61,6 +61,7 @@ import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.EmptyState
 import io.github.suqi8.coui.kmp.basic.Slider
 import io.github.suqi8.coui.kmp.basic.SliderDefaults
 import io.github.suqi8.coui.kmp.basic.SmallTitle
@@ -120,6 +121,7 @@ internal fun CustomDriveModePage(
     var loading by remember(identityKey) { mutableStateOf(!isPreview) }
     var writing by remember(identityKey) { mutableStateOf(false) }
     var snapshot by remember(identityKey) { mutableStateOf<CdmSnapshot?>(null) }
+    var retained by remember(identityKey) { mutableStateOf(false) }
     var editingMode by remember(identityKey, initialDetailMode) { mutableStateOf(initialDetailMode) }
 
     var pendingToggle by remember(identityKey) { mutableStateOf<CdmPendingToggle?>(null) }
@@ -142,7 +144,7 @@ internal fun CustomDriveModePage(
         val items = itemsDeferred.await() as? JsonArray
         val info = infoDeferred.await() as? JsonObject
         val modes = CustomDriveModePolicy.parseModes(modesDeferred.await())
-        if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
+        if (!repository.featureIdentityCurrent(identity) || (items == null && info == null && modes.isEmpty())) return@coroutineScope null
         CdmSnapshot(
             identity = identity,
             vin = identity.vin,
@@ -189,21 +191,25 @@ internal fun CustomDriveModePage(
     }
 
     LaunchedEffect(identityKey, refreshToken, isPreview, state.vehicle != null) {
-        if (isPreview) {
+        if (isPreview || state.vehicle == null) {
             loading = false
+            retained = false
             snapshot = null
             return@LaunchedEffect
         }
         loading = true
         try {
-            snapshot = loadSnapshot()
+            val next = loadSnapshot()
+            retained = snapshot != null && (next == null || next.incomplete && snapshot?.incomplete == false)
+            if (!retained) snapshot = next
         } finally {
             loading = false
         }
+        if (retained) snackbar.showSnackbar(getString(Res.string.ios_error_generic))
     }
 
     val capabilities = snapshot?.capabilities ?: Capabilities()
-    val canEdit = modelSupported && !isPreview && snapshot != null && !writing && !loading
+    val canEdit = modelSupported && !isPreview && snapshot != null && !retained && !writing && !loading
     val displayModes = remember(snapshot, isPreview) {
         CustomDriveModePolicy.displayModes(if (isPreview) CustomDriveModePolicy.sampleModes() else snapshot?.modes.orEmpty())
     }
@@ -220,6 +226,23 @@ internal fun CustomDriveModePage(
         } else {
             snapshot?.modeSpeeds.orEmpty()
         }
+    }
+
+    if (!isPreview && snapshot == null) {
+        CouiPage(
+            title = stringResource(Res.string.cdm_title), onBack = onBack, modifier = modifier,
+        ) {
+            item {
+                if (loading) LoadingPlaceholder(height = 240.dp)
+                else EmptyState(
+                    title = stringResource(Res.string.device_acceptance_load_failed),
+                    actionText = stringResource(Res.string.ios_refresh),
+                    onActionClick = { refreshToken++ },
+                    modifier = Modifier.fillMaxWidth().height(240.dp),
+                )
+            }
+        }
+        return
     }
 
     val activeEditItem = displayModes.firstOrNull { it.mode == editingMode }
@@ -243,7 +266,7 @@ internal fun CustomDriveModePage(
             ) {
                 item {
                     Box(Modifier.padding(horizontal = 16.dp)) {
-                        CdmInfoBanner(stringResource(if (loading) Res.string.cdm_loading else Res.string.cdm_params_unavailable))
+                        CdmInfoBanner(stringResource(Res.string.cdm_params_unavailable))
                     }
                 }
             }
@@ -251,6 +274,7 @@ internal fun CustomDriveModePage(
         }
         val readOnlyReason = when {
             isPreview -> Res.string.cdm_readonly_banner
+            retained -> Res.string.ios_error_generic
             !modelSupported -> Res.string.cdm_model_readonly
             initial.maxSpeed !in capabilities.customSpeedRange.min..capabilities.customSpeedRange.max -> Res.string.cdm_params_unavailable
             else -> null
@@ -306,7 +330,6 @@ internal fun CustomDriveModePage(
     val listState = rememberLazyListState()
     val banner = when {
         isPreview -> Res.string.cdm_readonly_banner
-        loading -> Res.string.cdm_loading
         !modelSupported -> Res.string.cdm_model_readonly
         snapshot?.incomplete != false -> Res.string.cdm_incomplete
         else -> null
