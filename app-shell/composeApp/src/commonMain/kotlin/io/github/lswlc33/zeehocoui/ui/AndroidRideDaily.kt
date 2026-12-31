@@ -85,17 +85,9 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
         item("ride_day_trips") {
             AndroidRideSection(stringResource(Res.string.ride_parity_trips))
             val openTrip: (JsonObject) -> Unit = { trip -> onOpen("ride_trip/" + date + "/" + androidRideEncode(androidRideTripKey(trip))) }
-            val summary = if (fresh) androidRideTripSummary(trips) else null
             AndroidRideCard { CardListGroup {
-                if (summary != null) item {
-                    BasicComponent(
-                        title = stringResource(Res.string.feedback_ride_records_longest, androidRideNumber(summary.longestKm)),
-                        summary = stringResource(Res.string.feedback_ride_records_average, androidRideNumber(summary.averageKm)),
-                        onClick = { openTrip(trips[summary.longestIndex]) },
-                        endActions = { Icon(COUIIcons.ChevronForward, null, Modifier.size(16.dp)) },
-                    )
-                }
-                if (trips.isEmpty()) item { BasicComponent(summary = stringResource(if (day?.mileage == 0.0) Res.string.ride_parity_no_rides else Res.string.ride_parity_no_trips)) }
+                if (load.loading) item { LoadingPlaceholder(height = 120.dp) }
+                else if (trips.isEmpty()) item { BasicComponent(summary = stringResource(if (day?.mileage == 0.0) Res.string.ride_parity_no_rides else Res.string.ride_parity_no_trips)) }
                 trips.forEach { trip -> item {
                     val energy = androidRideUsed(points, androidRideTripBounds(trip))
                     val duration = androidRideMinutes(trip.number("ridingTimeUnitMinute"))
@@ -113,15 +105,25 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
         }
         item("ride_day_hours") { AndroidRideFold(stringResource(Res.string.ride_parity_hour_split)) {
             val hours = if (fresh && trips.isNotEmpty()) remember(trips) { androidRideHourBuckets(trips) } else null
-            if (hours == null) BasicComponent(summary = stringResource(Res.string.ride_parity_no_samples))
+            if (load.loading) LoadingPlaceholder(height = 180.dp)
+            else if (hours == null) BasicComponent(summary = stringResource(Res.string.ride_parity_no_samples))
             else AndroidRideHourGrid(hours)
         } }
         item("ride_day_more") { AndroidRideFold(stringResource(Res.string.ride_parity_more_stats)) { AndroidRideDrivingStatsOneRow(listOfNotNull(day?.row)) } }
+        if (fresh) item("ride_day_poster") {
+            RidePosterCard(stringResource(Res.string.ride_poster_day)) {
+                remember(date, day, trips) {
+                    RidePosterStats(date ?: rawDate, day?.mileage, day?.minutes, day?.maxSpeed,
+                        RidePosterSeries.Day(trips.map { it.number("rideMileage") }), androidRideCarbon(trips),
+                        themeHour = ridePosterHour(trips.firstOrNull()?.text("startTime")))
+                }
+            }
+        }
     }
 }
 
 @Composable
-internal fun AndroidRideDrivingStatsOneRow(rows: List<kotlinx.serialization.json.JsonObject>) {
+internal fun AndroidRideDrivingStatsOneRow(rows: List<JsonObject>) {
     val fields = listOf(
         Res.string.ride_parity_acceleration to "accelerationTimes",
         Res.string.ride_parity_brakes to "brakesTimes",
@@ -129,9 +131,12 @@ internal fun AndroidRideDrivingStatsOneRow(rows: List<kotlinx.serialization.json
     )
     Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         fields.forEach { (label, field) ->
+            val count = rows.takeIf { it.isNotEmpty() }?.let { records ->
+                androidRideSum(records.map { it.number(field, field + "Day")?.takeIf { n -> n >= 0 } })
+            }
             AndroidRideMetricValue(
                 stringResource(label),
-                androidRideNumber(if (rows.isEmpty()) null else androidRideSum(rows.map { it.number(field, field + "Day") }), 0),
+                androidRideNumber(count),
                 stringResource(Res.string.android_ride_times),
                 Modifier.weight(1f),
             )

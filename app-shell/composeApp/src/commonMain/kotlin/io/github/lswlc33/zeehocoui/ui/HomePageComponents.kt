@@ -266,23 +266,15 @@ fun HomeRideStatisticsCard(model: HomePageModel, modifier: Modifier = Modifier, 
             val metricHeight = with(LocalDensity.current) { (labelLine.toDp() + valueLine.toDp()).value * 2f }
             val days = model.rideDays
             val trend = homeRideTrend(days, model.todayMileageKm)
-            val title = trend.weekKm?.let { stringResource(Res.string.home_shared_ride_week, homeSharedNumber(it)) }
-                ?: stringResource(Res.string.home_shared_recent_ride)
-            val change = trend.changeKm?.let {
-                stringResource(Res.string.home_shared_ride_change, (if (it > 0) "+" else "") + homeSharedNumber(it))
-            }
-            val headingHeight = if (change == null) 24.dp else 32.dp
+            val headingHeight = 24.dp
             // Keep the two reading rows and the 40dp trend inside the same height as the parking card.
             val textScale = ((cardHeight.value - headingHeight.value - 57f) / metricHeight).coerceIn(0.1f, 1f)
             Column(Modifier.fillMaxWidth().height(cardHeight), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(Modifier.fillMaxWidth().height(headingHeight), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(headingIcon, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelSecondary)
-                    Column(Modifier.weight(1f)) {
-                        val scale = with(LocalDensity.current) { (16.dp / labelLine.toDp()).coerceAtMost(1f) }
-                        val small = labelStyle.copy(fontSize = labelStyle.fontSize * scale, lineHeight = labelLine * scale)
-                        RollingMetric(title, if (change == null) COUITheme.textStyles.bodyM else small, COUITheme.colorScheme.labelPrimary)
-                        if (change != null) RollingMetric(change, small, COUITheme.colorScheme.labelSecondary)
-                    }
+                    Text(stringResource(Res.string.home_shared_recent_ride), Modifier.weight(1f),
+                        style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelPrimary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HomeRideTile(stringResource(Res.string.home_shared_today), homeSharedNumber(model.todayMileageKm), Modifier.weight(1f), unit = stringResource(Res.string.home_shared_unit_km), textScale = textScale)

@@ -14,6 +14,8 @@
     <string name="home_dashboard_temperature">Temperature</string>
     <string name="home_dashboard_charge_current">Charging current</string>
     <string name="home_dashboard_vehicle_art">Vehicle</string>
+    <string name="home_dashboard_loading">Preparing vehicle dashboard…</string>
+    <string name="home_dashboard_syncing">Syncing vehicle data…</string>
     <string name="home_dashboard_front_tire">Front tire</string>
     <string name="home_dashboard_rear_tire">Rear tire</string>
     <string name="home_dashboard_front_tire_alert">Front tire warning. Check before riding.</string>

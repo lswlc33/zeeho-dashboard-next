@@ -52,7 +52,6 @@ internal class DeviceFirmwareCheck(
 
     suspend fun check() {
         if (busy || !active()) return
-        busy = true; metadata = null
         var code: String? = null
         try {
             val replies = coroutineScope {
@@ -139,8 +138,6 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
         if (refreshing || downloading != null) return
         refreshing = true
         result = null
-        center?.feeds?.keys?.filter { it.first == model }?.toList()?.forEach { center.feeds.remove(it) }
-        center?.lastOfficial = null
         scope.launch {
             try {
                 coroutineScope {

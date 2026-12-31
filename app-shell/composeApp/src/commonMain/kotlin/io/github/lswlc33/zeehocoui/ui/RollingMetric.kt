@@ -1,5 +1,11 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
@@ -35,10 +41,18 @@ internal fun RollingMetric(
     textAlign: TextAlign? = null,
     overflow: TextOverflow = TextOverflow.Ellipsis,
 ) {
-    if (text.none { it in '0'..'9' }) {
-        Text(text, modifier, style = style, color = color, textAlign = textAlign, maxLines = 1, softWrap = false, overflow = overflow)
-        return
-    }
+    val hasNumber = text.any { it in '0'..'9' }
+    AnimatedContent(
+        targetState = hasNumber,
+        transitionSpec = {
+            (fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 2 }) togetherWith fadeOut(tween(220))
+        },
+        label = "metric-known-transition",
+    ) { numeric ->
+        if (!numeric) {
+            Text(text, modifier, style = style, color = color, textAlign = textAlign, maxLines = 1, softWrap = false, overflow = overflow)
+            return@AnimatedContent
+        }
     val alignment = when (textAlign ?: style.textAlign) {
         TextAlign.Center -> Alignment.CenterHorizontally
         TextAlign.End, TextAlign.Right -> Alignment.End
@@ -82,5 +96,6 @@ internal fun RollingMetric(
                 RollingNumber(value = number, rollOnesDigit = rollOnesDigit, minDigits = part.length, style = style, color = color)
             }
         }
+    }
     }
 }

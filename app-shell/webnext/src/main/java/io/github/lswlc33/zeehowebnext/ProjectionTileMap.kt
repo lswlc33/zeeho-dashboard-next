@@ -8,12 +8,16 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
 import android.graphics.RectF
+import android.text.TextPaint
+import android.text.TextUtils
 import android.util.LruCache
 import androidx.compose.ui.geometry.Offset
 import io.github.lswlc33.zeehocoui.ui.HistoryMapPoint as Point
 import io.github.lswlc33.zeehocoui.ui.ProjectionHudLayout
 import io.github.lswlc33.zeehocoui.ui.ProjectionMapLabels
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavPlace
 import io.github.lswlc33.zeehocoui.ui.ProjectionNavTrafficRoad
+import io.github.lswlc33.zeehocoui.ui.ProjectionPlaceKind
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -28,6 +32,7 @@ internal class ProjectionTileMap(context: Context, private val redraw: () -> Uni
     private val cache = LruCache<CouiMapTileRequest, Bitmap>(64)
     private val failed = mutableSetOf<CouiMapTileRequest>()
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val pins = ProjectionPins()
     private val credit = context.getString(R.string.projection_tiles_attribution)
     val unavailable = context.getString(R.string.projection_tiles_unavailable)
     private var visible = emptyList<CouiMapTileRequest>()
@@ -64,7 +69,7 @@ internal class ProjectionTileMap(context: Context, private val redraw: () -> Uni
         origin: Point, destination: Point?, route: List<Point>, bearing: Double, scale: Float, overview: Boolean,
         traffic: List<ProjectionNavTrafficRoad>, labels: ProjectionMapLabels, hud: ProjectionHudLayout?,
     ): Boolean {
-        canvas.drawColor(if (dark) Color.rgb(12, 27, 41) else Color.rgb(230, 237, 241))
+        canvas.drawColor(if (dark) Color.rgb(30, 40, 59) else Color.rgb(230, 237, 241))
         canvas.save()
         canvas.rotate(-camera.heading.toFloat(), camera.anchor.x, camera.anchor.y)
         val rect = RectF()
@@ -135,81 +140,85 @@ internal class ProjectionTileMap(context: Context, private val redraw: () -> Uni
         traffic: List<ProjectionNavTrafficRoad>, labels: ProjectionMapLabels,
     ) {
         val layout = ProjectionLabelLayout(width, height, scale, hud, origin, destination, overview)
-        val foreground = if (dark) Color.WHITE else Color.rgb(29, 47, 64)
-        val emphasis = if (dark) Color.rgb(135, 220, 255) else Color.rgb(11, 72, 148)
-        val outline = if (dark) Color.rgb(11, 24, 40) else Color.WHITE
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val foreground = if (dark) Color.rgb(161, 180, 208) else Color.rgb(65, 81, 102)
+        val emphasis = if (dark) Color.rgb(205, 225, 248) else Color.rgb(26, 64, 108)
+        val outline = if (dark) Color.rgb(24, 34, 51) else Color.WHITE
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             strokeJoin = Paint.Join.ROUND
-            strokeWidth = 4f * scale
+            strokeWidth = 3f * scale
         }
         val used = mutableSetOf<String>()
-        fun label(name: String, p: Offset, size: Float, gap: Float, pin: Boolean = false) {
-            if (name.isBlank() || name in used || p.x !in 0f..width || p.y !in 0f..height) return
-            val text = if (name.length > 12) name.take(11) + "…" else name
-            paint.textSize = size * scale
-            paint.isFakeBoldText = !pin
-            val box = layout.place(p, paint.measureText(text), paint.descent() - paint.ascent(), gap, pin) ?: return
-            used += name
-            val baseline = box.center.y - (paint.ascent() + paint.descent()) / 2f
+        fun textAt(text: String, center: Offset, tint: Int, angle: Float = 0f) {
+            canvas.save()
+            canvas.translate(center.x, center.y)
+            canvas.rotate(angle)
+            val baseline = -(paint.ascent() + paint.descent()) / 2f
             paint.style = Paint.Style.STROKE
             paint.color = outline
-            canvas.drawText(text, box.center.x, baseline, paint)
-            if (pin) canvas.drawCircle(p.x, p.y, 4f * scale, paint)
+            canvas.drawText(text, 0f, baseline, paint)
             paint.style = Paint.Style.FILL
-            paint.color = if (pin) foreground else emphasis
-            canvas.drawText(text, box.center.x, baseline, paint)
-            if (pin) canvas.drawCircle(p.x, p.y, 4f * scale, paint)
+            paint.color = tint
+            canvas.drawText(text, 0f, baseline, paint)
+            canvas.restore()
         }
-        if (destination != null) label(labels.destinationName, destination, 22f, 22f)
+        fun label(name: String, p: Offset, kind: ProjectionPlaceKind? = null) {
+            if (name.isBlank() || name in used) return
+            val pin = kind != null
+            val important = kind == null || kind.priority > 0
+            paint.textSize = when { !pin -> 22f; important -> 19f; else -> 17f } * scale
+            paint.isFakeBoldText = !pin
+            val maxWidth = minOf(width * 0.35f, (if (pin) 156f else 240f) * scale)
+            val text = TextUtils.ellipsize(name, paint, maxWidth, TextUtils.TruncateAt.END).toString()
+            val box = layout.place(p, paint.measureText(text), paint.descent() - paint.ascent(),
+                if (pin) 3f else 22f, pin) ?: return
+            used += name
+            if (kind != null) pins.draw(canvas, p, scale, kind, dark)
+            textAt(text, box.center, if (important) emphasis else foreground)
+        }
+        if (destination != null) label(labels.destinationName, destination)
+
+        val target = Offset(camera.anchor.x, height * 0.35f)
+        fun roadLabel(name: String, line: List<Offset>, onRoute: Boolean) {
+            paint.textSize = (if (onRoute) 20f else 18f) * scale
+            paint.isFakeBoldText = onRoute
+            val position = layout.placeRoad(line, target, paint.measureText(name), paint.descent() - paint.ascent(),
+                if (onRoute && !overview) 17f else 9f) ?: return
+            used += name
+            textAt(name, position.center, if (onRoute) emphasis else foreground, position.angle)
+        }
 
         // The remaining polyline replaces its first point but retains the original suffix.
-        // Use the original step indices rather than the single active instruction in the HUD.
         val plan = labels.plan
         if (plan != null && route.size > 1) {
             val skipped = plan.points.size - route.size
             var start = 0
-            val target = Offset(camera.anchor.x, height * 0.35f)
             for (step in plan.steps) {
                 val end = step.endPointIndex - skipped
                 if (end <= 0) continue
                 if (step.road.isNotBlank() && step.road !in used) {
-                    var best = Float.POSITIVE_INFINITY
-                    var point = route[start]
-                    for (i in start until end) {
-                        val a = route[i]
-                        val delta = route[i + 1] - a
-                        val length = delta.getDistanceSquared()
-                        if (length == 0f) continue
-                        val v = target - a
-                        val t = ((v.x * delta.x + v.y * delta.y) / length).coerceIn(0f, 1f)
-                        val candidate = a + delta * t
-                        val distance = (candidate - target).getDistanceSquared()
-                        if (distance >= best) continue
-                        best = distance
-                        point = candidate
-                    }
-                    label(step.road, point, 20f, 18f)
+                    roadLabel(step.road, route.subList(start, end + 1), true)
                 }
                 start = end
                 if (used.size >= 5) break
             }
         }
         if (camera.zoom < 14.0) return
-        val limit = when { camera.zoom < 16.0 -> 5; camera.zoom < 18.0 -> 9; else -> 14 }
         for (road in traffic) {
-            if (used.size >= limit / 2) break
+            if (used.size >= 6) break
             if (road.name.isBlank() || road.name in used) continue
-            val p = road.points.asSequence().map(camera::pixel).firstOrNull { it.x in 0f..width && it.y in 0f..height } ?: continue
-            label(road.name, p, 18f, 10f)
+            roadLabel(road.name, road.points.map(camera::pixel), false)
         }
+        val limit = when { camera.zoom < 16.0 -> 2; camera.zoom < 18.0 -> 4; camera.zoom < 19.0 -> 6; else -> 9 }
         val visible = labels.places.mapNotNull { place ->
             val p = camera.pixel(place.point)
-            if (p.x in 0f..width && p.y in 0f..height) place.name to p else null
-        }.sortedBy { (_, p) -> (p - camera.anchor).getDistanceSquared() }
-        for ((name, p) in visible) {
-            if (used.size >= limit) break
-            label(name, p, 18f, 7f, pin = true)
+            if (p.x in 0f..width && p.y in 0f..height) place to p else null
+        }.sortedWith(compareByDescending<Pair<ProjectionNavPlace, Offset>> { it.first.kind.priority }
+            .thenBy { (it.second - camera.anchor).getDistanceSquared() })
+        val before = used.size
+        for ((place, p) in visible) {
+            if (used.size - before >= limit) break
+            label(place.name, p, place.kind)
         }
     }
 

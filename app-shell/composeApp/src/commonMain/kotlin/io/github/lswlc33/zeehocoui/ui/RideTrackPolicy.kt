@@ -244,6 +244,16 @@ internal object RideTrackPolicy {
         add(1f to speedColorHue(end))
     }
 
+    /** Playback is bounded to the timestamped route, even when the chart also contains earlier/later SOC. */
+    fun replayTime(track: RideTrack, selectedMs: Long?): Long =
+        (selectedMs ?: track.startMs).coerceIn(track.startMs, track.endMs)
+
+    /** Never represent an unobserved time by pinning the preview to a clamped endpoint. */
+    fun selectedFrame(track: RideTrack, selectedMs: Long?): RideTrackFrame? {
+        if (selectedMs == null || selectedMs !in track.startMs..track.endMs) return null
+        return frame(track, selectedMs)?.takeUnless { it.missing }
+    }
+
     fun frame(track: RideTrack, requestedMs: Long): RideTrackFrame? {
         val rows = track.timeline
         if (rows.isEmpty()) return null

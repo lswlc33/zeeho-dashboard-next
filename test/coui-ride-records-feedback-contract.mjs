@@ -36,7 +36,14 @@ assert.match(track, /AndroidRideTrackOffline\(track, playhead, playing,/, 'offli
 assert.doesNotMatch(track, /var follow|android_ride_track_follow|android_ride_track_gap|android_ride_track_no_timeline|ride_parity_track_offline/);
 const focusPause = track.slice(track.indexOf('LaunchedEffect(active)'), track.indexOf('val capturedRate'));
 assert.doesNotMatch(focusPause, /cursor/);
-assert.match(track, /var cursor by remember/);
+assert.match(trip, /val selection = remember\(state\.historyIdentity\(\), date, key\) \{ mutableStateOf<Long\?>\(null\) \}/,
+  'one trip-scoped timestamp survives leaving the lazy chart without crossing account or vehicle boundaries');
+assert.match(trip, /AndroidRideDualChart\([\s\S]*?cursor = selection/, 'selection is shared with the chart');
+assert.match(trip, /AndroidRideTrackPage\(record.text\("trajectory"\), state, selection,/, 'replay shares the same selection');
+assert.match(track, /var cursor by selection/, 'the playback clock writes back to the trip, not a local copy');
+assert.match(track, /val timeMs = RideTrackPolicy\.replayTime\(track, cursor\)/);
+assert.match(track, /val start = timeMs;[\s\S]+?val next = RideTrackPolicy\.advance\(start,[^\n]+\n\s*cursor = next/);
+assert.match(track, /cursor = RideTrackPolicy\.seek\(track, it\)/);
 assert.doesNotMatch(track, /LinearProgressIndicator/);
 const minuteFormatter = data.slice(data.indexOf('internal fun androidRideMinutes'), data.indexOf('internal fun androidRideClock'));
 assert.ok(!minuteFormatter.includes('"m"'), 'minute values no longer use the m unit');

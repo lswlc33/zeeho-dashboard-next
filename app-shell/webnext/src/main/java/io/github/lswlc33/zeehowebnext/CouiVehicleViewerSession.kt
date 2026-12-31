@@ -214,7 +214,8 @@ internal class CouiVehicleViewerSession(
         check(canShow(url, vin))
         val existing = view
         if (existing != null) {
-            (existing.parent as? ViewGroup)?.removeView(existing)
+            // Revoke the old token before the replacement AndroidView can adopt this view.
+            detachHost()
             return existing
         }
         val guard = checkNotNull(currentOwner)
@@ -264,11 +265,16 @@ internal class CouiVehicleViewerSession(
     }
 
     fun detach(token: Any) {
-        if (attachment !== token) return
+        if (attachment === token) detachHost()
+    }
+
+    private fun detachHost() {
         attachment = null
         active = false
-        view?.setOnTouchListener(null)
+        val target = view ?: return
+        target.setOnTouchListener(null)
         applyRuntime()
+        (target.parent as? ViewGroup)?.removeView(target)
     }
 
     fun canInteract(token: Any): Boolean = !closed.get() && attachment === token && active && foreground

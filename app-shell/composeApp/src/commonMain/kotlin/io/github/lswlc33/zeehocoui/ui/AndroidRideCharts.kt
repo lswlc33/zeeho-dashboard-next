@@ -1,27 +1,38 @@
 package io.github.lswlc33.zeehocoui.ui
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
@@ -45,49 +56,58 @@ import kotlin.math.pow
 
 /** One real millisecond axis for both traces and a timestamp-synchronized touch readout. */
 @Composable
-internal fun AndroidRideDualChart(title: String, first: List<AndroidRidePoint>, second: List<AndroidRidePoint>,
-    firstLabel: String, firstUnit: String, secondLabel: String, secondUnit: String, bounds: LongRange? = null) {
-    val a = androidRideChartWindowRows(androidRideChartRows(first, if (firstUnit == "A") -Double.MAX_VALUE else 0.0,
-        if (firstUnit == "%") 100.0 else Double.MAX_VALUE), bounds, interpolateBoundaries = firstUnit == "%")
-    val b = androidRideChartWindowRows(androidRideChartRows(second, if (secondUnit == "A") -Double.MAX_VALUE else 0.0,
-        if (secondUnit == "%") 100.0 else Double.MAX_VALUE), bounds, interpolateBoundaries = secondUnit == "%")
+internal fun AndroidRideDualChart(
+    title: String, first: List<AndroidRidePoint>, second: List<AndroidRidePoint>,
+    firstLabel: String, firstUnit: String, secondLabel: String, secondUnit: String,
+    bounds: LongRange? = null, cursor: MutableState<Long?>? = null,
+) {
+    fun window(rows: List<AndroidRidePoint>, unit: String) = androidRideChartWindowRows(
+        androidRideChartRows(rows, if (unit == "A") -Double.MAX_VALUE else 0.0, if (unit == "%") 100.0 else Double.MAX_VALUE),
+        bounds, interpolateBoundaries = unit == "%",
+    )
+    val a = remember(first, firstUnit, bounds) { window(first, firstUnit) }
+    val b = remember(second, secondUnit, bounds) { window(second, secondUnit) }
     val aSegments = remember(a) { androidRideChartSegments(a) }
     val bSegments = remember(b) { androidRideChartSegments(b) }
     val aValid = remember(a) { a.filter { it.value?.isFinite() == true } }
     val bValid = remember(b) { b.filter { it.value?.isFinite() == true } }
     val aPath = remember { Path() }
     val bPath = remember { Path() }
-    val times = androidRideChartTimes(a, b).filter { bounds == null || it in bounds }
+    val times = remember(a, b) { androidRideChartTimes(a, b) }
     val from = bounds?.first ?: times.firstOrNull(); val to = bounds?.last ?: times.lastOrNull()
-    var selected by remember(a, b, bounds) { mutableStateOf<Long?>(null) }
+    var selected by (cursor ?: remember(a, b, bounds) { mutableStateOf<Long?>(null) })
+    val selectedTime = selected?.takeIf { from != null && to != null && it in from..to }
+    val haptic = rememberCouiHaptic()
     var width by remember { mutableFloatStateOf(1f) }
     var height by remember { mutableFloatStateOf(1f) }
     val density = LocalDensity.current
     val hitTolerancePx = with(density) { 24.dp.toPx() }
     val verticalPaddingPx = with(density) { 8.dp.toPx() }
     val primary = COUITheme.colorScheme.primary; val secondary = COUITheme.colorScheme.labelSecondary; val grid = COUITheme.colorScheme.divider
-    fun selectionTrack(rows: List<AndroidRidePoint>, percent: Boolean): AndroidRideChartSelectionTrack {
+    fun selectionTrack(rows: List<AndroidRidePoint>, soc: Boolean): AndroidRideChartSelectionTrack {
         val values = rows.mapNotNull { it.value?.takeIf { value -> value.isFinite() } }
         return AndroidRideChartSelectionTrack(
             rows,
-            minimum = if (percent) 0.0 else minOf(0.0, values.minOrNull() ?: 0.0),
-            maximum = if (percent) 100.0 else maxOf(1.0, values.maxOrNull() ?: 1.0),
+            minimum = if (soc) 0.0 else minOf(0.0, values.minOrNull() ?: 0.0),
+            maximum = if (soc) 100.0 else maxOf(1.0, values.maxOrNull() ?: 1.0),
         )
+    }
+    val tracks = remember(a, b, firstUnit, secondUnit) {
+        listOf(selectionTrack(a, firstUnit == "%"), selectionTrack(b, secondUnit == "%"))
     }
     fun select(position: Offset) {
         val start = from
         val end = to
         if (start == null || end == null || times.isEmpty()) { selected = null; return }
         selected = androidRideChartSelectionTimeAt(
-            position.x.toDouble() / width, position.y.toDouble() / height, start, end,
-            listOf(selectionTrack(a, firstUnit == "%"), selectionTrack(b, secondUnit == "%")),
+            position.x.toDouble() / width, (position.y.toDouble() / height).coerceIn(0.0, 1.0), start, end, tracks,
             hitToleranceFraction = (hitTolerancePx / height).toDouble(),
             verticalPaddingFraction = (verticalPaddingPx / height).toDouble(),
             wholePlot = true,
         )
     }
     fun readout(rows: List<AndroidRidePoint>, unit: String): String {
-        val time = selected
+        val time = selectedTime
         if (time != null) {
             val probe = androidRideChartProbeAt(rows, time)
             val value = probe?.let { (if (it.interpolated) "~" else "") + androidRideNumber(it.value) } ?: "—"
@@ -100,32 +120,65 @@ internal fun AndroidRideDualChart(title: String, first: List<AndroidRidePoint>, 
     }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = COUITheme.textStyles.headlineXS)
+        val firstText = firstLabel + " · " + readout(a, firstUnit)
+        val secondText = secondLabel + " · " + readout(b, secondUnit)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(firstLabel + " · " + readout(a, firstUnit), style = COUITheme.textStyles.bodyS, color = primary, modifier = Modifier.weight(1f))
-            Text(secondLabel + " · " + readout(b, secondUnit), style = COUITheme.textStyles.bodyS, color = secondary, modifier = Modifier.weight(1f))
+            Text(firstText, style = COUITheme.textStyles.bodyS, color = primary, modifier = Modifier.weight(1f))
+            Text(secondText, style = COUITheme.textStyles.bodyS, color = secondary, modifier = Modifier.weight(1f))
         }
-        if (from == null || to == null || (a + b).none { it.value != null }) Text(stringResource(Res.string.ride_parity_no_samples), style = COUITheme.textStyles.bodyS, color = secondary)
+        if (from == null || to == null || (aValid.isEmpty() && bValid.isEmpty())) Text(stringResource(Res.string.ride_parity_no_samples), style = COUITheme.textStyles.bodyS, color = secondary)
         else {
-            val description = title + ": " + a.count { it.value != null } + "; " + b.count { it.value != null }
+            val clock = selectedTime?.let { formatHomeLocalDateTime(it, "HH:mm:ss") }
+            val description = title + ": " + aValid.size + "; " + bValid.size
+            fun DrawScope.plotY(track: AndroidRideChartSelectionTrack, value: Double): Float {
+                val pad = 8.dp.toPx()
+                val fraction = (value - track.minimum) / (track.maximum - track.minimum)
+                return (size.height - pad - fraction * (size.height - 2 * pad)).toFloat()
+            }
             Canvas(Modifier.fillMaxWidth().height(180.dp).onSizeChanged {
                 width = it.width.toFloat().coerceAtLeast(1f); height = it.height.toFloat().coerceAtLeast(1f)
-            }.semantics { contentDescription = description }
-                .pointerInput(a, b, bounds) { detectTapGestures { select(it) } }
-                .pointerInput(a, b, bounds) { detectDragGesturesAfterLongPress(onDragStart = ::select) { change, _ -> select(change.position); change.consume() } }) {
-                val span = (to - from).coerceAtLeast(1L).toDouble(); val pad = 8.dp.toPx()
+            }.semantics {
+                contentDescription = description
+                if (cursor != null && to > from) {
+                    val fraction = androidRideChartTimeFraction(selectedTime ?: from, from, to)
+                    progressBarRangeInfo = ProgressBarRangeInfo(fraction.toFloat(), 0f..1f)
+                    stateDescription = listOfNotNull(clock, firstText, secondText).joinToString(", ")
+                    setProgress { select(Offset(it * width, height / 2f)); true }
+                }
+            }.pointerInput(a, b, bounds, cursor) { detectTapGestures { select(it) } }
+                .pointerInput(a, b, bounds, cursor) {
+                    if (cursor == null) {
+                        detectDragGesturesAfterLongPress(onDragStart = ::select) { change, _ -> select(change.position); change.consume() }
+                        return@pointerInput
+                    }
+                    detectHorizontalDragGestures(
+                        onDragStart = { select(it); haptic(CouiHapticEffect.Switch) },
+                        onHorizontalDrag = { change, _ -> select(change.position); change.consume() },
+                    )
+                }
+                // Keep the fitted paths in their own layer while only the playhead moves.
+                .drawWithContent {
+                    drawContent()
+                    val time = selectedTime ?: return@drawWithContent
+                    val x = (androidRideChartTimeFraction(time, from, to) * size.width).toFloat()
+                    drawLine(primary.copy(alpha = 0.65f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                    fun marker(track: AndroidRideChartSelectionTrack, color: Color) {
+                        val probe = androidRideChartProbeAt(track.rows, time) ?: return
+                        drawCircle(color, 4.dp.toPx(), Offset(x, plotY(track, probe.value)))
+                    }
+                    marker(tracks[0], primary)
+                    marker(tracks[1], secondary)
+                }.graphicsLayer()) {
+                val pad = 8.dp.toPx()
+                fun x(timeMs: Long) = (androidRideChartTimeFraction(timeMs, from, to) * size.width).toFloat()
                 fun line(
-                    rows: List<AndroidRidePoint>,
+                    track: AndroidRideChartSelectionTrack,
                     segments: List<List<AndroidRidePoint>>,
-                    valid: List<AndroidRidePoint>,
                     color: Color,
-                    soc: Boolean,
                     path: Path,
                 ) {
-                    if (valid.isEmpty()) return
-                    val minimum = if (soc) 0.0 else minOf(0.0, valid.minOf { it.value!! })
-                    val maximum = if (soc) 100.0 else valid.maxOf { it.value!! }.coerceAtLeast(1.0)
-                    fun x(timeMs: Long) = ((timeMs - from) / span * size.width).toFloat()
-                    fun y(value: Double) = (size.height - pad - (value - minimum) / (maximum - minimum).coerceAtLeast(1.0) * (size.height - 2 * pad)).toFloat()
+                    if (segments.isEmpty()) return
+                    fun y(value: Double) = plotY(track, value)
                     fun at(timeMs: Long, value: Double) = Offset(x(timeMs), y(value))
                     path.rewind()
                     for (segmentIndex in segments.indices) {
@@ -155,24 +208,19 @@ internal fun AndroidRideDualChart(title: String, first: List<AndroidRidePoint>, 
                         }
                     }
                     drawPath(path, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
-                    selected?.let { time ->
-                        androidRideChartProbeAt(rows, time)?.let { probe ->
-                            drawCircle(color, 4.dp.toPx(), at(time, probe.value))
-                        }
-                    }
                 }
                 repeat(3) { n -> val y = pad + (size.height - 2 * pad) * n / 2; drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx()) }
                 clipRect {
-                    line(a, aSegments, aValid, primary, firstUnit == "%", aPath)
-                    line(b, bSegments, bValid, secondary, secondUnit == "%", bPath)
+                    line(tracks[0], aSegments, primary, aPath)
+                    line(tracks[1], bSegments, secondary, bPath)
                 }
-                selected?.let { t -> val x = ((t - from) / span * size.width).toFloat(); drawLine(grid, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx()) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatHomeLocalDateTime(from, "HH:mm:ss"), style = COUITheme.textStyles.bodyXS, color = secondary)
-                if (selected != null) Text(formatHomeLocalDateTime(selected!!, "HH:mm:ss"), style = COUITheme.textStyles.bodyXS, color = primary)
+                if (clock != null) Text(clock, style = COUITheme.textStyles.bodyXS, color = primary)
                 Text(formatHomeLocalDateTime(to, "HH:mm:ss"), style = COUITheme.textStyles.bodyXS, color = secondary)
             }
+            if (cursor != null) Text(stringResource(Res.string.ride_cursor_hint), style = COUITheme.textStyles.bodyXS, color = secondary)
         }
     }
 }
@@ -199,9 +247,10 @@ internal fun AndroidRideDistribution(
     values: List<Pair<String, Double?>>,
     unit: String,
     modifier: Modifier = Modifier,
-    onOpenMonth: (String) -> Unit,
 ) {
     val bars = remember(values) { androidRideMonthBars(values) }
+    val revealProgress = remember(bars) { Animatable(0f) }
+    LaunchedEffect(bars) { revealProgress.animateTo(1f, tween(1100, easing = LinearEasing)) }
     var selectedMonth by remember(values) { mutableStateOf<String?>(null) }
     val primary = COUITheme.colorScheme.primary
     val secondary = COUITheme.colorScheme.labelSecondary
@@ -238,10 +287,6 @@ internal fun AndroidRideDistribution(
         } else {
             Text(selectedReadout, style = COUITheme.textStyles.headlineXS, color = primary,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            selectedIndex?.let { index ->
-                Chip(selected = false, label = stringResource(Res.string.ride_insight_to_month, monthLabels[index]),
-                    onClick = { onOpenMonth(bars[index].first) })
-            }
             Text(stringResource(Res.string.ride_chart_distance_axis, unit),
                 style = COUITheme.textStyles.bodyXS, color = secondary)
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -279,7 +324,8 @@ internal fun AndroidRideDistribution(
                                     } else {
                                         val fraction = (value / top).toFloat().coerceIn(0f, 1f)
                                             .coerceAtLeast(if (value > 0.0) 0.02f else 0f)
-                                        val barHeight = if (value == 0.0) Modifier.height(2.dp) else Modifier.fillMaxHeight(fraction)
+                                        val animatedFraction = fraction * ((revealProgress.value * 1100f - index * 34f) / 460f).coerceIn(0f, 1f)
+                                        val barHeight = if (value == 0.0) Modifier.height(2.dp) else Modifier.fillMaxHeight(animatedFraction)
                                         Box(Modifier.fillMaxWidth(0.74f).then(barHeight)
                                             .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
                                             .background(primary.copy(alpha = if (active) 1f else 0.68f)))

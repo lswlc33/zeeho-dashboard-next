@@ -1,0 +1,9 @@
+<resources>
+    <string name="ride_charge_usage_title">充后使用情况</string>
+    <string name="ride_charge_usage_distance">行驶里程</string>
+    <string name="ride_charge_usage_elapsed">使用时长</string>
+    <string name="ride_charge_usage_soc">消耗电量</string>
+    <string name="ride_charge_usage_point_unit">个百分点</string>
+    <string name="ride_charge_usage_per_ten">每 10 个百分点</string>
+    <string name="ride_charge_usage_per_ten_hint">需有实际行驶里程，且时间对齐的读数显示电量至少下降 5 个百分点。</string>
+</resources>

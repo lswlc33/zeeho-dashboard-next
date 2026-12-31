@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +48,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.CompProgressIndicator
@@ -92,6 +95,15 @@ internal fun CouiVehicleArtStage(
     val modelUrl = style.modelUrl
     val use3d = style.use3d && modelUrl.isNotBlank()
     val session = retainedSession ?: rememberCouiVehicleViewerSession(vin)
+    // COUI keeps the covered entry STARTED. Keep its session, not a drawable WebView,
+    // while the foreground route (e.g. navigation preview) resizes the same window.
+    if (use3d) {
+        val entryState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+        if (entryState != Lifecycle.State.RESUMED) {
+            Box(modifier)
+            return
+        }
+    }
     DisposableEffect(session, use3d, modelUrl, vin) {
         if (use3d) session.select(modelUrl, vin, style.paintColor, style.paintFinish) else session.clearModel()
         onDispose { }

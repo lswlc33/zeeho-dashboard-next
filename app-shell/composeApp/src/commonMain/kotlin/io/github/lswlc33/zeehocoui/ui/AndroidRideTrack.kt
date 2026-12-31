@@ -40,7 +40,10 @@ import org.jetbrains.compose.resources.stringResource
 
 /** The rider opens this track explicitly, so it is composed regardless of the home map-visibility preference and released on back. */
 @Composable
-internal fun AndroidRideTrackPage(trajectory: String, state: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidRideTrackPage(
+    trajectory: String, state: AppState, selection: MutableState<Long?>,
+    onBack: () -> Unit, modifier: Modifier = Modifier,
+) {
     val repository = LocalAndroidRideRepository.current
     val identity = state.historyIdentity()
     val focused = LocalWindowInfo.current.isWindowFocused
@@ -58,13 +61,17 @@ internal fun AndroidRideTrackPage(trajectory: String, state: AppState, onBack: (
         CouiPageScaffold(stringResource(Res.string.android_ride_track_title), modifier, onBack = onBack, topBarStyle = CouiTopBarStyle.Small) { page ->
             Box(Modifier.fillMaxSize().padding(page.contentPadding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
-    } else key(ready, identity) { AndroidRideTrackPlayer(ready, state, active.value, identityCurrent.value, onBack, modifier) }
+    } else key(ready, identity) { AndroidRideTrackPlayer(ready, state, selection, active.value, identityCurrent.value, onBack, modifier) }
 }
 
 @Composable
-private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Boolean, displayValid: Boolean, onBack: () -> Unit, modifier: Modifier = Modifier) {
+private fun AndroidRideTrackPlayer(
+    track: RideTrack, state: AppState, selection: MutableState<Long?>, active: Boolean,
+    displayValid: Boolean, onBack: () -> Unit, modifier: Modifier = Modifier,
+) {
     var playing by remember(track) { mutableStateOf(false) }
-    var cursor by remember(track) { mutableLongStateOf(track.startMs) }
+    var cursor by selection
+    val timeMs = RideTrackPolicy.replayTime(track, cursor)
     var rate by remember(track) { mutableDoubleStateOf(1.0) }
     var epoch by remember(track) { mutableIntStateOf(0) }
     var ratePicker by remember(track) { mutableStateOf(false) }
@@ -76,7 +83,7 @@ private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Bo
     LaunchedEffect(track, playing, capturedRate, capturedEpoch, active) {
         fun ownsClock() = isActive && playing && currentActive.value && epoch == capturedEpoch && rate == capturedRate
         if (!track.playable || !ownsClock()) return@LaunchedEffect
-        val start = cursor; val began = withFrameNanos { it }
+        val start = timeMs; val began = withFrameNanos { it }
         var lastFrame = began
         while (ownsClock()) {
             val now = withFrameNanos { it }; currentCoroutineContext().ensureActive()
@@ -85,17 +92,18 @@ private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Bo
             // 120 Hz display cannot drive the interop view at 120 updates per second.
             if (!RideTrackPolicy.publishDue(now, lastFrame)) continue
             lastFrame = now
-            cursor = RideTrackPolicy.advance(start, now - began, capturedRate, track.endMs)
-            if (cursor >= track.endMs) { playing = false; break }
+            val next = RideTrackPolicy.advance(start, now - began, capturedRate, track.endMs)
+            cursor = next
+            if (next >= track.endMs) { playing = false; break }
         }
     }
-    val frame = RideTrackPolicy.frame(track, cursor)
+    val frame = RideTrackPolicy.frame(track, timeMs)
     val mapHost = LocalHistoryHostPort.current; val identity = state.historyIdentity()
     val points = remember(track) { track.samples.map { HistoryMapPoint(it.latitude, it.longitude, it.gapBefore, it.speedKmh) } }
-    val playhead = frame?.takeUnless { it.missing }?.let { HistoryMapPoint(RideTrackPolicy.latitude(it.y!!), RideTrackPolicy.longitude(it.x!!), speedKmh = it.speedKmh) }
+    val playhead = frame?.mapPlayhead()
     val clockSecond = frame?.timeMs?.div(1000L)
     val clockText = remember(clockSecond) { clockSecond?.let { formatHomeLocalDateTime(it * 1000L, "HH:mm:ss") } ?: "—" }
-    val progress = if (track.durationMs > 0) ((cursor - track.startMs).toDouble() / track.durationMs).toFloat() else 0f
+    val progress = if (track.durationMs > 0) ((timeMs - track.startMs).toDouble() / track.durationMs).toFloat() else 0f
     fun command(action: String) { viewportAction = action; viewportActionId++ }
     CouiPageScaffold(stringResource(Res.string.android_ride_track_title), modifier.fillMaxSize(), onBack = onBack, topBarStyle = CouiTopBarStyle.Small) { page ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(page.contentPadding)) {
@@ -130,12 +138,12 @@ private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Bo
                             AndroidRideTrackMetric(stringResource(Res.string.android_ride_track_latitude), frame?.y?.let { trackCoordinate(RideTrackPolicy.latitude(it)) } ?: "—", Modifier.weight(1f))
                         }
                         SliderPreference(value = progress, onValueChange = { if (active && track.playable) { epoch++; playing = false; cursor = RideTrackPolicy.seek(track, it) } },
-                            title = stringResource(Res.string.android_ride_track_progress), valueText = trackElapsed(cursor - track.startMs) + " / " + trackElapsed(track.durationMs),
+                            title = stringResource(Res.string.android_ride_track_progress), valueText = trackElapsed(timeMs - track.startMs) + " / " + trackElapsed(track.durationMs),
                             valueRange = 0f..1f, enabled = active && track.playable)
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             AndroidRideTrackButton(stringResource(Res.string.android_ride_track_restart), onClick = { epoch++; cursor = track.startMs; playing = true }, modifier = Modifier.weight(1f), enabled = active && track.playable)
                             AndroidRideTrackButton(stringResource(if (playing) Res.string.android_ride_track_pause else Res.string.android_ride_track_play), onClick = {
-                                epoch++; if (!playing && cursor >= track.endMs) cursor = track.startMs; playing = !playing
+                                epoch++; if (!playing && timeMs >= track.endMs) cursor = track.startMs; playing = !playing
                             }, modifier = Modifier.weight(1.35f), enabled = active && track.playable, primary = true)
                             Box(Modifier.weight(1f)) {
                                 CouiOverlayLifetime {
@@ -164,6 +172,12 @@ private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Bo
             })
         }
     }
+}
+
+internal fun RideTrackFrame.mapPlayhead(): HistoryMapPoint? {
+    val latitude = RideTrackPolicy.latitude(y ?: return null)
+    val longitude = RideTrackPolicy.longitude(x ?: return null)
+    return HistoryMapPoint(latitude, longitude, speedKmh = speedKmh)
 }
 
 // Native reference: CouiRideTrackPlayer.kt:197-198; keep the same adaptive panel bounds.

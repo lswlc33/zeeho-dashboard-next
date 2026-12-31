@@ -18,6 +18,25 @@ public data class SystemSurfacesResult(val ok: Boolean, val code: String)
 public data class PendingSurfaceAction(val id: String, val action: String, val ownerID: String, val createdAt: Long) {
     override fun toString(): String = "PendingSurfaceAction(action=$action,redacted)"
 }
+@kotlinx.serialization.Serializable
+public data class SystemSurfaceDesign(
+    val smallStyle: String = "garage",
+    val mediumStyle: String = "garage",
+    val largeStyle: String = "digital",
+    val tripKm: Int = 0,
+    val reserveKm: Int = 10,
+    val showArt: Boolean = true,
+    val lockPrivacy: Boolean = false,
+    val autoCompact: Boolean = true,
+    val showReceipt: Boolean = true,
+    val liveGauge: Boolean = false,
+    val accent: String = "auto",
+) {
+    val targetKm: Int? get() = if (tripKm == 0) null else tripKm + reserveKm
+}
+
+private val designJson = Json { encodeDefaults = true }
+
 public data class SystemSurfacesState(
     val supported: Boolean = false, val loaded: Boolean = false,
     val enabled: Boolean = false, val backgroundRefresh: Boolean = false,
@@ -33,6 +52,7 @@ public data class SystemSurfacesState(
     val mediumChargingStats: List<String> = emptyList(),
     /** 灵动岛紧凑态左右两个数值指标 id。 */
     val compactLeading: String = "soc", val compactTrailing: String = "range",
+    val design: SystemSurfaceDesign = SystemSurfaceDesign(),
     val busy: Boolean = false, val errorCode: String = "", val statusCode: String = "",
     val keepAliveMode: String = "off",
     val keepAliveActive: Boolean = false,
@@ -42,6 +62,7 @@ public data class SystemSurfacesState(
     val liveActivityAuthorized: Boolean = true,
     val liveActivityOutcome: String = "",
     val liveActivityGeneration: Long = -1,
+    val lastSyncAt: Long? = null,
     val appGroupAvailable: Boolean = true,
 )
 
@@ -60,6 +81,8 @@ public class SystemSurfacesController(
     public val state: StateFlow<SystemSurfacesState> = mutableState.asStateFlow()
     private val mutablePending = MutableStateFlow<AppControlTicket?>(null)
     public val pendingControl: StateFlow<AppControlTicket?> = mutablePending.asStateFlow()
+    private val chargeHistory = MutableStateFlow<PendingSurfaceAction?>(null)
+    public val pendingChargeHistory: StateFlow<PendingSurfaceAction?> = chargeHistory.asStateFlow()
     private var job: Job? = null
     private var identity: Frame? = null
     private var scopeID = ""
@@ -122,6 +145,8 @@ public class SystemSurfacesController(
             else settings.fields("mediumChargingStats")
         val compactLeading=(settings["compactLeading"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in compactFields } ?: "soc"
         val compactTrailing=(settings["compactTrailing"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in compactFields } ?: "range"
+        val design = settings["design"]?.let { designJson.decodeFromJsonElement<SystemSurfaceDesign>(it) }
+            ?: SystemSurfaceDesign(autoCompact = compactLeading == "soc" && compactTrailing == "range")
         val dark=(settings["darkMode"] as? JsonPrimitive)?.intOrNull ?: -1
         if (dark !in -1..1 || stats.size>6 || stats.distinct().size!=stats.size || stats.any { it !in statFields } ||
             mediumStats.size>2 || mediumStats.distinct().size!=mediumStats.size || mediumStats.any { it !in statFields } ||
@@ -133,7 +158,7 @@ public class SystemSurfacesController(
             showName=settings.flag("showName",true),showTime=settings.flag("showTime",true),darkMode=dark,
             stats=stats,statsHidden=settings.flag("statsHidden"),mediumStats=mediumStats,chargingStats=chargingStats,
             mediumChargingStats=mediumChargingStats,
-            compactLeading=compactLeading,compactTrailing=compactTrailing,
+            compactLeading=compactLeading,compactTrailing=compactTrailing,design=design,
             keepAliveMode=c.text("keepAliveMode").takeIf { it in keepAliveModes } ?: "off")
         val runtime = reply["runtime"] as? JsonObject
         mutableState.value = if (runtime != null) updated.withRuntime(runtime) else updated
@@ -150,6 +175,7 @@ public class SystemSurfacesController(
             keepAliveStatus = runtime.text("keepAliveStatus").takeIf { it in keepAliveStatuses } ?: "system_error",
             keepAliveError = runtime.text("keepAliveError"), locationAuth = runtime.text("locationAuth"),
             liveActivityAuthorized = runtime.flag("liveActivityAuthorized"),
+            lastSyncAt = (runtime["lastSyncAt"] as? JsonPrimitive)?.longOrNull,
             liveActivityGeneration = generation,
             liveActivityOutcome = if (generation == liveActivityGeneration && outcome == "queued" &&
                 liveActivityOutcome.isNotEmpty() && liveActivityOutcome != "queued") liveActivityOutcome else outcome,
@@ -182,6 +208,7 @@ public class SystemSurfacesController(
     private suspend fun transition(f: Frame?) {
         if (attached && identity == f) return
         mutablePending.value = null
+        chargeHistory.value = null
         consumed.clear()
         // Only adopt a cold-start receipt after checking both account/vehicle hashes and its scope.
         if (!attached && f != null) {
@@ -227,7 +254,8 @@ public class SystemSurfacesController(
     }
     public suspend fun synchronize(): SystemSurfacesResult = transact { f ->
         if (syncWidgetsByDefault && f != null && state.value.appGroupAvailable && repository.state.value.status != null) {
-            publish(f, state.value.copy(enabled = true, backgroundRefresh = true, statsHidden = false), approved = true)
+            val background = !state.value.enabled || state.value.backgroundRefresh
+            publish(f, state.value.copy(enabled = true, backgroundRefresh = background), approved = background)
         } else if (state.value.enabled) {
             publish(f,state.value)
         }
@@ -254,7 +282,8 @@ public class SystemSurfacesController(
         compactLeading: String? = null, compactTrailing: String? = null,
         chargingStats: List<String>? = null, mediumStats: List<String>? = null,
         mediumChargingStats: List<String>? = null, expectedAccountEpoch: Long? = null,
-        expectedVehicleEpoch: Long? = null): SystemSurfacesResult = transact(expectedAccountEpoch, expectedVehicleEpoch) { f ->
+        expectedVehicleEpoch: Long? = null, design: SystemSurfaceDesign? = null
+    ): SystemSurfacesResult = transact(expectedAccountEpoch, expectedVehicleEpoch) { f ->
         val compactLead = compactLeading ?: state.value.compactLeading
         val compactTrail = compactTrailing ?: state.value.compactTrailing
         val charging = chargingStats?.toList() ?: state.value.chargingStats
@@ -268,7 +297,7 @@ public class SystemSurfacesController(
             compactLead !in compactFields || compactTrail !in compactFields) failure("INVALID_SETTINGS")
         publish(f,state.value.copy(liveVehicle=liveVehicle,liveCharging=liveCharging,showName=showName,
             showTime=showTime,darkMode=darkMode,stats=stats.toList(),statsHidden=statsHidden,
-            compactLeading=compactLead,compactTrailing=compactTrail,
+            compactLeading=compactLead,compactTrailing=compactTrail,design=design ?: state.value.design,
             mediumStats=medium,chargingStats=charging,mediumChargingStats=mediumCharging))
     }
     public suspend fun setBackgroundRefresh(enabled: Boolean, credentialApproved: Boolean = false,
@@ -329,6 +358,7 @@ public class SystemSurfacesController(
             put("chargingStats",JsonArray(s.chargingStats.map(::JsonPrimitive)))
             put("mediumChargingStats",JsonArray(s.mediumChargingStats.map(::JsonPrimitive)))
             put("compactLeading",s.compactLeading); put("compactTrailing",s.compactTrailing)
+            put("design", designJson.encodeToJsonElement(s.design))
         })
     }
     private fun snapshot(f: Frame): JsonObject {
@@ -340,6 +370,45 @@ public class SystemSurfacesController(
             put("vehicle",SurfaceSnapshotSanitizer.vehicle(s,at,now))
         }
     }
+    /** Display-only samples: never publish coordinates, renew the vehicle snapshot or write credentials. */
+    public suspend fun publishGauge(identity: AppFeatureIdentity, session: String, source: String,
+        speedKph: Double, updatedAt: Long) {
+        if (!state.value.design.liveGauge || appPlatform.nowMillis() - updatedAt !in -1_000L..<10_000L) return
+        gaugeEvent(identity, session, buildJsonObject {
+            put("source", source); put("speedKph", speedKph); put("updatedAt", updatedAt)
+        })
+    }
+
+    public suspend fun stopGauge(identity: AppFeatureIdentity, session: String) = gaugeEvent(identity, session, null)
+
+    private suspend fun gaugeEvent(expected: AppFeatureIdentity, session: String, sample: JsonObject?) {
+        mutex.withLock {
+            val currentFrame = frame() ?: return
+            if (currentFrame != identity || !state.value.enabled || !repository.featureIdentityCurrent(expected)) return
+            if (sample != null && !state.value.design.liveGauge) return
+            try {
+                val reply = call(buildJsonObject {
+                    put("ownerID", ownerID(currentFrame)); put("gaugeSession", session)
+                    if (sample != null) put("gauge", sample)
+                }, currentFrame)
+                val runtime = reply["runtime"] as? JsonObject ?: return
+                mutableState.value = state.value.withRuntime(runtime)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (current(currentFrame)) mutableState.value = state.value.copy(
+                    errorCode = (error as? AppFailure)?.code ?: "SURFACE_HOST_ERROR")
+            }
+        }
+    }
+
+    public fun takeChargeHistory(request: PendingSurfaceAction): Boolean {
+        if (!chargeHistory.compareAndSet(request, null)) return false
+        val f = frame() ?: return false
+        return state.value.enabled && identity == f && request.ownerID == ownerID(f) &&
+            appPlatform.nowMillis() - request.createdAt in 0L..<120_000L
+    }
+
     /** Mailbox only prepares a one-use repository ticket. Only the application's confirmation UI may send it. */
     public suspend fun consumePendingAction(): PendingSurfaceAction? = actionMutex.withLock {
         consumeActionLocked()
@@ -372,11 +441,17 @@ public class SystemSurfacesController(
             val f=frame() ?: return null
             val expires=(json["expiresAt"] as? JsonPrimitive)?.longOrNull ?: return null
             val now=appPlatform.nowMillis()
-            if (identity!=f || json.text("ownerID")!=ownerID(f) || (json["requiresConfirmation"] as? JsonPrimitive)?.booleanOrNull!=true ||
+            val navigation = action == "charge_history"
+            if (identity!=f || json.text("ownerID")!=ownerID(f) ||
+                (json["requiresConfirmation"] as? JsonPrimitive)?.booleanOrNull != !navigation ||
                 id.isBlank() || id.length>128 || consumed.contains(id) || created>now+30_000 || created<now-120_000 || expires<=now || expires>created+120_000) return null
             if (consumed.size>=256) return null
             consumed+=id
             val result=PendingSurfaceAction(id,action,json.text("ownerID"),created)
+            if (navigation) {
+                chargeHistory.value = result
+                return result
+            }
             if (action=="refresh") { refresh(); return result }
             if (action !in setOf("horn","seat","loud")) failure("SURFACE_ACTION_UNSUPPORTED")
             val ticket=repository.prepareControl(action)
@@ -391,7 +466,7 @@ public class SystemSurfacesController(
         public val keepAliveModes: Set<String> = setOf("off", "charging", "always")
         public val keepAliveStatuses: Set<String> = setOf("off", "permission_required", "waiting_for_charge", "running", "system_error")
         public val statFields: Set<String> = setOf("today","last","duration","total","soc","range","voltage","current","power","chargeState","fullAt","charged","tireFront","tireRear","tirePair","tireTempFront","tireTempRear","integral","unread")
-        /** 紧凑态只放纯数值指标（不带单位/状态文案）。 */
+        /** 两侧自定义指标仅允许单个数值；单位由原生展示层提供。 */
         public val compactFields: Set<String> = statFields - setOf("chargeState","fullAt","charged","tirePair")
     }
 }

@@ -47,14 +47,14 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
         if (registered) registerBack { closeReplay.value() }
         onDispose { if (registered) registerBack(null) }
     }
-    val historyHost = LocalHistoryHostPort.current
+    val selection = remember(state.historyIdentity(), date, key) { mutableStateOf<Long?>(null) }
     val title = if (record == null) stringResource(Res.string.ride_parity_trip) else {
         val start = record.text("startTime"); val end = record.text("endTime")
         if (androidRideDate(start) == androidRideDate(end)) androidRideClock(start) + " – " + androidRideClock(end) else start + " – " + end
     }
     // The track map is opened by the rider explicitly, so the home map-visibility preference does not gate it.
     if (trackOpen && trackExpanded && record != null) {
-        AndroidRideTrackPage(record.text("trajectory"), state, onBack = { trackOpen = false; trackExpanded = false }, modifier)
+        AndroidRideTrackPage(record.text("trajectory"), state, selection, onBack = closeReplay.value, modifier = modifier)
         return
     }
     AndroidRideScaffold(title, state, onBack, modifier, feedback, showVehicleSubtitle = false) {
@@ -63,10 +63,17 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
             Triple(stringResource(Res.string.ride_parity_duration), androidRideMinutes(minutes), ""),
             Triple(stringResource(Res.string.ride_parity_max_speed), androidRideNumber(record?.number("maxSpeed")), "km/h"),
             Triple(stringResource(Res.string.ride_parity_average_speed), androidRideNumber(averageSpeed), "km/h"))) }
-        if (record == null) item("ride_missing") { AndroidRideNotice(stringResource(Res.string.ride_parity_no_trip)) }
+        if (record == null) item("ride_missing") {
+            if (load.loading) LoadingPlaceholder(height = 240.dp)
+            else AndroidRideNotice(stringResource(Res.string.ride_parity_no_trip))
+        }
         if (record != null) {
             item("ride_speed") { AndroidRideCard {
-                AndroidRideDualChart(stringResource(Res.string.ride_parity_speed_soc), speed, soc, stringResource(Res.string.ride_parity_speed), "km/h", stringResource(Res.string.ride_parity_soc), "%", bounds = bounds)
+                AndroidRideDualChart(
+                    stringResource(Res.string.ride_parity_speed_soc), speed, soc,
+                    stringResource(Res.string.ride_parity_speed), "km/h", stringResource(Res.string.ride_parity_soc), "%",
+                    bounds = bounds, cursor = selection,
+                )
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -89,7 +96,8 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
                     onClick = { trackOpen = false; trackExpanded = !trackExpanded }) } }
                 ExpandableGroupContent(expanded = trackExpanded) {
                     if (trackExpanded) {
-                        AndroidRideTripPreview(record.text("trajectory"), state, Modifier.fillMaxWidth().height(220.dp).clickable { trackOpen = true })
+                        AndroidRideTripPreview(record.text("trajectory"), state, selection.value,
+                            Modifier.fillMaxWidth().height(220.dp).clickable { trackOpen = true })
                         CardListGroup {
                             item { BasicComponent(summary = stringResource(Res.string.android_ride_track_hint), onClick = { trackOpen = true }) }
                             item { BasicComponent(title = stringResource(Res.string.ride_parity_start), summary = androidRideTripPlaceLabel(record.text("startAddr"))) }
@@ -100,7 +108,21 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
             } }
             item("ride_more") { AndroidRideFold(stringResource(Res.string.ride_parity_more_stats)) {
                 AndroidRideDrivingStatsOneRow(listOf(record))
+                RideDrivingAnalysis(record, speed, if (span.error || span.loading) emptyList() else soc, bounds)
             } }
+            if (!load.loading && !load.error) item("ride_poster") {
+                key(state.historyIdentity(), date, rawKey) {
+                    RidePosterCard(stringResource(Res.string.ride_poster_title)) {
+                        remember(record, bounds, speed) {
+                            RidePosterStats(date, miles, minutes, record.number("maxSpeed"),
+                                RidePosterSeries.Trip(
+                                    ridePosterInterval(record.text("startTime"), record.text("endTime"), bounds),
+                                    androidRideChartWindowRows(speed, bounds),
+                                ), record.number("greenContribution")?.takeIf { it >= 0 })
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -123,29 +145,46 @@ internal fun androidRideTripPlaceLabel(raw: String?): String {
 /** Parsing scalar speed/time never inspects coordinates or requests location content. */
 internal fun androidRideUiSpeed(row: JsonObject?): List<AndroidRidePoint> {
     var gap = false
+    var previousTime: Long? = null
     return buildList {
         row?.text("trajectory").orEmpty().splitToSequence('&').take(100_000).forEach { raw ->
             val fields = raw.split(',', limit = 6); val time = androidRideRecordedMillis(fields.getOrNull(3))
-            if (time == null) { gap = true; return@forEach }
+            val previous = previousTime
+            if (time == null || (previous != null && time <= previous)) { gap = true; return@forEach }
+            previousTime = time
             val speed = fields.getOrNull(2)?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..250.0 }
-            add(AndroidRidePoint(time, speed, gapBefore = gap)); gap = false
+            add(AndroidRidePoint(time, speed, gapBefore = gap ||
+                (previous != null && time - previous > RideTrackPolicy.MAX_INTERPOLATION_MS)))
+            gap = false
         }
     }.let { androidRideChartRows(it, 0.0, 250.0) }
 }
 
 @Composable
-private fun AndroidRideTripPreview(trajectory: String, state: AppState, modifier: Modifier = Modifier) {
+private fun AndroidRideTripPreview(
+    trajectory: String, state: AppState, selectedMs: Long?, modifier: Modifier = Modifier,
+) {
     val identity = state.historyIdentity(); val host = LocalHistoryHostPort.current
+    val repository = LocalAndroidRideRepository.current
+    if (identity == null || repository?.featureIdentityCurrent(identity) == false) return
     var parsed by remember(trajectory, identity) { mutableStateOf<RideTrack?>(null) }
     LaunchedEffect(trajectory, identity) {
-        parsed = withContext(Dispatchers.Default) { val context = currentCoroutineContext(); RideTrackPolicy.parse(trajectory) { context.ensureActive() } }
+        val track = withContext(Dispatchers.Default) { val context = currentCoroutineContext(); RideTrackPolicy.parse(trajectory) { context.ensureActive() } }
+        if (repository?.featureIdentityCurrent(identity) != false) parsed = track
     }
     val track = parsed
     Box(modifier) {
-        if (track != null && host != null && identity != null) {
-            val points = remember(track) { track.samples.map { HistoryMapPoint(it.latitude, it.longitude, it.gapBefore, it.speedKmh) } }
-            host.MapSurface(HistoryMapRequest(identity, visible = true, rideVisible = true, track = points, interactive = false), Modifier.fillMaxSize())
-        } else if (track != null) AndroidRideTrackOffline(track, modifier = Modifier.fillMaxSize())
-        else CircularProgressIndicator()
+        if (track == null) {
+            CircularProgressIndicator()
+            return@Box
+        }
+        val playhead = RideTrackPolicy.selectedFrame(track, selectedMs)?.mapPlayhead()
+        if (host == null) {
+            AndroidRideTrackOffline(track, playhead, modifier = Modifier.fillMaxSize())
+            return@Box
+        }
+        val points = remember(track) { track.samples.map { HistoryMapPoint(it.latitude, it.longitude, it.gapBefore, it.speedKmh) } }
+        host.MapSurface(HistoryMapRequest(identity, visible = true, rideVisible = true,
+            track = points, interactive = false, playhead = playhead), Modifier.fillMaxSize())
     }
 }

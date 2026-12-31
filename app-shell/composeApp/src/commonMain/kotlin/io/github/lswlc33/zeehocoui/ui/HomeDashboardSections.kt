@@ -1,6 +1,14 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package io.github.lswlc33.zeehocoui.ui.home
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -10,12 +18,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -126,6 +137,12 @@ fun HomeDashboardHero(
     tireBackground: @Composable (Modifier) -> Modifier = { it.tireBubbleChip() },
 ) {
     val fontScale = LocalDensity.current.fontScale
+    val artworkEntry = remember(model.vehicle.identity, model.vehicle.accountEpoch, model.vehicle.vehicleEpoch) { Animatable(0f) }
+    LaunchedEffect(artworkEntry) { artworkEntry.animateTo(1f, tween(440, easing = FastOutSlowInEasing)) }
+    val frontTireVisible = remember(model.vehicle.identity, model.vehicle.vehicleEpoch) { MutableTransitionState(false) }
+    val rearTireVisible = remember(model.vehicle.identity, model.vehicle.vehicleEpoch) { MutableTransitionState(false) }
+    LaunchedEffect(model.vehicle.identity, model.vehicle.vehicleEpoch, model.frontTire != null) { frontTireVisible.targetState = model.frontTire != null }
+    LaunchedEffect(model.vehicle.identity, model.vehicle.vehicleEpoch, model.rearTire != null) { rearTireVisible.targetState = model.rearTire != null }
     val layout = HomeDashboardLayout.hero(model.frontTire != null || model.rearTire != null, fontScale)
     val stageHeight = maxOf(heroStageHeight, layout.stageHeight.dp + 4.dp)
     HomeVehicleHeroCard(model.vehicle, modifier = modifier, hideSeatStatus = model.hideSeatStatus,
@@ -134,19 +151,25 @@ fun HomeDashboardHero(
         readoutHeight = layout.readoutHeight.dp, contentGap = layout.contentGap.dp, surface = surface,
         tireStrip = {
             model.frontTire?.let { reading ->
-                Box(Modifier.align(Alignment.CenterStart)) {
+                AnimatedVisibility(visibleState = frontTireVisible, modifier = Modifier.align(Alignment.CenterStart),
+                    enter = fadeIn(tween(360, delayMillis = 80)) + slideInVertically(tween(360, delayMillis = 80)) { it / 3 }) {
                     HomeDashboardTireBubble(reading, Modifier, actions.onTire, tireBackground, compact = true)
                 }
             }
             model.rearTire?.let { reading ->
-                Box(Modifier.align(Alignment.CenterEnd)) {
+                AnimatedVisibility(visibleState = rearTireVisible, modifier = Modifier.align(Alignment.CenterEnd),
+                    enter = fadeIn(tween(360, delayMillis = 140)) + slideInVertically(tween(360, delayMillis = 140)) { it / 3 }) {
                     HomeDashboardTireBubble(reading, Modifier, actions.onTire, tireBackground, compact = true)
                 }
             }
         }) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(stageHeight).clipToBounds()) {
             BoxWithConstraints(Modifier.align(Alignment.Center).height(stageHeight)
-                .fillMaxWidth(HomeDashboardLayout.artWidthFraction(maxWidth.value, fontScale)),
+                .fillMaxWidth(HomeDashboardLayout.artWidthFraction(maxWidth.value, fontScale))
+                .graphicsLayer {
+                    alpha = 0.66f + 0.34f * artworkEntry.value
+                    translationY = 30.dp.toPx() * (1f - artworkEntry.value)
+                },
                 contentAlignment = Alignment.Center) {
                 heroArt()
             }
@@ -282,7 +305,7 @@ fun HomeDashboardLocationCard(
                     color = if (model.nearbyPresent) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
                     maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
-            if (model.vehicle.locationVisible) {
+            AnimatedVisibility(visible = model.vehicle.locationVisible, enter = fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 5 }, exit = ExitTransition.None) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(HomeDashboardLayout.locationTextGap.dp)) {
                     HomeDashboardTrailingAddress(model.locationText)
                     Text(model.locationMeta?.takeIf { it.isNotBlank() } ?: " ",

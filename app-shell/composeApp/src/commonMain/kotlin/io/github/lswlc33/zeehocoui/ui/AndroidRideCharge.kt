@@ -16,19 +16,23 @@ import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.stringResource
+import kotlin.time.Clock
+
+private val chargeReadRequests = listOf(AndroidRideRequest("battery_info", "battery_info"), AndroidRideRequest("vehicle_home", "vehicle_home"))
 
 /** Standalone records page. The Home current-charge entry uses HomeChargePanels below. */
 @Composable
 internal fun AndroidRideChargePage(source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier, initialSession: String = "") {
-    val load = rememberAndroidRideLoad(source, range = "30d", includeAnalysis = true)
+    val load = rememberAndroidRideLoad(source, chargeReadRequests, range = "30d", includeAnalysis = true)
     val sessions = androidRideUiSessions(load.state)
     val ended = sessions?.filter { it.text("ended") != "false" }
-    var selectedKey by remember { mutableStateOf(initialSession.takeIf { it.isNotBlank() }) }
+    var selectedKey by remember(source.historyIdentity()) { mutableStateOf(initialSession.takeIf { it.isNotBlank() }) }
     val selected = batteryChargeSelected(sessions, selectedKey)
     AndroidRideScaffold(stringResource(Res.string.bsh_records), load.state, onBack, modifier, rememberAndroidRideFeedback(load), overlays = {
         CouiBottomSheet(show = selectedKey != null, title = stringResource(Res.string.battery_parity_session),
             onDismiss = { selectedKey = null }, startAction = { BatteryChargeBackToRecords { selectedKey = null } }) {
-            if (selected != null) BatteryChargeSessionContent(selected)
+            if (load.loading) LoadingPlaceholder(height = 240.dp)
+            else if (selected != null) BatteryChargeSessionContent(selected, load.state)
             else BasicComponent(summary = stringResource(Res.string.battery_parity_missing_session))
         }
     }) {
@@ -60,8 +64,7 @@ internal fun HomeChargePanels(repository: AppRepository, source: AppState, show:
         LaunchedEffect(show) { if (show) pendingRecords = false }
         var cached by remember { mutableStateOf(source) }
         CompositionLocalProvider(LocalAndroidRideRepository provides repository) {
-            val load = if (show || records || pendingRecords) rememberAndroidRideLoad(source,
-                listOf(AndroidRideRequest("battery_info", "battery_info"), AndroidRideRequest("vehicle_home", "vehicle_home")),
+            val load = if (show || records || pendingRecords) rememberAndroidRideLoad(source, chargeReadRequests,
                 range = "30d", includeAnalysis = true) else null
             if (load != null) SideEffect { cached = load.state }
             val state = load?.state ?: cached
@@ -79,7 +82,7 @@ internal fun HomeChargePanels(repository: AppRepository, source: AppState, show:
                     }
                 }
             }
-            BatteryChargeHistoryPanel(sessions, load?.loading == true, load?.error == true, records || show && initialRecords) {
+            BatteryChargeHistoryPanel(state, sessions, load?.loading == true, load?.error == true, records || show && initialRecords) {
                 records = false
                 if (show && initialRecords) onDismiss()
             }
@@ -88,7 +91,7 @@ internal fun HomeChargePanels(repository: AppRepository, source: AppState, show:
 }
 
 @Composable
-private fun BatteryChargeHistoryPanel(sessions: List<JsonObject>?, loading: Boolean, error: Boolean, show: Boolean, onDismiss: () -> Unit) {
+private fun BatteryChargeHistoryPanel(state: AppState, sessions: List<JsonObject>?, loading: Boolean, error: Boolean, show: Boolean, onDismiss: () -> Unit) {
     var selectedKey by remember(show) { mutableStateOf<String?>(null) }
     val selected = batteryChargeSelected(sessions, selectedKey)
     CouiBottomSheet(show = show, title = stringResource(if (selectedKey == null) Res.string.bsh_records else Res.string.battery_parity_session),
@@ -97,7 +100,7 @@ private fun BatteryChargeHistoryPanel(sessions: List<JsonObject>?, loading: Bool
         if (selectedKey == null) BatteryChargeRecords(sessions, loading, error) { selectedKey = androidRideSessionKey(it) }
         else {
             key(selectedKey) {
-                if (selected != null) BatteryChargeSessionContent(selected)
+                if (selected != null) BatteryChargeSessionContent(selected, state)
                 else BasicComponent(summary = stringResource(Res.string.battery_parity_missing_session))
             }
         }
@@ -115,6 +118,10 @@ private fun BatteryChargeBackToRecords(onBack: () -> Unit) {
 @Composable
 private fun BatteryChargeRecords(sessions: List<JsonObject>?, loading: Boolean, error: Boolean, onOpen: (JsonObject) -> Unit) {
     val visible = batteryChargeVisibleSessions(sessions)
+    if (loading) {
+        LoadingPlaceholder(height = 160.dp)
+        return
+    }
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) { CardListGroup {
         if (visible.isEmpty()) item { BasicComponent(summary = stringResource(when {
             loading -> Res.string.bsh_loading
@@ -198,7 +205,7 @@ internal fun batteryChargeEnergySummary(energy: BatteryChargeEnergy): String {
 }
 
 @Composable
-private fun BatteryChargeSessionContent(session: JsonObject) {
+private fun BatteryChargeSessionContent(session: JsonObject, state: AppState) {
     val energy = batteryChargeEnergy(session)
     val points = session["pts"] as? JsonArray
     val first = points?.firstOrNull() as? JsonObject; val last = points?.lastOrNull() as? JsonObject
@@ -220,7 +227,27 @@ private fun BatteryChargeSessionContent(session: JsonObject) {
         if (energy.observedMinutes != null) Text(stringResource(Res.string.battery_parity_coverage,
             androidRideMinutes(energy.observedMinutes), androidRideMinutes(energy.missingMinutes)), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
     }
+    if (session.text("ended") == "true") BatteryCard {
+        val history = androidRideReply(state, "charge_history")?.obj()
+        BatteryChargeUsageStats(batteryChargeUsage(history, session, state, Clock.System.now().toEpochMilliseconds()))
+    }
     BatteryChargeCurve(session)
+}
+
+@Composable
+internal fun BatteryChargeUsageStats(usage: BatteryChargeUsage?) {
+    BatteryHeading(stringResource(Res.string.ride_charge_usage_title))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        BatteryStat(stringResource(Res.string.ride_charge_usage_distance), batteryNumberText(usage?.distanceKm), "km", Modifier.weight(1f))
+        BatteryStat(stringResource(Res.string.ride_charge_usage_soc), batteryNumberText(usage?.usedPoints),
+            stringResource(Res.string.ride_charge_usage_point_unit), Modifier.weight(1f))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        BatteryStat(stringResource(Res.string.ride_charge_usage_per_ten), batteryNumberText(usage?.kmPerTenPoints),
+            "km", Modifier.weight(1f), tooltip = stringResource(Res.string.ride_charge_usage_per_ten_hint))
+        BatteryStat(stringResource(Res.string.ride_charge_usage_elapsed), batteryDuration(usage?.elapsedMs?.div(60_000.0)),
+            modifier = Modifier.weight(1f))
+    }
 }
 
 @Composable

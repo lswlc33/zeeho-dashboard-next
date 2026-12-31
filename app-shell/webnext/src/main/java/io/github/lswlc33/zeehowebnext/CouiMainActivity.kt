@@ -19,6 +19,8 @@ import io.github.lswlc33.zeehocoui.data.AppFailure
 import io.github.lswlc33.zeehocoui.data.StartupTiming.Stage
 import io.github.lswlc33.zeehocoui.ui.LocalStartupTiming
 import io.github.lswlc33.zeehocoui.ui.LocalHistoryHostPort
+import io.github.lswlc33.zeehocoui.ui.LocalRidePosterShare
+import io.github.lswlc33.zeehocoui.ui.RidePosterShare
 import io.github.lswlc33.zeehocoui.ui.ZeehoCouiApp
 import kotlinx.coroutines.*
 
@@ -138,6 +140,7 @@ class CouiMainActivity : ComponentActivity() {
                 LocalVehicleSettingsPlatformPort provides vehicleSettings,
                 LocalSystemHostPort provides systemHost,
                 LocalHistoryHostPort provides history,
+                LocalRidePosterShare provides remember { RidePosterShare { shareRidePoster(it) } },
             ) {
                 ZeehoCouiApp(
                     repository = runtime.repository,

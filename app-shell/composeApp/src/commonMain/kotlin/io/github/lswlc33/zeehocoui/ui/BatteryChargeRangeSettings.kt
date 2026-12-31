@@ -70,7 +70,7 @@ internal fun BatteryChargeRangeSettings(show: Boolean, identity: AppFeatureIdent
             finally { if (active.value && repository.featureIdentityCurrent(capture)) saving = false }
         }
     }
-    if (loading) LoadingPlaceholder(height = 96.dp)
+    if (loading && data == null) LoadingPlaceholder(height = 96.dp)
     else Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) { CardListGroup {
         if (data == null && !loading) item { BasicComponent(title = stringResource(Res.string.battery_parity_range_source),
             summary = stringResource(Res.string.battery_parity_range_unavailable)) }

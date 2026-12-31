@@ -52,10 +52,10 @@ internal class SyntheticSurfaceRepo {
         repository.load();repository.refresh()
         return controller().also { it.synchronize();it.setEnabled(true) }
     }
-    fun command(action: String, id: String="synthetic_command"): String=buildJsonObject {
+    fun command(action: String, id: String="synthetic_command", requiresConfirmation: Boolean = true): String=buildJsonObject {
         val value=host.owner!!
         put("id",id);put("action",action)
         put("ownerID",value.getValue("accountVINHash").jsonPrimitive.content+"."+value.getValue("scopeID").jsonPrimitive.content)
-        put("createdAt",clock.now);put("expiresAt",clock.now+120_000);put("requiresConfirmation",true)
+        put("createdAt",clock.now);put("expiresAt",clock.now+120_000);put("requiresConfirmation",requiresConfirmation)
     }.toString()
 }

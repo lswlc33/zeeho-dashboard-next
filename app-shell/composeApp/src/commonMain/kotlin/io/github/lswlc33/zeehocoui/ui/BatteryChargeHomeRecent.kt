@@ -72,7 +72,7 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
     val dayText = range?.daysSinceCharge?.let { days ->
         if (days == 0) stringResource(Res.string.battery_recent_less_day) else stringResource(Res.string.battery_recent_days, days)
     }
-    val short = listOfNotNull(dayText, range?.drivenKm?.let { batteryNumberText(it, 1) + " km" }).joinToString(" · ")
+    val short = dayText.orEmpty()
     MediaHomeSurfaceCard(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         Column {
             BasicComponent(title = stringResource(Res.string.battery_recent_title),
@@ -88,13 +88,14 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
                 val last = (detail?.chargeHistory?.get("sessions") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
                     .filter { it.text("ended") != "false" }.maxByOrNull { androidRideMillis(it.text("to")) ?: 0L }?.takeIf { row ->
                         val from = androidRideMillis(row.text("from")); val to = androidRideMillis(row.text("to"))
-                        (row["pts"] as? JsonArray)?.size?.let { it >= 2 } == true && from != null && to != null && to > from && to <= now
+                        row.text("hidden") != "true" && (row["pts"] as? JsonArray)?.size?.let { it >= 2 } == true && from != null && to != null && to > from && to <= now
                     }
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (last != null) {
                         BatteryHealthValues(detail?.takeIf { it.localAnalysisAvailable }?.analysis ?: BatteryAnalysis())
                         val energy = batteryChargeEnergy(last)
+                        val usage = batteryChargeUsage(detail?.chargeHistory, last, state, now).takeUnless { loading || failed }
                         val snapshot = range
                         val remaining = snapshot?.remainingKm
                         val depleted = snapshot?.depleted == true; val reserve = snapshot?.lowReserve == true
@@ -108,15 +109,6 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
                             energy.kwh?.let { add(Triple(stringResource(energy.labelResource()), batteryChargeKwhText(it), "kWh")) }
                             androidRideSessionMinutes(last)?.takeIf { it > 0 }?.let { add(Triple(stringResource(Res.string.bsh_duration), androidRideMinutes(it), "")) }
                             dayText?.let { add(Triple(stringResource(Res.string.battery_recent_since), it, "")) }
-                            snapshot?.drivenKm?.let { add(Triple(stringResource(Res.string.battery_recent_driven), batteryNumberText(it, 1), "km")) }
-                            snapshot?.usedPercent?.let { add(Triple(stringResource(Res.string.battery_recent_used), batteryNumberText(it, 0), "%")) }
-                            snapshot?.kmPerTenPercent?.let { per10 ->
-                                add(Triple(stringResource(Res.string.battery_recent_per10, "10%"), batteryNumberText(per10, 1), "km"))
-                                val ah = detail?.takeIf { it.localAnalysisAvailable }?.analysis?.capacityAh?.takeIf { it.isFinite() && it > 0 }
-                                if (ah != null) {
-                                    add(Triple("每 Ah 续航", batteryNumberText(per10 * 10.0 / ah, 2), "km/Ah"))
-                                }
-                            }
                         }
                         cells.chunked(2).forEachIndexed { index, pair ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -125,6 +117,7 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
                                 if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
+                        BatteryChargeUsageStats(usage)
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (loading) CircularProgressIndicator(Modifier.size(20.dp))

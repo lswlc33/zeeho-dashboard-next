@@ -507,7 +507,8 @@ object CouiAmapRegeo {
             val point = projectionPoint(row.optString("location"))
             if (name.isBlank() || point == null) continue
             add(ProjectionNavPlace(row.optString("id").trim().ifBlank { "$prefix-$index" }, name,
-                row.optString("district").trim().ifBlank { row.optString("adname").trim() }.take(160), row.optString("address").trim().take(512), point))
+                row.optString("district").trim().ifBlank { row.optString("adname").trim() }.take(160), row.optString("address").trim().take(512),
+                point, projectionPlaceKind(row.optString("typecode"), row.optString("type"))))
         }
     }
 

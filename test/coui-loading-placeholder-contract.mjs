@@ -26,7 +26,7 @@ test('a loading spinner stands in for its content instead of stacking above it',
   const screens = [
     ['BatteryHistoryPage.kt', batteryHistory, 'if (state.loading) LoadingPlaceholder(height = 240.dp)'],
     ['AndroidRideCharge.kt', rideCharge, 'if (load?.loading == true) LoadingPlaceholder(height = 160.dp)'],
-    ['BatteryChargeRangeSettings.kt', rangeSettings, 'if (loading) LoadingPlaceholder(height = 96.dp)'],
+    ['BatteryChargeRangeSettings.kt', rangeSettings, 'if (loading && data == null) LoadingPlaceholder(height = 96.dp)'],
   ];
   for (const [name, source, expected] of screens) {
     assert.ok(source.includes(expected), name + ' swaps the spinner in for its content while loading');

@@ -51,7 +51,7 @@ internal fun AndroidDeviceTirePage(state: AppState?, onBack: () -> Unit, modifie
     var wheels by remember { mutableStateOf<List<AndroidDeviceTireWheel>?>(null) }
     LaunchedEffect(handle, selectedRange, refresh) {
         val page = handle ?: return@LaunchedEffect
-        busy = true; failed = false; wheels = null
+        busy = true; failed = false
         try {
             coroutineScope {
                 suspend fun read(id: String) = try { page.read(id) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
@@ -65,7 +65,7 @@ internal fun AndroidDeviceTirePage(state: AppState?, onBack: () -> Unit, modifie
                 }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (page.active()) { failed = true; wheels = null } }
+        catch (_: Exception) { if (page.active()) failed = true }
         finally { if (page.active()) busy = false }
     }
     val (pulling, pullRefresh) = rememberCouiPullRefresh(busy) { if (handle != null && !busy) refresh++ }

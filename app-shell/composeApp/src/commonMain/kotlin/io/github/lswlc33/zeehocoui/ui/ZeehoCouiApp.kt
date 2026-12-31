@@ -106,6 +106,16 @@ public fun ZeehoCouiApp(
         next.drop(common).forEach(stack::add)
     }
     fun openPath(path: String) = open(parseCouiRoute(path))
+    if (surfaces != null) {
+        val history by surfaces.pendingChargeHistory.collectAsState()
+        LaunchedEffect(history) {
+            val request = history ?: return@LaunchedEffect
+            if (surfaces.takeChargeHistory(request)) {
+                appSettingsModal = false
+                open(AppRoute.Charge)
+            }
+        }
+    }
     var hostBusy by remember { mutableStateOf(false) }
     var vehicleRequest by remember(hostRequest?.id) { mutableStateOf<PendingHostRequest?>(null) }
     val latestHostRequest by rememberUpdatedState(hostRequest)

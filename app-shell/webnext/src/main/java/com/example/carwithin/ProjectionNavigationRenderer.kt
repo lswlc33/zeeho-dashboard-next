@@ -185,8 +185,8 @@ internal class ProjectionNavigationRenderer(
         val margin = hud.inset
         val bottom = height - margin
         val right = margin + hud.cardWidth
-        drawGuidanceCard(canvas, RectF(margin, margin, right, margin + hud.guidanceHeight), scale, surface, foreground, accent)
-        drawTripCard(canvas, RectF(margin, bottom - hud.tripHeight, right, bottom), scale, surface, foreground, muted)
+        drawGuidanceCard(canvas, RectF(margin, margin, right, margin + hud.guidanceHeight), hud.cardScale, surface, foreground, accent)
+        drawTripCard(canvas, RectF(margin, bottom - hud.tripHeight, right, bottom), hud.cardScale, surface, foreground, muted)
         val radius = hud.speedSize / 2f
         val cx = width - margin - hud.controlWidth / 2f
         drawSpeedBubble(canvas, cx, margin + radius, radius, scale, surface, foreground, muted)
@@ -197,14 +197,14 @@ internal class ProjectionNavigationRenderer(
     }
 
     private fun drawGuidanceCard(canvas: Canvas, rect: RectF, scale: Float, surface: Int, foreground: Int, accent: Int) {
-        drawRoundedSurface(canvas, rect, hud.corner, surface, scale)
-        val left = rect.left + hud.inset
-        val end = rect.right - hud.inset
+        drawRoundedSurface(canvas, rect, hud.corner, surface, hud.scale)
+        val left = rect.left + hud.cardInset
+        val end = rect.right - hud.cardInset
         val iconSize = hud.leadingSize
         val cy = if (view.guidanceDistance.isEmpty()) rect.centerY() else rect.top + 61f * scale
         val showTurn = view.action != "Unknown"
         if (showTurn) drawManeuverIcon(canvas, left + iconSize / 2f, cy, iconSize, accent, view.action)
-        val textLeft = if (showTurn) left + iconSize + hud.inset else left
+        val textLeft = if (showTurn) left + iconSize + hud.cardInset else left
         if (view.guidanceDistance.isEmpty()) {
             drawLineText(canvas, view.guidanceTitle, textLeft, cy, end - textLeft, 45f * scale, foreground)
             return
@@ -214,9 +214,9 @@ internal class ProjectionNavigationRenderer(
     }
 
     private fun drawTripCard(canvas: Canvas, rect: RectF, scale: Float, surface: Int, foreground: Int, muted: Int) {
-        drawRoundedSurface(canvas, rect, hud.corner, surface, scale)
-        val left = rect.left + hud.inset
-        val space = rect.width() - 2f * hud.inset
+        drawRoundedSurface(canvas, rect, hud.corner, surface, hud.scale)
+        val left = rect.left + hud.cardInset
+        val space = rect.width() - 2f * hud.cardInset
         drawLineText(canvas, view.tripTitle, left, rect.top + 43f * scale, space, 46f * scale, foreground, 0.54f)
         drawLineText(canvas, view.tripDetail, left, rect.bottom - 36f * scale, space, 34f * scale, muted)
     }

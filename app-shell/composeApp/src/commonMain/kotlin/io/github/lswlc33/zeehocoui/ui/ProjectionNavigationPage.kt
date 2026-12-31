@@ -592,8 +592,8 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                         .size(hud.controlWidth.dp, hud.buttonSize.dp).clickable { mapOverview = !mapOverview; cameraActionId++ })
                     Box(Modifier.align(Alignment.BottomEnd).size(hud.controlWidth.dp, hud.buttonSize.dp)
                         .clickable { headingModeIndex = (headingModeIndex + 1) % headingModes.size; mapOverview = false; cameraActionId++ })
-                    Box(Modifier.align(Alignment.BottomStart).padding(start = hud.inset.dp, bottom = (hud.inset / 2f + (hud.tripHeight - 72f * hud.scale) / 2f).dp)
-                        .size(hud.leadingSize.dp, (72f * hud.scale).dp).clickable { fullscreen = false })
+                    Box(Modifier.align(Alignment.BottomStart).padding(start = hud.cardInset.dp)
+                        .size(hud.leadingSize.dp, hud.tripHeight.dp).clickable { fullscreen = false })
                 }
             }
         }
@@ -1072,12 +1072,12 @@ private fun ProjectionHudLine(
 private fun ProjectionHudGuidanceCard(
     texts: ProjectionHudTexts, hud: ProjectionHudLayout, foreground: Color, accent: Color, surface: Color, modifier: Modifier,
 ) {
-    val scale = hud.scale
+    val scale = hud.cardScale
     val shape = RoundedCornerShape(hud.corner.dp)
     Column(modifier.clip(shape).background(surface).border(hud.border.dp, foreground.copy(alpha = 0.13f), shape)
-        .padding(horizontal = hud.inset.dp, vertical = (hud.inset / 2f).dp)) {
+        .padding(horizontal = hud.cardInset.dp, vertical = (hud.cardInset / 2f).dp)) {
         Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(hud.inset.dp)) {
+            horizontalArrangement = Arrangement.spacedBy(hud.cardInset.dp)) {
             if (texts.maneuver != ProjectionManeuver.Unknown) {
                 ProjectionManeuverIcon(texts.maneuver, accent, Modifier.size(hud.leadingSize.dp))
             }
@@ -1096,12 +1096,12 @@ private fun ProjectionHudTripCard(
     texts: ProjectionHudTexts, hud: ProjectionHudLayout, foreground: Color, muted: Color, surface: Color,
     onExit: () -> Unit, modifier: Modifier,
 ) {
-    val scale = hud.scale
+    val scale = hud.cardScale
     val shape = RoundedCornerShape(hud.corner.dp)
     val exitLabel = stringResource(Res.string.proj_nav_exit)
     Row(modifier.clip(shape).background(surface).border(hud.border.dp, foreground.copy(alpha = 0.13f), shape)
-        .padding(horizontal = hud.inset.dp, vertical = (hud.inset / 2f).dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(hud.inset.dp)) {
+        .padding(horizontal = hud.cardInset.dp, vertical = (hud.cardInset / 2f).dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(hud.cardInset.dp)) {
         Box(Modifier.width(hud.leadingSize.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.size(maxOf(48.dp, (72f * scale).dp)).clip(shape).background(foreground.copy(alpha = 0.11f))
                 .clickable(role = Role.Button, onClick = onExit), contentAlignment = Alignment.Center) {
@@ -1293,6 +1293,7 @@ private fun encodeProjectionPlace(place: ProjectionNavPlace): String = buildJson
     put("address", place.address)
     put("lat", place.point.latitude)
     put("lon", place.point.longitude)
+    put("kind", place.kind.name)
 }.toString()
 
 private fun decodeProjectionPlace(raw: String): ProjectionNavPlace? {
@@ -1304,7 +1305,9 @@ private fun decodeProjectionPlace(raw: String): ProjectionNavPlace? {
     val address = (obj["address"] as? JsonPrimitive)?.contentOrNull.orEmpty()
     val latitude = (obj["lat"] as? JsonPrimitive)?.doubleOrNull ?: return null
     val longitude = (obj["lon"] as? JsonPrimitive)?.doubleOrNull ?: return null
-    return ProjectionNavPlace(id, name, district, address, HistoryMapPoint(latitude, longitude))
+    val kind = (obj["kind"] as? JsonPrimitive)?.contentOrNull
+    return ProjectionNavPlace(id, name, district, address, HistoryMapPoint(latitude, longitude),
+        ProjectionPlaceKind.entries.firstOrNull { it.name == kind } ?: ProjectionPlaceKind.Other)
 }
 
 private fun decodeProjectionHistory(raw: String): List<String> {

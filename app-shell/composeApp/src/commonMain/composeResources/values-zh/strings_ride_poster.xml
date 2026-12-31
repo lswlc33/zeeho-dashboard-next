@@ -1,0 +1,19 @@
+<resources>
+    <string name="ride_poster_heading">单次骑行</string>
+    <string name="ride_poster_day">每日骑行</string>
+    <string name="ride_poster_month">月度骑行</string>
+    <string name="ride_poster_title">骑行分享海报</string>
+    <string name="ride_poster_day_title">当日骑行海报</string>
+    <string name="ride_poster_month_title">当月骑行海报</string>
+    <string name="ride_poster_trip_privacy">图片包含骑行日期、起止时间和骑行数据，不含实际路线、地址或车辆标识。</string>
+    <string name="ride_poster_privacy">仅分享所选日期或月份的骑行数据，不含路线、地址或车辆标识。</string>
+    <string name="ride_poster_no_time">时段未记录</string>
+    <string name="ride_poster_segments">%1$d 段行程</string>
+    <string name="ride_poster_days">骑行 %1$d 天</string>
+    <string name="ride_poster_best">单日最高 %1$s km</string>
+    <string name="ride_poster_speed">速度变化</string>
+    <string name="ride_poster_trip_km">各段行程里程</string>
+    <string name="ride_poster_daily_km">每日里程</string>
+    <string name="ride_poster_share">分享图片</string>
+    <string name="ride_poster_failed">无法打开系统分享，请重试。</string>
+</resources>

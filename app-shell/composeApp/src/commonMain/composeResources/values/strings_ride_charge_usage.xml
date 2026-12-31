@@ -1,0 +1,9 @@
+<resources>
+    <string name="ride_charge_usage_title">After charging</string>
+    <string name="ride_charge_usage_distance">Distance</string>
+    <string name="ride_charge_usage_elapsed">Elapsed time</string>
+    <string name="ride_charge_usage_soc">SOC used</string>
+    <string name="ride_charge_usage_point_unit">pp</string>
+    <string name="ride_charge_usage_per_ten">Per 10 SOC points</string>
+    <string name="ride_charge_usage_per_ten_hint">Requires a positive distance and a drop of at least 5 SOC points from time-aligned readings.</string>
+</resources>

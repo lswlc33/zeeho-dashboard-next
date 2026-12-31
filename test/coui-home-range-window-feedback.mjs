@@ -72,7 +72,7 @@ console.log('PASS Home range/window/artwork contract: ' + checks + ' source asse
 
 // Extract the actual tiny range DTOs/projection so the source-owned pure test runs without Compose.
 const rangeTypes = between(batteryData, 'data class BatteryRangePreferences', 'internal data class BatteryChargeEnergy');
-const rangeProjection = between(host, '/** Use the selected local range readout', '/** Shared host wiring');
+const rangeProjection = between(host, 'internal fun homeRangeKmForHero(', '\n}') + '\n}';
 const compiled = compileKotlinOffline({
   sources: ['HomePageModel.kt', 'HomeDashboardModel.kt'].map(name => path.join(root, common, name)).concat([
     path.join(root, 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppFeatureModels.kt'),

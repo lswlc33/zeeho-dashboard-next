@@ -162,6 +162,22 @@ private object TileLoader {
 // 深色瓦片：逐像素复刻网页 --map-filter
 // ---------------------------------------------------------------------------
 
+// Navigation uses a road-only raster. Expand the light end of its palette so white
+// streets remain distinct from off-white blocks, without inverting the other maps.
+internal fun projectionNightColor(pixel: Int): Int {
+    val r = pixel ushr 16 and 255
+    val g = pixel ushr 8 and 255
+    val b = pixel and 255
+    val light = ((r + 2 * g + b) / 4 - 223).coerceAtLeast(0)
+    val rgb = when {
+        g - r > 12 && g - b > 8 -> 0x1D3E41
+        b - r > 18 && b > g -> 0x173453
+        r - b > 30 && r >= g -> 0x526681
+        else -> 0x1C273C + 0x010101 * (light * light / 23)
+    }
+    return (pixel and 0xFF000000.toInt()) or rgb
+}
+
 /**
  * 把白天瓦片复制一份并做「invert + hue-rotate(180°) + brightness .88 + contrast .92
  * + saturate .7」的像素变换，得到真正的深底浅字地图。
@@ -172,7 +188,7 @@ private object TileLoader {
  *
  * 系数由 CSS 滤镜链依次合成（见 [MapDarkFilter]），运行时只做一次 3×3 + 偏移的乘加。
  */
-internal fun mapDarkenedCopy(src: Bitmap): Bitmap {
+internal fun mapDarkenedCopy(src: Bitmap, navigation: Boolean = false): Bitmap {
     val width = src.width
     val height = src.height
     if (width <= 0 || height <= 0) return src
@@ -187,6 +203,10 @@ internal fun mapDarkenedCopy(src: Bitmap): Bitmap {
         val alpha = pixel ushr 24
         if (alpha == 0) {
             pixels[index] = 0
+            continue
+        }
+        if (navigation) {
+            pixels[index] = projectionNightColor(pixel)
             continue
         }
         val r = ((pixel shr 16) and 0xFF).toFloat()

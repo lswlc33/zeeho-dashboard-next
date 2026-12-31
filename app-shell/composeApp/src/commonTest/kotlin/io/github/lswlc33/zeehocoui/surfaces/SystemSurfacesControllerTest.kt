@@ -22,7 +22,7 @@ class SystemSurfacesControllerTest {
         assertTrue(f.host.payloads.none { it["credential"]!=null })
         assertTrue(f.host.payloads.none { it["configuration"]!=null })
     }
-    @Test fun defaultWidgetSyncPublishesWithoutOpeningSettingsAndClearsLegacyHiddenFlag() = runTest {
+    @Test fun defaultWidgetSyncRespectsHiddenStatsAndIndependentRefreshOptOut() = runTest {
         val f = SyntheticSurfaceRepo()
         f.repository.load()
         val controller = SystemSurfacesController(f.repository, f.host, f.appPlatform, AppProtocolCredentials("synthetic_app", "synthetic_secret", "synthetic_h5", "synthetic_h5_secret"), syncWidgetsByDefault = true)
@@ -32,13 +32,44 @@ class SystemSurfacesControllerTest {
         assertTrue(controller.synchronize().ok)
         assertTrue(controller.state.value.enabled)
         assertNotNull(f.host.owner)
-        assertTrue(controller.setPresentation(true, false, true, true, 1, listOf("soc"), true).ok)
+        val design = SystemSurfaceDesign(mediumStyle = "line", tripKm = 32, reserveKm = 10,
+            showArt = false, lockPrivacy = true, autoCompact = false, accent = "mint")
+        assertNull(SystemSurfaceDesign().targetKm)
+        assertEquals(42, design.targetKm)
+        assertTrue(controller.setPresentation(true, false, true, true, 1, listOf("soc"), true, design = design).ok)
+        assertTrue(f.host.payloads.any { it["credential"] != null && it["credentialApproved"]?.jsonPrimitive?.boolean == true })
+        assertTrue(controller.setBackgroundRefresh(false).ok)
+        f.host.payloads.clear()
         val restarted = SystemSurfacesController(f.repository, f.host, f.appPlatform, AppProtocolCredentials("synthetic_app", "synthetic_secret", "synthetic_h5", "synthetic_h5_secret"), syncWidgetsByDefault = true)
         assertTrue(restarted.synchronize().ok)
-        assertFalse(restarted.state.value.statsHidden)
+        assertTrue(restarted.state.value.statsHidden)
+        assertEquals(design, restarted.state.value.design)
+        assertFalse(restarted.state.value.backgroundRefresh)
         assertEquals(listOf("soc"), restarted.state.value.stats)
         assertFalse(restarted.state.value.liveCharging)
-        assertTrue(f.host.payloads.any { it["credential"] != null && it["credentialApproved"]?.jsonPrimitive?.boolean == true })
+        assertTrue(f.host.payloads.none { it["credential"] != null })
+    }
+    @Test fun gaugeEventsAreOptInFreshOwnerBoundAndNeverRepublishTheVehicle() = runTest {
+        val f = SyntheticSurfaceRepo()
+        val controller = f.ready()
+        val identity = f.repository.captureFeatureIdentity()
+        val time = f.appPlatform.nowMillis()
+        f.host.payloads.clear()
+        controller.publishGauge(identity, "session", "ble", 24.5, time)
+        assertTrue(f.host.payloads.isEmpty())
+        assertTrue(controller.setPresentation(true, true, true, true, -1, emptyList(), false,
+            design = SystemSurfaceDesign(liveGauge = true)).ok)
+        f.host.payloads.clear()
+        controller.publishGauge(identity, "session", "gps", 23.0, time - 10_000)
+        controller.publishGauge(identity, "session", "ble", 24.5, time)
+        val sample = f.host.payloads.single()
+        assertEquals(setOf("ownerID", "gaugeSession", "gauge"), sample.keys)
+        assertEquals(24.5, sample.getValue("gauge").jsonObject.getValue("speedKph").jsonPrimitive.double)
+        controller.stopGauge(identity, "session")
+        assertEquals(setOf("ownerID", "gaugeSession"), f.host.payloads.last().keys)
+        f.repository.selectAccount(syntheticB.id)
+        controller.publishGauge(identity, "session", "ble", 12.0, time)
+        assertEquals(2, f.host.payloads.size)
     }
     @Test fun sameOwnerRestartPreservesPresentationAndIndependentRefresh() = runTest {
         val f=SyntheticSurfaceRepo();val first=f.ready()
@@ -118,6 +149,26 @@ class SystemSurfacesControllerTest {
         assertEquals("clear_failed",c.state.value.errorCode);assertFalse(c.state.value.enabled)
         assertTrue(f.host.payloads.none { it["configuration"]!=null || it["credential"]!=null })
         f.host.failClear=false;assertTrue(c.synchronize().ok);assertFalse(c.state.value.enabled)
+    }
+    @Test fun chargeLinkIsReadOnlySingleUseAndCannotFollowAnAccountSwitch() = runTest {
+        val f = SyntheticSurfaceRepo()
+        val c = f.ready()
+        val sent = f.transport.requests.size
+        fun link(id: String) = f.command("charge_history", id, requiresConfirmation = false)
+        f.host.action = link("first")
+        val request = assertNotNull(c.consumePendingAction())
+        assertEquals(request, c.pendingChargeHistory.value)
+        assertTrue(c.takeChargeHistory(request))
+        assertFalse(c.takeChargeHistory(request))
+        assertNull(c.pendingControl.value)
+        f.host.action = f.command("horn", requiresConfirmation = false)
+        assertNull(c.consumePendingAction())
+        assertNull(c.pendingControl.value)
+        assertEquals(sent, f.transport.requests.size)
+        f.host.action = link("second")
+        val stale = assertNotNull(c.consumePendingAction())
+        f.repository.selectAccount(syntheticB.id)
+        assertFalse(c.takeChargeHistory(stale))
     }
     @Test fun mailboxControlOnlyPreparesOneUseConfirmationTicket() = runTest {
         val f=SyntheticSurfaceRepo();val c=f.ready();val sent=f.transport.requests.size

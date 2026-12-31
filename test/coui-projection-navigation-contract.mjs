@@ -91,7 +91,8 @@ assert.match(page, /rememberDeviceHeading\(\)/);
 assert.match(page, /projectionHudTexts\(/);
 assert.match(page, /targetScreenX = hud\.anchorX, targetScreenY = hud\.anchorY/);
 assert.match(hud, /val anchorY = if \(landscape\) 0\.69f/);
-assert.match(hud, /val cardWidth = width \* \(if \(landscape\) 0\.43f/);
+assert.ok(hud.includes("val cardWidth = width * (if (landscape) 0.34f else 0.67f)"));
+assert.ok(page.includes("val scale = hud.cardScale") && renderer.includes("hud.cardScale, surface"));
 assert.match(page, /18\.2,\s*mapHeading/);
 assert.match(page, /formatHomeLocalDateTime\(kotlin\.time\.Clock\.System\.now\(\)\.toEpochMilliseconds\(\) \+ outputRoute\.durationSeconds \* 1000L, "HH:mm"\)/);
 // Position and overview fit must use the free space between both overlay columns.
@@ -150,6 +151,11 @@ assert.match(page, /val previewReady = identity != null && historyHost != null &
 assert.match(page, /Modifier\.matchParentSize\(\)\.clickable \{ fullscreen = true \}/);
 assert.match(page, /setProjectionFullscreen\(true, savedPreferences\.orientation\.name\.lowercase\(\)\)/);
 assert.match(page, /setProjectionFullscreen\(false\)/);
+// COUI can keep the previous route STARTED while fullscreen rotates the same Activity.
+const modelStage = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiVehicleModelPageStage.kt');
+const beforeViewer = modelStage.slice(modelStage.indexOf('val session = retainedSession'), modelStage.indexOf('ModelViewerHost('));
+assert.match(beforeViewer, /if \(use3d\) \{\s*val entryState by LocalLifecycleOwner\.current\.lifecycle\.currentStateFlow\.collectAsState\(\)/);
+assert.match(beforeViewer, /if \(entryState != Lifecycle\.State\.RESUMED\) \{[^}]*return\s*\}/);
 assert.match(page, /LocalRideBackHandler\.current/);
 assert.match(page, /stringResource\(Res\.string\.proj_nav_preview_fullscreen\)/);
 assert.match(page, /stringResource\(Res\.string\.proj_nav_preview_empty_hint\)/);

@@ -156,6 +156,22 @@ const helpers = [
   '  check(androidRideEnergy(listOf(points[0], AndroidRidePoint(t+900001, 80.0))) == null)',
   '  val speed = androidRideUiSpeed(JsonObject(mapOf("trajectory" to ("x,y,12,"+t+"&bad,bad,18,"+(t+1000)+"&bad,bad,NaN,"+(t+2000)))))',
   '  check(speed.map { it.value } == listOf(12.0, 18.0, null)) // no coordinate reads needed',
+  '  val traces = listOf(AndroidRideChartSelectionTrack(speed, 0.0, 18.0), AndroidRideChartSelectionTrack(points, 0.0, 100.0))',
+  '  val cursor = checkNotNull(androidRideChartSelectionTimeAt(0.5, 0.9, t, t+1000, traces, wholePlot = true))',
+  '  check(cursor == t+500 && androidRideChartProbeAt(speed, cursor)?.value == 15.0)',
+  '  check(androidRideChartProbeAt(points, cursor)?.value == 81.25)',
+  '  val route = RideTrackPolicy.parse("1,1,12,"+t+"&1.00001,1,18,"+(t+1000))',
+  '  check(RideTrackPolicy.selectedFrame(route, cursor)?.speedKmh == 15.0)',
+  '  val start = RideTrackPolicy.replayTime(route, cursor)',
+  '  val played = RideTrackPolicy.advance(start, 500_000_000L, 1.0, route.endMs)',
+  '  check(start == cursor && androidRideChartProbeAt(speed, played)?.value == 18.0)',
+  '  check(androidRideChartProbeAt(points, RideTrackPolicy.seek(route, 0f))?.value == 82.0)',
+  '  val missingSpeed = androidRideUiSpeed(JsonObject(mapOf("trajectory" to ("x,y,12,"+t+"&x,y,20,"+(t+300001)))))',
+  '  check(androidRideChartProbeAt(missingSpeed, cursor) == null && androidRideChartProbeAt(points, cursor) != null)',
+  '  for (badTime in listOf("not-a-clock", (t-1).toString(), t.toString())) {',
+  '    val disconnected = androidRideUiSpeed(JsonObject(mapOf("trajectory" to ("x,y,12,"+t+"&x,y,8,"+badTime+"&x,y,20,"+(t+1000)))))',
+  '    check(androidRideChartProbeAt(disconnected, cursor) == null)',
+  '  }',
   '  val track = androidRideTrack("120,30,10,"+t+"&bad,30,12,"+(t+1000)+"&121,31,14,"+(t+2000))',
   '  check(track.size == 2 && track[1].gapBefore)',
   '  check(androidRideRecordedMillis("1700000000") == null && androidRideRecordedMillis(t.toString()) == t)',
@@ -173,7 +189,7 @@ const helpers = [
   '  val opaque = "ride/日期:key +%?"',
   '  check(!androidRideEncode(opaque).contains("/") && androidRideDecode(androidRideEncode(opaque)) == opaque)',
   '  check(androidRideDecode("%GG") == "%GG")',
-  '  println("PASS shared ride production helper fixtures: dates, null measurements, fitted chart probes, track/chart gaps, speed privacy, route encoding")',
+  '  println("PASS shared ride production helper fixtures: dates, cursor/seek/playback, null measurements, fitted chart probes, track/chart gaps, speed privacy, route encoding")',
   '}',
 ].join('\n');
 const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');
@@ -199,7 +215,8 @@ try {
   const classes = path.join(temp, 'classes'); mkdirSync(classes);
   const fixture = path.join(temp, 'RideSharedFixtures.kt'); writeFileSync(fixture, helpers);
   for (const args of [
-    ['-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-classpath', [std, annotations, coroutines].join(path.delimiter), '-d', classes, fixture, path.join(ui, 'RideTrackChartPolicy.kt')],
+    ['-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-classpath', [std, annotations, coroutines].join(path.delimiter), '-d', classes, fixture,
+      path.join(ui, 'RideTrackChartPolicy.kt'), path.join(ui, 'RideTrackPolicy.kt')],
     ['-cp', [classes, std, coroutines].join(path.delimiter), 'io.github.lswlc33.zeehocoui.ui.RideSharedFixturesKt'],
   ]) {
     const result = spawnSync(java, ['-Dfile.encoding=UTF-8', ...args], { encoding: 'utf8', timeout: 60000, maxBuffer: 2*1024*1024 });

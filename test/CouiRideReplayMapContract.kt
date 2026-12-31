@@ -57,7 +57,30 @@ private fun runStream(
         monotonic, finalCursor, maxCursor)
 }
 
+private fun checkTripSelection() {
+    val t = 1_700_000_000_000L
+    val track = RideTrackPolicy.parse(listOf(
+        "1,1,8,$t", "1.0001,1,12,${t + 10_000}", "bad,1,20,${t + 15_000}",
+        "1.0002,1,22,${t + 20_000}", "1.01,1,30,${t + 320_001}",
+    ).joinToString("&"))
+    expect(RideTrackPolicy.replayTime(track, null) == t, "no selection starts at the first timed observation")
+    expect(RideTrackPolicy.selectedFrame(track, null) == null, "no preview pin before selection")
+    for (time in listOf(t - 1, track.endMs + 1)) {
+        expect(RideTrackPolicy.selectedFrame(track, time) == null, "no preview pin outside the route")
+        expect(RideTrackPolicy.replayTime(track, time) == time.coerceIn(t, track.endMs), "playback clamps to the route")
+    }
+    val selected = RideTrackPolicy.selectedFrame(track, t + 5_000)
+    expect(selected?.interpolated == true && selected.speedKmh == 10.0, "continuous timestamps allow a preview")
+    for (time in listOf(t + 15_000, t + 30_000)) {
+        expect(RideTrackPolicy.selectedFrame(track, time) == null, "neither invalid GPS nor a long gap gets a pin")
+        expect(RideTrackPolicy.replayTime(track, time) == time, "the shared clock never snaps across a gap")
+        expect(RideTrackPolicy.frame(track, time)?.missing == true, "playback also hides the marker")
+    }
+    expect(RideTrackPolicy.selectedFrame(track, t + 20_000)?.speedKmh == 22.0, "valid observations resume after a gap")
+}
+
 fun main() {
+    checkTripSelection()
     // 1. Budget boundary: one publication per budget, never faster.
     expect(!RideTrackPolicy.publishDue(0L, 0L), "the playback start itself publishes nothing")
     expect(!RideTrackPolicy.publishDue(31_999_999L, 0L), "31.99 ms is still inside the budget")
@@ -91,6 +114,6 @@ fun main() {
     expect(fast.maxCursorMs == 60_000L, "16x clamps to the track end instead of overshooting")
     expect(fast.minGapNanos >= RideTrackPolicy.PUBLISH_BUDGET_NANOS, "rate does not shrink the publication budget")
 
-    println("PASS ride replay map publication: 32 ms budget, 120 Hz bounded to ~31 publishes/s, 60 Hz identical," +
+    println("PASS ride selection, gap-safe preview and replay map publication: 32 ms budget, 120 Hz bounded to ~31 publishes/s, 60 Hz identical," +
         " time-accurate cursor, 16x clamped; synthetic offline, no MapKit/device")
 }

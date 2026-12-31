@@ -276,21 +276,20 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
             if (!current(identity) || !valid()) CouiReply(code = "STALE_RESULT")
             else nativeReply(repository.callFeature(identity, id, params))
         } else emptyList()
-        val snapshot = withContext(Dispatchers.IO) {
-            if (!current(identity) || !nativeMatches(captured, repository.state.value)) null
-            else CouiRangeStore.load(context, state.copy(dischargeTrips = trips), captured, readChargeLedger(context, captured), trips)
-                .also {
-                    CouiRangeStore.syncSaved(context, state, captured, trips)
-                    MonitorService.refreshServiceReadingNow()
-                }
-        } ?: return null
-        currentCoroutineContext().ensureActive()
-        return BatteryRangeReadout(identity, BatteryRangePreferences(snapshot.preferences.mode, snapshot.preferences.fullKm),
-            snapshot.estimate.basis, snapshot.estimate.reason, snapshot.remaining,
-            daysSinceCharge = snapshot.usage.days, drivenKm = snapshot.usage.km, usedPercent = snapshot.usage.used,
-            kmPerTenPercent = snapshot.usage.per10, lowReserve = snapshot.display.low, depleted = snapshot.display.empty).takeIf {
-            current(identity) && nativeMatches(captured, repository.state.value)
+        val result = withContext(Dispatchers.IO) {
+            if (!current(identity) || !nativeMatches(captured, repository.state.value)) return@withContext null
+            val ledger = readChargeLedger(context, captured)
+            val snapshot = CouiRangeStore.load(context, state.copy(dischargeTrips = trips), captured, ledger, trips)
+            CouiRangeStore.syncSaved(context, state, captured, trips)
+            MonitorService.refreshServiceReadingNow()
+            val range = BatteryRangeReadout(identity, BatteryRangePreferences(snapshot.preferences.mode, snapshot.preferences.fullKm),
+                snapshot.estimate.basis, snapshot.estimate.reason, snapshot.remaining,
+                lowReserve = snapshot.display.low, depleted = snapshot.display.empty)
+            val last = ledger.latestEnded?.takeIf { ledger.current == null } ?: return@withContext range
+            range.withLatestChargeUsage(app, last.fromMs, last.toMs, last.points.lastOrNull()?.sharedObject(), System.currentTimeMillis())
         }
+        currentCoroutineContext().ensureActive()
+        return result?.takeIf { current(identity) && nativeMatches(captured, repository.state.value) }
     }
 
     override suspend fun saveBatteryRange(identity: AppFeatureIdentity, preferences: BatteryRangePreferences): Boolean {

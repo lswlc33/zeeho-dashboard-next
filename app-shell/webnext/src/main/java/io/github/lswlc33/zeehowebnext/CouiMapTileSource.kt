@@ -50,7 +50,7 @@ internal suspend fun couiMapSourceTile(request: CouiMapTileRequest, satellite: B
                 } finally { connection?.disconnect() }
             }.also { undelivered = it }
             if (raw != null && request.dark && !satellite) {
-                val darkened = mapDarkenedCopy(raw)
+                val darkened = mapDarkenedCopy(raw, navigation)
                 undelivered = darkened
                 if (darkened !== raw) raw.recycle()
                 darkened

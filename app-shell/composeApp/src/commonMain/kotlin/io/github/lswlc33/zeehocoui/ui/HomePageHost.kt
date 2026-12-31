@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -272,7 +273,10 @@ internal fun HomePage(
         primaryMetricValue = reading(shownPrimary), primaryMetricUnit = if (primaryMetric == "range") "km" else if (shownPrimary == null) "" else "V",
         primaryMetricHidden = primaryMetric == "hidden", primaryMetricKnown = shownPrimary != null,
         totalMileage = if (readOnlyPreview) "1,286.4 km" else reading(display.mileageKm, " km"),
-        syncedAt = updatedClock?.let { stringResource(Res.string.home_dashboard_synced_at, it) }, signal = home?.text("signalLevel", "signal")?.takeIf { it.isNotBlank() },
+        syncedAt = if (!readOnlyPreview && parkingIdentity != null && initialTask.busy && state.busy &&
+            state.responses["vehicle_home"]?.live != true && state.responses["battery_info"]?.live != true) {
+            stringResource(Res.string.home_dashboard_syncing)
+        } else updatedClock?.let { stringResource(Res.string.home_dashboard_synced_at, it) }, signal = home?.text("signalLevel", "signal")?.takeIf { it.isNotBlank() },
         todayMileageKm = if (readOnlyPreview) 18.6 else ride?.number("rideMileageDay") ?: home?.number("rideMileageDay", "todayMile", "todayKm"),
         monthMileageKm = if (readOnlyPreview) 186.5 else home?.number("rideMileageMonth", "monthMile", "monthKm"),
         monthRideMinutes = if (readOnlyPreview) 426.0 else home?.number("ridingTimeMonthUnitMinute", "monthMinutes", "rideMinutes") ?: ride?.number("ridingTimeMonthUnitMinute"),
@@ -631,7 +635,7 @@ internal fun HomePage(
                 onDismissTire = { tireQueue = tireQueue.dismissTire(it) },
             )
         }
-        if (!state.accountsLoaded) {
+        if (!state.accountsLoaded || (!readOnlyPreview && state.vehicle == null && state.vehicleListRefreshing)) {
             if (!busy && state.error.isNotBlank()) item(key = "home_loading_error") {
                 val diagnostic = safeStorageDiagnostic(state.error)
                 EmptyState(title = stringResource(errorResource(state.error)),
@@ -691,10 +695,12 @@ private fun Modifier.skeletonFill(alpha: State<Float>): Modifier {
 
 @Composable
 private fun HomeLoadingSkeleton() {
+    val artworkEntry = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { artworkEntry.animateTo(1f, tween(420, easing = FastOutSlowInEasing)) }
     val transition = rememberInfiniteTransition(label = "home_skeleton")
     val shimmerAlpha = transition.animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.20f,
+        initialValue = 0.12f,
+        targetValue = 0.32f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
@@ -720,7 +726,12 @@ private fun HomeLoadingSkeleton() {
                     Box(Modifier.width(92.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).skeletonFill(shimmerAlpha))
                     Box(Modifier.width(68.dp).height(24.dp).clip(RoundedCornerShape(12.dp)).skeletonFill(shimmerAlpha))
                 }
-                Box(Modifier.fillMaxWidth(0.72f).height(124.dp).clip(RoundedCornerShape(20.dp)).skeletonFill(shimmerAlpha))
+                HomeOriginalVehicleArtwork(Modifier.fillMaxWidth(0.72f).height(124.dp).graphicsLayer {
+                    alpha = 0.60f + 0.40f * artworkEntry.value
+                    translationY = 22.dp.toPx() * (1f - artworkEntry.value)
+                })
+                Text(stringResource(Res.string.home_dashboard_loading),
+                    style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Box(Modifier.width(64.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).skeletonFill(shimmerAlpha))
                     Box(Modifier.width(64.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).skeletonFill(shimmerAlpha))

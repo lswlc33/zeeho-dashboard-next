@@ -56,6 +56,14 @@ const read = (...parts) => readFileSync(path.join(root, ...parts), 'utf8');
 const player = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidRideTrack.kt');
 const preview = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidRideTrip.kt');
 const host = read('app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/IosHistoryHostPort.kt');
+const chart = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidRideCharts.kt');
+assert.match(chart, /var selected by \(cursor \?: remember/, 'only charts without a shared cursor use local state');
+assert.match(chart, /detectHorizontalDragGestures\([\s\S]*?select\(change.position\)/, 'direct horizontal drag selects a timestamp');
+assert.match(chart, /detectTapGestures \{ select\(it\) \}/);
+for (const locale of ['values', 'values-zh']) {
+  assert.match(read('app-shell/composeApp/src/commonMain/composeResources', locale, 'strings_ride_cursor.xml'),
+    /<string name="ride_cursor_hint">[^<]+<\/string>/);
+}
 
 // The page's map must be the interactive map, and replay publication must go through the tested policy.
 const mapSlot = player.slice(player.indexOf('AndroidRideTrackLayout(side, map ='), player.indexOf('}, panel ='));
@@ -67,13 +75,20 @@ assert.doesNotMatch(mapSlot, /Card\(/, 'No COUI Card underneath the UIKitView (b
 assert.match(player, /if \(!RideTrackPolicy\.publishDue\(now, lastFrame\)\) continue/, 'Playback publishes through RideTrackPolicy.publishDue');
 assert.doesNotMatch(player, /32_000_000L/, 'No second copy of the publication budget in the page');
 assert.match(player, /mapHost\.MapSurface\(HistoryMapRequest\([\s\S]*?track = points, playhead = playhead, viewportAction/, 'Replay keeps passing the playhead to MapSurface');
-assert.match(preview, /track = points, interactive = false/, 'Collapsed ride preview stays a non-interactive snapshot');
+assert.match(preview, /if \(trackExpanded\) \{\s*AndroidRideTripPreview\(record.text\("trajectory"\), state, selection.value,/,
+  'preview and vehicle marker require explicitly expanded route');
+assert.match(preview, /RideTrackPolicy\.selectedFrame\(track, selectedMs\)\?\.mapPlayhead\(\)/, 'preview uses the gap-safe timed frame');
+assert.match(preview, /track = points, interactive = false, playhead = playhead/, 'preview remains non-interactive while showing the marker');
+assert.match(preview, /AndroidRideTrackOffline\(track, playhead,/, 'offline preview follows the same selection');
 
 // iOS: only non-interactive cards snapshot; replay reaches MKMapView with gestures and one moving pin.
 const mapSurface = host.slice(host.indexOf('override fun MapSurface'), host.indexOf('private fun IosStaticSnapshotMap'));
 const updateMapView = host.slice(host.indexOf('fun updateMapView'), host.indexOf('fun startLocationUpdates'));
 assert.match(mapSurface, /if \(!request\.interactive\) \{\s*IosStaticSnapshotMap\(request, modifier\)/, 'Interactive playback never falls back to a snapshot');
 assert.match(mapSurface, /UIKitView\(/, 'Interactive playback is a real MapKit view');
+const snapshot = host.slice(host.indexOf('private fun IosStaticSnapshotMap'), host.indexOf('private class IosMapHolder'));
+assert.match(snapshot, /request.playhead \?: return@Box[\s\S]*?projection.pointForCoordinate/, 'the moving pin uses the static route projection');
+assert.doesNotMatch(snapshot, /LaunchedEffect\([^)]*playhead/, 'cursor movement must not restart snapshot rendering');
 assert.doesNotMatch(updateMapView, /renderTrack\(/, 'No per-frame snapshot renderer for playback');
 assert.match(host, /mapView\.zoomEnabled = interactive/, 'Pinch zoom is enabled by request.interactive');
 assert.match(host, /mapView\.scrollEnabled = interactive/, 'Panning is enabled by request.interactive');

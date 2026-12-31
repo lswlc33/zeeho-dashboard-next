@@ -31,6 +31,7 @@ internal fun rememberAndroidRideLoad(
     var local by remember(repository, host, identity, range, fromMs, toMs, includeAnalysis, telemetryOnly) { mutableStateOf<HistoryHostReadout?>(null) }
     var loading by remember(repository, identity) { mutableStateOf(false) }
     var failed by remember(repository, identity) { mutableStateOf(false) }
+    var completedKey by remember(repository, host, identity) { mutableStateOf<List<Any?>?>(null) }
     var generation by remember(repository, identity) { mutableIntStateOf(0) }
     val currentSource = rememberUpdatedState(source)
     val requestKey = listOf(requests, range, fromMs, toMs, includeAnalysis, telemetryOnly, generation)
@@ -59,7 +60,7 @@ internal fun rememberAndroidRideLoad(
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { if (current()) failed = true }
-        finally { if (current()) loading = false }
+        finally { if (current()) { completedKey = requestKey; loading = false } }
     }
     // Endpoint-only global caches cannot identify a selected month/day. Only this session's query replies qualify.
     val responses = if (repository == null) source.responses else source.responses.filterKeys {
@@ -75,7 +76,8 @@ internal fun rememberAndroidRideLoad(
         scoped.lastOrNull()?.copy(voltage = scoped.asReversed().firstNotNullOfOrNull { it.voltage },
             temperatureC = scoped.asReversed().firstNotNullOfOrNull { it.temperatureC })
     }.filterNotNull().sortedBy { it.timeMs }
-    return AndroidRideLoad(source.copy(responses = responses + charge, history = history), loading, failed, refresh = {
+    val pending = repository != null && identity != null && repository.featureIdentityCurrent(identity) && completedKey != requestKey
+    return AndroidRideLoad(source.copy(responses = responses + charge, history = history), loading || pending, failed, refresh = {
         if (repository != null && identity != null && repository.featureIdentityCurrent(identity) && !loading) generation++
     }, socBreaks = readout?.socBreaks.orEmpty())
 }
