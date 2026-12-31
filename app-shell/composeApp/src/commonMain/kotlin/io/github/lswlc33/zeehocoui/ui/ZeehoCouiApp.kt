@@ -25,6 +25,7 @@ import io.github.lswlc33.zeehocoui.theme.*
 import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.nav.core.NavDisplay
+import io.github.suqi8.coui.kmp.nav.core.NavKey
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.COUIPopupUtils.Companion.COUIPopupHost
 import kotlinx.coroutines.Deferred
@@ -82,11 +83,12 @@ public fun ZeehoCouiApp(
     val scope = rememberCoroutineScope()
     var appSettingsModal by remember { mutableStateOf(false) }
     var appSettingsVisible by remember { mutableStateOf(false) }
-    var rideBackHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val registerRideBackHandler = remember { { handler: (() -> Unit)? -> rideBackHandler = handler } }
+    val pageBackHandlers = remember { mutableMapOf<NavKey, () -> Unit>() }
     fun back() {
         if (appSettingsVisible) { appSettingsModal = false; return }
-        val nestedBack = if (stack.lastOrNull() == AppRoute.OtaPush) firmwareBackHandler else rideBackHandler
+        // NavDisplay can keep covered pages composed. Only the top entry may intercept back.
+        val top = stack.lastOrNull()
+        val nestedBack = if (top == AppRoute.OtaPush) firmwareBackHandler else top?.let(pageBackHandlers::get)
         if (nestedBack != null) nestedBack() else popRoute()
     }
     fun open(route: AppRoute) {
@@ -120,7 +122,7 @@ public fun ZeehoCouiApp(
     var hostBusy by remember { mutableStateOf(false) }
     var vehicleRequest by remember(hostRequest?.id) { mutableStateOf<PendingHostRequest?>(null) }
     val latestHostRequest by rememberUpdatedState(hostRequest)
-    SideEffect { onBackHandler(hostRequest != null || appSettingsVisible || rideBackHandler != null || stack.size > 1) {
+    SideEffect { onBackHandler(hostRequest != null || appSettingsVisible || stack.size > 1) {
         if (hostRequest != null) onDismissHostRequest(hostRequest.id) else back()
     } }
     LaunchedEffect(hostRequest?.id, state.accountsLoaded, state.accountEpoch, state.vehicleEpoch) {
@@ -212,7 +214,6 @@ public fun ZeehoCouiApp(
             LocalAppHostCapabilities provides capabilities,
             LocalGaugeVisit provides gaugeVisit,
             LocalProjectionHostPort provides projectionHost,
-            LocalRideBackHandler provides registerRideBackHandler,
             LocalFirmwareCenter provides firmwareCenter,
             LocalFirmwareBackHandler provides registerFirmwareBackHandler,
             LocalCouiBlurEnabled provides true,
@@ -250,10 +251,24 @@ public fun ZeehoCouiApp(
                     }
                     for (route in sharedAndroidDestinations) {
                         appRouteEntry(route) { actual ->
-                            SharedAndroidRoutePage(actual, repository, state, files, preferences, themeStore::update,
-                                surfaces, capabilities.diagnostics,
-                                if (actual == AppRoute.OtaPush || (actual == AppRoute.Gauge && capabilities.androidSystem)) ::popRoute else ::back,
-                                ::openPath, unsupported)
+                            val registerPageBack: ((() -> Unit)?) -> Unit = remember(actual) {
+                                { handler: (() -> Unit)? ->
+                                    if (handler == null) pageBackHandlers.remove(actual)
+                                    if (handler != null) pageBackHandlers[actual] = handler
+                                }
+                            }
+                            fun pageBack() {
+                                if (stack.lastOrNull() != actual) return
+                                if (actual == AppRoute.OtaPush || (actual == AppRoute.Gauge && capabilities.androidSystem)) {
+                                    popRoute()
+                                    return
+                                }
+                                back()
+                            }
+                            CompositionLocalProvider(LocalRideBackHandler provides registerPageBack) {
+                                SharedAndroidRoutePage(actual, repository, state, files, preferences, themeStore::update,
+                                    surfaces, capabilities.diagnostics, ::pageBack, ::openPath, unsupported)
+                            }
                         }
                     }
                     }
