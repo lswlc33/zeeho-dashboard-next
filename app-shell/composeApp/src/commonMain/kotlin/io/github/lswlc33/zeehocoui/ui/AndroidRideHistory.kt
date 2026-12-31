@@ -1,7 +1,4 @@
 package io.github.lswlc33.zeehocoui.ui
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -62,7 +59,10 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
     val openDay: (String) -> Unit = { onOpen("ride_day/$it") }
     val listState = rememberLazyListState()
     val openMonth: (String) -> Unit = { month = it; view = 0; listState.requestScrollToItem(0) }
-    AndroidRideScaffold(stringResource(Res.string.ride_parity_history), state, onBack, modifier, rememberAndroidRideFeedback(load), showVehicleSubtitle = false, listState = listState) {
+    CompositionLocalProvider(LocalResultAnimationsReady provides fresh) { AndroidRideScaffold(
+        stringResource(Res.string.ride_parity_history), state, onBack, modifier, rememberAndroidRideFeedback(load),
+        showVehicleSubtitle = false, listState = listState,
+    ) {
         item("ride_toolbar") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SegmentButton(items = listOf(stringResource(Res.string.ride_parity_month), stringResource(Res.string.ride_parity_year)),
@@ -154,7 +154,7 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
                 }
             }
         }
-    }
+    } }
 }
 
 @Composable
@@ -264,8 +264,7 @@ private fun AndroidRideMonthDots(month: String, days: List<AndroidRideDay>, toda
     val lead = androidRideWeekday(month + "-01"); val byDate = days.associateBy { it.date }
     val dayNums = buildList { repeat(lead) { add(0) }; addAll(1..count); while (size % 7 != 0) add(0) }
     val primary = COUITheme.colorScheme.primary
-    val revealProgress = remember(month, days) { Animatable(0f) }
-    LaunchedEffect(month, days) { revealProgress.animateTo(1f, tween(1250, easing = LinearEasing)) }
+    val revealProgress = key(month, days) { rememberRideReveal(1250, days.any { it.mileage != null }) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(Res.string.android_ride_heat_less), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
@@ -282,8 +281,8 @@ private fun AndroidRideMonthDots(month: String, days: List<AndroidRideDay>, toda
                     val color = androidRideHeatColor(state)
                     val label = androidRideHeatLabel(state)
                     val outline = COUITheme.colorScheme.labelTertiary
-                    val reveal = ((revealProgress.value * 1250f - cellIndex * 18f) / 420f).coerceIn(0f, 1f)
                     Canvas(Modifier.weight(1f).aspectRatio(1f)) {
+                        val reveal = ((revealProgress.value * 1250f - cellIndex * 18f) / 420f).coerceIn(0f, 1f)
                         drawRideHeatCell(state, color.copy(alpha = color.alpha * reveal), outline.copy(alpha = outline.alpha * reveal), Offset.Zero, size.minDimension, cornerFraction = 0.5f)
                     }
                 } }
@@ -378,8 +377,7 @@ private fun AndroidRideYearHeatmap(days: List<AndroidRideDay>, today: String) {
                     else stringResource(Res.string.android_ride_heat_month_short, monthNumber)
             }
         }
-        val revealProgress = remember(today, days) { Animatable(0f) }
-        LaunchedEffect(today, days) { revealProgress.animateTo(1f, tween(2850, easing = LinearEasing)) }
+        val revealProgress = key(today, days) { rememberRideReveal(2850, days.any { it.mileage != null }) }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val gridHeight = maxWidth / columns * RideHeatRows
             Column {

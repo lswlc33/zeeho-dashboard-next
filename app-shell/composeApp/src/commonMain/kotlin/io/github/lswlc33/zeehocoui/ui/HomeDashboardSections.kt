@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.LocalResultAnimationsReady
 import io.github.lswlc33.zeehocoui.ui.RollingMetric
 import io.github.lswlc33.zeehocoui.ui.CouiMaterialSymbols
 import io.github.lswlc33.zeehocoui.ui.ParkingAddressLine
@@ -138,11 +139,18 @@ fun HomeDashboardHero(
 ) {
     val fontScale = LocalDensity.current.fontScale
     val artworkEntry = remember(model.vehicle.identity, model.vehicle.accountEpoch, model.vehicle.vehicleEpoch) { Animatable(0f) }
-    LaunchedEffect(artworkEntry) { artworkEntry.animateTo(1f, tween(440, easing = FastOutSlowInEasing)) }
+    val ready = LocalResultAnimationsReady.current
+    LaunchedEffect(artworkEntry, ready) {
+        if (ready && artworkEntry.value < 1f) artworkEntry.animateTo(1f, tween(440, easing = FastOutSlowInEasing))
+    }
     val frontTireVisible = remember(model.vehicle.identity, model.vehicle.vehicleEpoch) { MutableTransitionState(false) }
     val rearTireVisible = remember(model.vehicle.identity, model.vehicle.vehicleEpoch) { MutableTransitionState(false) }
-    LaunchedEffect(model.vehicle.identity, model.vehicle.vehicleEpoch, model.frontTire != null) { frontTireVisible.targetState = model.frontTire != null }
-    LaunchedEffect(model.vehicle.identity, model.vehicle.vehicleEpoch, model.rearTire != null) { rearTireVisible.targetState = model.rearTire != null }
+    LaunchedEffect(frontTireVisible, ready, model.frontTire != null) {
+        if (ready || model.frontTire == null) frontTireVisible.targetState = model.frontTire != null
+    }
+    LaunchedEffect(rearTireVisible, ready, model.rearTire != null) {
+        if (ready || model.rearTire == null) rearTireVisible.targetState = model.rearTire != null
+    }
     val layout = HomeDashboardLayout.hero(model.frontTire != null || model.rearTire != null, fontScale)
     val stageHeight = maxOf(heroStageHeight, layout.stageHeight.dp + 4.dp)
     HomeVehicleHeroCard(model.vehicle, modifier = modifier, hideSeatStatus = model.hideSeatStatus,

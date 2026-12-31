@@ -6,7 +6,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -480,7 +479,8 @@ internal fun HomePage(
         chargeRecords = false
         chargeSheet = true
     }
-    HomeSharedPage(
+    val resultsReady = initialTask.hasFinishedOnce && !busy && !state.vehicleListRefreshing && !selectionTask.busy
+    CompositionLocalProvider(LocalResultAnimationsReady provides resultsReady) { HomeSharedPage(
         title = "", modifier = homeModifier, topBarStyle = CouiTopBarStyle.Small,
         topBarContainer = { topBar -> BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { coordinates ->
             val origin = coordinates.positionInRoot()
@@ -683,7 +683,7 @@ internal fun HomePage(
         if (state.control?.phase == "OUTCOME_UNKNOWN" && !readOnlyPreview) item(key = "vehicle_control_result") {
             RowsCard { item { BasicComponent(title = stringResource(Res.string.ios_control_unknown)) } }
         }
-    }
+    } }
 }
 
 /** 呼吸感在绘制阶段读取：在组合里读会让整块骨架每帧重组，首次加载反而更卡。 */
@@ -695,8 +695,6 @@ private fun Modifier.skeletonFill(alpha: State<Float>): Modifier {
 
 @Composable
 private fun HomeLoadingSkeleton() {
-    val artworkEntry = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { artworkEntry.animateTo(1f, tween(420, easing = FastOutSlowInEasing)) }
     val transition = rememberInfiniteTransition(label = "home_skeleton")
     val shimmerAlpha = transition.animateFloat(
         initialValue = 0.12f,
@@ -726,10 +724,7 @@ private fun HomeLoadingSkeleton() {
                     Box(Modifier.width(92.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).skeletonFill(shimmerAlpha))
                     Box(Modifier.width(68.dp).height(24.dp).clip(RoundedCornerShape(12.dp)).skeletonFill(shimmerAlpha))
                 }
-                HomeOriginalVehicleArtwork(Modifier.fillMaxWidth(0.72f).height(124.dp).graphicsLayer {
-                    alpha = 0.60f + 0.40f * artworkEntry.value
-                    translationY = 22.dp.toPx() * (1f - artworkEntry.value)
-                })
+                HomeOriginalVehicleArtwork(Modifier.fillMaxWidth(0.72f).height(124.dp))
                 Text(stringResource(Res.string.home_dashboard_loading),
                     style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

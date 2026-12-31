@@ -20,6 +20,8 @@ internal class UiTask(
 ) {
     var busy by mutableStateOf(false)
         private set
+    var hasFinishedOnce by mutableStateOf(false)
+        private set
     var error by mutableStateOf("")
         private set
     private var job: Job? = null
@@ -46,6 +48,7 @@ internal class UiTask(
             } finally {
                 if (current == generation) {
                     busy = false
+                    hasFinishedOnce = true
                     job = null
                     if (error.isBlank()) reportedError = ""
                     else if (error !in setOf("STALE_RESULT", "CANCELLED") && error != reportedError) {

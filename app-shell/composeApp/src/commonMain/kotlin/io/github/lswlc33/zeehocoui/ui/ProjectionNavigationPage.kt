@@ -271,7 +271,6 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         query = place.name
         keyboardController?.hide()
         logProjection("destination", "selected")
-        scope.launch { listState.animateScrollToItem(1) }
     }
     fun clearDestination() {
         selectedPlaceRaw = ""
@@ -302,7 +301,6 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         searchHistoryRaw = JsonArray(history.map { JsonPrimitive(it) }).toString()
         searchNonce++
         logProjection("search-start", "requested")
-        scope.launch { listState.animateScrollToItem(1) }
     }
 
     LaunchedEffect(Unit) { logProjection("page-open", "opened") }
@@ -354,7 +352,9 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     }
     LaunchedEffect(identity, city, submittedQuery, searchNonce, historyHost) {
         val keyword = submittedQuery
-        if (searchNonce == 0 || keyword.isBlank() || identity == null || city == null || historyHost == null) {
+        val request = searchNonce
+        val scrollOnResult = searchLoading
+        if (request == 0 || keyword.isBlank() || identity == null || city == null || historyHost == null) {
             searchLoading = false
             return@LaunchedEffect
         }
@@ -362,11 +362,12 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         searchLoading = true
         searchFailed = false
         val result = historyHost.searchProjectionPlaces(identity, currentCity, keyword)
-        if (repository.featureIdentityCurrent(identity) && city == currentCity && submittedQuery == keyword) {
+        if (repository.featureIdentityCurrent(identity) && city == currentCity && submittedQuery == keyword && searchNonce == request) {
             searchResults = result
             searchFailed = result == null
             searchLoading = false
             logProjection("search-result", if (result == null) "failed" else "ready")
+            if (scrollOnResult && result != null && navigationTab == 0) listState.animateScrollToItem(1)
         }
     }
     LaunchedEffect(identity, deviceOrigin, selectedPlace, mode, historyHost, routeRetry, destinationMode) {
@@ -376,6 +377,8 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             return@LaunchedEffect
         }
         val destination = selectedPlace
+        val scrollOnResult = routeLoading
+        val request = routeRetry
         routeLoading = false
         routeFailed = false
         if (destination == null) { track.setPlan(null); return@LaunchedEffect }
@@ -385,12 +388,13 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         val capturedMode = mode
         logProjection("route-start", "requested")
         val result = historyHost.planProjectionRoute(identity, origin, destination.point, capturedMode)
-        if (repository.featureIdentityCurrent(identity) && selectedPlace == destination && mode == capturedMode) {
+        if (repository.featureIdentityCurrent(identity) && selectedPlace == destination && mode == capturedMode && routeRetry == request) {
             track.setPlan(result)
             if (result != null && result.usedMode != capturedMode) logProjection("route-mode", "fallback")
             routeFailed = result == null
             routeLoading = false
             logProjection("route-result", if (result == null) "failed" else "ready")
+            if (scrollOnResult && result != null && navigationTab == 0 && submittedQuery.isBlank()) listState.animateScrollToItem(1)
         }
     }
     // These collectors stay installed before casting starts. GPS and replans must not wait

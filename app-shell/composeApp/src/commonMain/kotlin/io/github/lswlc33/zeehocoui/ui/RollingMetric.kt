@@ -1,6 +1,8 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -9,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -28,6 +31,8 @@ import androidx.compose.ui.unit.Constraints
 import io.github.suqi8.coui.kmp.basic.RollingNumber
 import io.github.suqi8.coui.kmp.basic.Text
 
+internal val LocalResultAnimationsReady = compositionLocalOf { true }
+
 private val metricParts = Regex("[0-9]+|[^0-9]+")
 
 /** Keep signs, separators, precision and units from the page formatter. COUI rolls integers only. */
@@ -41,15 +46,17 @@ internal fun RollingMetric(
     textAlign: TextAlign? = null,
     overflow: TextOverflow = TextOverflow.Ellipsis,
 ) {
+    val ready = LocalResultAnimationsReady.current
     val hasNumber = text.any { it in '0'..'9' }
     AnimatedContent(
-        targetState = hasNumber,
+        targetState = ready && hasNumber,
         transitionSpec = {
+            if (!ready) return@AnimatedContent EnterTransition.None togetherWith ExitTransition.None
             (fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 2 }) togetherWith fadeOut(tween(220))
         },
         label = "metric-known-transition",
-    ) { numeric ->
-        if (!numeric) {
+    ) { rolling ->
+        if (!hasNumber) {
             Text(text, modifier, style = style, color = color, textAlign = textAlign, maxLines = 1, softWrap = false, overflow = overflow)
             return@AnimatedContent
         }
@@ -87,7 +94,7 @@ internal fun RollingMetric(
         parts.forEachIndexed { index, part ->
             val number = part.toIntOrNull()
             val instantFraction = !rollOnesDigit && index > 0 && parts[index - 1] == "."
-            if (number == null || instantFraction) {
+            if (!rolling || number == null || instantFraction) {
                 Text(part, style = style, color = color, maxLines = 1, softWrap = false)
                 return@forEachIndexed
             }

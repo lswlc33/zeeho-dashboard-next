@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -243,14 +244,21 @@ internal fun androidRideMonthBarTop(peak: Double): Double {
 }
 
 @Composable
+internal fun rememberRideReveal(durationMillis: Int, hasData: Boolean): State<Float> {
+    if (!LocalResultAnimationsReady.current || !hasData) return remember { mutableFloatStateOf(1f) }
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(progress) { progress.animateTo(1f, tween(durationMillis, easing = LinearEasing)) }
+    return progress.asState()
+}
+
+@Composable
 internal fun AndroidRideDistribution(
     values: List<Pair<String, Double?>>,
     unit: String,
     modifier: Modifier = Modifier,
 ) {
     val bars = remember(values) { androidRideMonthBars(values) }
-    val revealProgress = remember(bars) { Animatable(0f) }
-    LaunchedEffect(bars) { revealProgress.animateTo(1f, tween(1100, easing = LinearEasing)) }
+    val revealProgress = key(bars) { rememberRideReveal(1100, bars.any { it.second != null }) }
     var selectedMonth by remember(values) { mutableStateOf<String?>(null) }
     val primary = COUITheme.colorScheme.primary
     val secondary = COUITheme.colorScheme.labelSecondary
@@ -324,9 +332,12 @@ internal fun AndroidRideDistribution(
                                     } else {
                                         val fraction = (value / top).toFloat().coerceIn(0f, 1f)
                                             .coerceAtLeast(if (value > 0.0) 0.02f else 0f)
-                                        val animatedFraction = fraction * ((revealProgress.value * 1100f - index * 34f) / 460f).coerceIn(0f, 1f)
-                                        val barHeight = if (value == 0.0) Modifier.height(2.dp) else Modifier.fillMaxHeight(animatedFraction)
+                                        val barHeight = if (value == 0.0) Modifier.height(2.dp) else Modifier.fillMaxHeight(fraction)
                                         Box(Modifier.fillMaxWidth(0.74f).then(barHeight)
+                                            .graphicsLayer {
+                                                transformOrigin = TransformOrigin(0.5f, 1f)
+                                                scaleY = ((revealProgress.value * 1100f - index * 34f) / 460f).coerceIn(0f, 1f)
+                                            }
                                             .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
                                             .background(primary.copy(alpha = if (active) 1f else 0.68f)))
                                     }
