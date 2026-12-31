@@ -173,10 +173,6 @@ fun HomeDashboardHero(
     val fontScale = LocalDensity.current.fontScale
     val artworkEntry = remember(model.vehicle.identity, model.vehicle.accountEpoch, model.vehicle.vehicleEpoch) { Animatable(0f) }
     LaunchedEffect(artworkEntry) { artworkEntry.animateTo(1f, tween(440, easing = FastOutSlowInEasing)) }
-    val frontTireVisible = remember(model.vehicle.identity, model.vehicle.vehicleEpoch) { MutableTransitionState(false) }
-    val rearTireVisible = remember(model.vehicle.identity, model.vehicle.vehicleEpoch) { MutableTransitionState(false) }
-    frontTireVisible.targetState = model.frontTire != null
-    rearTireVisible.targetState = model.rearTire != null
     val layout = HomeDashboardLayout.hero(model.frontTire != null || model.rearTire != null, fontScale)
     val stageHeight = maxOf(heroStageHeight, layout.stageHeight.dp + 4.dp)
     HomeVehicleHeroCard(model.vehicle, modifier = modifier, hideSeatStatus = model.hideSeatStatus,
@@ -185,14 +181,18 @@ fun HomeDashboardHero(
         readoutHeight = layout.readoutHeight.dp, contentGap = layout.contentGap.dp, surface = surface,
         tireStrip = {
             model.frontTire?.let { reading ->
-                AnimatedVisibility(visibleState = frontTireVisible, modifier = Modifier.align(Alignment.CenterStart),
-                    enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 }) {
+                val entry = remember { MutableTransitionState(false).apply { targetState = true } }
+                AnimatedVisibility(visibleState = entry, modifier = Modifier.align(Alignment.CenterStart).padding(bottom = 4.dp),
+                    enter = fadeIn(tween(HOME_HERO_TIRE_MOTION_MILLIS)) +
+                        slideInVertically(tween(HOME_HERO_TIRE_MOTION_MILLIS, easing = FastOutSlowInEasing)) { it / 3 }) {
                     HomeDashboardTireBubble(reading, Modifier, actions.onTire, tireBackground, compact = true)
                 }
             }
             model.rearTire?.let { reading ->
-                AnimatedVisibility(visibleState = rearTireVisible, modifier = Modifier.align(Alignment.CenterEnd),
-                    enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 }) {
+                val entry = remember { MutableTransitionState(false).apply { targetState = true } }
+                AnimatedVisibility(visibleState = entry, modifier = Modifier.align(Alignment.CenterEnd).padding(bottom = 4.dp),
+                    enter = fadeIn(tween(HOME_HERO_TIRE_MOTION_MILLIS)) +
+                        slideInVertically(tween(HOME_HERO_TIRE_MOTION_MILLIS, easing = FastOutSlowInEasing)) { it / 3 }) {
                     HomeDashboardTireBubble(reading, Modifier, actions.onTire, tireBackground, compact = true)
                 }
             }

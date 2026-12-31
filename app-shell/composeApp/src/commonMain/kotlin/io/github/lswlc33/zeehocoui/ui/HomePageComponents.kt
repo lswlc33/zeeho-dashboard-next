@@ -2,6 +2,7 @@
 
 package io.github.lswlc33.zeehocoui.ui.home
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -162,6 +163,8 @@ fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onP
     }
 }
 
+internal const val HOME_HERO_TIRE_MOTION_MILLIS = 220
+
 /** Shared hero composition; the host supplies its 3D/image/tire stage and surface material. */
 @Composable
 fun HomeVehicleHeroCard(
@@ -193,7 +196,10 @@ fun HomeVehicleHeroCard(
                     }
                     // Tire readings live between the readouts and the charge bar, left and right,
                     // instead of sitting on top of the wheels.
-                    if (tireStrip != null) Box(Modifier.fillMaxWidth().padding(bottom = 4.dp)) { tireStrip() }
+                    Box(Modifier.fillMaxWidth().animateContentSize(
+                        animationSpec = tween(HOME_HERO_TIRE_MOTION_MILLIS, easing = FastOutSlowInEasing),
+                        alignment = Alignment.BottomCenter,
+                    )) { tireStrip?.invoke(this) }
                 }
             }
             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
