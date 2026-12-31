@@ -2,6 +2,9 @@
 
 package io.github.lswlc33.zeehocoui.ui.home
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -10,6 +13,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,7 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.RollingMetric
+import io.github.lswlc33.zeehocoui.ui.homeResultReveal
 import io.github.lswlc33.zeehocoui.ui.LocalMediaRootWallpaper
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.MapAlbum
@@ -62,7 +70,7 @@ fun HomeVehicleStatusRow(
             "1" -> Res.string.home_shared_charging
             "0", "2" -> Res.string.home_shared_not_charging
             else -> Res.string.home_shared_charge_unknown
-        }), safe = model.charging)
+        }), safe = model.charging, known = model.chargeState in listOf("0", "1", "2"))
         Spacer(Modifier.weight(1f))
         if (!hideSeatStatus) {
             val seat = model.seatLock?.lowercase()
@@ -82,9 +90,11 @@ fun HomeVehicleStatusRow(
 }
 
 @Composable
-private fun HomeStatusCapsule(text: String, modifier: Modifier = Modifier, safe: Boolean = false, warning: Boolean = false) {
+private fun HomeStatusCapsule(text: String, modifier: Modifier = Modifier, safe: Boolean = false, warning: Boolean = false,
+    known: Boolean = safe || warning,
+) {
     val colors = COUITheme.colorScheme
-    TagView(text = text, modifier = modifier, shape = CircleShape,
+    TagView(text = text, modifier = if (known) modifier.homeResultReveal() else modifier, shape = CircleShape,
         colors = TagViewDefaults.tagViewColors(
             containerColor = if (safe) colors.containerThemeHalftone else colors.container8,
             contentColor = if (warning) colors.error else if (safe) colors.labelPrimary else colors.labelSecondary),
@@ -127,7 +137,7 @@ fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onP
                 if (soc != null) {
                     val style = if (soc % 1.0 == 0.0) COUITheme.textStyles.displayM else COUITheme.textStyles.displayS
                     RollingMetric(homeSharedNumber(soc), style = style, color = batteryTint)
-                    Text("%", style = COUITheme.textStyles.bodyS, modifier = Modifier.padding(bottom = 4.dp), color = batteryTint)
+                    Text("%", style = COUITheme.textStyles.bodyS, modifier = Modifier.homeResultReveal().padding(bottom = 4.dp), color = batteryTint)
                 } else Text("—", style = COUITheme.textStyles.displayM, color = colors.labelTertiary)
             }
         }
@@ -145,7 +155,7 @@ fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onP
                         style = if (model.primaryMetricValue.length > 5) COUITheme.textStyles.headlineS else COUITheme.textStyles.displayS,
                         color = if (model.primaryMetricKnown) colors.labelPrimary else colors.labelTertiary)
                     if (model.primaryMetricUnit.isNotEmpty()) Text(model.primaryMetricUnit, style = COUITheme.textStyles.bodyS,
-                        color = colors.labelSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 3.dp))
+                        color = colors.labelSecondary, modifier = Modifier.homeResultReveal().padding(start = 2.dp, bottom = 3.dp))
                 }
             }
         }
@@ -189,7 +199,7 @@ fun HomeVehicleHeroCard(
             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
                 model.validSoc?.let { soc ->
                     val tint = if (!model.charging && soc < 30.0) COUITheme.colorScheme.error else COUITheme.colorScheme.primary
-                    LinearProgressIndicator(progress = (soc / 100.0).toFloat(), modifier = Modifier.fillMaxSize(), height = 6.dp,
+                    LinearProgressIndicator(progress = (soc / 100.0).toFloat(), modifier = Modifier.fillMaxSize().homeResultReveal(), height = 6.dp,
                         colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = tint))
                 }
             }
@@ -237,12 +247,26 @@ internal fun HomeDuoSurface(
     modifier: Modifier,
     onClick: (() -> Unit)?,
     onLongClick: (() -> Unit)?,
+    showPressIndication: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    if (onClick == null) return surface(modifier, null, content)
     val clipped = if (!LocalMediaRootWallpaper.current && isSquircleEnabled())
         modifier.squircleClip(CardDefaults.CornerRadius, COUIRoundCorner.Normal.Weight)
     else modifier.clip(RoundedCornerShape(CardDefaults.CornerRadius))
+    if (!showPressIndication) {
+        val currentClick = rememberUpdatedState(onClick)
+        val currentLongClick = rememberUpdatedState(onLongClick)
+        surface(clipped.combinedClickable(
+            enabled = onClick != null || onLongClick != null,
+            interactionSource = null,
+            indication = null,
+            role = Role.Button,
+            onLongClick = { currentLongClick.value?.invoke() },
+            onClick = { currentClick.value?.invoke() },
+        ), null, content)
+        return
+    }
+    if (onClick == null) return surface(modifier, null, content)
     if (onLongClick == null) return surface(clipped, onClick, content)
     surface(clipped.combinedClickable(role = Role.Button, onLongClick = onLongClick, onClick = onClick), null, content)
 }
@@ -256,7 +280,7 @@ fun HomeRideStatisticsCard(model: HomePageModel, modifier: Modifier = Modifier, 
         Box(m.clip(RoundedCornerShape(CardDefaults.CornerRadius)).background(COUITheme.colorScheme.cardBackground)
             .then(if (click == null) Modifier else Modifier.clickable(role = Role.Button, onClick = click)).padding(14.dp)) { content() }
     }) {
-    HomeDuoSurface(surface, modifier, onClick, onLongClick) {
+    HomeDuoSurface(surface, modifier, onClick, onLongClick, showPressIndication = false) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val cardHeight = if (maxHeight == Dp.Infinity) 200.dp else maxHeight
             val labelStyle = COUITheme.textStyles.bodyXS
@@ -289,20 +313,27 @@ fun HomeRideStatisticsCard(model: HomePageModel, modifier: Modifier = Modifier, 
                     Row(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp).heightIn(min = 40.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
                         days.forEachIndexed { index, day ->
-                            val mileage = day.mileageKm?.takeIf { it.isFinite() && it >= 0.0 }
-                            val isPeak = mileage != null && mileage == trend.peakKm
-                            val description = if (mileage == null) stringResource(Res.string.home_shared_ride_day_missing, day.label)
-                                else stringResource(Res.string.home_shared_ride_day_distance, day.label, homeSharedNumber(mileage))
-                            val reading = if (isPeak) stringResource(Res.string.home_shared_ride_peak, description) else description
-                            val color = when {
-                                mileage == null -> COUITheme.colorScheme.labelTertiary.copy(alpha = 0.35f)
-                                isPeak -> COUITheme.colorScheme.primary
-                                index == days.lastIndex -> COUITheme.colorScheme.primary.copy(alpha = 0.72f)
-                                else -> COUITheme.colorScheme.primary.copy(alpha = 0.4f)
-                            }
-                            Box(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = reading }, contentAlignment = Alignment.BottomCenter) {
-                                Box(Modifier.fillMaxWidth().fillMaxHeight(homeRideBarHeightFraction(mileage, peak))
-                                    .clip(RoundedCornerShape(6.dp)).background(color))
+                            key(day.label) {
+                                val mileage = day.mileageKm?.takeIf { it.isFinite() && it >= 0.0 }
+                                val isPeak = mileage != null && mileage == trend.peakKm
+                                val description = if (mileage == null) stringResource(Res.string.home_shared_ride_day_missing, day.label)
+                                    else stringResource(Res.string.home_shared_ride_day_distance, day.label, homeSharedNumber(mileage))
+                                val reading = if (isPeak) stringResource(Res.string.home_shared_ride_peak, description) else description
+                                val color = when {
+                                    mileage == null -> COUITheme.colorScheme.labelTertiary.copy(alpha = 0.35f)
+                                    isPeak -> COUITheme.colorScheme.primary
+                                    index == days.lastIndex -> COUITheme.colorScheme.primary.copy(alpha = 0.72f)
+                                    else -> COUITheme.colorScheme.primary.copy(alpha = 0.4f)
+                                }
+                                Box(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = reading }, contentAlignment = Alignment.BottomCenter) {
+                                    val targetHeight = homeRideBarHeightFraction(mileage, peak)
+                                    val height = remember(mileage != null) { Animatable(if (mileage == null) targetHeight else 0f) }
+                                    LaunchedEffect(height, targetHeight) {
+                                        height.animateTo(targetHeight, tween(260, easing = FastOutSlowInEasing))
+                                    }
+                                    Box(Modifier.fillMaxWidth().fillMaxHeight(height.value)
+                                        .clip(RoundedCornerShape(6.dp)).background(color))
+                                }
                             }
                         }
                     }

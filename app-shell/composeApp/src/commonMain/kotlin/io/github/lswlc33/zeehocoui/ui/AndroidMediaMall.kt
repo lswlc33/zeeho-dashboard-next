@@ -34,6 +34,7 @@ import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.platform.LocalMallHostPort
 import io.github.lswlc33.zeehocoui.platform.MallRegion
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*
@@ -217,7 +218,7 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                             } }
                             if (session.products?.isEmpty() == true) item("products_empty") { MallEmpty(Res.string.media_cmall_no_products) }
                             items(session.products.orEmpty().chunked(2), key = { "products_" + it.first().id }) { row ->
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(Modifier.animateItem().fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     row.forEach { product -> MallProductTile(product, session, Modifier.weight(1f), !session.busy) { push(MallScreen.Detail, product.id) } }
                                     if (row.size == 1) Spacer(Modifier.weight(1f))
                                 }
@@ -232,7 +233,7 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                                     Text(mallPrice(detail.product.price), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.primary)
                                 }
                             } }
-                            items(detail.images, key = { it }) { image -> MallImage(image, detail.product.name, session, Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), height = null) }
+                            items(detail.images, key = { it }) { image -> MallImage(image, detail.product.name, session, Modifier.animateItem().padding(horizontal = 16.dp).padding(bottom = 12.dp), height = null) }
                         }
                         MallScreen.Cart -> {
                             val rows = session.cart
@@ -242,24 +243,24 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                                     onCheckedChange = { selectedCart = if (it) rows.map { row -> row.id }.toSet() else emptySet() }, enabled = !session.busy) }
                                 item { BasicComponent(title = stringResource(Res.string.media_cmall_cart_quote), onClick = { session.calculateCart(cartRows) }, enabled = !session.busy && cartRows.isNotEmpty()) }
                             } }
-                            items(rows.orEmpty(), key = { "cart_" + it.id }) { row -> MallCard { item {
+                            items(rows.orEmpty(), key = { "cart_" + it.id }) { row -> Box(Modifier.animateItem()) { MallCard { item {
                                 val priced = session.cartQuote?.firstOrNull { it.id == row.id }
                                 CheckboxPreference(title = row.product.name, summary = listOf(row.description, mallPrice(priced?.product?.price ?: row.product.price), stringResource(Res.string.media_cmall_quantity_value, row.quantity)).filter(String::isNotBlank).joinToString(" · "),
                                     checked = row.id in selectedCart, onCheckedChange = { selectedCart = if (it) selectedCart + row.id else selectedCart - row.id },
                                     startAction = { MallImage(row.product.image, row.product.name, session, Modifier.size(44.dp), height = 44.dp, thumbnail = true) },
                                     checkboxLocation = CheckboxLocation.End, enabled = !session.busy)
-                            } } }
+                            } } } }
                         }
                         MallScreen.Addresses -> {
                             if (session.addresses?.isEmpty() == true) item("addresses_empty") { MallCard { item { BasicComponent(title = stringResource(Res.string.media_cmall_address_empty), summary = stringResource(Res.string.media_cmall_address_empty_hint)) } } }
-                            items(session.addresses.orEmpty(), key = { "address_" + it.id }) { address -> MallCard { item {
+                            items(session.addresses.orEmpty(), key = { "address_" + it.id }) { address -> Box(Modifier.animateItem()) { MallCard { item {
                                 RadioButtonPreference(title = address.name + " · " + address.phone, summary = address.formatted + if (address.default) " · " + stringResource(Res.string.media_cmall_default) else "",
                                     selected = session.selectedAddress?.id == address.id, onClick = { session.selectAddress(address) }, radioButtonLocation = RadioButtonLocation.End, enabled = !session.busy)
-                            } } }
+                            } } } }
                         }
                         MallScreen.MyOrders -> {
                             if (session.orderList?.isEmpty() == true) item("orders_empty") { MallEmpty(Res.string.media_cmall_order_empty) }
-                            items(session.orderList.orEmpty(), key = { "order_" + it.id }) { order -> MallOrderCard(order, session) { push(MallScreen.OrderDetail, order.id) } }
+                            items(session.orderList.orEmpty(), key = { "order_" + it.id }) { order -> Box(Modifier.animateItem()) { MallOrderCard(order, session) { push(MallScreen.OrderDetail, order.id) } } }
                             if (session.orderMore) item("orders_more") { MallAction(Res.string.media_cmall_more, !session.busy) { session.orders(session.orderFilter, true) } }
                         }
                         MallScreen.OrderDetail -> session.orderDetail?.takeIf { it.order.id == current.id }?.let { orderDetail -> mallOrderDetails(orderDetail, session) }
@@ -267,7 +268,7 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                             item("shipping") { MallCard { item { ArrowPreference(title = stringResource(Res.string.media_cmall_shipping_address),
                                 summary = session.selectedAddress?.let { it.name + " · " + it.phone + "\n" + it.formatted } ?: stringResource(Res.string.media_cmall_address_required),
                                 enabled = !session.busy, onClick = { push(MallScreen.Addresses) }) } } }
-                            items(session.orderLines, key = { it.productId + "_" + it.skuId }) { line -> MallCard { item { BasicComponent(title = line.name, summary = stringResource(Res.string.media_cmall_quantity_value, line.quantity)) } } }
+                            items(session.orderLines, key = { it.productId + "_" + it.skuId }) { line -> Box(Modifier.animateItem()) { MallCard { item { BasicComponent(title = line.name, summary = stringResource(Res.string.media_cmall_quantity_value, line.quantity)) } } } }
                             item("integral") { MallCard {
                                 item { InputPreference(title = stringResource(Res.string.media_cmall_points_to_use), value = integralText, onValueChange = { value ->
                                     integralText = value.filter { it in '0'..'9' }.take(12); session.integral(integralText.ifBlank { "0" })
@@ -286,11 +287,11 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                             if (session.ledger?.isEmpty() == true) item("ledger_empty") { MallEmpty(Res.string.media_cmall_ledger_empty) }
                             items(session.ledger.orEmpty().size, key = { "ledger_" + it }) { index ->
                                 val row = session.ledger.orEmpty()[index]
-                                MallCard { item { BasicComponent(title = row.name, summary = row.date, endActions = {
+                                Box(Modifier.animateItem()) { MallCard { item { BasicComponent(title = row.name, summary = row.date, endActions = {
                                     val positive = !row.amount.startsWith('-') && row.amount != "0"
                                     Text(if (positive) "+" + row.amount else row.amount.replace('-', '−'), style = COUITheme.textStyles.headlineS,
                                         color = if (positive) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary)
-                                }) } }
+                                }) } } }
                             }
                             if (session.ledger != null) item("ledger_recent") { AndroidMediaNote(stringResource(Res.string.media_cmall_ledger_recent)) }
                         }
@@ -363,8 +364,11 @@ private fun MallImage(url: String, name: String, session: MallSession, modifier:
     val ratio = picture?.let { it.width.toFloat() / it.height.coerceAtLeast(1) }?.takeIf { it > 0.02f }
     val dimensions = if (thumbnail) Modifier else Modifier.fillMaxWidth().then(when { height != null -> Modifier.height(height); ratio != null -> Modifier.aspectRatio(ratio); else -> Modifier.height(240.dp) })
     Box(modifier.then(dimensions).clip(RoundedCornerShape(COUIRoundCorner.Normal.L)).background(COUITheme.colorScheme.backgroundWithCard), contentAlignment = Alignment.Center) {
-        if (picture != null) Image(picture, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else if (!thumbnail) Text(stringResource(Res.string.media_cmall_image_unavailable), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+        if (picture != null) {
+            DashboardCardVisibility(visible = true, modifier = Modifier.fillMaxSize(), animateInitial = true) { active ->
+                if (active) Image(picture, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        } else if (!thumbnail) Text(stringResource(Res.string.media_cmall_image_unavailable), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
     }
 }
 @Composable

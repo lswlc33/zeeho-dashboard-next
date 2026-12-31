@@ -1,5 +1,7 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
@@ -10,6 +12,7 @@ import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort
 import io.github.lswlc33.zeehocoui.platform.SystemHostIdentity
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
@@ -121,6 +124,7 @@ internal fun BackgroundProtectionPage(
         },
     ) {
         item("background_current") {
+            key(identity) {
             PreferenceCategory(title = stringResource(Res.string.bg_feedback_current))
             AndroidSystemCard {
                 if (!session.loaded) item {
@@ -148,70 +152,77 @@ internal fun BackgroundProtectionPage(
                         )
                     }
                 }
-                if (session.loaded && facts.needsAccount) item {
+                item("background_accounts") { DashboardCardVisibility(session.loaded && facts.needsAccount, animateInitial = true) { active ->
                     BackgroundCheckRow(
                         Res.string.bg_feedback_accounts,
                         if ((facts.authenticationRequired ?: 0) > 0) stringResource(Res.string.bg_feedback_auth_required, facts.authenticationRequired!!.toInt())
                         else stringResource(Res.string.bg_feedback_needs_account),
-                        Res.string.bg_feedback_accounts_purpose, Res.string.bg_feedback_open_accounts, canOpen,
-                    ) { onOpen("account_management") }
-                }
-                if (session.loaded && (facts.retrying ?: 0) > 0) item {
+                        Res.string.bg_feedback_accounts_purpose, Res.string.bg_feedback_open_accounts, canOpen && active,
+                    ) { if (active) onOpen("account_management") }
+                } }
+                item("background_retry") { DashboardCardVisibility(session.loaded && (facts.retrying ?: 0) > 0, animateInitial = true) { active ->
                     BackgroundCheckRow(
                         Res.string.bg_feedback_retry,
                         stringResource(Res.string.bg_feedback_retry_count, facts.retrying!!.toInt()),
-                        Res.string.bg_feedback_retry_purpose, Res.string.bg_feedback_check, canOpen,
-                        checkStatus,
+                        Res.string.bg_feedback_retry_purpose, Res.string.bg_feedback_check, canOpen && active,
+                        { if (active) checkStatus() },
                     )
-                }
+                } }
                 item { BasicComponent(title = stringResource(Res.string.bg_feedback_check), enabled = !reading && !session.busy, onClick = checkStatus) }
             }
+            }
         }
-        if (session.loaded) item("background_daily") {
+        item("background_daily") {
+            key(identity) { DashboardCardVisibility(session.loaded, animateInitial = true) { active ->
+                Column {
             PreferenceCategory(title = stringResource(Res.string.bg_feedback_daily))
-            AndroidSystemCard {
+            Box(Modifier) { AndroidSystemCard {
                 item {
                     SwitchPreference(
                         title = backgroundTitle(Res.string.bg_feedback_sync_switch,
                             backgroundBoolean(facts.enabled, Res.string.bg_feedback_enabled, Res.string.bg_feedback_disabled)),
                         summary = stringResource(Res.string.bg_feedback_sync_purpose),
                         checked = facts.enabled == true,
-                        enabled = ready && facts.enabled != null,
-                        onCheckedChange = {
-                            if (it) confirmation = "background.set"
-                            else session.run("background.set", systemArgs("enabled" to JsonPrimitive(false)))
+                        enabled = ready && active && facts.enabled != null,
+                        onCheckedChange = { enabled ->
+                            if (active && enabled) confirmation = "background.set"
+                            else if (active) session.run("background.set", systemArgs("enabled" to JsonPrimitive(false)))
                         },
                     )
                 }
-                if (facts.enabled != null || facts.scheduled != null || facts.scheduledReadError) item {
+                item("daily_plan") { DashboardCardVisibility(facts.enabled != null || facts.scheduled != null || facts.scheduledReadError) { active ->
                     BackgroundFactRow(Res.string.bg_feedback_plan,
                         if (facts.scheduledReadError) stringResource(Res.string.feedback_system_status_schedule_read_error)
                         else backgroundBoolean(facts.scheduled, Res.string.bg_feedback_scheduled, Res.string.bg_feedback_not_scheduled),
                         Res.string.bg_feedback_plan_purpose)
-                }
-                if (facts.canRetryService) item {
+                } }
+                item("daily_restart") { DashboardCardVisibility(facts.canRetryService) { active ->
                     BasicComponent(title = stringResource(Res.string.bg_feedback_restart),
-                        summary = stringResource(Res.string.bg_feedback_restart_purpose), enabled = ready,
-                        onClick = { confirmation = "background.set" })
-                }
-                if (facts.syncState == BackgroundSyncState.DisabledServiceRunning) item {
+                        summary = stringResource(Res.string.bg_feedback_restart_purpose), enabled = ready && active,
+                        onClick = { if (active) confirmation = "background.set" })
+                } }
+                item("daily_stop") { DashboardCardVisibility(facts.syncState == BackgroundSyncState.DisabledServiceRunning) { active ->
                     BasicComponent(title = stringResource(Res.string.bg_feedback_stop),
-                        summary = stringResource(Res.string.bg_feedback_stop_purpose), enabled = ready,
-                        onClick = { session.run("background.set", systemArgs("enabled" to JsonPrimitive(false))) })
+                        summary = stringResource(Res.string.bg_feedback_stop_purpose), enabled = ready && active,
+                        onClick = { if (active) session.run("background.set", systemArgs("enabled" to JsonPrimitive(false))) })
+                } }
+            }
                 }
             }
-        }
-        if (session.loaded) item("background_system") {
+        } } }
+        item("background_system") {
+            key(identity) { DashboardCardVisibility(session.loaded, animateInitial = true) { active ->
+                Column {
             PreferenceCategory(title = stringResource(Res.string.bg_feedback_system))
-            AndroidSystemCard {
+            Box(Modifier) { AndroidSystemCard {
                 item {
                     BackgroundCheckRow(
                         Res.string.bg_feedback_battery,
                         backgroundBoolean(facts.batteryIgnoring, Res.string.bg_feedback_allowed, Res.string.bg_feedback_battery_restricted),
                         Res.string.bg_feedback_battery_purpose,
                         Res.string.bg_feedback_open_battery,
-                        canOpen,
-                    ) { session.run("settings.battery") }
+                        canOpen && active,
+                    ) { if (active) session.run("settings.battery") }
                 }
                 item {
                     val status = when {
@@ -225,8 +236,8 @@ internal fun BackgroundProtectionPage(
                         stringResource(status),
                         Res.string.bg_feedback_notifications_purpose,
                         Res.string.bg_feedback_open_notifications,
-                        canOpen,
-                    ) { session.run("settings.notifications") }
+                        canOpen && active,
+                    ) { if (active) session.run("settings.notifications") }
                 }
                 item {
                     val status = backgroundOverlayState(facts)
@@ -245,9 +256,9 @@ internal fun BackgroundProtectionPage(
                             "permission" -> Res.string.bg_feedback_open_overlay
                             else -> Res.string.bg_feedback_check
                         },
-                        canOpen,
+                        canOpen && active,
                     ) {
-                        when (overlayAction) {
+                        if (active) when (overlayAction) {
                             "enable" -> confirmation = "overlay.set"
                             "permission" -> session.run("settings.overlay")
                             else -> session.run("background.refresh")
@@ -260,8 +271,8 @@ internal fun BackgroundProtectionPage(
                         stringResource(Res.string.bg_feedback_not_verified),
                         Res.string.bg_feedback_system_help_purpose,
                         Res.string.bg_feedback_open_autostart,
-                        canOpen,
-                    ) { session.run("settings.autostart") }
+                        canOpen && active,
+                    ) { if (active) session.run("settings.autostart") }
                 }
                 item {
                     BackgroundCheckRow(
@@ -269,50 +280,55 @@ internal fun BackgroundProtectionPage(
                         stringResource(Res.string.bg_feedback_not_verified),
                         Res.string.bg_feedback_recents_purpose,
                         Res.string.bg_feedback_recents_action,
-                        canOpen,
-                    ) { recentsHelp = true }
+                        canOpen && active,
+                    ) { if (active) recentsHelp = true }
                 }
             }
-        }
-        if (session.loaded) item("background_advanced") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                }
+            }
+        } } }
+        item("background_advanced") {
+            key(identity) { DashboardCardVisibility(session.loaded) { active ->
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), animateHeight = false) {
                 CardListGroup {
                     item {
                         BasicComponent(
                             title = backgroundTitle(Res.string.bg_feedback_root, backgroundRootSummary(facts.rootSummary)),
                             summary = stringResource(if (advanced) Res.string.bg_feedback_collapse else Res.string.bg_feedback_expand),
-                            onClick = { advanced = !advanced },
+                            onClick = { if (active) advanced = !advanced },
                         )
                     }
                 }
                 ExpandableGroupContent(expanded = advanced) {
-                    if (advanced) CardListGroup {
-                        if (facts.rootReadError) item {
-                            BasicComponent(title = stringResource(Res.string.feedback_system_status_root_read_error),
-                                summary = stringResource(Res.string.feedback_system_status_root_read_error_detail))
-                        } else {
-                            item {
-                                BackgroundCheckRow(Res.string.bg_feedback_root_permission,
-                                    backgroundBoolean(facts.rootGranted, Res.string.bg_feedback_allowed, Res.string.bg_feedback_root_not_granted),
-                                    Res.string.bg_feedback_root_permission_purpose, Res.string.bg_feedback_root_request, ready,
-                                ) { confirmation = "root.request" }
+                    if (advanced) Column(Modifier.dashboardCardHeight()) {
+                        CardListGroup {
+                            if (facts.rootReadError) item {
+                                BasicComponent(title = stringResource(Res.string.feedback_system_status_root_read_error),
+                                    summary = stringResource(Res.string.feedback_system_status_root_read_error_detail))
+                            } else {
+                                item {
+                                    BackgroundCheckRow(Res.string.bg_feedback_root_permission,
+                                        backgroundBoolean(facts.rootGranted, Res.string.bg_feedback_allowed, Res.string.bg_feedback_root_not_granted),
+                                        Res.string.bg_feedback_root_permission_purpose, Res.string.bg_feedback_root_request, ready && active,
+                                    ) { if (active) confirmation = "root.request" }
+                                }
+                                item {
+                                    BackgroundFactRow(Res.string.bg_feedback_supervisor,
+                                        backgroundBoolean(facts.supervisorConnected, Res.string.bg_feedback_connected, Res.string.bg_feedback_not_connected),
+                                        Res.string.bg_feedback_supervisor_purpose)
+                                }
+                                item { BackgroundFactRow(Res.string.bg_feedback_watch, backgroundWatchState(facts), Res.string.bg_feedback_watch_purpose) }
                             }
                             item {
-                                BackgroundFactRow(Res.string.bg_feedback_supervisor,
-                                    backgroundBoolean(facts.supervisorConnected, Res.string.bg_feedback_connected, Res.string.bg_feedback_not_connected),
-                                    Res.string.bg_feedback_supervisor_purpose)
+                                BackgroundFactRow(Res.string.bg_feedback_heartbeat,
+                                    backgroundElapsed(facts.heartbeat, facts.observedAt), Res.string.bg_feedback_heartbeat_purpose)
                             }
-                            item { BackgroundFactRow(Res.string.bg_feedback_watch, backgroundWatchState(facts), Res.string.bg_feedback_watch_purpose) }
+                            item { BasicComponent(title = stringResource(Res.string.bg_feedback_check), enabled = ready && active, onClick = { if (active) checkStatus() }) }
                         }
-                        item {
-                            BackgroundFactRow(Res.string.bg_feedback_heartbeat,
-                                backgroundElapsed(facts.heartbeat, facts.observedAt), Res.string.bg_feedback_heartbeat_purpose)
-                        }
-                        item { BasicComponent(title = stringResource(Res.string.bg_feedback_check), enabled = ready, onClick = checkStatus) }
                     }
                 }
             }
-        }
+        } } }
     }
 }
 

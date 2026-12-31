@@ -11,6 +11,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -18,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.layout
@@ -32,6 +36,18 @@ import io.github.suqi8.coui.kmp.basic.RollingNumber
 import io.github.suqi8.coui.kmp.basic.Text
 
 internal val LocalResultAnimationsReady = compositionLocalOf { true }
+internal val LocalHomeProgressiveReveal = compositionLocalOf { false }
+
+/** Mount only with an available Home result; its first drawn frame starts transparent. */
+@Composable
+internal fun Modifier.homeResultReveal(): Modifier {
+    if (!LocalHomeProgressiveReveal.current) return this
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(alpha) { alpha.animateTo(1f, tween(240, easing = FastOutSlowInEasing)) }
+    return graphicsLayer { this.alpha = alpha.value }
+}
+
+private fun String.hasMetricNumber() = any { it in '0'..'9' }
 
 private val metricParts = Regex("[0-9]+|[^0-9]+")
 
@@ -46,18 +62,19 @@ internal fun RollingMetric(
     textAlign: TextAlign? = null,
     overflow: TextOverflow = TextOverflow.Ellipsis,
 ) {
+    val progressive = LocalHomeProgressiveReveal.current
     val ready = LocalResultAnimationsReady.current
-    val hasNumber = text.any { it in '0'..'9' }
     AnimatedContent(
-        targetState = ready && hasNumber,
+        targetState = text,
+        contentKey = { it.hasMetricNumber() },
         transitionSpec = {
-            if (!ready) return@AnimatedContent EnterTransition.None togetherWith ExitTransition.None
+            if (progressive || !ready || !targetState.hasMetricNumber()) return@AnimatedContent EnterTransition.None togetherWith ExitTransition.None
             (fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 2 }) togetherWith fadeOut(tween(220))
         },
         label = "metric-known-transition",
-    ) { rolling ->
-        if (!hasNumber) {
-            Text(text, modifier, style = style, color = color, textAlign = textAlign, maxLines = 1, softWrap = false, overflow = overflow)
+    ) { current ->
+        if (!current.hasMetricNumber()) {
+            Text(current, modifier, style = style, color = color, textAlign = textAlign, maxLines = 1, softWrap = false, overflow = overflow)
             return@AnimatedContent
         }
     val alignment = when (textAlign ?: style.textAlign) {
@@ -65,9 +82,9 @@ internal fun RollingMetric(
         TextAlign.End, TextAlign.Right -> Alignment.End
         else -> Alignment.Start
     }
-    val parts = remember(text) { metricParts.findAll(text).map { it.value }.toList() }
+    val parts = remember(current) { metricParts.findAll(current).map { it.value }.toList() }
     Row(
-        modifier.clearAndSetSemantics { this.text = AnnotatedString(text) }
+        modifier.homeResultReveal().clearAndSetSemantics { this.text = AnnotatedString(current) }
             .wrapContentWidth(alignment)
             .layout { measurable, constraints ->
                 // Fit the whole reading in narrow tiles; clipping a digit would change its meaning.
@@ -94,7 +111,7 @@ internal fun RollingMetric(
         parts.forEachIndexed { index, part ->
             val number = part.toIntOrNull()
             val instantFraction = !rollOnesDigit && index > 0 && parts[index - 1] == "."
-            if (!rolling || number == null || instantFraction) {
+            if (!ready || number == null || instantFraction) {
                 Text(part, style = style, color = color, maxLines = 1, softWrap = false)
                 return@forEachIndexed
             }

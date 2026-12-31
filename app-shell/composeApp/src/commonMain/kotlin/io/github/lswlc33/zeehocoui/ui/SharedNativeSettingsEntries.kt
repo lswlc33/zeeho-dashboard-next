@@ -8,7 +8,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.navigation.CouiRoute
 import io.github.lswlc33.zeehocoui.platform.LocalAppHostCapabilities
 import io.github.lswlc33.zeehocoui.resources.*
-import io.github.suqi8.coui.kmp.basic.Card
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import org.jetbrains.compose.resources.stringResource

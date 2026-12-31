@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.ui.home.*
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*

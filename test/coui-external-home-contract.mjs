@@ -68,7 +68,7 @@ test('manual disconnect survives home re-entry, permission changes and resume un
 });
 
 test('home places one live, read-only telemetry card after controls and opens device details', () => {
-  const slot = between(home, 'afterControls = {', 'afterDuo = {');
+  const slot = home.slice(home.indexOf('afterControls = {'));
   assert.equal(home.match(/item\(key = "external_device"\)/g)?.length, 1);
   assert.match(slot, /!readOnlyPreview[\s\S]*snapshot.hasHomeTelemetry[\s\S]*AndroidDeviceExternalTelemetry[\s\S]*repository.featureIdentityCurrent\(parkingIdentity\)[\s\S]*onOpen\(AppRoute.ExternalDevices\)/);
   const form = shared('ui/AndroidDeviceExternalForms');

@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.preference.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -535,7 +536,8 @@ internal fun AndroidDeviceOtaPushPage(
                     positive = DialogButtonBarAction(stringResource(Res.string.ota_leave)) { leave = false; onBack() })
             }
         }) {
-        if (transferring || !busy && (meter.text("result").isNotBlank() || meter.text("error").isNotBlank())) item("progress") {
+        item("progress") {
+            DashboardCardVisibility(visible = transferring || !busy && (meter.text("result").isNotBlank() || meter.text("error").isNotBlank()), animateInitial = true) {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (transferring) {
@@ -568,6 +570,7 @@ internal fun AndroidDeviceOtaPushPage(
                             color = if (meter.text("error").isNotBlank()) COUITheme.colorScheme.error else COUITheme.colorScheme.labelPrimary)
                     }
                 }
+            }
             }
         }
         if (showTransport && !transferring) item("transport") {
@@ -717,7 +720,8 @@ internal fun AndroidDeviceOtaPushPage(
                 })) }
             }
         }
-        if (!transferring) item("flash") {
+        item("flash") {
+            DashboardCardVisibility(visible = !transferring) {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -747,6 +751,7 @@ internal fun AndroidDeviceOtaPushPage(
                     if (!bluetooth) Button(onClick = { offer(DeviceHostAction.MeterPhoneOta) }, enabled = canPush, modifier = Modifier.fillMaxWidth(),
                         materialBackdrop = false) { Text(stringResource(Res.string.device_parity_cmota_phone_ota)) }
                 }
+            }
             }
         }
         item("log") {

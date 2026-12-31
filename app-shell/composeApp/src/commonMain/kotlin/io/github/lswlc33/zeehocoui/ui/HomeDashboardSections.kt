@@ -1,10 +1,14 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package io.github.lswlc33.zeehocoui.ui.home
+
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -18,8 +22,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -34,7 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
-import io.github.lswlc33.zeehocoui.ui.LocalResultAnimationsReady
+import io.github.lswlc33.zeehocoui.ui.homeResultReveal
 import io.github.lswlc33.zeehocoui.ui.RollingMetric
 import io.github.lswlc33.zeehocoui.ui.CouiMaterialSymbols
 import io.github.lswlc33.zeehocoui.ui.ParkingAddressLine
@@ -65,6 +72,7 @@ class HomeDashboardPlatformSlots(
     val afterControls: LazyListScope.() -> Unit = {},
     val afterDuo: LazyListScope.() -> Unit = {},
     val afterFooter: LazyListScope.() -> Unit = {},
+    val recentCharge: (@Composable () -> Unit)? = null,
     val includeBottomInset: Boolean = true,
 )
 
@@ -92,10 +100,23 @@ fun LazyListScope.HomeDashboardSections(
         }
         "vehicle_controls" -> item(key = "vehicle_controls") { HomeDashboardControlRow(model, actions, surface = platform.controlSurface) }
         "external_device" -> platform.afterControls(this)
-        "charging" -> model.charging?.let { charging -> item(key = "charging") {
-            HomeDashboardChargingCard(charging, onClick = actions.onCharging, surface = platform.cardSurface)
-        } }
+        "charging" -> if (model.charging != null || platform.recentCharge != null) item(key = "charging") {
+            key(model.vehicle.identity, model.vehicle.accountEpoch, model.vehicle.vehicleEpoch) {
+                val charging = model.charging
+                Box {
+                    if (charging != null) HomeDashboardChargingCard(charging, modifier = Modifier.homeResultReveal(),
+                        onClick = actions.onCharging, surface = platform.cardSurface)
+                    else platform.recentCharge?.invoke()
+                }
+            }
+        }
         "duo" -> item(key = "duo") {
+            // Preserve the map session and chart across scroll, not across Home disposal.
+            val container = LocalPinnableContainer.current
+            DisposableEffect(container) {
+                val handle = container?.pin()
+                onDispose { handle?.release() }
+            }
             key(model.vehicle.identity, model.vehicle.accountEpoch, model.vehicle.vehicleEpoch) {
                 HomeDashboardDuo(model, actions, mapPreview = mapPreview, surface = platform.compactSurface,
                     privacyAction = platform.privacyAction, previewBackground = platform.previewBackground)
@@ -103,7 +124,19 @@ fun LazyListScope.HomeDashboardSections(
         }
         "last_charge" -> platform.afterDuo(this)
     }
-    model.footer?.let { footer -> item(key = "home_footer") { HomeDashboardFooter(footer, onClick = actions.onFooter) } }
+    if (model.footer != null || model.footerTip != null || actions.onEditDashboard != null) item(key = "home_footer") {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            model.footer?.let { HomeDashboardFooter(it, onClick = actions.onFooter) }
+            model.footerTip?.let { HomeDashboardFooter(it) }
+            actions.onEditDashboard?.let { onEdit ->
+                TextButton(text = stringResource(Res.string.home_edit_cards), onClick = onEdit,
+                    colors = ButtonDefaults.textButtonColorsBorderless(), materialBackdrop = false,
+                    minHeight = ButtonDefaults.MinHeightSmall, insideMargin = ButtonDefaults.InsideMarginSmall,
+                    textStyle = ButtonDefaults.textStyleSmall())
+            }
+        }
+    }
     platform.afterFooter(this)
     if (platform.includeBottomInset) item(key = "home_bottom_inset") { Spacer(Modifier.height(16.dp)) }
 }
@@ -139,18 +172,11 @@ fun HomeDashboardHero(
 ) {
     val fontScale = LocalDensity.current.fontScale
     val artworkEntry = remember(model.vehicle.identity, model.vehicle.accountEpoch, model.vehicle.vehicleEpoch) { Animatable(0f) }
-    val ready = LocalResultAnimationsReady.current
-    LaunchedEffect(artworkEntry, ready) {
-        if (ready && artworkEntry.value < 1f) artworkEntry.animateTo(1f, tween(440, easing = FastOutSlowInEasing))
-    }
+    LaunchedEffect(artworkEntry) { artworkEntry.animateTo(1f, tween(440, easing = FastOutSlowInEasing)) }
     val frontTireVisible = remember(model.vehicle.identity, model.vehicle.vehicleEpoch) { MutableTransitionState(false) }
     val rearTireVisible = remember(model.vehicle.identity, model.vehicle.vehicleEpoch) { MutableTransitionState(false) }
-    LaunchedEffect(frontTireVisible, ready, model.frontTire != null) {
-        if (ready || model.frontTire == null) frontTireVisible.targetState = model.frontTire != null
-    }
-    LaunchedEffect(rearTireVisible, ready, model.rearTire != null) {
-        if (ready || model.rearTire == null) rearTireVisible.targetState = model.rearTire != null
-    }
+    frontTireVisible.targetState = model.frontTire != null
+    rearTireVisible.targetState = model.rearTire != null
     val layout = HomeDashboardLayout.hero(model.frontTire != null || model.rearTire != null, fontScale)
     val stageHeight = maxOf(heroStageHeight, layout.stageHeight.dp + 4.dp)
     HomeVehicleHeroCard(model.vehicle, modifier = modifier, hideSeatStatus = model.hideSeatStatus,
@@ -160,13 +186,13 @@ fun HomeDashboardHero(
         tireStrip = {
             model.frontTire?.let { reading ->
                 AnimatedVisibility(visibleState = frontTireVisible, modifier = Modifier.align(Alignment.CenterStart),
-                    enter = fadeIn(tween(360, delayMillis = 80)) + slideInVertically(tween(360, delayMillis = 80)) { it / 3 }) {
+                    enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 }) {
                     HomeDashboardTireBubble(reading, Modifier, actions.onTire, tireBackground, compact = true)
                 }
             }
             model.rearTire?.let { reading ->
                 AnimatedVisibility(visibleState = rearTireVisible, modifier = Modifier.align(Alignment.CenterEnd),
-                    enter = fadeIn(tween(360, delayMillis = 140)) + slideInVertically(tween(360, delayMillis = 140)) { it / 3 }) {
+                    enter = fadeIn(tween(360)) + slideInVertically(tween(360)) { it / 3 }) {
                     HomeDashboardTireBubble(reading, Modifier, actions.onTire, tireBackground, compact = true)
                 }
             }
@@ -175,7 +201,7 @@ fun HomeDashboardHero(
             BoxWithConstraints(Modifier.align(Alignment.Center).height(stageHeight)
                 .fillMaxWidth(HomeDashboardLayout.artWidthFraction(maxWidth.value, fontScale))
                 .graphicsLayer {
-                    alpha = 0.66f + 0.34f * artworkEntry.value
+                    alpha = artworkEntry.value
                     translationY = 30.dp.toPx() * (1f - artworkEntry.value)
                 },
                 contentAlignment = Alignment.Center) {
@@ -216,32 +242,37 @@ fun HomeDashboardChargingCard(
     surface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { m, content -> Card(m) { content() } },
 ) {
     surface(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-        Column(Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        HomeChargingContent(model, onClick)
+    }
+}
+
+@Composable
+private fun HomeChargingContent(model: HomeChargingModel, onClick: (() -> Unit)?) {
+    Column(Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(model.title, style = COUITheme.textStyles.headlineXS, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!model.subtitle.isNullOrBlank()) Text(model.subtitle, style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelTertiary)
+        }
+        val cells = buildList {
+            model.powerW?.takeIf { it.isFinite() }?.let { add(Triple(stringResource(Res.string.home_dashboard_charge_power), homeDashboardNumber(it, 0), "W")) }
+            model.temperatureC?.takeIf { it.isFinite() }?.let { add(Triple(stringResource(Res.string.home_dashboard_temperature), homeDashboardNumber(it), "℃")) }
+            model.currentA?.takeIf { it.isFinite() }?.let { add(Triple(stringResource(Res.string.home_dashboard_charge_current), homeDashboardNumber(it), "A")) }
+        }
+        if (cells.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            cells.forEach { (label, value, unit) ->
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(model.title, style = COUITheme.textStyles.headlineXS, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!model.subtitle.isNullOrBlank()) Text(model.subtitle, style = COUITheme.textStyles.bodyS,
-                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelTertiary)
-            }
-            val cells = buildList {
-                model.powerW?.takeIf { it.isFinite() }?.let { add(Triple(stringResource(Res.string.home_dashboard_charge_power), homeDashboardNumber(it, 0), "W")) }
-                model.temperatureC?.takeIf { it.isFinite() }?.let { add(Triple(stringResource(Res.string.home_dashboard_temperature), homeDashboardNumber(it), "℃")) }
-                model.currentA?.takeIf { it.isFinite() }?.let { add(Triple(stringResource(Res.string.home_dashboard_charge_current), homeDashboardNumber(it), "A")) }
-            }
-            if (cells.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                cells.forEach { (label, value, unit) ->
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            RollingMetric(value, style = COUITheme.textStyles.headlineM,
-                                color = COUITheme.colorScheme.labelPrimary, rollOnesDigit = unit == "℃",
-                                modifier = Modifier.weight(1f, fill = false))
-                            Text(unit, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
-                                modifier = Modifier.padding(start = 1.dp, bottom = 3.dp))
-                        }
+                    Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        RollingMetric(value, style = COUITheme.textStyles.headlineM,
+                            color = COUITheme.colorScheme.labelPrimary, rollOnesDigit = unit == "℃",
+                            modifier = Modifier.weight(1f, fill = false))
+                        Text(unit, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                            modifier = Modifier.padding(start = 1.dp, bottom = 3.dp))
                     }
                 }
             }
@@ -285,40 +316,59 @@ fun HomeDashboardLocationCard(
     privacyAction: (@Composable () -> Unit)? = null,
     previewBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8) },
 ) {
-    HomeDuoSurface(surface, modifier.fillMaxHeight(), actions.onLocation, actions.onParkingDetail) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 24.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(COUIIcons.Location, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelSecondary)
-                Text(model.locationTitle ?: stringResource(Res.string.home_dashboard_location), Modifier.weight(1f), style = COUITheme.textStyles.bodyM,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (privacyAction != null) privacyAction()
-                else if (actions.onToggleLocation != null) IconButton(onClick = actions.onToggleLocation, modifier = Modifier.size(24.dp),
-                    material = false, backgroundColor = Color.Transparent) {
-                    Icon(if (model.vehicle.locationVisible) COUIIcons.Hide else COUIIcons.Show,
-                        stringResource(if (model.vehicle.locationVisible) Res.string.home_dashboard_hide_location else Res.string.home_dashboard_show_location),
-                        Modifier.size(18.dp))
+    HomeDuoSurface(surface, modifier.fillMaxHeight(), actions.onLocation, actions.onParkingDetail,
+        showPressIndication = false) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            // Keep the renderer at its first visible size; only the clipped viewport animates.
+            val identity = model.vehicle
+            val stableMapHeight = remember(identity.identity, identity.accountEpoch, identity.vehicleEpoch) { mutableStateOf<Dp?>(null) }
+            val mapStageHeight = stableMapHeight.value ?: (maxHeight - 30.dp).coerceAtLeast(0.dp)
+            LaunchedEffect(model.vehicle.locationVisible, maxHeight) {
+                if (model.vehicle.locationVisible && stableMapHeight.value == null) stableMapHeight.value = (maxHeight - 30.dp).coerceAtLeast(0.dp)
+            }
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(COUIIcons.Location, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelSecondary)
+                    Text(model.locationTitle ?: stringResource(Res.string.home_dashboard_location), Modifier.weight(1f), style = COUITheme.textStyles.bodyM,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (privacyAction != null) privacyAction()
+                    else if (actions.onToggleLocation != null) IconButton(onClick = actions.onToggleLocation, modifier = Modifier.size(24.dp),
+                        material = false, backgroundColor = Color.Transparent) {
+                        Icon(if (model.vehicle.locationVisible) COUIIcons.Hide else COUIIcons.Show,
+                            stringResource(if (model.vehicle.locationVisible) Res.string.home_dashboard_hide_location else Res.string.home_dashboard_show_location),
+                            Modifier.size(18.dp))
+                    }
                 }
-            }
-            BoxWithConstraints(previewBackground(Modifier.fillMaxWidth().weight(1f)), contentAlignment = Alignment.Center) {
-                if (!model.vehicle.locationVisible) {
-                    val nearby = model.nearbyPresent && model.locationText.isNotBlank()
-                    Text(if (nearby) model.locationText else stringResource(Res.string.home_dashboard_location_hidden),
+                Spacer(Modifier.height(6.dp))
+                Box(previewBackground(Modifier.fillMaxWidth().weight(1f)).clipToBounds(), contentAlignment = Alignment.Center) {
+                    if (!model.vehicle.locationVisible) {
+                        Text(stringResource(Res.string.home_dashboard_location_hidden),
+                            style = COUITheme.textStyles.bodyS,
+                            color = COUITheme.colorScheme.labelSecondary,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    } else if (mapPreview != null) Box(Modifier.fillMaxWidth().wrapContentHeight(unbounded = true)
+                        .height(mapStageHeight).homeResultReveal(), content = mapPreview)
+                    else Text(model.locationText.ifBlank { stringResource(Res.string.home_dashboard_location_unknown) },
+                        modifier = if (model.locationText.isNotBlank()) Modifier.homeResultReveal() else Modifier,
                         style = COUITheme.textStyles.bodyS,
-                        color = if (nearby) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
+                        color = if (model.nearbyPresent) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
                         maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                } else if (mapPreview != null) mapPreview()
-                else Text(model.locationText.ifBlank { stringResource(Res.string.home_dashboard_location_unknown) },
-                    style = COUITheme.textStyles.bodyS,
-                    color = if (model.nearbyPresent) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            }
-            AnimatedVisibility(visible = model.vehicle.locationVisible, enter = fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 5 }, exit = ExitTransition.None) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(HomeDashboardLayout.locationTextGap.dp)) {
-                    HomeDashboardTrailingAddress(model.locationText)
-                    Text(model.locationMeta?.takeIf { it.isNotBlank() } ?: " ",
-                        Modifier.fillMaxWidth().heightIn(min = 16.dp), style = COUITheme.textStyles.bodyXS,
-                        color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                val safeAddress = model.locationText.takeIf { model.vehicle.locationVisible }.orEmpty()
+                val safeMeta = model.locationMeta.takeIf { model.vehicle.locationVisible }.orEmpty()
+                AnimatedVisibility(visible = model.vehicle.locationVisible,
+                    enter = expandVertically(tween(240), expandFrom = Alignment.Bottom) +
+                        fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 3 },
+                    exit = shrinkVertically(tween(220), shrinkTowards = Alignment.Bottom) +
+                        fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 3 }) {
+                    Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(HomeDashboardLayout.locationTextGap.dp)) {
+                        HomeDashboardTrailingAddress(safeAddress.ifBlank { " " })
+                        Text(safeMeta.ifBlank { " " },
+                            (if (safeMeta.isBlank()) Modifier else Modifier.homeResultReveal())
+                                .fillMaxWidth().heightIn(min = 16.dp), style = COUITheme.textStyles.bodyXS,
+                            color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
@@ -327,7 +377,7 @@ fun HomeDashboardLocationCard(
 
 @Composable
 private fun HomeDashboardTrailingAddress(address: String) {
-    ParkingAddressLine(address, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+    ParkingAddressLine(address, modifier = if (address.isBlank()) Modifier else Modifier.homeResultReveal(), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
 }
 
 /** Semi-transparent chip: the vehicle art stays visible behind the reading. */
@@ -361,8 +411,8 @@ fun HomeDashboardTireBubble(reading: HomeTireReading, modifier: Modifier = Modif
 
 @Composable
 fun HomeDashboardFooter(text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
-    Text(text, modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
-        .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)).padding(vertical = 8.dp),
+    Text(text, modifier.fillMaxWidth()
+        .then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)),
         style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary, textAlign = TextAlign.Center)
 }
 

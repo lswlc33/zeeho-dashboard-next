@@ -27,6 +27,8 @@ data class BatteryHistoryState(
     val canOpenSettings: Boolean = true,
     /** False for report-only hosts until the exact local calculator/ledger is available. */
     val localAnalysisAvailable: Boolean = true,
+    /** An exact-identity result exists for this query, so refreshes can retain it in place. */
+    val hasSnapshot: Boolean = false,
 )
 
 /** Platform storage/calculator port. It may carry the exact Android bridge output during migration. */
@@ -61,5 +63,5 @@ internal fun batteryHistorySnapshot(app: AppState, range: String, local: History
     }
     return BatteryHistoryState(identity, app.vehicle?.name.orEmpty(), range, loading, error || host?.error == true,
         host?.analysis ?: BatteryAnalysis(history = report), canOpenSettings = false,
-        localAnalysisAvailable = host?.localAnalysisAvailable == true)
+        localAnalysisAvailable = host?.localAnalysisAvailable == true, hasSnapshot = host != null)
 }

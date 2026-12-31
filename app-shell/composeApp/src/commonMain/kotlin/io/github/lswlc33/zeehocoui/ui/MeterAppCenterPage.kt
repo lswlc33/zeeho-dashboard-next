@@ -137,9 +137,11 @@ internal fun MeterAppCenterPage(repository: AppRepository, onBack: () -> Unit, m
                 item { BasicComponent(title = stringResource(Res.string.hk_pick),
                     summary = pkg?.app?.let { "${it.name} · ${it.version} · ${it.id}" } ?: stringResource(Res.string.hk_package_hint),
                     enabled = ready, onClick = { pick(false) }) }
-                if (pkg != null) item { BasicComponent(title = stringResource(Res.string.hk_install),
-                    summary = if (apps == null) stringResource(Res.string.hk_refresh_first) else null,
-                    enabled = canRead && apps != null, onClick = { review = pkg }) }
+                item { DashboardCardVisibility(visible = pkg != null) {
+                    if (pkg != null) BasicComponent(title = stringResource(Res.string.hk_install),
+                        summary = if (apps == null) stringResource(Res.string.hk_refresh_first) else null,
+                        enabled = canRead && apps != null, onClick = { review = pkg })
+                } }
             }
         }
         item("apps") {

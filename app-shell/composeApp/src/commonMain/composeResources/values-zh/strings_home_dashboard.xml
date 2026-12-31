@@ -14,7 +14,6 @@
     <string name="home_dashboard_temperature">电池温度</string>
     <string name="home_dashboard_charge_current">充电电流</string>
     <string name="home_dashboard_vehicle_art">车辆</string>
-    <string name="home_dashboard_loading">正在准备爱车页面…</string>
     <string name="home_dashboard_syncing">正在同步车辆数据…</string>
     <string name="home_dashboard_front_tire">前轮胎压</string>
     <string name="home_dashboard_rear_tire">后轮胎压</string>

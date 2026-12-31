@@ -10,7 +10,7 @@ const battery = ui('BatteryHistoryPage.kt');
 const batteryCharts = ui('BatteryHistoryCharts.kt');
 const vehicle = ui('VehiclePages.kt');
 assert.ok(history.includes('internal fun AndroidRideHistoryPage('));
-for (const snippet of ['rememberAndroidRideLoad(source, requests)', 'androidRideMonthKnown', 'androidRideYearComplete', 'item("ride_month_summary")', 'item("ride_daily_records")', 'item("ride_year_heat")', 'AndroidRideYearHeatmap(shown, today, openDay)', 'AndroidRideDistribution(']) assert.ok(history.includes(snippet), snippet);
+for (const snippet of ['rememberAndroidRideLoad(source, requests)', 'androidRideMonthKnown', 'androidRideYearComplete', 'item("ride_month_summary")', 'item("ride_daily_records")', 'item("ride_year_heat")', 'AndroidRideYearHeatmap(shown, today)', 'AndroidRideDistribution(']) assert.ok(history.includes(snippet), snippet);
 assert.ok(history.includes('var month by remember'));
 assert.ok(history.includes('SegmentButton(items = listOf(stringResource(Res.string.ride_parity_month), stringResource(Res.string.ride_parity_year))'));
 for (const snippet of ['internal fun AndroidRideDualChart(', 'androidRideChartWindowRows', 'androidRideChartSegments', 'androidRideChartProbeAt', 'internal fun AndroidRideDistribution(', 'androidRideMonthBars']) assert.ok(charts.includes(snippet), snippet);

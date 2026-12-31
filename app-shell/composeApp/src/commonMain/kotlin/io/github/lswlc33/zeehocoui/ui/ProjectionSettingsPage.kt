@@ -91,7 +91,7 @@ import io.github.lswlc33.zeehocoui.resources.projection_settings_wifi_settings
 import io.github.lswlc33.zeehocoui.resources.projection_settings_wifi_unknown
 import io.github.lswlc33.zeehocoui.resources.projection_settings_wifi_vehicle
 import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.Card
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference

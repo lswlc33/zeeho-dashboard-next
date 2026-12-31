@@ -60,6 +60,7 @@ import io.github.lswlc33.zeehocoui.platform.*
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.launch
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction

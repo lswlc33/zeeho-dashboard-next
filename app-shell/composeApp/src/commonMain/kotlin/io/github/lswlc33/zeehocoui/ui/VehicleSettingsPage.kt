@@ -18,6 +18,7 @@ import io.github.lswlc33.zeehocoui.ui.CouiInfoTooltip
 import io.github.lswlc33.zeehocoui.ui.CouiOverlayDialog
 import io.github.lswlc33.zeehocoui.ui.CouiPage
 import io.github.lswlc33.zeehocoui.ui.MediaHomeSurfaceCard
+import io.github.lswlc33.zeehocoui.ui.dashboardCardHeight
 import io.github.lswlc33.zeehocoui.ui.playSearchFocusFlash
 import io.github.lswlc33.zeehocoui.ui.searchFocusFlashOverlay
 import io.github.lswlc33.zeehocoui.ui.searchFocusHighlightColor
@@ -154,21 +155,23 @@ fun VehicleSettingsPage(
                     expandedCsv = names.joinToString(",")
                 }
                 MediaHomeSurfaceCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
-                    cornerRadius = 18.dp, insideMargin = PaddingValues(0.dp)) {
+                    cornerRadius = 18.dp, insideMargin = PaddingValues(0.dp), animateHeight = false) {
                     Column {
                         val title = text(group.title, emptyList())
                         val count = rows.size.takeUnless { loading }
                         if (groupHeader != null) groupHeader(group, title, count, open, toggle)
                         else VehicleSettingsGroupHeader(title, count, open, groupIcon(group), toggle)
                         ExpandableGroupContent(expanded = open) {
-                            CardListGroup {
-                                rows.forEach { row -> item(key = row.definition.id) {
-                                    Box(Modifier.fillMaxWidth()
-                                        .onGloballyPositioned { coords -> rowTopById[row.definition.id] = coords.positionInRoot().y }
-                                        .searchFocusFlashOverlay(if (highlightedId == row.definition.id) flashAlpha.value else 0f, highlightColor, 12.dp)) {
-                                        rowContent(row)
-                                    }
-                                } }
+                            Column(if (open) Modifier.dashboardCardHeight() else Modifier) {
+                                CardListGroup {
+                                    rows.forEach { row -> item(key = row.definition.id) {
+                                        Box(Modifier.fillMaxWidth()
+                                            .onGloballyPositioned { coords -> rowTopById[row.definition.id] = coords.positionInRoot().y }
+                                            .searchFocusFlashOverlay(if (highlightedId == row.definition.id) flashAlpha.value else 0f, highlightColor, 12.dp)) {
+                                            rowContent(row)
+                                        }
+                                    } }
+                                }
                             }
                         }
                     }

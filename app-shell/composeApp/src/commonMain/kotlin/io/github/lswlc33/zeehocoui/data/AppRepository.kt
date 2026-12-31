@@ -1229,14 +1229,16 @@ public class AppRepository(
             Triple(frame, refreshSequence, ++homeRideSequence)
         }
         fun guard() { if (serial != refreshSequence || rideSerial != homeRideSequence) fail("STALE_RESULT") }
-        val replies = coroutineScope { months.map { month -> async {
-            homeRideMonthResponseKey(month) to request("ride_month", frame.owner?.token ?: fail("NO_ACCOUNT"), frame,
+        coroutineScope { months.map { month -> async {
+            val key = homeRideMonthResponseKey(month)
+            val reply = request("ride_month", frame.owner?.token ?: fail("NO_ACCOUNT"), frame,
                 guard = ::guard, queryOverride = mapOf("month" to month.replace('-', '.')))
-        } }.awaitAll().toMap() }
-        mutex.withLock {
-            requireCurrent(frame); guard(); currentCoroutineContext().ensureActive()
-            mutableState.value = state.value.copy(responses = state.value.responses.filterKeys { !it.startsWith("ride_month:") } + replies)
-        }
+            mutex.withLock {
+                requireCurrent(frame); guard(); currentCoroutineContext().ensureActive()
+                mutableState.value = state.value.copy(responses = state.value.responses
+                    .filterKeys { !it.startsWith("ride_month:") || it.removePrefix("ride_month:") in months } + (key to reply))
+            }
+        } }.awaitAll() }
     }
 
     private suspend fun captureMediaFrame(isCurrent: (() -> Boolean)?): Frame = mutex.withLock {

@@ -72,7 +72,7 @@ internal fun AccountsPage(repository: AppRepository, state: AppState, files: Pla
     ) {
         state.accounts.forEach { account ->
             item(key = account.id) {
-                RowsCard {
+                RowsCard(Modifier.animateItem(fadeOutSpec = null)) {
                     item {
                         BasicComponent(
                             title = accountLabel(state, account.id),

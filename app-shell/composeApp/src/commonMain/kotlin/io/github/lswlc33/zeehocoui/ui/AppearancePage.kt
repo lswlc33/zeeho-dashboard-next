@@ -44,7 +44,7 @@ internal fun AppearancePage(
             )
         }
         item {
-            RowsCard { item {
+            RowsCard(Modifier.animateItem(fadeOutSpec = null)) { item {
                 SwitchPreference(
                     title = stringResource(Res.string.secondary_home_theme_monet),
                     summary = stringResource(Res.string.secondary_home_theme_monet_hint),
@@ -55,14 +55,14 @@ internal fun AppearancePage(
         }
         item { PreferenceCategory(title = stringResource(Res.string.secondary_home_theme_personal)) }
         item {
-            RowsCard { item { ArrowPreference(
+            RowsCard(Modifier.animateItem(fadeOutSpec = null)) { item { ArrowPreference(
                 title = stringResource(Res.string.secondary_home_theme_vehicle_art),
                 summary = stringResource(Res.string.secondary_home_theme_vehicle_art_hint),
                 onClick = { open("vehicle_model") },
             ) } }
         }
         item {
-            RowsCard { item { ArrowPreference(
+            RowsCard(Modifier.animateItem(fadeOutSpec = null)) { item { ArrowPreference(
                 title = stringResource(Res.string.secondary_app_custom_wallpaper_title),
                 summary = stringResource(Res.string.secondary_app_custom_wallpaper_summary),
                 onClick = { open("home_wallpaper") },
@@ -70,7 +70,7 @@ internal fun AppearancePage(
         }
         item { PreferenceCategory(title = stringResource(Res.string.secondary_home_theme_color)) }
         item {
-            RowsCard { item { CouiOverlayLifetime { AndroidSecondaryAccentDropdown(preferences.accent) { onChange(preferences.copy(accent = it)) } } } }
+            RowsCard(Modifier.animateItem(fadeOutSpec = null)) { item { CouiOverlayLifetime { AndroidSecondaryAccentDropdown(preferences.accent) { onChange(preferences.copy(accent = it)) } } } }
         }
     }
 }

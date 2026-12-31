@@ -100,10 +100,10 @@ internal fun AndroidMediaAudioPage(state:AppState,repository:AppRepository,onBac
             } }
         } }
         item("audio_list") { PreferenceCategory(title=stringResource(Res.string.media_cm_audio_list));if(rows.none { it.text("id","audioId")!="0" }) AndroidMediaCard { item { BasicComponent(summary=stringResource(Res.string.media_cm_audio_empty)) } } }
-        rows.filter { it.text("id","audioId")!="0" }.distinctBy { it.text("id","audioId") }.forEach { audio -> item("audio:"+audio.text("id","audioId")) { AndroidMediaCard { item { BasicComponent(title=mediaName(audio).ifBlank { stringResource(Res.string.media_cm_unnamed) },endActions={ Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        rows.filter { it.text("id","audioId")!="0" }.distinctBy { it.text("id","audioId") }.forEach { audio -> item("audio:"+audio.text("id","audioId")) { Box(Modifier.animateItem()) { AndroidMediaCard { item { BasicComponent(title=mediaName(audio).ifBlank { stringResource(Res.string.media_cm_unnamed) },endActions={ Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             IconButton(onClick={ session.launch("audio-preview:"+audio.text("id","audioId")) { preview(audio) } },enabled=!session.isBusy("audio-preview:"+audio.text("id","audioId"))) { Icon(COUIIcons.Play,stringResource(Res.string.media_cm_preview)) }
             IconButton(onClick={ session.launch("audio-delete:"+audio.text("id","audioId")) { val id=audio.text("id","audioId");offerWrite(review,mediaName(audio),"custom_audio_delete",body=mediaJson("vinNo" to state.selectedVin,"audioId" to id,"cacheAudioId" to "")) { result -> val after=read("custom_audio_list",mapOf("settingFlag" to "1"));mediaMutationAccepted(result) && after.ok && androidMediaRows(after.data).none { it.text("id","audioId")==id } } } },enabled=!session.isBusy("audio-delete:"+audio.text("id","audioId")) && state.vehicle?.shared==false) { Icon(COUIIcons.Delete,stringResource(Res.string.media_cm_delete)) }
-        } }) } } } }
+        } }) } } } } }
     }
 }
 
@@ -130,7 +130,7 @@ internal fun AndroidMediaAudioMarketPage(onBack:()->Unit,modifier:Modifier) {
         if(hidden==null) item("status") { AndroidMediaNote(stringResource(Res.string.media_am_unavailable_hint)) }
         item("filter") { ChipTabRow(tabs=categories.map { it.ifBlank { stringResource(Res.string.media_host_all) } },selectedTabIndex=category.coerceAtMost(categories.lastIndex),onTabSelected={ category=it;page=1 },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=10.dp))
             AndroidMediaCard { item { InputPreference(value=query,onValueChange={ query=it;page=1 },title=stringResource(Res.string.media_host_search)) } } }
-        visible.drop((page-1)*12).take(12).forEach { row -> item("sound:"+mediaId(row)) { AndroidMediaCard { item {
+        visible.drop((page-1)*12).take(12).forEach { row -> item("sound:"+mediaId(row)) { Box(Modifier.animateItem()) { AndroidMediaCard { item {
             BasicComponent(title=mediaName(row),summary=row.text("author"),endActions={ Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 IconButton(onClick={ session.launch("market-preview:"+mediaId(row)) { preview(row) } },enabled=!session.isBusy("market-preview:"+mediaId(row))) { Icon(COUIIcons.Play,stringResource(Res.string.media_cm_preview)) }
                 TextButton(text=stringResource(Res.string.media_host_apply),enabled=!session.isBusy("market-apply:"+mediaId(row)),onClick={ session.launch("market-apply:"+mediaId(row)) {
@@ -141,7 +141,7 @@ internal fun AndroidMediaAudioMarketPage(onBack:()->Unit,modifier:Modifier) {
                     offerAudioUpload(prepared,mediaName(row).take(30),review)
                 } })
             } })
-        } } } }
+        } } } } }
         item("pagination") { Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             TextButton(text=stringResource(Res.string.media_am_prev),enabled=page>1,onClick={ page-- },modifier=Modifier.weight(1f))
             Text(stringResource(Res.string.media_am_page,page))

@@ -276,7 +276,9 @@ internal fun AndroidMediaRemoteImage(session:AndroidMediaSession,url:String,labe
         ) {
             val current = image
             if (current != null) {
-                Image(current, label, Modifier.fillMaxSize(), contentScale = contentScale)
+                DashboardCardVisibility(visible = true, modifier = Modifier.fillMaxSize(), animateInitial = true) { active ->
+                    if (active) Image(current, label, Modifier.fillMaxSize(), contentScale = contentScale)
+                }
             } else if (loading) {
                 CircularProgressIndicator(size = 20.dp)
             }

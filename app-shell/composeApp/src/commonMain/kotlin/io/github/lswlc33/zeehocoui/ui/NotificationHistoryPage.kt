@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.Card
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.SegmentButton
 import io.github.suqi8.coui.kmp.basic.ExpandableGroupContent
 import io.github.suqi8.coui.kmp.basic.ExpandableGroupHeader
@@ -72,7 +72,7 @@ internal fun AndroidNotificationHistoryPage(state: AppState, onBack: () -> Unit,
                 }
                 visible.forEach { entry ->
                     item(key = "history_${entry.stableKey}") {
-                        NotificationHistoryCard(entry)
+                        NotificationHistoryCard(entry, Modifier.animateItem(fadeOutSpec = null, placementSpec = null))
                     }
                 }
             }
@@ -97,7 +97,7 @@ private fun NotificationHistoryCard(entry: NotificationHistoryEntryProjection, m
         stringResource(Res.string.nh_type, notificationHistoryKindLabel(entry.kind)),
         stringResource(Res.string.nh_time, time),
     ).joinToString(" · ")
-    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), animateHeight = false) {
         ExpandableGroupHeader(
             title = title,
             expanded = expanded,

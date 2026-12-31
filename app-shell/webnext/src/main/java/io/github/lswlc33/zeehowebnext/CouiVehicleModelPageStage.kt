@@ -9,6 +9,10 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -299,13 +303,17 @@ internal fun VehicleArtBitmap(
         shown = if (hero) runCatching { HomeVehicleImageCache.hero(bitmap) }.getOrDefault(bitmap) else bitmap
     }
     shown?.let {
-        Image(
-            bitmap = remember(it) { it.asImageBitmap() },
-            contentDescription = contentDescription,
-            alignment = if (hero) Alignment.BottomCenter else Alignment.Center,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().then(if (hero) Modifier.padding(bottom = 2.dp) else Modifier.padding(12.dp)),
-        )
+        val visibility = remember(it, hero) { MutableTransitionState(false) }
+        visibility.targetState = true
+        AnimatedVisibility(visibleState = visibility, enter = fadeIn(tween(160))) {
+            Image(
+                bitmap = remember(it) { it.asImageBitmap() },
+                contentDescription = contentDescription,
+                alignment = if (hero) Alignment.BottomCenter else Alignment.Center,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().then(if (hero) Modifier.padding(bottom = 2.dp) else Modifier.padding(12.dp)),
+            )
+        }
     }
 }
 

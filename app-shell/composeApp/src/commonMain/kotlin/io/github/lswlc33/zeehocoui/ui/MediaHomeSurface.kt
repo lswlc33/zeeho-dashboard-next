@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.platform.MediaHomeAppearance
 import io.github.lswlc33.zeehocoui.theme.CouiThemePreferences
-import io.github.suqi8.coui.kmp.basic.Card
+import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.CardDefaults
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
@@ -216,11 +216,12 @@ internal fun MediaHomeSurfaceCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = CardDefaults.CornerRadius,
     insideMargin: PaddingValues = CardDefaults.InsideMargin,
+    animateHeight: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val active = LocalMediaRootWallpaper.current
     val defaults = CardDefaults.defaultColors()
     val surface = if (active) modifier.mediaHomeSurfaceBackground(RoundedCornerShape(cornerRadius)) else modifier
     Card(modifier = surface, cornerRadius = cornerRadius, insideMargin = insideMargin,
-        colors = if (active) defaults.copy(color = Color.Transparent) else defaults) { content() }
+        colors = if (active) defaults.copy(color = Color.Transparent) else defaults, animateHeight = animateHeight) { content() }
 }
