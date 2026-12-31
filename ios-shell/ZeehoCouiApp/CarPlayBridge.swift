@@ -22,6 +22,7 @@ final class NativeCarPlayDelegate: NSObject, IosCarPlayDelegate {
         super.init()
         controller.onState = { [weak self] phase, message in
             guard let self else { return }
+            if self.sourceReady && phase != .streaming { self.onPreviewState?("false") }
             self.sourceReady = phase == .streaming
             if phase == .idle || phase == .stopping || phase == .failed { self.wantsOutput = false }
             if !self.sourceReady { self.closeOutput() }
@@ -35,7 +36,8 @@ final class NativeCarPlayDelegate: NSObject, IosCarPlayDelegate {
             self?.onLog?(message)
         }
         controller.onPreviewState = { [weak self] ready in
-            self?.onPreviewState?(ready ? "true" : "false")
+            guard let self else { return }
+            self.onPreviewState?(ready && self.sourceReady ? "true" : "false")
         }
     }
 
@@ -64,6 +66,7 @@ final class NativeCarPlayDelegate: NSObject, IosCarPlayDelegate {
         guard wantsOutput, sourceReady, output == nil else { return }
         let sender = InstrumentCastServer()
         output = sender
+        onOutputState?("0") // A retry is pending, not the previous sender’s failure.
         sender.requestKeyframe = { [weak controller] in _ = controller?.action("keyframe") }
         sender.onOutput = { [weak self, weak sender] flags in
             DispatchQueue.main.async {

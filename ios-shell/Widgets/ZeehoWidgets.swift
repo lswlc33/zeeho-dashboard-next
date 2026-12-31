@@ -24,6 +24,7 @@ struct ZeehoVehicleEntry: TimelineEntry {
     var mediumChargingStats: [WidgetStatField] = []
     /// 原生编辑面板里「隐藏统计」开关；true 时 4×4/4×2 的统计块整块不占位。
     var statsHidden = false
+    var design = SystemWidgetDesign()
     /// 这一帧的数据来源（诊断用，也决定「打开面板同步」那句提示要不要出现）。
     var origin: WidgetDataSourceResult.Origin = .snapshot
     var requestID = ""
@@ -283,7 +284,8 @@ struct ZeehoVehicleProvider: TimelineProvider {
                     showName: entry.showName, showTime: entry.showTime, darkMode: entry.darkMode,
                     stats: entry.stats, mediumStats: entry.mediumStats,
                     chargingStats: entry.chargingStats, mediumChargingStats: entry.mediumChargingStats,
-                    statsHidden: entry.statsHidden, origin: entry.origin, authorizationProof: entry.authorizationProof))
+                    statsHidden: entry.statsHidden, design: entry.design,
+                    origin: entry.origin, authorizationProof: entry.authorizationProof))
             }
         }
         // 这是刷新请求，不是系统保证；扩展自取到新数据时会另外请求一次 reload
@@ -359,7 +361,7 @@ enum ZeehoWidgetReader {
             darkMode: settings?.darkMode ?? -1,
             stats: settings?.stats ?? [], mediumStats: settings?.mediumStats ?? [],
             chargingStats: settings?.chargingStats ?? [], mediumChargingStats: settings?.mediumChargingStats ?? [],
-            statsHidden: settings?.statsHidden ?? false, origin: origin)
+            statsHidden: settings?.statsHidden ?? false, design: settings?.design ?? SystemWidgetDesign(), origin: origin)
     }
 
     private static func readSnapshot(at date: Date, vehicleID: String?) -> SystemSnapshot? {
@@ -394,7 +396,7 @@ private struct StatePill: View {
             .lineLimit(1)
             .padding(.horizontal, WidgetMetrics.pillPadH)
             .frame(maxHeight: .infinity)
-            .background(Capsule().fill(colors.pillBg))
+            .background(Capsule().fill(colors.btnSoftBg))
     }
 }
 
@@ -455,7 +457,7 @@ private struct RefreshPill: View {
             .frame(width: width)
             .frame(maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: WidgetMetrics.refreshCorner, style: .continuous)
-                .fill(colors.refreshBg))
+                .fill(colors.btnSoftBg))
     }
 }
 
@@ -473,32 +475,149 @@ struct ZeehoVehicleWidgetView: View {
     }
 
     private var presentation: WidgetVehiclePresentation { entry.presentation }
-    private var colors: WidgetPalette.Colors { WidgetPalette.colors(dark: entry.isDark(colorScheme)) }
+    private var colors: WidgetPalette.Colors {
+        WidgetPalette.colors(dark: entry.isDark(colorScheme), accent: entry.design.accent,
+            charging: entry.snapshot?.vehicle?.visibleCharging(at: entry.date,
+                maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds) == true, systemInk: false)
+    }
 
-    /// 内容内边距（Android dp 1:1）在 iOS 17 之后要扣掉系统自加的那一层。
-    ///
-    /// WidgetKit 从 iOS 17 起会先给 widget 内容套一层默认内容边距（iPhone 上 16pt），
-    /// 我们这套布局又按 Android 规格自带 14/12dp 内边距，两层叠起来就是 30dp —— 用户看到的
-    /// 「边距大到异常、内容挤在中间一小块」正是这个。iOS 17+ 因此不再叠加自己那一层，
-    /// 交给系统边距兜住；老系统没有系统边距，仍按 Android 规格加。
-    private func contentPad(_ android: CGFloat) -> CGFloat {
-        if #available(iOS 17.0, *) { return 0 }
-        return android
+    @ViewBuilder
+    private func styleName(font: Font) -> some View {
+        if entry.showName { Text(presentation.name).font(font).lineLimit(1) }
+    }
+
+    @ViewBuilder
+    private var styleUpdated: some View {
+        if entry.showTime {
+            Text(WidgetStatusText.updated(presentation.updatedAt, stale: presentation.isStale, now: entry.date))
+                .font(.caption2).foregroundColor(colors.muted).lineLimit(1).minimumScaleFactor(0.65)
+        }
     }
 
     var body: some View {
         Group {
-            if presentation.vehicle == nil {
+            if entry.design.lockPrivacy {
+                privacy
+            } else if presentation.vehicle == nil {
                 unavailable
             } else {
-                switch family {
-                case .systemMedium: medium
-                case .systemLarge: large
-                default: small
-                }
+                familyContent
             }
         }
+        .privacySensitive()
         .modifier(WidgetSurface(colors: colors))
+    }
+
+    @ViewBuilder
+    private var familyContent: some View {
+        switch family {
+        case .systemMedium: medium
+        case .systemLarge: large
+        default:
+            if #available(iOS 16.0, *) { accessoryContent } else { small }
+        }
+    }
+
+    @ViewBuilder
+    private var privacy: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(WidgetStrings.title, systemImage: "lock.shield.fill")
+                .font(.caption).foregroundColor(colors.muted)
+            Text(WidgetStrings.privacy)
+                .font(.headline).foregroundColor(colors.text)
+            Text(WidgetStrings.localized("解锁后在应用中查看车况。", "Unlock in the app to view vehicle readings."))
+                .font(.caption).foregroundColor(colors.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @available(iOS 16.0, *)
+    @ViewBuilder
+    private var accessoryContent: some View {
+        switch family {
+        case .accessoryCircular: accessoryCircular
+        case .accessoryInline: accessoryInline
+        case .accessoryRectangular: accessoryRectangular
+        default: small
+        }
+    }
+
+    @available(iOS 16.0, *)
+    @ViewBuilder
+    private func accent<V: View>(_ content: V) -> some View {
+        if #available(iOS 17.0, *) {
+            content.widgetAccentable()
+        } else {
+            content
+        }
+    }
+
+    @available(iOS 16.0, *)
+    private var accessoryCircular: some View {
+        let soc = entry.visibleSOC
+        let ring = ZStack {
+            Circle().stroke(colors.line, lineWidth: 3)
+            if let soc = soc {
+                Circle().trim(from: 0, to: CGFloat(max(0, min(100, soc)) / 100))
+                    .stroke(colors.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            VStack(spacing: 0) {
+                Text(WidgetStatusText.soc(soc)).font(.system(size: 17, weight: .bold, design: .rounded).monospacedDigit())
+                Text("% \(WidgetStrings.soc)").font(.caption2).lineLimit(1).minimumScaleFactor(0.6)
+            }
+        }
+        return accent(ring)
+            .privacySensitive()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(WidgetStrings.soc))
+        .accessibilityValue(Text(WidgetValueText.percent(soc)))
+    }
+
+    @available(iOS 16.0, *)
+    private var accessoryInline: some View {
+        return HStack(spacing: 3) {
+            if entry.showName { Text(presentation.name) }
+            Text("\(presentation.socLabel) · \(presentation.rangeLabel)")
+            if entry.showTime { styleUpdated }
+        }
+        .lineLimit(1).minimumScaleFactor(0.65)
+        .privacySensitive()
+        .accessibilityElement(children: .combine)
+    }
+
+    @available(iOS 16.0, *)
+    private var accessoryRectangular: some View {
+        let vehicle = presentation.vehicle
+        let online = WidgetStatusText.onlineStatus(vehicle: vehicle, date: entry.date)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                accent(Image(systemName: WidgetValueText.batterySymbol(soc: entry.visibleSOC, charging: presentation.charging)))
+                if entry.showName { Text(presentation.name).font(.caption.weight(.semibold)).lineLimit(1) }
+                Spacer(minLength: 2)
+                if entry.showTime { styleUpdated }
+                Text(online.text).font(.caption2).lineLimit(1)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
+                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                if let range = vehicle?.visibleRange(at: entry.date) {
+                    Text(String(format: "%.0f km", range)).font(.caption.monospacedDigit())
+                } else {
+                    Text(WidgetStrings.rangeMissing).font(.caption)
+                }
+                Spacer(minLength: 0)
+            }
+            if let goal = entry.design.targetKm, let range = vehicle?.visibleRange(at: entry.date),
+               let difference = entry.design.difference(rangeKm: range) {
+                DepartureRail(rangeKm: range, targetKm: goal, difference: difference, tint: colors.accent, compact: true)
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.72)
+        .privacySensitive()
+        .accessibilityElement(children: .combine)
     }
 
     private var unavailable: some View {
@@ -515,7 +634,6 @@ struct ZeehoVehicleWidgetView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(contentPad(WidgetMetrics.padSmall))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -523,7 +641,229 @@ struct ZeehoVehicleWidgetView: View {
     //
     // header 14 / hero 弹性 / charge 16 / controls 24 + marginTop 4
 
+    @ViewBuilder
     private var small: some View {
+        switch entry.design.smallStyle {
+        case "line": lineSmall
+        case "digital": digitalSmall
+        case "controls": controlsSmall
+        default: garageSmall
+        }
+    }
+
+    @ViewBuilder
+    private func departureLine(compact: Bool) -> some View {
+        if let goal = entry.design.targetKm, let range = presentation.vehicle?.visibleRange(at: entry.date),
+           let difference = entry.design.difference(rangeKm: range) {
+            DepartureRail(rangeKm: range, targetKm: goal, difference: difference, tint: colors.accent, compact: compact)
+        } else {
+            Label(WidgetStrings.comparisonPaused, systemImage: "arrow.left.and.right")
+                .font(compact ? .caption2 : .caption)
+                .foregroundColor(colors.muted)
+                .lineLimit(1)
+        }
+    }
+
+    private var lineSmall: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                styleName(font: .caption.weight(.semibold))
+                Spacer(minLength: 4)
+                if entry.showTime { styleUpdated }
+                else { Text(WidgetStrings.localized("出发线", "Departure")).font(.caption2).foregroundColor(colors.muted) }
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
+                    .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundColor(colors.text)
+                Spacer(minLength: 4)
+                Text(presentation.rangeLabel)
+                    .font(.caption.monospacedDigit()).foregroundColor(colors.muted)
+            }
+            departureLine(compact: true)
+            chargeLine(fontSize: 11)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var digitalSmall: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                styleName(font: .caption.weight(.semibold))
+                Spacer(minLength: 4)
+                if entry.showTime { styleUpdated }
+                else { Label(WidgetStrings.localized("数字仪表", "DIGITAL"), systemImage: WidgetValueText.batterySymbol(soc: entry.visibleSOC, charging: presentation.charging)).font(.caption2).lineLimit(1) }
+            }
+            Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
+                .font(.system(size: 38, weight: .heavy, design: .monospaced)).foregroundColor(colors.accent)
+                .minimumScaleFactor(0.65)
+            HStack {
+                Text(WidgetStrings.soc.uppercased()).font(.caption2).foregroundColor(colors.muted)
+                Spacer(minLength: 3)
+                Text(presentation.rangeLabel)
+                    .font(.caption2.monospacedDigit()).foregroundColor(colors.text)
+            }
+            chargeLine(fontSize: 10)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var controlsSmall: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                styleName(font: .caption.weight(.semibold))
+                Spacer(minLength: 3)
+                styleUpdated
+                Image(systemName: WidgetValueText.batterySymbol(soc: entry.visibleSOC, charging: presentation.charging)).foregroundColor(colors.accent)
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
+                    .font(.title2.weight(.bold).monospacedDigit())
+                Spacer(minLength: 3)
+                Text(WidgetValueText.charging(presentation.charging)).font(.caption2).foregroundColor(colors.muted)
+            }
+            controlRow(height: 30, fontSize: 10)
+            Text(WidgetStrings.localized("控件需确认", "Controls ask for confirmation")).font(.caption2).foregroundColor(colors.muted).lineLimit(1)
+        }
+    }
+
+    private var lineMedium: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                styleName(font: .headline.weight(.semibold))
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 2) { chargeLine(fontSize: 11); styleUpdated }
+            }
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(WidgetStrings.soc).font(.caption).foregroundColor(colors.muted)
+                    Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
+                        .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
+                }
+                departureLine(compact: true).frame(maxWidth: .infinity, alignment: .leading)
+                Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing)
+                    .font(.headline.monospacedDigit()).foregroundColor(colors.text)
+            }
+            SOCProgress(percent: entry.visibleSOC, height: 5, colors: colors)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var digitalMedium: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                styleName(font: .caption.weight(.semibold))
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(WidgetStrings.localized("数字仪表", "DIGITAL")).font(.caption2.monospaced()).foregroundColor(colors.muted)
+                    styleUpdated
+                }
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
+                    .font(.system(size: 38, weight: .heavy, design: .monospaced)).foregroundColor(colors.accent)
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(WidgetStrings.localized("剩余续航", "RANGE")).font(.caption2).foregroundColor(colors.muted)
+                    Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing)
+                        .font(.headline.monospacedDigit())
+                }
+            }
+            SOCProgress(percent: entry.visibleSOC, height: 6, colors: colors)
+            chargeLine(fontSize: 11)
+        }
+    }
+
+    private var controlsMedium: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                styleName(font: .headline.weight(.semibold))
+                Spacer(minLength: 4)
+                Text("\(WidgetStatusText.soc(entry.visibleSOC))% \(WidgetStrings.soc)").font(.headline.monospacedDigit())
+            }
+            HStack(spacing: 10) {
+                Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing)
+                    .font(.subheadline.monospacedDigit()).foregroundColor(colors.muted)
+                chargeLine(fontSize: 11)
+                styleUpdated
+                Spacer(minLength: 0)
+            }
+            controlRow(height: 34, fontSize: 11)
+        }
+    }
+
+    private var lineLarge: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                styleName(font: .headline.weight(.semibold))
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 2) { chargeLine(fontSize: 12); styleUpdated }
+            }
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(WidgetStrings.soc).font(.caption).foregroundColor(colors.muted)
+                    Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
+                        .font(.system(size: 48, weight: .bold, design: .rounded).monospacedDigit())
+                    Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing)
+                        .font(.headline.monospacedDigit()).foregroundColor(colors.muted)
+                }.frame(minWidth: 95, alignment: .leading)
+                departureLine(compact: false).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            SOCProgress(percent: entry.visibleSOC, height: 7, colors: colors)
+            if !presentation.ownerID.isEmpty { vehicleArt(ownerID: presentation.ownerID, leading: 0).frame(height: 50) }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var digitalLarge: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                styleName(font: .headline.weight(.semibold))
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(WidgetStrings.localized("状态监视", "SYSTEM MONITOR")).font(.caption2.monospaced()).foregroundColor(colors.muted)
+                    styleUpdated
+                }
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
+                    .font(.system(size: 56, weight: .heavy, design: .monospaced)).foregroundColor(colors.accent)
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(WidgetStrings.soc.uppercased()).font(.caption2).foregroundColor(colors.muted)
+                    Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing)
+                        .font(.title3.monospacedDigit())
+                    Text(WidgetValueText.charging(presentation.charging)).font(.caption).foregroundColor(colors.muted)
+                }
+            }
+            SOCProgress(percent: entry.visibleSOC, height: 8, colors: colors)
+            departureLine(compact: false)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var controlsLarge: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                styleName(font: .headline.weight(.semibold))
+                Spacer(minLength: 4)
+                Text("\(WidgetStatusText.soc(entry.visibleSOC))%").font(.title3.monospacedDigit())
+            }
+            HStack {
+                Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing).font(.headline.monospacedDigit())
+                Spacer(minLength: 4)
+                chargeLine(fontSize: 12)
+                styleUpdated
+            }
+            SOCProgress(percent: entry.visibleSOC, height: 7, colors: colors)
+            Text(WidgetStrings.localized("快捷车控", "Quick controls")).font(.caption).foregroundColor(colors.muted)
+            controlRow(height: WidgetMetrics.buttonHeightLarge, fontSize: WidgetFont.lButton)
+            Text(WidgetStrings.localized("每次操作都会交给应用确认。", "Every action is handed to the app for confirmation.")).font(.caption2).foregroundColor(colors.muted)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var garageSmall: some View {
         let v = presentation.vehicle
         let now = entry.date
         return VStack(alignment: .leading, spacing: 0) {
@@ -596,7 +936,6 @@ struct ZeehoVehicleWidgetView: View {
             .frame(height: 24)
             .padding(.top, 4)
         }
-        .padding(contentPad(WidgetMetrics.padSmall))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -604,7 +943,17 @@ struct ZeehoVehicleWidgetView: View {
     //
     // header 18 / hero 弹性（三栏 1:1:1）/ controls 38 + marginTop 4
 
+    @ViewBuilder
     private var medium: some View {
+        switch entry.design.mediumStyle {
+        case "line": lineMedium
+        case "digital": digitalMedium
+        case "controls": controlsMedium
+        default: garageMedium
+        }
+    }
+
+    private var garageMedium: some View {
         let v = presentation.vehicle
         let now = entry.date
         let fields = entry.statFields(for: .systemMedium)
@@ -697,7 +1046,6 @@ struct ZeehoVehicleWidgetView: View {
             controlRow(height: WidgetMetrics.buttonHeightMedium, fontSize: WidgetFont.mButton)
                 .padding(.top, 4)
         }
-        .padding(contentPad(WidgetMetrics.padMedium))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -705,7 +1053,17 @@ struct ZeehoVehicleWidgetView: View {
     //
     // header 18 / status 18 / hero 弹性（40:60）/ stats wrap(min72) / controls 48
 
+    @ViewBuilder
     private var large: some View {
+        switch entry.design.largeStyle {
+        case "line": lineLarge
+        case "digital": digitalLarge
+        case "controls": controlsLarge
+        default: garageLarge
+        }
+    }
+
+    private var garageLarge: some View {
         let v = presentation.vehicle
         let now = entry.date
         let fields = entry.statFields(for: .systemLarge)
@@ -837,7 +1195,6 @@ struct ZeehoVehicleWidgetView: View {
             controlRow(height: WidgetMetrics.buttonHeightLarge, fontSize: WidgetFont.lButton)
                 .padding(.top, 2)
         }
-        .padding(contentPad(WidgetMetrics.padSmall))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -845,7 +1202,7 @@ struct ZeehoVehicleWidgetView: View {
 
     /// 状态行：颜色按语义（离线 warn / 充电 accent / 其余 muted）。
     private func chargeLine(fontSize: CGFloat, appendVoltage: String? = nil) -> some View {
-        let line = WidgetStatusText.chargeLine(vehicle: presentation.vehicle, hasData: presentation.hasData, date: entry.date)
+        let line = WidgetStatusText.chargeLine(vehicle: presentation.vehicle, date: entry.date)
         let text = appendVoltage.map { "\(line.text) · \($0)" } ?? line.text
         let color: Color = {
             switch line.tone {
@@ -904,20 +1261,21 @@ struct ZeehoVehicleWidgetView: View {
     /// `.frame(maxWidth:.infinity)` 分到的整栏宽度，用户看到的就是「车没显示、右边空了一大块」。
     /// Android 那边 w_car_box 缺图是 GONE（布局里直接不占位），这里对齐同一口径。
     @ViewBuilder private func vehicleArt(ownerID: String, leading: CGFloat) -> some View {
-        if let image = ZeehoWidgetArt.vehicleImage(ownerID: ownerID) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
+        if entry.design.showArt, let image = ZeehoWidgetArt.vehicleImage(ownerID: ownerID) {
+            WidgetVehicleArt(image: image)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.leading, leading)
+        } else {
+            WidgetVehicleFallback(soc: entry.visibleSOC, tint: colors.accent, track: colors.line)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.leading, leading)
         }
     }
 
-    /// 车控按钮行：解锁 / 锁车 / 鸣笛 / 坐垫（等分）。
+    /// 车控按钮行只展示可转交给应用确认的动作。
     @ViewBuilder
     private func controlRow(height: CGFloat, fontSize: CGFloat) -> some View {
-        // 交互按钮是 iOS 17+（Button(intent:)）；低系统整行不出现，
-        // 不给不可点的假按钮——Android 上这行是真能车的，画个假的更糟。
+        // iOS 17 之前不展示不可交互的按钮。
         if #available(iOS 17.0, *) {
             HStack(spacing: 0) {
                 ForEach(Array(ZeehoWidgetCommand.allCases.enumerated()), id: \.element) { index, command in
@@ -945,7 +1303,13 @@ struct ZeehoVehicleWidget: Widget {
         }
         .configurationDisplayName(WidgetStrings.displayName)
         .description(WidgetStrings.description)
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .supportedFamilies({
+            var families: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
+            if #available(iOS 16.0, *) {
+                families += [.accessoryCircular, .accessoryInline, .accessoryRectangular]
+            }
+            return families
+        }())
     }
 }
 
@@ -966,6 +1330,11 @@ struct ZeehoWidgets: WidgetBundle {
         ZeehoVehicleWidget()
         if #available(iOS 16.1, *) {
             ZeehoLiveActivityWidget()
+        }
+        if #available(iOS 18.0, *) {
+            ZeehoRefreshControl()
+            ZeehoHornControl()
+            ZeehoSeatControl()
         }
     }
 }

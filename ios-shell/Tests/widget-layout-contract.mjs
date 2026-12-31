@@ -43,7 +43,7 @@ for (const field of ['visibleSOCPercent', 'visibleCharging']) {
 }
 for (const fragment of ['WidgetStatusText.soc(entry.visibleSOC)', 'SOCProgress(percent: entry.visibleSOC,',
     'WidgetStatusText.updated(presentation.updatedAt,']) {
-    assert.equal(layout.split(fragment).length - 1, 3, `missing in one of the widget sizes: ${fragment}`);
+    assert.ok(layout.split(fragment).length - 1 >= 3, `missing in one of the widget sizes: ${fragment}`);
 }
 assert.match(layout, /WidgetStatValue\.resolve\([^)]*maxAgeSeconds: WidgetRefreshPolicy\.displayMaxAgeSeconds\)/);
 assert.ok(layout.includes('vehicle.socUpdatedAt, vehicle.chargingUpdatedAt, vehicle.statsUpdatedAt'));
@@ -53,7 +53,44 @@ assert.doesNotMatch(style, /\.visible\w+\(at: date\)/);
 assert.ok(!live.includes('WidgetRefreshPolicy.displayMaxAgeSeconds'));
 
 // Missing or stale online state must not be green.
-assert.ok(style.includes('case .some(1): return ("在线", true)'));
-assert.ok(style.includes('case .some(0): return ("离线", false)'));
+assert.ok(style.includes('case .some(1): return (WidgetStrings.localized("在线", "Online"), true)'));
+assert.ok(style.includes('case .some(0): return (WidgetStrings.localized("离线", "Offline"), false)'));
 assert.ok(style.includes('default: return (WidgetStrings.unknown, false)'));
 assert.match(layout, /if online\.isOnline \{\s*Circle\(\)/);
+
+// Departure Line native designs are selected independently per home size.
+for (const size of ['small', 'medium', 'large']) {
+    assert.ok(layout.includes(`entry.design.${size}Style`), `missing ${size} style selection`);
+    assert.ok(layout.includes(`garage${size[0].toUpperCase()}${size.slice(1)}`), `missing ${size} garage fallback`);
+    for (const styleName of ['line', 'digital', 'controls']) {
+        assert.ok(layout.includes(`${styleName}${size[0].toUpperCase()}${size.slice(1)}`), `missing ${styleName} ${size} layout`);
+    }
+}
+for (const family of ['.accessoryCircular', '.accessoryInline', '.accessoryRectangular']) {
+    assert.ok(layout.includes(family), `missing ${family} accessory`);
+}
+for (const size of ['Small', 'Medium', 'Large']) {
+    for (const styleName of ['line', 'digital', 'controls']) {
+        const view = `${styleName}${size}`;
+        const start = layout.indexOf(`private var ${view}: some View {`);
+        const end = layout.indexOf('\n    private var ', start + 1);
+        const body = layout.slice(start, end < 0 ? undefined : end);
+        assert.ok(body.includes('styleName(font:'), `${view} ignores showName`);
+        assert.ok(body.includes('styleUpdated'), `${view} ignores showTime`);
+    }
+}
+assert.match(layout, /private func styleName\(font: Font\).*?if entry\.showName/s);
+assert.match(layout, /private var styleUpdated: some View \{.*?if entry\.showTime/s);
+const inlineAccessory = layout.split('private var accessoryInline: some View {')[1].split('@available(iOS 16.0, *)')[0];
+const rectangularAccessory = layout.split('private var accessoryRectangular: some View {')[1].split('private var unavailable: some View {')[0];
+for (const [family, body] of [['inline accessory', inlineAccessory], ['rectangular accessory', rectangularAccessory]]) {
+    assert.match(body, /entry\.showName/, `${family} ignores showName`);
+    assert.match(body, /entry\.showTime/, `${family} ignores showTime`);
+}
+assert.match(layout, /if #available\(iOS 16\.0, \*\).*accessoryContent/s);
+assert.ok(layout.includes('.widgetAccentable()'));
+assert.ok(layout.includes('.privacySensitive()'));
+assert.ok(layout.includes('WidgetVehicleFallback'));
+const presentation = read('ios-shell/Widgets/WidgetPresentation.swift');
+assert.ok(presentation.includes('var rangeKm: Double?'));
+assert.ok(presentation.includes('WidgetStrings.rangeMissing'));

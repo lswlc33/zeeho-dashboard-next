@@ -6,6 +6,7 @@ IPHONEOS_DEPLOYMENT_TARGET = 15.4
 INFOPLIST_FILE = Widgets/Info.plist
 CODE_SIGN_ENTITLEMENTS = Entitlements/Widgets.entitlements
 APPLICATION_EXTENSION_API_ONLY = YES
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) WIDGET_EXTENSION
 SKIP_INSTALL = YES
 FRAMEWORK_SEARCH_PATHS = $(inherited) "$(BUILT_PRODUCTS_DIR)"
 OTHER_LDFLAGS = -framework WidgetKit -framework SwiftUI -weak_framework ActivityKit -weak_framework AppIntents

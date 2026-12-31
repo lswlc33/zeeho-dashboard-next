@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesController
+import io.github.lswlc33.zeehocoui.surfaces.SystemSurfaceDesign
 import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesResult
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
@@ -37,6 +38,8 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
     val presentationMutex = remember(controller, app.accountEpoch, app.vehicleEpoch) { Mutex() }
     var editingSlot by remember { mutableStateOf<WidgetStatSlot?>(null) }
     var statsSegment by remember { mutableStateOf(WidgetStatsSegment.Default) }
+    var studioDesign by remember(controller, app.accountEpoch, app.vehicleEpoch) { mutableStateOf(state.design) }
+    var studioDesignDirty by remember(controller, app.accountEpoch, app.vehicleEpoch) { mutableStateOf(false) }
 
     val pageWideBusy = initialSyncBusy || (!state.loaded && (task.busy || state.busy))
 
@@ -123,6 +126,11 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
         inFlightKeys = emptySet()
         editingSlot = null
         statsSegment = WidgetStatsSegment.Default
+        studioDesign = controller.state.value.design
+        studioDesignDirty = false
+    }
+    LaunchedEffect(controller, state.loaded, state.design) {
+        if (state.loaded && !studioDesignDirty) studioDesign = state.design
     }
 
     fun presentation(
@@ -136,6 +144,9 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
         chargingStats: List<String>? = null,
         mediumStats: List<String>? = null,
         mediumChargingStats: List<String>? = null,
+        compactLeading: String? = null,
+        compactTrailing: String? = null,
+        design: SystemSurfaceDesign? = null,
     ) {
         runAction(key) {
             presentationMutex.withLock {
@@ -151,11 +162,20 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                     chargingStats = chargingStats,
                     mediumStats = mediumStats,
                     mediumChargingStats = mediumChargingStats,
+                    compactLeading = compactLeading,
+                    compactTrailing = compactTrailing,
+                    design = design ?: latest.design,
                     expectedAccountEpoch = app.accountEpoch,
                     expectedVehicleEpoch = app.vehicleEpoch,
                 )
             }
         }
+    }
+
+    fun applyStudioDesign(next: SystemSurfaceDesign) {
+        studioDesign = next
+        studioDesignDirty = true
+        presentation(SystemSurfaceActionKey.Design, design = next)
     }
 
     fun selectStat(slot: WidgetStatSlot, field: String) {
@@ -213,6 +233,9 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
         state.keepAliveStatus == "running" && state.keepAliveActive -> stringResource(Res.string.widget_keepalive_running)
         else -> stringResource(Res.string.widget_keepalive_error)
     }
+
+    val sourceSyncText = state.lastSyncAt?.let { formatHomeLocalDateTime(it, "yyyy-MM-dd HH:mm:ss") }
+        ?: stringResource(Res.string.widget_studio_not_synced)
 
     val locationAuthLabel = when (state.locationAuth) {
         "always" -> stringResource(Res.string.widget_location_auth_always)
@@ -297,7 +320,52 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                         },
                     )
                 }
+                item {
+                    BasicComponent(
+                        title = stringResource(Res.string.widget_studio_source_sync),
+                        endActions = { SurfaceTrailingText(sourceSyncText) },
+                    )
+                }
+                item {
+                    BasicComponent(
+                        title = stringResource(Res.string.widget_sync),
+                        enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.Refresh),
+                        endActions = { SurfaceTrailingText(stringResource(Res.string.widget_studio_refresh_hint)) },
+                        onClick = { runAction(SystemSurfaceActionKey.Refresh, pageWide = true) { controller.refresh() } },
+                    )
+                }
+                item {
+                    BasicComponent(
+                        title = stringResource(Res.string.widget_reload),
+                        enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.Runtime),
+                        endActions = { SurfaceTrailingText(stringResource(Res.string.widget_studio_runtime_hint)) },
+                        onClick = { runAction(SystemSurfaceActionKey.Runtime, notifySuccess = false) { controller.readRuntime(); SystemSurfacesResult(true, "") } },
+                    )
+                }
             }
+        }
+
+        item(key = "sec-studio") {
+            PreferenceCategory(title = stringResource(Res.string.widget_studio_title))
+        }
+        item(key = "card-studio") {
+            SystemSurfaceStudio(
+                design = studioDesign,
+                enabled = state.enabled,
+                busy = pageWideBusy || actionBusy(SystemSurfaceActionKey.Design),
+                showName = state.showName,
+                showTime = state.showTime,
+                compactLeading = state.compactLeading,
+                compactTrailing = state.compactTrailing,
+                chargingStatsActive = chargingStatsActive,
+                displayedStats = displayedStats,
+                displayedMediumStats = displayedMediumStats,
+                onDesignChange = ::applyStudioDesign,
+                onCompactLeadingChange = { presentation(SystemSurfaceActionKey.Compact, compactLeading = it) },
+                onCompactTrailingChange = { presentation(SystemSurfaceActionKey.Compact, compactTrailing = it) },
+                onSlotClick = { medium, index -> editingSlot = WidgetStatSlot(if (medium) WidgetStatSize.Medium else WidgetStatSize.Large, index) },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         // 3. Live Activities (Dynamic Island & Lock Screen)
@@ -500,6 +568,10 @@ private enum class SystemSurfaceActionKey {
     ShowTime,
     Theme,
     Stats,
+    Design,
+    Compact,
+    Refresh,
+    Runtime,
 }
 
 private enum class WidgetStatsSegment { Default, Charging }

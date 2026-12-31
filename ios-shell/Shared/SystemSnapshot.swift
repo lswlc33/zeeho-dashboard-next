@@ -217,7 +217,10 @@ public struct SystemGaugeSnapshot: Codable, Equatable, Hashable, Sendable {
     public let source: SystemGaugeSource
     public let speedKph: Double
     public let updatedAt: Int64
-    public init(source: SystemGaugeSource, speedKph: Double, updatedAt: Int64) {
+    /// First accepted speed in this uninterrupted gauge segment, not a ride recording.
+    public let startedAt: Int64?
+    public init(source: SystemGaugeSource, speedKph: Double, updatedAt: Int64, startedAt: Int64? = nil) {
+        self.startedAt = startedAt
         self.source = source; self.speedKph = speedKph; self.updatedAt = updatedAt
     }
     public func visibleSpeedKph(at date: Date = Date()) -> Double? {
@@ -315,7 +318,8 @@ public struct SystemSnapshot: Codable, Equatable, Hashable, Sendable {
             }
         }
         if let value = gauge {
-            guard sampleTime(value.updatedAt), number(value.speedKph, range: 0...400) else {
+            guard sampleTime(value.updatedAt), number(value.speedKph, range: 0...400),
+                  sampleTime(value.startedAt), (value.startedAt ?? value.updatedAt) <= value.updatedAt else {
                 throw SystemSnapshotError("invalid_gauge_snapshot")
             }
         }

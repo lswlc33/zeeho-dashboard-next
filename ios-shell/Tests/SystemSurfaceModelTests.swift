@@ -64,17 +64,20 @@ final class SystemSurfaceModelTests: XCTestCase {
         XCTAssertEqual(Set(object.keys), Set(["accountHash", "vehicleID", "showName", "showTime",
                                              "darkMode", "stats", "mediumStats", "statsHidden",
                                              "chargingStats", "mediumChargingStats",
-                                             "compactLeading", "compactTrailing"]))
+                                             "compactLeading", "compactTrailing", "design"]))
         let restored = try JSONDecoder().decode(SystemWidgetSettings.self, from: data).validated()
         XCTAssertEqual(restored, value)
         XCTAssertTrue(restored.statsHidden)
         var legacy = object
         legacy.removeValue(forKey: "statsHidden")
+        legacy.removeValue(forKey: "design")
+        legacy["compactTrailing"] = "power"
         let legacyData = try JSONSerialization.data(withJSONObject: legacy)
         let compatible = try JSONDecoder().decode(SystemWidgetSettings.self, from: legacyData).validated()
         XCTAssertFalse(compatible.statsHidden)
         XCTAssertEqual(compatible.stats, value.stats)
-        XCTAssertEqual(compatible.chargingStats, [])
+        XCTAssertEqual(compatible.chargingStats, [.current, .power])
+        XCTAssertFalse(compatible.design.autoCompact)
         XCTAssertEqual(restored.chargingStats, [.current, .power])
         XCTAssertEqual(restored.mediumStats, [.integral, .unread])
         XCTAssertEqual(restored.mediumChargingStats, [.soc, .range])
@@ -89,6 +92,49 @@ final class SystemSurfaceModelTests: XCTestCase {
         XCTAssertEqual(decoded.stats, [.soc, .range, .voltage])
         XCTAssertEqual(decoded.mediumStats, [.soc, .range])
         XCTAssertEqual(decoded.mediumChargingStats, [.current, .power])
+    }
+    func testDepartureUsesWholeIndicatedKilometresOnly() throws {
+        var design = SystemWidgetDesign()
+        XCTAssertNil(design.difference(rangeKm: 80))
+        design.tripKm = 40
+        XCTAssertNil(design.difference(rangeKm: nil))
+        XCTAssertEqual(design.difference(rangeKm: 49.99), -1)
+        XCTAssertEqual(design.difference(rangeKm: 50), 0)
+        design.smallStyle = "line"
+        design.mediumStyle = "controls"
+        let settings = SystemWidgetSettings(accountHash: owner.accountHash!, design: design)
+        let encoded = try JSONEncoder().encode(settings.validated())
+        XCTAssertEqual(try JSONDecoder().decode(SystemWidgetSettings.self, from: encoded).validated(), settings)
+        design.reserveKm = 101
+        XCTAssertThrowsError(try SystemWidgetSettings(accountHash: owner.accountHash!, design: design).validated())
+    }
+    func testChargeReceiptRequiresFreshContinuousStop() throws {
+        func sample(_ time: Int64, _ soc: Int, _ charging: Bool, online: Int = 1) throws -> SystemSnapshot {
+            try decode(vehicle: ["updatedAt": time, "socPercent": soc, "socUpdatedAt": time,
+                "charging": charging, "chargingUpdatedAt": time, "online": online, "statsUpdatedAt": time])
+        }
+        let first = try sample(timestamp - 60_000, 55, true)
+        let baseline = try XCTUnwrap(SystemChargeObservation(first, charging: true, at: now))
+        let stopped = try sample(timestamp, 58, false)
+        let receipt = try XCTUnwrap(SystemChargeReceipt(first: baseline, previous: first, stopped: stopped, at: now))
+        XCTAssertEqual(receipt.finalSOC, 58)
+        XCTAssertNil(receipt.finalRangeKm)
+        for invalid in [try sample(timestamp, 58, true), try sample(timestamp, 58, false, online: 0),
+                        try sample(timestamp, 54, false), try sample(timestamp - 60_000, 58, false)] {
+            XCTAssertNil(SystemChargeReceipt(first: baseline, previous: first, stopped: invalid, at: now))
+        }
+        let gap = try sample(timestamp - 180_000, 55, true)
+        XCTAssertFalse(SystemActivityPolicy.continuesCharge(previous: gap, next: stopped))
+    }
+    func testGaugeDeadlineAndSegmentBounds() throws {
+        func gauge(_ start: Int64) -> SystemSnapshot {
+            SystemSnapshot(owner: owner, capturedAt: timestamp, expiresAt: timestamp + 10_000,
+                gauge: SystemGaugeSnapshot(source: .ble, speedKph: 12, updatedAt: timestamp, startedAt: start))
+        }
+        let current = try gauge(timestamp - 8_000).validated(expectedOwner: owner, now: now)
+        XCTAssertEqual(current.gauge?.visibleSpeedKph(at: now), 12)
+        XCTAssertNil(current.gauge?.visibleSpeedKph(at: now.addingTimeInterval(10)))
+        XCTAssertThrowsError(try gauge(timestamp + 1).validated(expectedOwner: owner, now: now))
     }
     func testCredentialTimeAndMaterialIsolation() {
         let value = WidgetCredential(ownerID: owner.ownerIdentifierString, vin: "SYNTHETIC_ONLY",

@@ -282,7 +282,7 @@ public enum SystemSnapshotStore {
         guard Set(shape.keys).isSubset(of: ["accountHash", "vehicleID", "showName", "showTime",
                                              "darkMode", "stats", "mediumStats", "statsHidden",
                                              "chargingStats", "mediumChargingStats",
-                                             "compactLeading", "compactTrailing", refreshKey]) else {
+                                             "compactLeading", "compactTrailing", "design", refreshKey]) else {
             throw SystemSnapshotError("invalid_widget_settings")
         }
         guard shape["accountHash"] as? String == account else { return ["accountHash": account] }
@@ -290,23 +290,9 @@ public enum SystemSnapshotStore {
     }
 
     private static func settings(at root: URL, active: SystemSnapshotOwner) throws -> SystemWidgetSettings {
-        let account = active.accountHash ?? active.accountVINHash
-        do {
-            guard let data = try boundedRead(root.appendingPathComponent(settingsName), limit: 2048) else {
-                return SystemWidgetSettings(accountHash: account)
-            }
-            let shape = try object(data)
-            guard Set(shape.keys).isSubset(of: ["accountHash", "vehicleID", "showName", "showTime",
-                                              "darkMode", "stats", "mediumStats", "statsHidden",
-                                              "chargingStats", "mediumChargingStats",
-                                              "compactLeading", "compactTrailing", refreshKey]) else {
-                throw SystemSnapshotError("invalid_widget_settings")
-            }
-            let value = try JSONDecoder().decode(SystemWidgetSettings.self, from: data).validated()
-            return value.accountHash == account ? value : SystemWidgetSettings(accountHash: account)
-        } catch {
-            return SystemWidgetSettings(accountHash: account)
-        }
+        let object = try settingsObject(at: root, active: active)
+        let data = try JSONSerialization.data(withJSONObject: object)
+        return try JSONDecoder().decode(SystemWidgetSettings.self, from: data).validated()
     }
 
     public static func write(_ value: SystemSnapshot, expectedOwner: SystemSnapshotOwner) throws {
@@ -564,7 +550,7 @@ public enum SystemSnapshotStore {
         }
         if let source = value["gauge"], !(source is NSNull) {
             guard let source = source as? [String: Any] else { throw SystemSnapshotError("invalid_gauge_snapshot") }
-            try keys(source, allowed: ["source", "speedKph", "updatedAt"], required: ["source", "speedKph", "updatedAt"])
+            try keys(source, allowed: ["source", "speedKph", "updatedAt", "startedAt"], required: ["source", "speedKph", "updatedAt"])
         }
         if let source = value["ride"], !(source is NSNull) {
             guard let source = source as? [String: Any] else { throw SystemSnapshotError("invalid_ride_snapshot") }

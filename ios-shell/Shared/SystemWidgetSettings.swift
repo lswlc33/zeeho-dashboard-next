@@ -37,6 +37,37 @@ public struct SystemWidgetRefreshConfiguration: Codable, Equatable, Sendable {
     }
 }
 
+/// A local odometer comparison, never an estimate of route feasibility. Zero disables the target.
+public struct SystemWidgetDesign: Codable, Hashable, Sendable {
+    public var smallStyle: String = "garage"
+    public var mediumStyle: String = "garage"
+    public var largeStyle: String = "digital"
+    public var tripKm: Int = 0
+    public var reserveKm: Int = 10
+    public var showArt: Bool = true
+    public var lockPrivacy: Bool = false
+    public var autoCompact: Bool = true
+    public var showReceipt: Bool = true
+    public var liveGauge: Bool = false
+    public var accent: String = "auto"
+
+    public init() {}
+
+    public var targetKm: Int? { tripKm == 0 ? nil : tripKm + reserveKm }
+
+    public func difference(rangeKm: Double?) -> Int? {
+        guard let targetKm, let rangeKm else { return nil }
+        return Int(rangeKm.rounded(.down)) - targetKm
+    }
+
+    var isValid: Bool {
+        let layouts = ["garage", "line", "digital", "controls"]
+        return [smallStyle, mediumStyle, largeStyle].allSatisfy(layouts.contains)
+            && (0...200).contains(tripKm) && (0...100).contains(reserveKm)
+            && ["auto", "mint", "blue", "amber"].contains(accent)
+    }
+}
+
 public struct SystemWidgetSettings: Codable, Equatable, Sendable {
     public let accountHash: String
     public var vehicleID: String?
@@ -53,17 +84,20 @@ public struct SystemWidgetSettings: Codable, Equatable, Sendable {
     public var chargingStats: [WidgetStatField]
     /// 4×2 充电态独立两格；空表示沿用日常中号配置。
     public var mediumChargingStats: [WidgetStatField]
-    /// 灵动岛紧凑态左右两个数值指标（只显示数值，不带图标/单位）。
+    /// 自定义模式的左右指标；场景模式保留用户的选择。
     public var compactLeading: WidgetStatField
     public var compactTrailing: WidgetStatField
+    public var design: SystemWidgetDesign
 
-    private enum CodingKeys: String, CodingKey { case accountHash, vehicleID, showName, showTime, darkMode, stats, mediumStats, statsHidden, chargingStats, mediumChargingStats, compactLeading, compactTrailing }
+    private enum CodingKeys: String, CodingKey { case accountHash, vehicleID, showName, showTime, darkMode, stats, mediumStats, statsHidden, chargingStats, mediumChargingStats, compactLeading, compactTrailing, design }
 
     public init(accountHash: String, vehicleID: String? = nil, showName: Bool = true, showTime: Bool = true,
                 darkMode: Int = -1, stats: [WidgetStatField] = [], mediumStats: [WidgetStatField] = [],
                 statsHidden: Bool = false,
                 chargingStats: [WidgetStatField] = [], mediumChargingStats: [WidgetStatField] = [],
-                compactLeading: WidgetStatField = .soc, compactTrailing: WidgetStatField = .range) {
+                compactLeading: WidgetStatField = .soc, compactTrailing: WidgetStatField = .range,
+                design: SystemWidgetDesign = SystemWidgetDesign()) {
+        self.design = design
         self.accountHash = accountHash; self.vehicleID = vehicleID
         self.showName = showName; self.showTime = showTime
         self.darkMode = darkMode; self.stats = stats; self.mediumStats = mediumStats
@@ -92,12 +126,18 @@ public struct SystemWidgetSettings: Codable, Equatable, Sendable {
             ?? Array(legacyCharging.prefix(2))
         compactLeading = (try? box.decodeIfPresent(WidgetStatField.self, forKey: .compactLeading)) ?? .soc
         compactTrailing = (try? box.decodeIfPresent(WidgetStatField.self, forKey: .compactTrailing)) ?? .range
+        if let saved = try box.decodeIfPresent(SystemWidgetDesign.self, forKey: .design) {
+            design = saved
+        } else {
+            design = SystemWidgetDesign()
+            design.autoCompact = compactLeading == .soc && compactTrailing == .range
+        }
     }
     public func validated() throws -> SystemWidgetSettings {
         guard accountHash.count == 64, accountHash.unicodeScalars.allSatisfy({
             (48...57).contains($0.value) || (97...102).contains($0.value)
         }), vehicleID.map({ SystemSnapshotStore.ownerIdentifier($0) != nil }) ?? true,
-              [-1, 0, 1].contains(darkMode),
+              [-1, 0, 1].contains(darkMode), design.isValid,
               stats.count <= 6,
               stats.allSatisfy({ WidgetStatField.selectable.contains($0) }),
               Set(stats).count == stats.count,

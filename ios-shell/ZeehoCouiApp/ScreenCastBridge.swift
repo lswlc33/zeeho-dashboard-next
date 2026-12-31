@@ -30,7 +30,7 @@ public final class ScreenCastBridge: NSObject {
 
     public weak var delegate: ScreenCastBridgeDelegate?
     public let pickerView: RPSystemBroadcastPickerView
-    private var pickerViewHost: UIView?
+    private var pickerViewHost: ScreenCastPickerControl?
     private var previewViewHost: ScreenCastPreviewView?
 
     private let stateKey = "zeehocoui.screen-cast.state.v1"
@@ -41,6 +41,7 @@ public final class ScreenCastBridge: NSObject {
     private let extensionIdentifierKey = "ZeehoScreenCastExtensionBundleIdentifier"
     private let targetOverride: String?
     private var previousHeartbeat: Double?
+    fileprivate var displayedSequence: Int64 = 0
 
     @objc public init(targetBundleIdentifier: String? = nil) {
         targetOverride = targetBundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -74,8 +75,8 @@ public final class ScreenCastBridge: NSObject {
     /// Embed this view in the Compose/UIKit host. The styled control presents ReplayKit's
     /// system prompt through the internal system button when the user taps it.
     @objc public func makePickerView() -> UIView {
-        if let host = pickerViewHost { return host }
-        let host = ScreenCastPickerControl(picker: pickerView)
+        let host = pickerViewHost ?? ScreenCastPickerControl(picker: pickerView)
+        host.render(status())
         pickerViewHost = host
         return host
     }
@@ -89,10 +90,7 @@ public final class ScreenCastBridge: NSObject {
     }
 
     @objc public func hasPreviewFrame() -> Bool {
-        let current = status()
-        guard current == .active || current == .paused else { return false }
-        guard let url = previewFileURL(), FileManager.default.fileExists(atPath: url.path) else { return false }
-        return (sharedDefaults?.object(forKey: previewSeqKey) as? NSNumber)?.int64Value ?? 0 > 0
+        status() == .active && displayedSequence > 0
     }
 
     fileprivate func previewFileURL() -> URL? {
@@ -139,7 +137,9 @@ public final class ScreenCastBridge: NSObject {
         guard let defaults = sharedDefaults, let raw = defaults.string(forKey: stateKey),
               let value = State(rawValue: raw) else { return .idle }
         let heartbeat = defaults.double(forKey: heartbeatKey)
-        if previousHeartbeat == heartbeat && (value == .failed || value == .stopped) { return .idle }
+        // An expired sender may leave its raw state as active. When the user retries,
+        // ignore that generation until a new heartbeat, just as for an explicit stop.
+        if previousHeartbeat == heartbeat { return .idle }
         if [.starting, .active, .paused, .stopping].contains(value) {
             let age = Date().timeIntervalSince1970 - heartbeat
             guard (0...6).contains(age) else { return .stopped }
@@ -148,6 +148,12 @@ public final class ScreenCastBridge: NSObject {
                command["action"] as? String == "stop" { return .stopping }
         }
         return value.bridgeState
+    }
+
+    fileprivate func statusForHost() -> Int32 {
+        let current = status()
+        DispatchQueue.main.async { [weak self] in self?.pickerViewHost?.render(current) }
+        return Int32(current.rawValue)
     }
 
     fileprivate func outputState() -> Int32 {
@@ -202,7 +208,7 @@ final class NativeScreenCastDelegate: IosScreenCastDelegate {
     override var targetAvailable: Bool { bridge.targetAvailable }
     override func start() -> Bool { bridge.start() }
     override func stop() -> Bool { bridge.stop() }
-    override func status() -> Int32 { Int32(bridge.status().rawValue) }
+    override func status() -> Int32 { bridge.statusForHost() }
     override func outputState() -> Int32 { bridge.outputState() }
     override func hasPreviewFrame() -> Bool { bridge.hasPreviewFrame() }
 }
@@ -215,6 +221,7 @@ private final class ScreenCastPickerControl: UIControl {
     private let stack = UIStackView()
     private let icon = UIImageView(image: UIImage(systemName: "record.circle"))
     private let label = UILabel()
+    private var displayedState: ScreenCastBridgeState?
 
     init(picker: RPSystemBroadcastPickerView) {
         self.picker = picker
@@ -241,10 +248,9 @@ private final class ScreenCastPickerControl: UIControl {
         label.font = .preferredFont(forTextStyle: .headline)
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 1
-        let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
-        let title = chinese ? "开始投屏" : "Start Broadcast"
-        label.text = title
-        accessibilityLabel = title
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.8
+        stack.isUserInteractionEnabled = false
 
         stack.axis = .horizontal
         stack.alignment = .center
@@ -263,6 +269,34 @@ private final class ScreenCastPickerControl: UIControl {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func render(_ state: ScreenCastBridgeState) {
+        guard state != displayedState else { return }
+        displayedState = state
+        let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        let presentation: (symbol: String, title: String, color: UIColor)
+        switch state {
+        case .unavailable:
+            presentation = ("xmark.circle", chinese ? "广播不可用" : "Broadcast Unavailable", .secondaryLabel)
+        case .starting:
+            presentation = ("clock", chinese ? "正在启动广播" : "Starting Broadcast", .label)
+        case .active:
+            presentation = ("record.circle.fill", chinese ? "正在广播 · 管理" : "Manage Broadcast", .systemRed)
+        case .paused:
+            presentation = ("pause.circle.fill", chinese ? "广播已暂停 · 管理" : "Broadcast Paused · Manage", .systemOrange)
+        case .stopping:
+            presentation = ("stop.circle", chinese ? "正在结束广播" : "Stopping Broadcast", .secondaryLabel)
+        case .failed, .stopped:
+            presentation = ("arrow.clockwise.circle", chinese ? "重新开始广播" : "Restart Broadcast", .label)
+        case .idle:
+            presentation = ("record.circle", chinese ? "开始屏幕广播" : "Start Broadcast", .label)
+        }
+        isEnabled = state != .unavailable && state != .stopping
+        icon.image = UIImage(systemName: presentation.symbol)
+        icon.tintColor = presentation.color
+        label.text = presentation.title
+        accessibilityLabel = presentation.title
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -293,7 +327,6 @@ private final class ScreenCastPreviewView: UIView {
     private weak var bridge: ScreenCastBridge?
     private let imageView = UIImageView()
     private var timer: Timer?
-    private var lastSeq: Int64 = -1
 
     init(bridge: ScreenCastBridge) {
         self.bridge = bridge
@@ -336,22 +369,23 @@ private final class ScreenCastPreviewView: UIView {
     private func stopPolling() {
         timer?.invalidate()
         timer = nil
+        clearFrame()
+    }
+
+    private func clearFrame() {
+        imageView.image = nil
+        bridge?.displayedSequence = 0
     }
 
     private func refreshFrame() {
-        guard let bridge else { return }
-        let state = bridge.status()
-        guard state == .active || state == .paused else {
-            if imageView.image != nil { imageView.image = nil }
-            lastSeq = -1
-            return
-        }
+        guard let bridge, bridge.status() == .active else { return clearFrame() }
         let seq = bridge.previewSequence()
-        guard seq > 0 else { return }
-        if seq == lastSeq && imageView.image != nil { return }
-        guard let url = bridge.previewFileURL(), let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return }
-        lastSeq = seq
+        guard seq > 0 else { return clearFrame() }
+        guard seq != bridge.displayedSequence else { return }
+        guard let url = bridge.previewFileURL(), let data = try? Data(contentsOf: url),
+              let image = UIImage(data: data) else { return clearFrame() }
         imageView.image = image
+        bridge.displayedSequence = seq
     }
 
     deinit {

@@ -83,7 +83,7 @@ public enum SystemActivityPolicy {
     public static func presentation(_ value: SystemSnapshot, previous: SystemSnapshot?,
                                     kind: ZeehoActivityKind, at date: Date = Date()) -> SystemSnapshot {
         let sameOwner = previous?.owner == value.owner ? previous : nil
-        let gauge = value.gauge ?? sameOwner?.gauge
+        let gauge = value.gauge
         var ride = value.ride
         if kind == .ride, let current = ride, current.state == .recording {
             var speed = current.speedKph
@@ -106,6 +106,14 @@ public enum SystemActivityPolicy {
         }
         return SystemSnapshot(version: value.version, owner: value.owner, capturedAt: value.capturedAt,
             expiresAt: value.expiresAt, vehicle: value.vehicle, ride: ride, gauge: gauge)
+    }
+
+    /// A source gap beyond the live freshness window breaks continuity even when charging resumes.
+    public static func continuesCharge(previous: SystemSnapshot, next: SystemSnapshot) -> Bool {
+        guard previous.owner == next.owner, previous.vehicle?.charging == true,
+              previous.vehicle?.online != 0, next.vehicle?.online != 0, next.vehicle?.charging != nil,
+              let before = previous.vehicle?.chargingUpdatedAt, let after = next.vehicle?.chargingUpdatedAt else { return false }
+        return after >= before && after - before < Int64(SystemSnapshotFreshness.vehicleMaxAgeSeconds * 1000)
     }
 
     public static func chargeStartedAt(kind: ZeehoActivityKind, snapshot: SystemSnapshot,
@@ -139,6 +147,9 @@ public enum SystemActivityPolicy {
         case .vehicle, .charging:
             if let vehicle = snapshot.vehicle {
                 if vehicle.socPercent != nil, let time = vehicle.socUpdatedAt { deadlines.append(time + 180_000) }
+                if let time = vehicle.statsUpdatedAt, vehicle.rangeKm != nil || vehicle.power != nil {
+                    deadlines.append(time + 180_000)
+                }
                 if vehicle.charging != nil, let time = vehicle.chargingUpdatedAt { deadlines.append(time + 180_000) }
                 if vehicle.charging == true, vehicle.chargeProgressPercent != nil,
                    let time = vehicle.chargeProgressUpdatedAt { deadlines.append(time + 180_000) }

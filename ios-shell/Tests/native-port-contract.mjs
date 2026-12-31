@@ -27,7 +27,7 @@ const coding=settingsModel.match(/private enum CodingKeys[^\n]*\{ case ([^}]+)\}
 assert.ok(coding);assertions++;
 const encodedKeys=coding[1].split(',').map(x=>x.trim()).sort();
 const store=read('Shared/SystemSnapshotStore.swift');
-const settingsReader=store.split('private static func settings(at root:')[1].split('public static func write(')[0];
+const settingsReader=store.split('private static func settingsObject(at root:')[1].split('public static func write(')[0];
 const guardKeys=settingsReader.match(/Set\(shape.keys\).isSubset\(of: \[([\s\S]*?)\]\)/);
 assert.ok(guardKeys);assertions++;
 const allowedKeys=[...guardKeys[1].matchAll(/"([^"]+)"/g)].map(x=>x[1]).sort();
@@ -69,7 +69,8 @@ function ordered(source,...steps){
     cursor=position+step.length;
   }
 }
-ordered(bridge,'if envelope.readOnly == true { return response(true, "configuration") }','if envelope.revokeCredential == true',
+ordered(bridge,'if envelope.readOnly == true {','SystemSnapshotStore.readCurrent()',
+  'SystemActivityPolicy.widgetSourceAt($0)','return response(true, "configuration")','if let session = envelope.gaugeSession','if envelope.revokeCredential == true',
   'if mode == .off','owner.ownerIdentifierString == envelope.ownerID','setMode(mode, charging: charging, requestPermission: mode != .off)',
   'guard envelope.clear != true','setMode(.off, charging: false, requestPermission: false)','try revoke()','queueActivity(nil, kind: nil)');
 const stopping=bridge.split('private func stopOnMain(')[1].split('func locationManagerDidChangeAuthorization')[0];
@@ -92,9 +93,29 @@ ordered(activityQueue,'generation &+= 1','let ticket = generation','let queued =
 for(const m of ['"liveActivityGeneration": generation','latest.generation == generation, latest.ownerID == ownerID','status.generation >= latest.generation',
   'latest.ownerID == status.ownerID, latest.kind == status.kind','status.outcome != .queued','latest.outcome == .queued'])has(bridge,m);
 const liveActor=bridge.split('private actor CouiLiveActivities')[1];
-ordered(liveActor,'await gate.acquire(activity.id)','guard status.isCurrent(ticket)','content(next, kind: kind, previousStart: previous.chargeStartedAt)',
-  'await MainActor.run','guard status.isCurrent(ticket)','content(snapshot, kind: kind, previousStart: nil)','try Activity.request');
+ordered(liveActor,'await gate.acquire(activity.id)','guard status.isCurrent(ticket)','content(next, kind: kind, previous: previous)',
+  'await MainActor.run','guard status.isCurrent(ticket)','content(snapshot, kind: kind)','try Activity.request');
 has(bridge,'compactLeading: compactLeading ?? .soc, compactTrailing: compactTrailing ?? .range');
+has(settingsModel, 'design.isValid'); has(settingsReader, 'settingsObject(at: root, active: active)');
+const livePolicy=read('Shared/SystemActivityPolicy.swift');
+const attributes=read('Shared/ZeehoActivityAttributes.swift');
+ordered(livePolicy, 'func continuesCharge(', 'previous.owner == next.owner', 'previous.vehicle?.charging == true', 'after >= before', 'after - before <');
+ordered(attributes,'SystemActivityPolicy.continuesCharge(', 'SystemChargeObservation(stopped, charging: false', 'end.observedAt > prior', 'end.soc >= first.soc');
+ordered(liveActor,'activity.attributes.kind == .charging', 'activity.attributes.owner == snapshot.owner', 'SystemChargeReceipt(first:', 'await activity.end(ActivityContent(state: final', 'dismissalPolicy: .after(until)');
+for (const m of ['gaugeEnabled, sample.visibleSpeedKph() != nil', 'activeGauge?.session == session','!current.isStale()', 'owner.ownerIdentifierString == envelope.ownerID', 'sample.updatedAt + 10_000', 'boundSettings?.design.lockPrivacy == false']) has(bridge,m);
+const iosDevice=read(appSourcesRoot+'iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/IosDeviceHostPort.kt');
+has(iosDevice,'if (gpsSpeed != null) "gps" else "ble"');
+has(read('Shared/SystemSnapshot.swift'),'case ble, gps');
+has(iosDevice,'loc.timestamp.timeIntervalSince1970');
+has(iosDevice,'if ("speedKph" in telemetry) gaugeBleUpdatedAtMs = nowMs');
+has(iosDevice,'surfaces?.stopGauge(identity, gaugeSurfaceSession)');
+has(bridge,'url.path == "/" + owner.scopeID');
+has(bridge,'(try? SystemSnapshotStore.currentOwner()) == pending.owner');
+ordered(controller,'chargeHistory.compareAndSet(request, null)','identity == f && request.ownerID == ownerID(f)','request.createdAt in 0L..<120_000L');
+ordered(read(common+'ui/ZeehoCouiApp.kt'),'surfaces.takeChargeHistory(request)','open(AppRoute.Charge)');
+const gauge=controller.split('private suspend fun gaugeEvent(')[1].split('/** Mailbox')[0];
+ordered(gauge,'mutex.withLock','currentFrame != identity','repository.featureIdentityCurrent(expected)','state.value.design.liveGauge','put("ownerID", ownerID(currentFrame))','put("gaugeSession", session)');
+for(const m of ['publish(', 'credentialApproved', 'coordinates', 'latitude','longitude']) not(gauge,m);
 ordered(liveActor,'let settings = try? SystemSnapshotStore.widgetSettings(expectedOwner: snapshot.owner)','settings?.chargingStats : settings?.stats',
   'compactLeading: settings?.compactLeading, compactTrailing: settings?.compactTrailing','stats: stats?.isEmpty == false ? stats : nil');
 for(const [outcome,key] of Object.entries({queued:'queued',request_failed:'failed',source_stale:'stale',requires_foreground:'foreground',unavailable:'unavailable',ended:'ended'})){
@@ -133,6 +154,28 @@ for(const m of ['StartCarPlayIntent()','StopCarPlayIntent()'])not(provider,m);
 assert.ok(!/static var appShortcuts: \[AppShortcut\]\s*\{\s*\[/.test(provider),'appShortcuts must not be an array literal');assertions++;
 const layout=read('Widgets/ZeehoWidgets.swift');
 for(const m of ['.systemSmall, .systemMedium, .systemLarge','statsHidden: settings?.statsHidden ?? false','ZeehoLiveActivityWidget()'])has(layout,m);
+// Shared intents must compile in the host without any extension-only styling.
+const hostIntents=intents.replace(/#if WIDGET_EXTENSION[\s\S]*?#endif/g,'');
+for(const m of ['WidgetStrings','WidgetPalette','WidgetMetrics','ControlWidgetButton','WidgetCredentialStore'])not(hostIntents,m);
+for(const m of ['struct ZeehoOpenControlIntent: OpenIntent','target.requestConfirmation(ownerID: ownerID)','ZeehoWidgetCommandMailbox.post(rawValue, ownerID: ownerID)'])has(hostIntents,m);
+for(const config of ['WidgetsDebug','WidgetsRelease'])has(read(`Configuration/${config}.xcconfig`),'WIDGET_EXTENSION');
+const controlBundle=layout.split('struct ZeehoWidgets: WidgetBundle')[1].split('if #available(iOS 18.0, *)')[1];
+for(const name of ['ZeehoRefreshControl','ZeehoHornControl','ZeehoSeatControl']){
+    has(intents,`struct ${name}: ControlWidget`);has(controlBundle,`${name}()`);
+}
+for(const m of ['case "ALREADY+PRIZE"','case "SIGNED+PRIZE"','SystemSnapshotStore.readCurrent(now: now)','!snapshot.isStale(at: now)',
+    'widgetSettings(expectedOwner: snapshot.owner)','!settings.design.lockPrivacy','throw VehicleQueryError.unavailable'])has(provider,m);
+for(const [intent,field,type] of [['VehicleBatteryIntent','visibleSOCPercent','Double'],['VehicleRangeIntent','visibleRange','Double'],['VehicleChargingIntent','visibleCharging','Bool']]){
+    const query=provider.split(`struct ${intent}: AppIntent`)[1].split('\n}')[0];
+    for(const m of ['.requiresLocalDeviceAuthentication',`ReturnsValue<${type}>`,`currentVehicleValue { $0.${field}(at: $1) }`])has(query,m);
+    has(provider,`intent: ${intent}()`);
+}
+for(const [intent,action] of [['ConfirmHornIntent','horn'],['ConfirmSeatIntent','seat']]){
+    const route=provider.split(`struct ${intent}: AppIntent`)[1].split('\n}')[0];
+    for(const m of ['openAppWhenRun = true','.requiresLocalDeviceAuthentication',`requestCurrentVehicleAction(.${action})`])has(route,m);
+    has(provider,`intent: ${intent}()`);
+}
+for(const m of ['WidgetCredentialStore','sendCommand','executeCommand','URLSession'])not(provider,m);
 const live=read('Widgets/LiveActivityWidget.swift');
 for(const m of ['ActivityConfiguration','DynamicIslandExpandedRegion(.leading)','DynamicIslandExpandedRegion(.trailing)','DynamicIslandExpandedRegion(.bottom)','compactLeading','compactTrailing','minimal:'])has(live,m);
 has(read('Widgets/WidgetPresentation.swift'),'hasPrefix("zh")');

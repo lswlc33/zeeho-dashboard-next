@@ -6,13 +6,17 @@ import ZeehoSystemShared
 
 // Extension 文案独立集中；不把主 App 的权限、凭据或网页桥一起链接进小组件。
 enum WidgetStrings {
-    private static func localized(_ zh: String, _ en: String) -> String {
+    static func localized(_ zh: String, _ en: String) -> String {
         Locale.preferredLanguages.first?.hasPrefix("zh") == true ? zh : en
     }
     static var title: String { localized("几何面板", "Zeeho Panel") }
     static var vehicle: String { localized("车辆", "Vehicle") }
     static var displayName: String { localized("车辆状态", "Vehicle status") }
-    static var description: String { localized("显示电量、充电状态与车况统计；系统决定刷新时间。在 App 的「系统展示」里可改外观与统计项。", "Battery, charging and vehicle statistics. iOS controls refresh timing. Configure in System Surfaces.") }
+    static var description: String { localized("查看表显续航、电量和出发线。在组件工作室选择布局，刷新时机由系统决定。", "See range, battery and your departure goal. Choose layouts in Widget Studio. iOS schedules refreshes.") }
+    static var privacy: String { localized("读数已隐藏", "Readings hidden") }
+    static var needsUpdate: String { localized("待更新", "Outdated") }
+    static var rangeMissing: String { localized("续航未知", "Range unavailable") }
+    static var comparisonPaused: String { localized("已暂停里程比较", "Comparison paused") }
     static var unavailable: String { localized("车况暂无数据", "Vehicle data unavailable") }
     static var unavailableShort: String { localized("打开 App 主页同步", "Open the app to sync") }
     static var unavailableHint: String { localized("打开 App 进入主页即可同步当前车辆；系统决定小组件的刷新时间。", "Enable sharing in the app and sync the current vehicle. iOS controls refresh timing.") }
@@ -28,7 +32,7 @@ enum WidgetStrings {
     static var mayBeStale: String { localized("可能已过期", "May be outdated") }
     static var lastUpdated: String { localized("最后更新", "Updated") }
     static var snapshotOnly: String { localized("仅显示 App 最近同步的数据", "Last app snapshot") }
-    static var refreshHint: String { localized("不会在小组件中查询车辆或获取位置。", "Independent refresh is optional. Location is never queried.") }
+    static var refreshHint: String { localized("可单独授权刷新车况，不获取位置。", "Independent refresh is optional. Location is never queried.") }
     static var ride: String { localized("骑行记录", "Ride") }
     static var rideWaiting: String { localized("等待记录", "Waiting") }
     static var rideRecording: String { localized("记录中", "Recording") }
@@ -95,11 +99,7 @@ enum WidgetValueText {
     }
 }
 
-// 桌面小组件的「可能已过期」时间窗。
-//
-// 共享层的新鲜窗口是 180 秒（Live Activity 需要），但 WidgetKit 的刷新由系统
-// 预算决定，通常十几分钟才一次；沿用 180 秒会让桌面小组件永远挂着过期标记。
-// 这里对齐 Android 小组件的 30 分钟口径（BaseWidget.updated()）。
+// 实况使用独立的新鲜度规则，不能套用 WidgetKit 的排期窗口。
 enum WidgetFreshness {
     static let maxAgeSeconds: Double = 30 * 60
 }
@@ -109,46 +109,24 @@ struct WidgetVehiclePresentation {
     let snapshot: SystemSnapshot?
     let date: Date
     var requiresRefresh = false
-    // 保留最后已知值（过期只标注时间，和 Android 小组件一致）：桌面小组件与
-    // Live Activity 都打开这个开关——过期时也要显示「上次同步到的数值 + 更新时间」。
+    // 保持实况已有接口；桌面用每个字段自己的观测时间判断。
     var keepsLastKnown = false
-    // 判过期用的时间窗；保留最后已知值的场景（桌面小组件、Live Activity）传
-    // WidgetFreshness.maxAgeSeconds，其余保持 180 秒。
-    var freshWindow: Double = SystemSnapshotFreshness.vehicleMaxAgeSeconds
-
+    var freshWindow = SystemSnapshotFreshness.vehicleMaxAgeSeconds
     var vehicle: SystemVehicleSnapshot? { snapshot?.vehicle }
     var name: String { vehicle?.name ?? WidgetStrings.vehicle }
-    /// 当前快照的匿名 owner id（accountVINHash.scopeID），车控邮箱会再核对它。
     var ownerID: String { snapshot?.owner.ownerIdentifierString ?? "" }
-    /// 车模：3D 车模与静态立绘都走 App Group 里的共享素材；缺图时不占位（同 Android w_car_box GONE）。
-    var hasVehicleArt: Bool { vehicle != nil }
-    /// 电量数字（未知 "—"）。
-    var socText: String { WidgetValueText.percent(soc) }
-    /// 是否「有数据」：任一状态字段已知（对齐 Android hasData）。
-    var hasData: Bool {
-        guard let vehicle = vehicle else { return false }
-        return vehicle.socPercent != nil || vehicle.charging != nil || vehicle.lockState != nil
-            || vehicle.seatState != nil || vehicle.online != nil
-    }
-    /// 数值本身是否已过 freshWindow 新鲜窗口。
     var isStale: Bool {
         guard let snapshot = snapshot else { return false }
         if requiresRefresh { return true }
         guard let vehicle = vehicle else { return snapshot.isStale(at: date) }
         if freshWindow > SystemSnapshotFreshness.vehicleMaxAgeSeconds {
-            // 宽窗口模式（桌面小组件）：只看最后同步时间，不看 expiresAt
-            // （expiresAt 是 180 秒的会话级期限，用它判断会让小组件长期显示过期）。
-            guard let source = updatedAt else { return true }
-            let age = date.timeIntervalSince1970 - Double(source) / 1000
-            return age > freshWindow || age < -SystemSnapshotFreshness.futureToleranceSeconds
+            return !SystemSnapshotFreshness.isFresh(updatedAt, at: date, maxAgeSeconds: freshWindow)
         }
         if snapshot.isStale(at: date) { return true }
         return (vehicle.socPercent != nil && vehicle.visibleSOCPercent(at: date) == nil)
             || (vehicle.charging != nil && vehicle.visibleCharging(at: date) == nil)
             || (vehicle.chargeProgressPercent != nil && vehicle.visibleChargeProgress(at: date) == nil)
     }
-    // keepsLastKnown 时直接给原始值：过期了也显示「上次同步到的电量 + 更新时间」，
-    // 而不是把整块数据抹成「—」（那正是小组件长期空白的原因）。
     var soc: Double? { keepsLastKnown ? vehicle?.socPercent : (isStale ? nil : vehicle?.visibleSOCPercent(at: date)) }
     var charging: Bool? { keepsLastKnown ? vehicle?.charging : (isStale ? nil : vehicle?.visibleCharging(at: date)) }
     var chargeProgress: Double? {
@@ -156,6 +134,10 @@ struct WidgetVehiclePresentation {
         return keepsLastKnown ? vehicle?.chargeProgressPercent : vehicle?.visibleChargeProgress(at: date)
     }
     var updatedAt: Int64? { snapshot.flatMap { SystemActivityPolicy.widgetSourceAt($0, at: date) } }
+    /// 续航与电量都经过同一帧的新鲜度过滤；未知值保持可读占位，不降级为 0。
+    var rangeKm: Double? { vehicle?.visibleRange(at: date) }
+    var rangeLabel: String { rangeKm.map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing }
+    var socLabel: String { WidgetValueText.percent(soc) }
 }
 
 // SwiftUI 的日期 Text 由系统持续更新；iOS 16.1 也不依赖宿主重绘或 Date() 重新计算。
@@ -217,22 +199,37 @@ struct WidgetUpdatedAt: View {
     }
 }
 
+// 系统移除卡片背景时，光晕和等高线也应一起消失。
 struct WidgetSurface: ViewModifier {
-    var colors: WidgetPalette.Colors? = nil
+    let colors: WidgetPalette.Colors
+
+    private var backdrop: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            ZStack {
+                colors.bg
+                RadialGradient(colors: [colors.accent.opacity(0.21), .clear],
+                               center: UnitPoint(x: 0.83, y: 0.26), startRadius: 0, endRadius: width * 0.56)
+                Path { path in
+                    for index in 0..<12 {
+                        let dx = width * CGFloat(index) / 50
+                        path.move(to: CGPoint(x: width * 0.36 + dx, y: 0))
+                        path.addCurve(to: CGPoint(x: width + dx, y: height * 0.35),
+                                      control1: CGPoint(x: width * 0.71 + dx, y: height * 0.18),
+                                      control2: CGPoint(x: width * 0.43 + dx, y: height * 0.95))
+                    }
+                }.stroke(colors.accent.opacity(0.11), lineWidth: 0.6)
+            }
+        }
+    }
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
-            // 使用 WidgetKit 的系统背景约定，允许系统决定背景及边距的展示。
-            // 颜色用 Android WidgetTheme.bg，深浅由实例偏好决定。
-            content
-                .containerBackground(for: .widget) { colors?.bg ?? Color(uiColor: .systemBackground) }
+            content.containerBackground(for: .widget) { backdrop }
         } else {
-            // iOS 17 之前没有 containerBackground，也没有系统内容边距：这里不额外加 padding，
-            // 内边距统一由各档布局按 Android 规格自己加。以前这里再插 16pt，会和布局自带的
-            // 14dp 叠成 30pt —— 和 iOS 17+ 的「边距大到异常」是同一个观感问题。
-            content
-                .background(colors?.bg ?? Color(uiColor: .systemBackground))
+            content.padding(13).background(backdrop)
         }
     }
 }

@@ -82,7 +82,13 @@ private fun createMainViewController(
         val repository = remember { AppRepository(KeychainAppStore(), platform, transport, snapshotDispatcher = kotlinx.coroutines.Dispatchers.Default) }
         val files = remember { IosPlatformFileExchange { controller } }
         val systemHostPort = remember(repository, files, delegate) { IosSystemHostPort(repository, files, delegate?.appGroupIdentifier()) }
-        val deviceHostPort = remember(repository, meterApps) { IosDeviceHostPort(repository, meterApps) { controller } }
+        val surfaces = remember(repository, delegate) { delegate?.let {
+            SystemSurfacesController(repository, IosPlatformSystemSurfaces(it), platform, generatedProtocolCredentials(),
+                syncWidgetsByDefault = true)
+        } }
+        val deviceHostPort = remember(repository, meterApps, surfaces) {
+            IosDeviceHostPort(repository, meterApps, { controller }, surfaces)
+        }
         val profilePort = remember(repository, client) { IosProfileHostPort(repository, client) }
         val carPlayBridge = remember(carPlay) { carPlay?.let { IosNativeCarPlayBridge(it) } }
         val mediaPort = remember(repository, client, screenCast, carPlayBridge) {
@@ -96,10 +102,7 @@ private fun createMainViewController(
         val historyPort = remember(repository, delegate) { IosHistoryHostPort(repository, delegate?.appGroupIdentifier()) }
         val phoneLoginPort = remember(repository, client) { IosPhoneLoginHostPort(repository, client) }
         val scope = rememberCoroutineScope()
-        val surfaces = remember(repository, delegate) { delegate?.let {
-            SystemSurfacesController(repository, IosPlatformSystemSurfaces(it), platform, generatedProtocolCredentials(),
-                syncWidgetsByDefault = true)
-        } }
+
         LaunchedEffect(repository, projectionHost) {
             repository.state.collect {
                 val session = projectionHost.snapshot.value

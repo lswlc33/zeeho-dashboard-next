@@ -66,8 +66,8 @@ final class CarPlaySessionController {
         onPreviewState?(false)
         let run = queue.sync { stopOnQueue(emitIdle: false) }
         // Consume any staged identity before address validation so a failed start cannot leave private key files behind.
-        guard let identity = (try? AccessoryIdentityStore.load()) ?? (try? AccessoryIdentityStore.loadFromBundle()) ?? (try? AccessoryIdentityStore.importFromDocuments()) else { keepAlive.stop(); fail("MFi accessory identity is unavailable"); return false }
-        guard let address = options["address"] ?? ReceiverConfiguration.wifiIPv4Address() else { keepAlive.stop(); fail("Wi-Fi IPv4 address unavailable"); return false }
+        guard let identity = (try? AccessoryIdentityStore.load()) ?? (try? AccessoryIdentityStore.loadFromBundle()) ?? (try? AccessoryIdentityStore.importFromDocuments()) else { keepAlive.stop(); fail("MFi accessory identity is unavailable", generation: run); return false }
+        guard let address = options["address"] ?? ReceiverConfiguration.wifiIPv4Address() else { keepAlive.stop(); fail("Wi-Fi IPv4 address unavailable", generation: run); return false }
         let codec: VideoCodec = options["codec"] == "h265" ? .h265 : .h264
         let ssid = options["ssid"] ?? ""
         let password = options["password"] ?? ((try? WiFiCredentials.password(for: ssid)) ?? "")
@@ -371,9 +371,9 @@ final class CarPlaySessionController {
         }
     }
     private func log(_ message: String) { DispatchQueue.main.async { [weak self] in self?.onLog?(message) } }
-    private func fail(_ message: String, generation run: UUID? = nil) {
+    private func fail(_ message: String, generation run: UUID) {
         queue.async { [weak self] in
-            guard let self, run == nil || run.map({ self.isCurrent($0) }) == true else { return }
+            guard let self, self.isCurrent(run) else { return }
             if var config = self.config, config.maxFPS > 30, let identity = self.identity {
                 config.maxFPS = 30
                 self.log("CarPlay 60 FPS 会话失败，回退 30 FPS：\(message)")

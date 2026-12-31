@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_studio_title">Component Studio</string>
+    <string name="widget_studio_preview">Sample previews · synthetic labels</string>
+    <string name="widget_studio_section_layout">Layout and appearance</string>
+    <string name="widget_studio_small_style">Small style</string>
+    <string name="widget_studio_medium_style">Medium style</string>
+    <string name="widget_studio_large_style">Large style</string>
+    <string name="widget_studio_style_garage">Garage</string>
+    <string name="widget_studio_style_line">Line</string>
+    <string name="widget_studio_style_digital">Digital</string>
+    <string name="widget_studio_style_controls">Controls</string>
+    <string name="widget_studio_accent">Accent</string>
+    <string name="widget_studio_accent_auto">Automatic</string>
+    <string name="widget_studio_accent_mint">Mint</string>
+    <string name="widget_studio_accent_blue">Blue</string>
+    <string name="widget_studio_accent_amber">Amber</string>
+    <string name="widget_studio_show_art">Show vehicle art</string>
+    <string name="widget_studio_section_trip">Trip target</string>
+    <string name="widget_studio_trip">Trip distance</string>
+    <string name="widget_studio_reserve">Reserve distance</string>
+    <string name="widget_studio_target">Target including reserve</string>
+    <string name="widget_studio_target_value">%1$d km</string>
+    <string name="widget_studio_target_none">Not set</string>
+    <string name="widget_studio_section_activity">Live activities</string>
+    <string name="widget_studio_gauge_activity">Gauge Live Activity</string>
+    <string name="widget_studio_section_privacy">Privacy and compact island</string>
+    <string name="widget_studio_lock_privacy">Hide sensitive values on the lock screen</string>
+    <string name="widget_studio_smart_compact">Smart compact values</string>
+    <string name="widget_studio_receipt">Keep a charge receipt after charging ends</string>
+    <string name="widget_studio_section_stats">Normal and charging statistics</string>
+    <string name="widget_studio_small">Small · 2×2</string>
+    <string name="widget_studio_medium">Medium · 4×2</string>
+    <string name="widget_studio_large">Large · 4×4</string>
+    <string name="widget_studio_sample_vehicle">Sample vehicle</string>
+    <string name="widget_studio_sample_ready">Ready · 148 km</string>
+    <string name="widget_studio_sample_charging">Charging · observed</string>
+    <string name="widget_studio_sample_range">Range target · %1$d km</string>
+    <string name="widget_studio_sample_range_unknown">Range target · not set</string>
+    <string name="widget_studio_sample_updated">Updated · sample label</string>
+    <string name="widget_studio_source_sync">Source snapshot</string>
+    <string name="widget_studio_not_synced">Not synchronized</string>
+    <string name="widget_studio_refresh_hint">Fetch source data and republish</string>
+    <string name="widget_studio_runtime_hint">Read native runtime receipt</string>
+</resources>

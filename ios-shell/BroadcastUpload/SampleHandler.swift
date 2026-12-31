@@ -135,7 +135,7 @@ private enum ScreenCastShared {
     }
 
     static func clearPreviewFrame() {
-        previewSeq = 0
+        // Clear the published frame without reusing its sequence when capture resumes.
         guard let resolved = resolvedGroup else { return }
         let target = resolved.url.appendingPathComponent(previewFileName)
         try? FileManager.default.removeItem(at: target)
@@ -199,6 +199,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             guard self.commandTimer != nil else { return }
             self.paused = true
             self.server.setPaused(true)
+            ScreenCastShared.clearPreviewFrame()
+            self.lastPreviewAt = 0
             ScreenCastShared.publish("paused")
         }
     }

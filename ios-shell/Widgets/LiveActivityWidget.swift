@@ -6,286 +6,429 @@ import ZeehoSystemShared
 
 @available(iOS 16.1, *)
 private struct LiveActivityPresentation {
-    let context: ActivityViewContext<ZeehoActivityAttributes>
+    let state: ZeehoActivityAttributes.ContentState
+    let design: SystemWidgetDesign
+    let kind: ZeehoActivityKind
     let date: Date
+    let snapshot: SystemSnapshot?
+    let systemIsStale: Bool
 
-    var snapshot: SystemSnapshot? {
-        // Activity payload 也验证真实 shared graph 与匿名 owner；不可展示失配的另一辆车。
-        try? context.state.snapshot.validated(expectedOwner: context.attributes.owner, now: date)
-    }
-    var kind: ZeehoActivityKind { context.attributes.kind }
-    var systemIsStale: Bool {
-        if #available(iOS 16.2, *) { return context.isStale }
-        return false
-    }
-    var vehicle: WidgetVehiclePresentation {
-        // 锁屏/灵动岛只展示最后一次同步到的值：界面已经写了「最后更新」时间，
-        // 用户能自己判断新旧；把电量/充电状态抹成「—」反而丢掉了有用信息。
-        // 时间窗与桌面小组件对齐 30 分钟口径（WidgetFreshness.maxAgeSeconds）。
-        var value = WidgetVehiclePresentation(snapshot: snapshot, date: date, requiresRefresh: systemIsStale)
-        value.keepsLastKnown = true
-        value.freshWindow = WidgetFreshness.maxAgeSeconds
-        return value
-    }
-    var ride: SystemRideSnapshot? { snapshot?.ride }
-    var isGauge: Bool { kind == .gauge }
-    var speedDisplay: Bool { kind == .ride || isGauge }
-    var available: Bool { isGauge ? snapshot?.gauge != nil : kind == .ride ? ride != nil : snapshot?.vehicle != nil }
-    var isStale: Bool {
-        guard let snapshot = snapshot else { return false }
-        if systemIsStale || snapshot.isStale(at: date) { return true }
-        if isGauge { return snapshot.gauge?.visibleSpeedKph(at: date) == nil }
-        if kind == .ride, let ride = ride {
-            let stateFresh = SystemSnapshotFreshness.isFresh(ride.updatedAt, at: date,
-                maxAgeSeconds: SystemSnapshotFreshness.rideSpeedMaxAgeSeconds)
-            return !stateFresh || (ride.speedKph != nil && ride.visibleSpeedKph(at: date) == nil)
+    init(_ context: ActivityViewContext<ZeehoActivityAttributes>, date: Date = Date()) {
+        state = context.state
+        design = context.state.design ?? SystemWidgetDesign()
+        kind = context.attributes.kind
+        self.date = date
+        snapshot = try? context.state.snapshot.validated(expectedOwner: context.attributes.owner, now: date)
+        if #available(iOS 16.2, *) {
+            systemIsStale = context.isStale
+            return
         }
-        return vehicle.isStale
+        systemIsStale = false
     }
-    var name: String { snapshot?.vehicle?.name ?? WidgetStrings.vehicle }
+
+    var vehicle: SystemVehicleSnapshot? { snapshot?.vehicle }
+    var ride: SystemRideSnapshot? { kind == .ride ? snapshot?.ride : nil }
+    var receipt: SystemChargeReceipt? {
+        guard kind == .charging, vehicle != nil, design.showReceipt else { return nil }
+        return state.chargeReceipt
+    }
+    var recordsURL: URL? {
+        guard !design.lockPrivacy, let snapshot, receipt != nil || charging else { return nil }
+        return URL(string: "zeehocoui://charge-history/\(snapshot.owner.scopeID)")
+    }
     var updatedAt: Int64? {
-        snapshot.flatMap { SystemActivityPolicy.latestSourceAt($0, kind: kind, at: date) }
+        receipt?.endedAt ?? snapshot.flatMap { SystemActivityPolicy.latestSourceAt($0, kind: kind, at: date) }
     }
-    var accessibilityText: Text {
-        Text("\(status) \(primaryLabel) \(primaryText), ") + WidgetSyncAge.text(updatedAt)
+    var isStale: Bool {
+        // 回执是已经结束的观测区间，不是仍在充电的实时读数。
+        guard receipt == nil, let snapshot = snapshot else { return false }
+        return systemIsStale || date >= SystemActivityPolicy.staleDate(snapshot, kind: kind)
     }
-    // 车速/时长同样给最后已知的原始值：过期只由下面的「最后更新」时间体现，
-    // 不再用 visibleSpeedKph 的 10 秒窗口把锁屏读数抹成「—」。
-    var speed: Double? {
-        isGauge ? snapshot?.gauge?.speedKph : ride?.speedKph
+    var offline: Bool {
+        (kind == .vehicle || kind == .charging) && vehicle?.visibleOnlineState(at: date) == 0
     }
-    var elapsedText: String { WidgetValueText.elapsed(ride?.elapsedSeconds) }
-    var chargeProgress: Double? { kind == .charging ? vehicle.chargeProgress : nil }
-    // 固定最后一次确认的时长；停更后系统不再把未知的充电进度继续走表。
-    var chargeElapsedText: String? {
-        guard kind == .charging, let snapshot = snapshot,
+    var canShowReadings: Bool {
+        !design.lockPrivacy && updatedAt != nil && !isStale && (!offline || receipt != nil)
+    }
+    var charging: Bool {
+        kind == .charging && receipt == nil && vehicle?.visibleCharging(at: date) == true
+    }
+    var rangeKm: Double? {
+        guard (kind == .vehicle || kind == .charging), receipt == nil, canShowReadings,
+              SystemSnapshotFreshness.isFresh(vehicle?.statsUpdatedAt, at: date,
+                  maxAgeSeconds: SystemSnapshotFreshness.vehicleMaxAgeSeconds) else { return nil }
+        return vehicle?.rangeKm
+    }
+    var difference: Int? { design.difference(rangeKm: rangeKm) }
+    var chargeElapsed: String? {
+        guard charging, let snapshot = snapshot,
               let seconds = SystemActivityPolicy.confirmedChargeElapsed(snapshot: snapshot,
-                  startedAt: context.state.chargeStartedAt) else { return nil }
+                  startedAt: state.chargeStartedAt) else { return nil }
         return WidgetValueText.elapsed(seconds)
     }
-    var primaryText: String {
-        speedDisplay ? WidgetValueText.speed(speed) : WidgetValueText.percent(vehicle.soc)
+    var gaugeSeconds: Double? {
+        guard let gauge = snapshot?.gauge, let start = gauge.startedAt else { return nil }
+        return Double(gauge.updatedAt - start) / 1000
     }
-    var primaryLabel: String { speedDisplay ? WidgetStrings.speed : WidgetStrings.soc }
-    var compactLeadingValue: String {
-        guard !speedDisplay else { return primaryText }
-        return WidgetStatValue.resolve(context.state.compactLeading ?? .soc, vehicle: snapshot?.vehicle, date: date).value
+    var speed: Double? {
+        guard canShowReadings else { return nil }
+        if kind == .gauge { return snapshot?.gauge?.visibleSpeedKph(at: date) }
+        return ride?.visibleSpeedKph(at: date)
     }
-    var compactTrailingValue: String {
-        guard !speedDisplay else { return elapsedText }
-        return WidgetStatValue.resolve(context.state.compactTrailing ?? .range, vehicle: snapshot?.vehicle, date: date).value
-    }
-    var activityStats: [WidgetStatValue] {
-        (context.state.stats ?? (kind == .charging ? [.voltage, .current, .power, .soc, .range, .total] : [.soc, .range]))
-            .prefix(6).map { WidgetStatValue.resolve($0, vehicle: snapshot?.vehicle, date: date) }
+
+    var status: String {
+        if design.lockPrivacy { return WidgetStrings.title }
+        if updatedAt == nil { return WidgetStrings.activityUnavailable }
+        if receipt != nil { return WidgetStrings.localized("已停止充电", "Charging stopped") }
+        if isStale { return WidgetStrings.localized("等待更新", "Awaiting update") }
+        if offline { return WidgetStrings.localized("车辆离线", "Vehicle offline") }
+        if kind == .gauge { return WidgetStrings.nativeGauge }
+        if let ride = ride {
+            switch ride.state {
+            case .waiting: return WidgetStrings.rideWaiting
+            case .recording: return WidgetStrings.rideRecording
+            case .paused: return WidgetStrings.ridePaused
+            case .interrupted: return WidgetStrings.rideInterrupted
+            case .ended: return WidgetStrings.rideEnded
+            }
+        }
+        if charging, let difference = difference, difference >= 0 {
+            return WidgetStrings.localized("已达线 · 仍在充电", "Target met · Charging")
+        }
+        if vehicle?.visibleCharging(at: date) == true { return WidgetStrings.charging }
+        switch vehicle?.visibleLockState(at: date) {
+        case 1?: return WidgetStrings.localized("已上锁", "Locked")
+        case 0?: return WidgetStrings.localized("未上锁", "Unlocked")
+        default: return WidgetValueText.charging(vehicle?.visibleCharging(at: date))
+        }
     }
     var icon: String {
-        guard available else { return "questionmark.circle" }
-        // 过期不再换感叹号：图标只表达业务形态，时间新旧交给「最后更新」那一行。
-        if isGauge { return "speedometer" }
-        if kind == .ride {
-            switch ride?.state {
-            case .recording?: return "bicycle"
-            case .paused?: return "pause.fill"
-            case .interrupted?: return "exclamationmark.circle"
-            case .ended?: return "checkmark.circle"
-            default: return "clock"
+        if design.lockPrivacy { return "lock.fill" }
+        if !canShowReadings { return offline ? "wifi.slash" : "clock" }
+        if receipt != nil { return "checkmark.circle.fill" }
+        if kind == .gauge { return "speedometer" }
+        if let ride = ride {
+            switch ride.state {
+            case .waiting: return "clock"
+            case .recording: return "bicycle"
+            case .paused: return "pause.fill"
+            case .interrupted: return "exclamationmark.circle"
+            case .ended: return "checkmark.circle"
             }
         }
-        return WidgetValueText.batterySymbol(soc: vehicle.soc, charging: vehicle.charging)
+        if vehicle?.visibleCharging(at: date) == true { return "bolt.fill" }
+        switch vehicle?.visibleLockState(at: date) {
+        case 1?: return "lock.fill"
+        case 0?: return "lock.open.fill"
+        default: return WidgetValueText.batterySymbol(soc: vehicle?.visibleSOCPercent(at: date), charging: nil)
+        }
     }
-    var status: String {
-        guard available else { return WidgetStrings.activityUnavailable }
-        // 状态文案始终是真实业务状态；过期由「最后更新」行体现，不换成「数据已过期」。
-        if isGauge { return WidgetStrings.nativeGauge }
-        if kind == .ride {
-            switch ride?.state {
-            case .waiting?: return WidgetStrings.rideWaiting
-            case .recording?: return WidgetStrings.rideRecording
-            case .paused?: return WidgetStrings.ridePaused
-            case .interrupted?: return WidgetStrings.rideInterrupted
-            case .ended?: return WidgetStrings.rideEnded
-            default: return WidgetStrings.unknown
+    func colors(dark: Bool) -> WidgetPalette.Colors {
+        WidgetPalette.colors(dark: dark, accent: design.accent, charging: charging || receipt != nil, systemInk: false)
+    }
+    func tint(_ colors: WidgetPalette.Colors) -> Color {
+        if design.lockPrivacy { return colors.muted }
+        return !canShowReadings || ride?.state == .interrupted ? colors.warn : colors.accent
+    }
+
+    func metric(_ field: WidgetStatField) -> WidgetStatValue {
+        // 以同一整数里程比较和显示，避免向上取整后读数达线、差额却为负。
+        if field == .range {
+            return WidgetStatValue(label: field.title, value: rangeKm.map { String(Int($0)) } ?? WidgetStrings.missing, unit: "km")
+        }
+        return WidgetStatValue.resolve(field, vehicle: vehicle, date: date,
+            maxAgeSeconds: SystemSnapshotFreshness.vehicleMaxAgeSeconds)
+    }
+    var primary: WidgetStatValue {
+        if let receipt = receipt {
+            return WidgetStatValue(label: WidgetStrings.localized("结束电量", "Final battery"),
+                value: WidgetValueText.percent(receipt.finalSOC), unit: "")
+        }
+        if let ride = ride, ride.state != .recording {
+            return WidgetStatValue(label: WidgetStrings.elapsed, value: WidgetValueText.elapsed(ride.elapsedSeconds), unit: "")
+        }
+        if kind == .gauge || kind == .ride {
+            return WidgetStatValue(label: WidgetStrings.speed, value: WidgetValueText.speed(speed), unit: WidgetStrings.speedUnit)
+        }
+        return metric(!charging && rangeKm != nil ? .range : .soc)
+    }
+    var details: [WidgetStatValue] {
+        if let receipt = receipt {
+            let start = WidgetStatValue(label: WidgetStrings.localized("起始电量", "Initial battery"),
+                value: WidgetValueText.percent(receipt.initialSOC), unit: "")
+            guard let first = receipt.initialRangeKm, let last = receipt.finalRangeKm else { return [start] }
+            return [start, WidgetStatValue(label: WidgetStrings.localized("表显变化", "Range change"),
+                value: String(format: "%+.1f", last - first), unit: "km")]
+        }
+        if let ride = ride {
+            let gaps = WidgetStatValue(label: WidgetStrings.localized("采样间断", "Gaps"),
+                value: ride.gapCount.map { String($0) } ?? WidgetStrings.missing, unit: WidgetStrings.localized("次", ""))
+            guard ride.state == .recording else { return [gaps] }
+            return [WidgetStatValue(label: WidgetStrings.elapsed, value: WidgetValueText.elapsed(ride.elapsedSeconds), unit: ""), gaps]
+        }
+        if kind == .gauge, let gauge = snapshot?.gauge {
+            return [WidgetStatValue(label: WidgetStrings.localized("观测时长", "Observed"),
+                        value: WidgetValueText.elapsed(gaugeSeconds), unit: ""),
+                    WidgetStatValue(label: WidgetStrings.localized("信号源", "Source"),
+                        value: gauge.source == .ble ? "BLE" : "GPS", unit: "")]
+        }
+        let main: WidgetStatField = !charging && rangeKm != nil ? .range : .soc
+        let first: WidgetStatField = main == .range ? .soc : .range
+        let extra: [WidgetStatField] = charging ? [.power, .current, .voltage] : [.tirePair, .voltage, .today]
+        let fields = (charging ? extra : []) + (state.stats ?? []) + extra
+        let next = fields.lazy.filter { $0 != main && $0 != first && $0 != .chargeState }
+            .map { self.metric($0) }.first { $0.value != WidgetStrings.missing }
+        return [metric(first)] + (next.map { [$0] } ?? [])
+    }
+
+    func compact(leading: Bool) -> WidgetStatValue {
+        if !canShowReadings {
+            let label = design.lockPrivacy ? WidgetStrings.localized("已隐藏", "Hidden") : status
+            return WidgetStatValue(label: label, value: leading ? "" : label, unit: "")
+        }
+        if receipt != nil {
+            return leading ? primary : WidgetStatValue(label: status, value: WidgetStrings.localized("已停充", "Done"), unit: "")
+        }
+        if let ride = ride {
+            if leading {
+                return ride.state == .recording ? primary : WidgetStatValue(label: status, value: "", unit: "")
+            }
+            guard let elapsed = ride.elapsedSeconds else {
+                return WidgetStatValue(label: WidgetStrings.elapsed, value: WidgetStrings.missing, unit: "")
+            }
+            return WidgetStatValue(label: WidgetStrings.elapsed, value: String(Int(elapsed / 60)),
+                unit: WidgetStrings.localized("分", "min"))
+        }
+        if kind == .gauge {
+            if leading { return primary }
+            return WidgetStatValue(label: WidgetStrings.localized("观测时长", "Observed"),
+                value: gaugeSeconds.map { String(Int($0 / 60)) } ?? WidgetStrings.missing,
+                unit: WidgetStrings.localized("分", "min"))
+        }
+        if !design.autoCompact {
+            return metric(leading ? state.compactLeading ?? .soc : state.compactTrailing ?? .range)
+        }
+        if leading { return metric(.soc) }
+        guard charging, let difference = difference else { return metric(.range) }
+        let gap = WidgetStrings.localized("差", "−")
+        return WidgetStatValue(label: WidgetStrings.localized("出发线", "Range goal"),
+            value: difference < 0 ? "\(gap)\(-difference)" : WidgetStrings.localized("已达线", "Met"),
+            unit: difference < 0 ? "km" : "")
+    }
+}
+
+private struct LiveMetricText: View {
+    let metric: WidgetStatValue
+    let size: CGFloat
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: metric.unit == "%" ? 0 : 2) {
+            Text(metric.value)
+                .font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
+            if !metric.unit.isEmpty && metric.value != WidgetStrings.missing {
+                Text(metric.unit).font(.system(size: max(10, size * 0.5), weight: .medium))
             }
         }
-        return WidgetValueText.charging(vehicle.charging)
+        .lineLimit(1)
+        .minimumScaleFactor(0.78)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(metric.label))
+        .accessibilityValue(Text(metric.value == WidgetStrings.missing ? WidgetStrings.unknown : "\(metric.value) \(metric.unit)"))
+    }
+}
+
+@available(iOS 16.1, *)
+private struct LiveActivityDetails: View {
+    let presentation: LiveActivityPresentation
+    let tint: Color
+
+    var body: some View {
+        if presentation.canShowReadings {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .center, spacing: 10) {
+                    let primary = presentation.primary
+                    VStack(alignment: .leading, spacing: 0) {
+                        LiveMetricText(metric: primary, size: primary.value.count > 5 ? 24 : 32)
+                        if let elapsed = presentation.chargeElapsed {
+                            Text(WidgetStrings.localized("观测 \(elapsed)", "Observed \(elapsed)"))
+                                .font(.caption.monospacedDigit()).foregroundColor(.secondary)
+                                .accessibilityLabel(Text("\(WidgetStrings.chargeElapsed) \(elapsed)"))
+                        } else {
+                            Text(primary.label).font(.caption).foregroundColor(.secondary).accessibilityHidden(true)
+                        }
+                    }
+                    .layoutPriority(1)
+                    ForEach(Array(presentation.details.enumerated()), id: \.offset) { _, item in
+                        Spacer(minLength: 0)
+                        VStack(alignment: .trailing, spacing: 3) {
+                            Text(item.label).font(.caption).foregroundColor(.secondary).accessibilityHidden(true)
+                            LiveMetricText(metric: item, size: 17)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                footer
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
+            .privacySensitive()
+        } else {
+            Text(presentation.design.lockPrivacy
+                ? WidgetStrings.localized("读数已隐藏 · 解锁后在应用中查看", "Readings hidden · Unlock to view in app")
+                : WidgetStrings.unavailableShort)
+                .font(.subheadline).foregroundColor(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .lineLimit(2)
+        }
+    }
+
+    @ViewBuilder private var footer: some View {
+        if let receipt = presentation.receipt {
+            let start = Date(timeIntervalSince1970: Double(receipt.startedAt) / 1000)
+            let end = Date(timeIntervalSince1970: Double(receipt.endedAt) / 1000)
+            let dateStyle: Date.FormatStyle.DateStyle = Calendar.current.isDate(start, inSameDayAs: end) ? .omitted : .numeric
+            HStack {
+                Label(WidgetStrings.localized("查看记录", "Records"), systemImage: "list.bullet.rectangle")
+                Spacer(minLength: 4)
+                Text("\(start.formatted(date: dateStyle, time: .shortened)) → \(end.formatted(date: dateStyle, time: .shortened))")
+            }
+            .font(.caption.monospacedDigit()).foregroundColor(tint)
+        } else if let ride = presentation.ride {
+            if ride.state == .recording, let signal = ride.lastSignalAt {
+                HStack(spacing: 5) {
+                    Label(WidgetStrings.localized("最近信号", "Last signal"), systemImage: "antenna.radiowaves.left.and.right")
+                    WidgetSyncAge.text(signal, showsLabel: false)
+                }
+                .font(.caption.monospacedDigit()).foregroundColor(.secondary)
+            }
+        } else if presentation.kind != .gauge {
+            if let goal = presentation.design.targetKm {
+                if let range = presentation.rangeKm, let delta = presentation.difference {
+                    DepartureRail(rangeKm: range, targetKm: goal, difference: delta, tint: tint, compact: false)
+                } else {
+                    Label(WidgetStrings.localized("暂无有效续航，暂停比较", "Range unavailable · Comparison paused"),
+                          systemImage: "flag").font(.caption).foregroundColor(.secondary)
+                }
+            } else if presentation.charging, let progress = presentation.vehicle?.visibleChargeProgress(at: presentation.date) {
+                HStack(spacing: 8) {
+                    Text(WidgetStrings.chargeProgress)
+                    ProgressView(value: progress, total: 100).tint(tint)
+                    Text(WidgetValueText.percent(progress))
+                }
+                .font(.caption.monospacedDigit()).foregroundColor(.secondary)
+            }
+        }
+    }
+}
+
+@available(iOS 16.1, *)
+private struct LiveActivityStatus: View {
+    let presentation: LiveActivityPresentation
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: presentation.icon).foregroundColor(tint).accessibilityHidden(true)
+            Text(presentation.status).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.78)
+        }
+    }
+}
+
+@available(iOS 16.1, *)
+private struct LiveActivityStamp: View {
+    let presentation: LiveActivityPresentation
+
+    var body: some View {
+        if !presentation.design.lockPrivacy, let timestamp = presentation.updatedAt {
+            WidgetSyncAge.text(timestamp)
+                .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.78)
+                .foregroundColor(.secondary).privacySensitive()
+        }
     }
 }
 
 @available(iOS 16.1, *)
 private struct LiveActivityBanner: View {
-    let context: ActivityViewContext<ZeehoActivityAttributes>
-    private var presentation: LiveActivityPresentation {
-        LiveActivityPresentation(context: context, date: Date())
-    }
+    let presentation: LiveActivityPresentation
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let presentation = self.presentation
-        VStack(alignment: .leading, spacing: 10) {
+        let colors = presentation.colors(dark: colorScheme == .dark)
+        let tint = presentation.tint(colors)
+        VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
-                Label(presentation.name, systemImage: presentation.icon)
-                    .font(.headline)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(presentation.status).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                LiveActivityStatus(presentation: presentation, tint: tint).layoutPriority(1)
+                Spacer(minLength: 0)
+                LiveActivityStamp(presentation: presentation)
             }
-            if presentation.speedDisplay {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(WidgetStrings.speed).font(.caption2).foregroundColor(.secondary)
-                        HStack(alignment: .firstTextBaseline, spacing: 3) {
-                            Text(presentation.primaryText).font(.title2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.72)
-                            Text(WidgetStrings.speedUnit).font(.caption).foregroundColor(.secondary)
-                        }
+            LiveActivityDetails(presentation: presentation, tint: tint)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .foregroundColor(colors.text)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .activityBackgroundTint(colors.bg)
+        .activitySystemActionForegroundColor(colors.text)
+        .widgetURL(presentation.recordsURL)
+    }
+}
+
+@available(iOS 16.1, *)
+private struct LiveActivityCompact: View {
+    let presentation: LiveActivityPresentation
+    let leading: Bool
+    let tint: Color
+
+    var body: some View {
+        let metric = presentation.compact(leading: leading)
+        let text = LiveMetricText(metric: metric, size: 14)
+        let icon = Image(systemName: presentation.icon).font(.caption.weight(.semibold))
+        Group {
+            if metric.value.isEmpty {
+                icon.accessibilityLabel(Text(metric.label))
+            } else if leading {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 3) {
+                        icon.accessibilityHidden(true)
+                        text
                     }
-                    Spacer(minLength: 0)
-                    if !presentation.isGauge {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(WidgetStrings.elapsed).font(.caption2).foregroundColor(.secondary)
-                            Text(presentation.elapsedText).font(.title2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.72)
-                        }
-                    }
+                    .fixedSize()
+                    text
                 }
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(WidgetStrings.soc).font(.caption2).foregroundColor(.secondary)
-                        Text(presentation.primaryText).font(.title.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.72)
-                    }
-                    Spacer(minLength: 0)
-                    if let elapsed = presentation.chargeElapsedText {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(WidgetStrings.chargeElapsed).font(.caption2).foregroundColor(.secondary)
-                            Text(elapsed).font(.caption.monospacedDigit()).foregroundColor(.secondary)
-                        }
-                    }
-                }
-                if let progress = presentation.chargeProgress {
-                    HStack(spacing: 8) {
-                        Text(WidgetStrings.chargeProgress).font(.caption2).foregroundColor(.secondary)
-                        ProgressView(value: progress, total: 100).tint(.accentColor)
-                    }
-                }
+                text
             }
-            if !presentation.speedDisplay, !presentation.activityStats.isEmpty {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach(Array(presentation.activityStats.enumerated()), id: \.offset) { _, stat in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(stat.label).font(.caption2).foregroundColor(.secondary).lineLimit(1)
-                            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                                Text(stat.value).font(.subheadline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
-                                Text(stat.unit).font(.caption2).foregroundColor(.secondary).lineLimit(1)
-                            }
-                        }
-                    }
-                }
-            }
-            WidgetUpdatedAt(timestamp: presentation.updatedAt, stale: presentation.isStale,
-                            annotatesStale: true, relativeAge: true)
         }
-        .padding(16)
-    }
-}
-
-@available(iOS 16.1, *)
-private struct LiveActivityExpandedLeading: View {
-    let context: ActivityViewContext<ZeehoActivityAttributes>
-
-    var body: some View {
-        let presentation = LiveActivityPresentation(context: context, date: Date())
-        VStack(alignment: .leading, spacing: 3) {
-            Label(presentation.name, systemImage: presentation.icon)
-                .font(.caption)
-                .lineLimit(1)
-            Text(presentation.status).font(.caption2).foregroundColor(.secondary).lineLimit(1)
-        }
-    }
-}
-
-@available(iOS 16.1, *)
-private struct LiveActivityExpandedTrailing: View {
-    let context: ActivityViewContext<ZeehoActivityAttributes>
-
-    var body: some View {
-        let presentation = LiveActivityPresentation(context: context, date: Date())
-        VStack(alignment: .trailing, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(presentation.primaryText).font(.title2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
-                if presentation.speedDisplay {
-                    Text(WidgetStrings.speedUnit).font(.caption2).foregroundColor(.secondary)
-                }
-            }
-            Text(presentation.primaryLabel).font(.caption2).foregroundColor(.secondary).lineLimit(1)
-        }
-    }
-}
-
-@available(iOS 16.1, *)
-private struct LiveActivityExpandedBottom: View {
-    let context: ActivityViewContext<ZeehoActivityAttributes>
-
-    var body: some View {
-        let presentation = LiveActivityPresentation(context: context, date: Date())
-        VStack(alignment: .leading, spacing: 5) {
-            if presentation.kind == .ride {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(WidgetStrings.elapsed).font(.caption2).foregroundColor(.secondary)
-                    Spacer(minLength: 8)
-                    Text(presentation.elapsedText).font(.headline.monospacedDigit())
-                }
-            } else if let progress = presentation.chargeProgress {
-                HStack(spacing: 8) {
-                    Text(WidgetStrings.chargeProgress).font(.caption2).foregroundColor(.secondary)
-                    ProgressView(value: progress, total: 100).tint(.accentColor)
-                    Text(WidgetValueText.percent(progress)).font(.caption2.monospacedDigit())
-                }
-            }
-            if let elapsed = presentation.chargeElapsedText {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(WidgetStrings.chargeElapsed).font(.caption2).foregroundColor(.secondary)
-                    Spacer(minLength: 8)
-                    Text(elapsed).font(.caption.monospacedDigit())
-                }
-            }
-            WidgetUpdatedAt(timestamp: presentation.updatedAt, stale: presentation.isStale,
-                            annotatesStale: true, relativeAge: true)
-        }
-    }
-}
-
-@available(iOS 16.1, *)
-private struct LiveActivityCompactLeading: View {
-    let context: ActivityViewContext<ZeehoActivityAttributes>
-
-    var body: some View {
-        let presentation = LiveActivityPresentation(context: context, date: Date())
-        Text(presentation.compactLeadingValue).font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.55)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(presentation.accessibilityText)
-    }
-}
-
-@available(iOS 16.1, *)
-private struct LiveActivityCompactTrailing: View {
-    let context: ActivityViewContext<ZeehoActivityAttributes>
-
-    var body: some View {
-        let presentation = LiveActivityPresentation(context: context, date: Date())
-        Text(presentation.compactTrailingValue).font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.55)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(presentation.accessibilityText)
+        .foregroundColor(leading ? tint : .white)
+        .privacySensitive(presentation.canShowReadings)
     }
 }
 
 @available(iOS 16.1, *)
 private struct LiveActivityMinimal: View {
-    let context: ActivityViewContext<ZeehoActivityAttributes>
+    let presentation: LiveActivityPresentation
+    let tint: Color
 
     var body: some View {
-        let presentation = LiveActivityPresentation(context: context, date: Date())
-        Text(presentation.primaryText).font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.55)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(presentation.accessibilityText)
+        if presentation.canShowReadings, presentation.kind == .vehicle || presentation.kind == .charging,
+           let soc = presentation.receipt?.finalSOC ?? presentation.vehicle?.visibleSOCPercent(at: presentation.date) {
+            ZStack {
+                Circle().stroke(tint.opacity(0.25), lineWidth: 2.5)
+                Circle().trim(from: 0, to: CGFloat(soc / 100))
+                    .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text(String(format: "%.0f", soc))
+                    .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundColor(.white)
+            }
+            .frame(width: 25, height: 25)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("\(presentation.status) · \(WidgetStrings.soc) \(WidgetValueText.percent(soc))"))
+            .privacySensitive()
+        } else {
+            Image(systemName: presentation.icon).foregroundColor(tint)
+                .accessibilityLabel(Text(presentation.status))
+        }
     }
 }
 
@@ -293,27 +436,32 @@ private struct LiveActivityMinimal: View {
 struct ZeehoLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ZeehoActivityAttributes.self) { context in
-            // 锁屏/横幅都是系统 Live Activity，不用另一种 ExtensionKit target。
-            LiveActivityBanner(context: context)
+            LiveActivityBanner(presentation: LiveActivityPresentation(context))
         } dynamicIsland: { context in
-            // 仅支持 Dynamic Island 的设备由系统展示这些标准区域；其他设备仍有锁屏布局。
-            DynamicIsland {
+            let presentation = LiveActivityPresentation(context)
+            let tint = presentation.tint(presentation.colors(dark: true))
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    LiveActivityExpandedLeading(context: context)
+                    LiveActivityStatus(presentation: presentation, tint: tint)
+                        .dynamicIsland(verticalPlacement: .belowIfTooWide)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    LiveActivityExpandedTrailing(context: context)
+                    LiveActivityStamp(presentation: presentation)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    LiveActivityExpandedBottom(context: context)
+                    LiveActivityDetails(presentation: presentation, tint: tint)
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                        .padding(.top, 4)
                 }
             } compactLeading: {
-                LiveActivityCompactLeading(context: context)
+                LiveActivityCompact(presentation: presentation, leading: true, tint: tint)
             } compactTrailing: {
-                LiveActivityCompactTrailing(context: context)
+                LiveActivityCompact(presentation: presentation, leading: false, tint: tint)
             } minimal: {
-                LiveActivityMinimal(context: context)
+                LiveActivityMinimal(presentation: presentation, tint: tint)
             }
+            .keylineTint(tint)
+            .widgetURL(presentation.recordsURL)
         }
     }
 }

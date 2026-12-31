@@ -2,19 +2,7 @@ import Foundation
 import SwiftUI
 import ZeehoSystemShared
 
-// 桌面小组件的配色与排版 token。
-//
-// 色值直接抄 Android `WidgetTheme.color(dark, role)` 与 res/drawable/widget_*.xml，
-// 目标是 iOS 与 Android 视觉 1:1（用户口径：安卓什么样，iOS 就要什么样）。
-// 深浅色按实例偏好（dark = -1 跟随系统 / 0 浅色 / 1 深色）选一套，不依赖 values-night。
-/// 小组件刷新节奏。
-///
-/// Apple 的预算对常看的小组件实际投放约 15 分钟一次，policy 只表达「尽早来」。
-/// 旧策略申请 30 分钟时系统就真的隔半小时才唤醒一次，卡片长期停在旧值；
-/// 现在按参考实现（每轮 timeline 只排一条、5 分钟后再来）申请 5 分钟档，
-/// 让系统在预算内尽量密集唤醒。扩展每次被唤醒都会自己拉接口写回共享区，
-/// 并在拿到新数据后请求一次 reload，所以短间隔不会放大接口压力。
-/// 仍给每台车加 0–59 秒抖动，避免同一时刻大量设备一起打接口。
+// 刷新申请由 WidgetKit 调度。过期帧在首次交付时就排好，不依赖下次联网。
 enum WidgetRefreshPolicy {
     /// Fallback only when the host has not yet persisted an owner-bound policy.
     static let timelineIntervalSeconds: TimeInterval = TimeInterval(SystemWidgetRefreshConfiguration.defaultIntervalSeconds)
@@ -29,39 +17,35 @@ enum WidgetRefreshPolicy {
 }
 
 enum WidgetPalette {
-    // MARK: - 语义色（WidgetTheme.color）
     struct Colors {
-        let bg: Color            // 卡片底
-        let text: Color          // 主文字
-        let muted: Color         // 次文字
-        let chipBg: Color        // 刷新按钮底 / 进度轨道底
-        let line: Color          // 进度轨道
-        let accent: Color        // 电量填充 / 充电中 / 刷新文字
-        let good: Color          // 已充满
-        let warn: Color          // 离线
-        // drawable 实色
-        let pillBg: Color        // 锁车/坐垫胶囊
-        let btnPrimaryBg: Color  // 解锁主按钮底
-        let btnPrimaryText: Color// 解锁主按钮文字（不是通用 text）
-        let btnSoftBg: Color     // 锁车/鸣笛/坐垫按钮底
-        let dot: Color           // 在线圆点
-        let refreshBg: Color     // 刷新按钮底
+        let bg: Color
+        let text: Color
+        let muted: Color
+        let accent: Color
+        let warn: Color
+        let dot: Color
+        var line: Color { text.opacity(0.14) }
+        var btnSoftBg: Color { text.opacity(0.09) }
+        var btnPrimaryBg: Color { accent }
+        var btnPrimaryText: Color { bg }
     }
 
-    static func colors(dark: Bool) -> Colors {
-        dark
-            ? Colors(bg: hex(0x101318), text: hex(0xF5F6F8), muted: hex(0x9AA0A6),
-                     chipBg: hex(0x1B2028), line: hex(0x262C36), accent: hex(0x7FB0FF),
-                     good: hex(0x8CE99A), warn: hex(0xFFB4A2),
-                     pillBg: hex(0x30363B), btnPrimaryBg: hex(0xDBE4EA),
-                     btnPrimaryText: hex(0x222C34), btnSoftBg: hex(0x30363B),
-                     dot: hex(0x6FBF9A), refreshBg: hex(0x1B2028))
-            : Colors(bg: hex(0xF7F9FD), text: hex(0x131720), muted: hex(0x5F6B7A),
-                     chipBg: hex(0xFFFFFF), line: hex(0xE2E8F2), accent: hex(0x2F6FE0),
-                     good: hex(0x0E8A5F), warn: hex(0xC2410C),
-                     pillBg: hex(0xEDF0F3), btnPrimaryBg: hex(0x23303C),
-                     btnPrimaryText: hex(0xFFFFFF), btnSoftBg: hex(0xEDF0F3),
-                     dot: hex(0x397B63), refreshBg: hex(0xFFFFFF))
+    static func colors(dark: Bool, accent: String, charging: Bool, systemInk: Bool) -> Colors {
+        if systemInk {
+            return Colors(bg: .clear, text: .primary, muted: .primary.opacity(0.80),
+                          accent: .primary, warn: .primary, dot: .primary)
+        }
+        let warn = hex(dark ? 0xFFCF89 : 0x875307)
+        let tint: Color
+        switch accent {
+        case "amber": tint = warn
+        case "blue": tint = hex(dark ? 0x8AB9FF : 0x174F9A)
+        case "auto" where charging: tint = hex(dark ? 0xC2FC74 : 0x336B08)
+        default: tint = hex(dark ? 0x8DFFFB : 0x006F64)
+        }
+        return Colors(bg: hex(dark ? 0x0C1C20 : 0xF6FCFA), text: hex(dark ? 0xF5FAF9 : 0x0A2425),
+                      muted: hex(dark ? 0xB3C6C6 : 0x485F5D), accent: tint, warn: warn,
+                      dot: hex(dark ? 0x88E8B3 : 0x087043))
     }
 
     /// 0xRRGGBB → Color（sRGB，不透明）。
@@ -74,36 +58,20 @@ enum WidgetPalette {
     }
 }
 
-// MARK: - 尺寸（Android dp，1:1 照抄）
-//
-// iOS 的 point 与 Android 的 dp 都是「与密度无关的逻辑单位」，直接按数值搬运即可。
-// 各档画布来自 WidgetTheme：2×2=140、4×2=280×175、4×4=280。
 enum WidgetMetrics {
-    // 卡片
-    static let cornerRadius: CGFloat = 24
-    static let padSmall: CGFloat = 14      // 2×2 / 4×4
-    static let padMedium: CGFloat = 12     // 4×2
-    // 进度条
-    static let progressHeightSmall: CGFloat = 6   // 2×2 / 4×2
-    static let progressHeightLarge: CGFloat = 4   // 4×4
-    // 胶囊
+    static let buttonCorner: CGFloat = 22
     static let pillPadH: CGFloat = 6
-    // 按钮
-    static let buttonCorner: CGFloat = 16
-    static let buttonHeightMedium: CGFloat = 38   // 4×2
-    static let buttonHeightLarge: CGFloat = 48    // 4×4
-    static let buttonGap: CGFloat = 4
-    // 刷新按钮
-    static let refreshWidthMedium: CGFloat = 40
-    static let refreshWidthLarge: CGFloat = 38
     static let refreshCorner: CGFloat = 14
+    static let progressHeightSmall: CGFloat = 6
+    static let refreshWidthMedium: CGFloat = 40
+    static let buttonHeightMedium: CGFloat = 38
+    static let refreshWidthLarge: CGFloat = 38
+    static let progressHeightLarge: CGFloat = 4
+    static let buttonHeightLarge: CGFloat = 48
+    static let buttonGap: CGFloat = 4
 }
 
-// MARK: - 字号（Android sp）
-//
-// 逐档照抄 BaseWidget.textSp / 各布局 XML。Android sp 与 iOS pt 同为逻辑单位。
 enum WidgetFont {
-    // 2×2
     static let s2Title: CGFloat = 9
     static let s2Updated: CGFloat = 8
     static let s2Soc: CGFloat = 34
@@ -111,18 +79,16 @@ enum WidgetFont {
     static let s2Voltage: CGFloat = 10
     static let s2Charge: CGFloat = 11
     static let s2Pill: CGFloat = 10
-    // 4×2
     static let mTitle: CGFloat = 10
+    static let mPill: CGFloat = 9
     static let mUpdated: CGFloat = 8
     static let mRefresh: CGFloat = 8
-    static let mPill: CGFloat = 9
     static let mSoc: CGFloat = 30
     static let mUnit: CGFloat = 10
     static let mCharge: CGFloat = 9
-    static let mMidLabel: CGFloat = 9
     static let mMidValue: CGFloat = 13
+    static let mMidLabel: CGFloat = 9
     static let mButton: CGFloat = 10
-    // 4×4
     static let lTitle: CGFloat = 11
     static let lUpdated: CGFloat = 9
     static let lRefresh: CGFloat = 10
@@ -131,12 +97,70 @@ enum WidgetFont {
     static let lUnit: CGFloat = 12
     static let lCharge: CGFloat = 10
     static let lVoltage: CGFloat = 10
-    static let lStatLabel: CGFloat = 10
     static let lStatValue: CGFloat = 15
+    static let lStatLabel: CGFloat = 10
     static let lStatUnit: CGFloat = 10
     static let lButton: CGFloat = 11
 }
 
+/// 圆点是表显续航，竖线是用户设定的往返 + 预留里程。两者共用一把刻度尺。
+struct DepartureRail: View {
+    let rangeKm: Double
+    let targetKm: Int
+    let difference: Int
+    let tint: Color
+    var compact = false
+
+    private var delta: String {
+        if difference == 0 { return WidgetStrings.localized("已达线", "At goal") }
+        let km = "\(abs(difference)) km"
+        if compact { return (difference > 0 ? "+" : "−") + km }
+        return difference > 0
+            ? WidgetStrings.localized("超出 \(km)", "\(km) over")
+            : WidgetStrings.localized("还差 \(km)", "\(km) short")
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 4) {
+                Image(systemName: "flag.fill").imageScale(.small)
+                if !compact { Text(WidgetStrings.localized("出发线", "Goal")) }
+                Text("\(targetKm) km")
+                Spacer(minLength: 2)
+                Text(delta).bold().foregroundColor(tint)
+            }
+            .lineLimit(1)
+            .font(.system(size: compact ? 11 : 12, weight: .medium, design: .rounded))
+            .monospacedDigit()
+            .minimumScaleFactor(0.87)
+            .frame(height: 15)
+            GeometryReader { proxy in
+                let width = max(0, proxy.size.width - 10)
+                let limit = ceil((max(rangeKm, Double(targetKm), 70) + 5) / 20) * 20
+                let position = width * CGFloat(rangeKm / limit)
+                let goal = width * CGFloat(Double(targetKm) / limit)
+                let stroke = StrokeStyle(lineWidth: 5, dash: [max(1, width / 20 - 1.5), 1.5])
+                ZStack(alignment: .leading) {
+                    Path { path in
+                        path.move(to: CGPoint(x: 5, y: 6))
+                        path.addLine(to: CGPoint(x: 5 + width, y: 6))
+                    }.stroke(style: stroke).opacity(0.22)
+                    Path { path in
+                        path.move(to: CGPoint(x: 5, y: 6))
+                        path.addLine(to: CGPoint(x: 5 + position, y: 6))
+                    }.stroke(tint, style: stroke)
+                    Capsule().frame(width: 3, height: 12).position(x: goal + 5, y: 6)
+                    Circle().fill(tint).frame(width: 9, height: 9)
+                        .overlay(Circle().stroke(lineWidth: 1)).position(x: position + 5, y: 6)
+                }
+            }
+            .frame(height: 12)
+            .environment(\.layoutDirection, .leftToRight)
+            .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
 
 // MARK: - 单个统计格的取值
 //
@@ -162,7 +186,7 @@ struct WidgetStatValue {
         switch field {
         case .today: return WidgetStatValue(label: field.title, value: statsFresh ? km(vehicle.todayMileKm) : "—", unit: "km")
         case .last: return WidgetStatValue(label: field.title, value: statsFresh ? km(vehicle.lastMileKm) : "—", unit: "km")
-        case .duration: return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.lastRideMinutes) : "—", unit: "分")
+        case .duration: return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.lastRideMinutes) : "—", unit: WidgetStrings.localized("分", "min"))
         case .total: return WidgetStatValue(label: field.title, value: statsFresh ? km(vehicle.totalMileKm) : "—", unit: "km")
         case .soc: return WidgetStatValue(label: field.title, value: num(vehicle.visibleSOCPercent(at: date, maxAgeSeconds: vehicleWindow)), unit: "%")
         case .range: return WidgetStatValue(label: field.title, value: statsFresh ? km(vehicle.rangeKm) : "—", unit: "km")
@@ -181,109 +205,94 @@ struct WidgetStatValue {
         case .chargeState:
             let text: String
             switch vehicle.visibleCharging(at: date, maxAgeSeconds: vehicleWindow) {
-            case .some(true): text = "充电中"
-            case .some(false): text = "未充电"
+            case .some(true): text = WidgetStrings.charging
+            case .some(false): text = WidgetStrings.notCharging
             case .none: text = "—"
             }
             return WidgetStatValue(label: field.title, value: text, unit: "")
         case .fullAt:
             // 充满时间是服务端 ETA，快照里没有独立字段；用充电进度估算会造数据，所以留空。
             return WidgetStatValue(label: field.title, value: "—", unit: "")
-        case .charged: return WidgetStatValue(label: field.title, value: "—", unit: "分")
+        case .charged: return WidgetStatValue(label: field.title, value: "—", unit: WidgetStrings.localized("分", "min"))
         case .tireFront:
             return WidgetStatValue(label: field.title, value: statsFresh ? bar(vehicle.tireFrontBar) : "—", unit: "bar")
         case .tireRear:
             return WidgetStatValue(label: field.title, value: statsFresh ? bar(vehicle.tireRearBar) : "—", unit: "bar")
         case .tirePair:
-            // 两颗传感器都没上报 → 让位总里程（只有「都缺」才让位，缺一侧仍显示「—」，同 Android）。
-            guard vehicle.hasTirePressure else {
-                return WidgetStatValue(label: "总里程", value: statsFresh ? km(vehicle.totalMileKm) : "—", unit: "km")
+            guard statsFresh, vehicle.hasTirePressure else {
+                return WidgetStatValue(label: field.title, value: WidgetStrings.missing, unit: "")
             }
-            let front = statsFresh ? bar(vehicle.tireFrontBar) : "—"
-            let rear = statsFresh ? bar(vehicle.tireRearBar) : "—"
-            return WidgetStatValue(label: field.title, value: "\(front) / \(rear)", unit: "")
+            let front = bar(vehicle.tireFrontBar)
+            let rear = bar(vehicle.tireRearBar)
+            return WidgetStatValue(label: field.title, value: "\(front) / \(rear)", unit: "bar")
         case .tireTempFront:
             return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.tireFrontTemp) : "—", unit: "°C")
         case .tireTempRear:
             return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.tireRearTemp) : "—", unit: "°C")
-        case .integral: return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.integral) : "—", unit: "分")
-        case .unread: return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.unread.map(Double.init)) : "—", unit: "条")
+        case .integral: return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.integral) : "—", unit: WidgetStrings.localized("分", "pts"))
+        case .unread: return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.unread.map(Double.init)) : "—", unit: WidgetStrings.localized("条", "msgs"))
         }
     }
 }
 
-// MARK: - 状态文案（与 Android BaseWidget 9.1-9.4 完全同序）
+// MARK: - 桌面 / 锁屏状态
 
 enum WidgetStatusText {
-    /// 桌面小组件专用的新鲜度窗口。
-    ///
-    /// **不能用 `SystemSnapshotFreshness.vehicleMaxAgeSeconds`（180 秒）**：WidgetKit 由系统
-    /// 按十几分钟一次的节奏唤醒，180 秒判会让刚同步/刚自己拉到的数据一渲染就掉成「--」，
-    /// 用户看到的是「小组件永远空白」。
-    /// 这里统一传给 Shared 的 visible* 方法，替代 1.1.17 里那条被废掉的 keepsLastKnown 路。
     private static let freshWindow = WidgetRefreshPolicy.displayMaxAgeSeconds
 
-    /// 充电/在线状态行的语义色标记（调用点映射到具体色）。
-    enum LineTone { case normal, warn, accent }
-
-    /// 充电/在线状态行。优先级：无数据 > 离线 > 充电态 > 锁车态 > 未知（同 Android 9.1）。
-    static func chargeLine(vehicle: SystemVehicleSnapshot?, hasData: Bool,
-                           date: Date = Date()) -> (text: String, tone: LineTone) {
-        guard let vehicle = vehicle, hasData else { return ("打开面板同步", .normal) }
-        if vehicle.visibleOnlineState(at: date, maxAgeSeconds: freshWindow) == 0 { return ("离线", .warn) }
-        if let charging = vehicle.visibleCharging(at: date, maxAgeSeconds: freshWindow) {
-            return charging ? ("充电中", .accent) : ("未充电", .normal)
-        }
-        switch vehicle.visibleLockState(at: date, maxAgeSeconds: freshWindow) {
-        case .some(1): return ("已锁车", .normal)
-        case .some(0): return ("未锁车", .normal)
-        default: return ("状态未知", .normal)
-        }
-    }
-    /// 锁车胶囊：只有明确的 1/0 才显示，未知整颗胶囊消失（同 Android 9.2）。
-    static func lockPill(vehicle: SystemVehicleSnapshot?, date: Date = Date()) -> String? {
+    static func lockPill(vehicle: SystemVehicleSnapshot?, date: Date) -> String? {
         switch vehicle?.visibleLockState(at: date, maxAgeSeconds: freshWindow) {
-        case .some(1): return "已锁车"
-        case .some(0): return "未锁车"
+        case .some(1): return WidgetStrings.localized("已上锁", "Locked")
+        case .some(0): return WidgetStrings.localized("未上锁", "Unlocked")
         default: return nil
         }
     }
-    /// 坐垫胶囊：同上（Android 9.3）。
-    static func seatPill(vehicle: SystemVehicleSnapshot?, date: Date = Date()) -> String? {
+
+    static func seatPill(vehicle: SystemVehicleSnapshot?, date: Date) -> String? {
         switch vehicle?.visibleSeatState(at: date, maxAgeSeconds: freshWindow) {
-        case .some(1): return "坐垫已锁"
-        case .some(0): return "坐垫未锁"
+        case .some(1): return WidgetStrings.localized("坐垫已锁", "Seat locked")
+        case .some(0): return WidgetStrings.localized("坐垫未锁", "Seat unlocked")
         default: return nil
         }
     }
-    /// 只有明确在线才点亮绿点；未上报或过期不等于在线。
+
     static func onlineStatus(vehicle: SystemVehicleSnapshot?, date: Date) -> (text: String, isOnline: Bool) {
         switch vehicle?.visibleOnlineState(at: date, maxAgeSeconds: freshWindow) {
-        case .some(1): return ("在线", true)
-        case .some(0): return ("离线", false)
+        case .some(1): return (WidgetStrings.localized("在线", "Online"), true)
+        case .some(0): return (WidgetStrings.localized("离线", "Offline"), false)
         default: return (WidgetStrings.unknown, false)
         }
     }
-    /// 电量数字：未知显示「--」（Android widget_soc_unknown）。
+
     static func soc(_ percent: Double?) -> String {
-        guard let value = percent else { return "--" }
-        return String(format: "%.0f", value)
+        percent.map { String(format: "%.0f", $0) } ?? WidgetStrings.missing
     }
-    /// 电压尾巴（2×2）：「82.8 V」。
-    static func voltageTail(_ vehicle: SystemVehicleSnapshot?, date: Date = Date()) -> String? {
+
+    static func voltageTail(_ vehicle: SystemVehicleSnapshot?, date: Date) -> String? {
         guard SystemSnapshotFreshness.isFresh(vehicle?.statsUpdatedAt, at: date, maxAgeSeconds: freshWindow),
-              let value = vehicle?.voltage, value > 0 else { return nil }
-        return String(format: "%.1f V", value)
+              let voltage = vehicle?.voltage, voltage > 0 else { return nil }
+        return String(format: "%.1f V", voltage)
     }
-    /// 更新时间：超过桌面展示窗口带上「可能已过期」。
-    static func updated(_ timestamp: Int64?, stale: Bool, now: Date = Date()) -> String {
-        guard let timestamp = timestamp else { return "更新 --" }
+
+    enum LineTone { case normal, warn, accent }
+
+    static func chargeLine(vehicle: SystemVehicleSnapshot?, date: Date) -> (text: String, tone: LineTone) {
+        guard let vehicle = vehicle else { return (WidgetStrings.unavailableShort, .normal) }
+        if vehicle.visibleOnlineState(at: date, maxAgeSeconds: freshWindow) == 0 {
+            return (WidgetStrings.localized("离线", "Offline"), .warn)
+        }
+        if let charging = vehicle.visibleCharging(at: date, maxAgeSeconds: freshWindow) {
+            return (WidgetValueText.charging(charging), charging ? .accent : .normal)
+        }
+        return (lockPill(vehicle: vehicle, date: date) ?? WidgetStrings.unknown, .normal)
+    }
+
+    static func updated(_ timestamp: Int64?, stale: Bool, now: Date) -> String {
+        guard let timestamp = timestamp else { return WidgetStrings.missing }
         let date = Date(timeIntervalSince1970: Double(timestamp) / 1000)
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_Hans_CN")
-        let age = now.timeIntervalSince(date)
-        formatter.dateFormat = age > 12 * 3600 ? "MM-dd HH:mm" : "HH:mm"
-        let text = formatter.string(from: date)
-        return stale ? "\(text) · 可能已过期" : "\(text) 更新"
+        formatter.dateFormat = Calendar.current.isDate(date, inSameDayAs: now) ? "HH:mm" : "MM-dd HH:mm"
+        let stamp = formatter.string(from: date)
+        return stale ? "\(stamp) · \(WidgetStrings.mayBeStale)" : stamp
     }
 }

@@ -8,6 +8,7 @@ import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.ui.AndroidDeviceGaugeFormula
+import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesController
 import io.github.lswlc33.zeehoshared.SharedProtocol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -59,9 +60,10 @@ public class IosDeviceHostPort(
     private val repository: AppRepository,
     private val meterApps: IosMeterAppsDelegate?,
     private val presenter: () -> UIViewController?,
+    private val surfaces: SystemSurfacesController?,
 ) : DeviceHostPort {
     override fun open(identity: AppFeatureIdentity, route: String): DeviceHostSession =
-        IosDeviceHostSession(repository, identity, route, meterApps, presenter)
+        IosDeviceHostSession(repository, identity, route, meterApps, presenter, surfaces)
 }
 
 private class IosDeviceHostSession(
@@ -70,6 +72,7 @@ private class IosDeviceHostSession(
     private val route: String,
     private val meterApps: IosMeterAppsDelegate?,
     private val presenter: () -> UIViewController?,
+    private val surfaces: SystemSurfacesController?,
 ) : DeviceHostSession {
     private val defaults = NSUserDefaults.standardUserDefaults
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -89,6 +92,15 @@ private class IosDeviceHostSession(
     private var gaugeConnected = false
     private var gaugeDeviceName = ""
     private var gaugeGpsSpeedKph: Double? = null
+    private var gaugeBleUpdatedAtMs = 0L
+    private var gaugeGpsUpdatedAtMs = 0L
+    private val gaugeSurfaceSession = IosAppPlatform().randomId()
+    private var gaugeSurfaceJob: Job? = null
+    private var gaugeSurfaceActive = false
+    private var gaugeSurfaceLastRequestAtMs = 0L
+    private var gaugeSurfaceLastUpdatedAtMs = 0L
+    private var gaugeSurfaceLastSpeedKph: Double? = null
+    private var gaugeSurfaceLastSource = ""
 
     private var bleSessionId = 0L
     private var controllerPeripheralId: String? = null
@@ -280,7 +292,12 @@ private class IosDeviceHostSession(
             }
             DeviceHostAction.GaugeGps -> handleGaugeGps(command.params["mode"].orEmpty())
 
-            DeviceHostAction.GaugeConnect -> handleGaugeConnect(command.params)
+            DeviceHostAction.GaugeConnect -> try {
+                handleGaugeConnect(command.params)
+            } catch (cancelled: CancellationException) {
+                resetGaugeSession("disconnected", "cancelled")
+                throw cancelled
+            }
             DeviceHostAction.GaugeDisconnect -> {
                 resetGaugeSession("disconnected", "")
                 DeviceHostResult("DEVICE_SAVED", true)
@@ -370,10 +387,12 @@ private class IosDeviceHostSession(
         if (normalized == "off") {
             stopGpsUpdates()
             mutable.update { it.copy(gpsMode = "off", useGpsAbove45 = false, gpsPermissionDenied = false) }
+            if (gaugeConnected) publishGaugeTelemetry() else stopGaugeSurface()
             return DeviceHostResult("DEVICE_SAVED", true)
         }
         val started = startGpsUpdates()
         mutable.update { it.copy(gpsMode = normalized, useGpsAbove45 = true, gpsPermissionDenied = !started) }
+        if (gaugeConnected || normalized == "always") publishGaugeTelemetry() else stopGaugeSurface()
         return if (started) DeviceHostResult("DEVICE_SAVED", true) else DeviceHostResult("PERMISSION_REQUIRED", false)
     }
 
@@ -385,8 +404,9 @@ private class IosDeviceHostSession(
         }
         val status = mgr.authorizationStatus
         if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) return false
-        val delegate = GpsSpeedDelegate { speedKph ->
+        val delegate = GpsSpeedDelegate { speedKph, sampledAt ->
             gaugeGpsSpeedKph = speedKph
+            gaugeGpsUpdatedAtMs = sampledAt
             if (gaugeConnected || mutable.value.gpsMode == "always") publishGaugeTelemetry()
         }
         locationDelegate = delegate
@@ -399,11 +419,16 @@ private class IosDeviceHostSession(
         locationManager?.stopUpdatingLocation()
         locationManager?.delegate = null
         locationDelegate = null
+        gaugeGpsSpeedKph = null
+        gaugeGpsUpdatedAtMs = 0L
     }
 
     private fun resetGaugeSession(state: String, reason: String) {
         gaugeConnected = false
         gaugeDeviceName = ""
+        stopGaugeSurface()
+        gaugeBleUpdatedAtMs = 0L
+        gaugeGpsUpdatedAtMs = 0L
         clearGaugeMetrics()
         gaugeProtocol.clearStream()
         gaugeWaitCommand = null
@@ -449,6 +474,41 @@ private class IosDeviceHostSession(
         }
     }
 
+    private fun stopGaugeSurface(closeAfter: Boolean = false) {
+        if (!gaugeSurfaceActive) {
+            if (closeAfter) {
+                val stopping = gaugeSurfaceJob
+                scope.launch { stopping?.join(); scope.cancel() }
+            }
+            return
+        }
+        gaugeSurfaceJob?.cancel()
+        gaugeSurfaceActive = false
+        gaugeSurfaceLastRequestAtMs = 0L
+        gaugeSurfaceLastUpdatedAtMs = 0L
+        gaugeSurfaceLastSpeedKph = null
+        gaugeSurfaceLastSource = ""
+        gaugeSurfaceJob = scope.launch {
+            surfaces?.stopGauge(identity, gaugeSurfaceSession)
+            if (closeAfter) scope.cancel()
+        }
+    }
+
+    private fun publishGaugeSurface(speedKph: Double, source: String, updatedAt: Long) {
+        if (surfaces == null || !surfaces.state.value.design.liveGauge || updatedAt <= 0L || speedKph !in 0.0..400.0) return
+        val now = IosAppPlatform().nowMillis()
+        if (updatedAt == gaugeSurfaceLastUpdatedAtMs && speedKph == gaugeSurfaceLastSpeedKph && source == gaugeSurfaceLastSource) return
+        if (now - gaugeSurfaceLastRequestAtMs < 500L || gaugeSurfaceJob?.isActive == true) return
+        gaugeSurfaceActive = true
+        gaugeSurfaceLastRequestAtMs = now
+        gaugeSurfaceLastUpdatedAtMs = updatedAt
+        gaugeSurfaceLastSpeedKph = speedKph
+        gaugeSurfaceLastSource = source
+        gaugeSurfaceJob = scope.launch {
+            surfaces.publishGauge(identity, gaugeSurfaceSession, source, speedKph, updatedAt)
+        }
+    }
+
     private fun publishGaugeTelemetry() {
         val vehicleSpeed = (gaugeMetrics["speedKph"] as? JsonPrimitive)?.doubleOrNull?.takeIf(Double::isFinite)
         val gpsSpeed = when (mutable.value.gpsMode) {
@@ -466,6 +526,9 @@ private class IosDeviceHostSession(
             put("gps", gpsSpeed != null)
         }
         mutable.update { it.copy(gauge = output) }
+        val speed = (gpsSpeed ?: vehicleSpeed)?.takeIf(Double::isFinite)
+        val updatedAt = if (gpsSpeed != null) gaugeGpsUpdatedAtMs else gaugeBleUpdatedAtMs
+        if (speed != null && updatedAt > 0L) publishGaugeSurface(speed, if (gpsSpeed != null) "gps" else "ble", updatedAt)
     }
 
     private suspend fun loadGaugeBleMaterial(): Triple<String, String, String>? {
@@ -631,6 +694,7 @@ private class IosDeviceHostSession(
             if (cmd == BLE1_DASH_RESULT || cmd == BLE1_PERIOD_RESULT) {
                 val telemetry = frame["telemetry"] as? JsonObject
                 if (telemetry != null) {
+                    if ("speedKph" in telemetry) gaugeBleUpdatedAtMs = nowMs
                     telemetry.forEach { (k, v) -> updateGaugeMetric(k, v) }
                     if (cmd == BLE1_DASH_RESULT) {
                         val rawFields = (frame["rawFields"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
@@ -1756,6 +1820,7 @@ private class IosDeviceHostSession(
         pickedPackageBytes?.fill(0); pickedPackageBytes = null
         pickedAudioBytes?.fill(0); pickedAudioBytes = null
         gaugeConnected = false
+        stopGaugeSurface(closeAfter = true)
         gaugeWaitCommand = null
         gaugeWaitDeferred?.cancel()
         gaugeWaitDeferred = null
@@ -1767,7 +1832,6 @@ private class IosDeviceHostSession(
         if (route == "controller") resetController()
         stopGpsUpdates()
         ble.close()
-        scope.cancel()
     }
 
     private companion object {
@@ -1795,12 +1859,12 @@ private class IosDeviceHostSession(
 }
 
 private class GpsSpeedDelegate(
-    private val onSpeedKph: (Double) -> Unit,
+    private val onSpeedKph: (Double, Long) -> Unit,
 ) : NSObject(), CLLocationManagerDelegateProtocol {
     override fun locationManager(manager: CLLocationManager, didUpdateLocations: List<*>) {
         val loc = didUpdateLocations.lastOrNull() as? CLLocation ?: return
         val mps = loc.speed
-        if (mps.isFinite() && mps >= 0.0) onSpeedKph(mps * 3.6)
+        if (mps.isFinite() && mps >= 0.0) onSpeedKph(mps * 3.6, (loc.timestamp.timeIntervalSince1970 * 1000).toLong())
     }
 
     override fun locationManagerDidChangeAuthorization(manager: CLLocationManager) {

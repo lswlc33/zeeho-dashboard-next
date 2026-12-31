@@ -12,6 +12,10 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
     static let shared = IosSystemSurfaces()
     private let lock = NSRecursiveLock()
     private var generation: UInt64 = 0
+    private var activeGauge: (session: String, snapshot: SystemSnapshot)?
+    private var gaugeEnabled = false
+    private var pendingChargeHistory: (owner: SystemSnapshotOwner, createdAt: Int64)?
+    private var lastSyncAt: Int64?
     private lazy var enabled = configurationObject["enabled"] as? Bool ?? false
     private let configurationKey = "zeehocoui.system-surfaces.configuration.v1"
 
@@ -55,13 +59,15 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         let mediumChargingStats: [WidgetStatField]?
         let compactLeading: WidgetStatField?
         let compactTrailing: WidgetStatField?
+        let design: SystemWidgetDesign?
         func bind(to owner: SystemSnapshotOwner) throws -> SystemWidgetSettings {
             try SystemWidgetSettings(accountHash: owner.accountHash ?? owner.accountVINHash,
                 showName: showName ?? true, showTime: showTime ?? true, darkMode: darkMode ?? -1,
                 stats: stats ?? [], mediumStats: mediumStats ?? [], statsHidden: statsHidden ?? false,
                 chargingStats: chargingStats ?? [],
                 mediumChargingStats: mediumChargingStats ?? [],
-                compactLeading: compactLeading ?? .soc, compactTrailing: compactTrailing ?? .range).validated()
+                compactLeading: compactLeading ?? .soc, compactTrailing: compactTrailing ?? .range,
+                design: design ?? SystemWidgetDesign()).validated()
         }
     }
 
@@ -76,6 +82,8 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         let keepAliveMode: String?
         let ownerID: String?
         let vehicleArtURL: String?
+        let gaugeSession: String?
+        let gauge: SystemGaugeSnapshot?
     }
 
     func appGroupIdentifier() -> String { AppGroup.current() }
@@ -87,7 +95,12 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         }
         do {
             let envelope = try JSONDecoder().decode(Envelope.self, from: data)
-            if envelope.readOnly == true { return response(true, "configuration") }
+            if envelope.readOnly == true {
+                let snapshot = enabled ? (try? SystemSnapshotStore.readCurrent()) : nil
+                lastSyncAt = snapshot.flatMap { SystemActivityPolicy.widgetSourceAt($0) }
+                return response(true, "configuration")
+            }
+            if let session = envelope.gaugeSession { return try gaugeEvent(envelope, session: session) }
             if envelope.revokeCredential == true {
                 if SystemSnapshotStore.isAvailable() {
                     guard WidgetCredentialStore.clear() else {
@@ -143,6 +156,8 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             // A late result must never inherit another account's credential or pending action.
             let previous = try SystemSnapshotStore.currentOwner()
             if previous != snapshot.owner {
+                lastSyncAt = nil
+                pendingChargeHistory = nil
                 guard WidgetCredentialStore.clear() else { throw SystemSnapshotError("credential_revocation_failed") }
                 WidgetFetchCache.clear()
                 ZeehoWidgetCommandMailbox.clear()
@@ -169,19 +184,23 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             }
             UserDefaults.standard.set(try JSONEncoder().encode(configuration), forKey: configurationKey)
             enabled = true
+            lastSyncAt = SystemActivityPolicy.widgetSourceAt(snapshot)
             let mode = configuration.keepAliveMode.flatMap(IosKeepAliveMode.init(rawValue:)) ?? .off
             IosLocationKeepAliveManager.shared.setMode(mode, charging: snapshot.vehicle?.visibleCharging() == true, requestPermission: false)
             WidgetCenter.shared.reloadTimelines(ofKind: "ZeehoVehicleWidget")
-            if let url = envelope.vehicleArtURL {
+            if #available(iOS 18.0, *), previous != snapshot.owner { ControlCenter.shared.reloadAllControls() }
+            if boundSettings?.design.showArt != false, let url = envelope.vehicleArtURL {
                 VehicleArtDownloader.downloadIfNeeded(url, ownerID: snapshot.owner.ownerIdentifierString)
             }
 
-            let selectedKind: ZeehoActivityKind?
-            if configuration.liveCharging == true && snapshot.vehicle?.visibleCharging() == true { selectedKind = .charging }
-            else if configuration.liveVehicle == true { selectedKind = .vehicle }
-            else if configuration.liveVehicle != nil || configuration.liveCharging != nil { selectedKind = nil }
-            else { selectedKind = configuration.liveActivityKind }
-            let activityCode = queueActivity(snapshot, kind: selectedKind)
+            gaugeEnabled = boundSettings?.design.liveGauge == true
+            if gaugeEnabled, let current = activeGauge?.snapshot, current.owner == snapshot.owner, !current.isStale() {
+                return response(true, queueActivity(current, kind: .gauge))
+            }
+            activeGauge = nil
+            let activityCode = queueActivity(snapshot, kind: vehicleKind(snapshot, configuration: configuration),
+                allowReceipt: configuration.liveCharging == true && boundSettings?.design.showReceipt == true &&
+                    boundSettings?.design.lockPrivacy == false)
             return response(true, activityCode)
         } catch let error as SystemSnapshotError {
             enabled = false
@@ -197,11 +216,59 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         }
     }
 
+    private func vehicleKind(_ snapshot: SystemSnapshot, configuration: Configuration) -> ZeehoActivityKind? {
+        if configuration.liveCharging == true && snapshot.vehicle?.visibleCharging() == true { return .charging }
+        if configuration.liveVehicle == true { return .vehicle }
+        if configuration.liveVehicle != nil || configuration.liveCharging != nil { return nil }
+        return configuration.liveActivityKind
+    }
+
+    // Gauge samples have a ten-second lifetime. Neither CoreLocation nor BLE is started here.
+    private func gaugeEvent(_ envelope: Envelope, session: String) throws -> String {
+        guard #available(iOS 16.2, *) else { return response(true, "gauge_unavailable") }
+        guard enabled, let owner = try SystemSnapshotStore.currentOwner(),
+              owner.ownerIdentifierString == envelope.ownerID else { return response(false, "owner_mismatch") }
+        if let sample = envelope.gauge {
+            guard gaugeEnabled, sample.visibleSpeedKph() != nil,
+                  sample.updatedAt > (activeGauge?.snapshot.capturedAt ?? 0) else { return response(true, "gauge_ignored") }
+            let previous = activeGauge.flatMap { current in
+                current.session == session && current.snapshot.owner == owner && sample.updatedAt < current.snapshot.expiresAt
+                    ? current.snapshot.gauge : nil
+            }
+            let gauge = SystemGaugeSnapshot(source: sample.source, speedKph: sample.speedKph,
+                updatedAt: sample.updatedAt, startedAt: previous?.startedAt ?? sample.updatedAt)
+            let snap = try SystemSnapshot(owner: owner, capturedAt: sample.updatedAt,
+                expiresAt: sample.updatedAt + 10_000, gauge: gauge).validated(expectedOwner: owner)
+            activeGauge = (session, snap)
+            return response(true, queueActivity(snap, kind: .gauge))
+        }
+        guard activeGauge?.session == session else { return response(true, "gauge_ignored") }
+        activeGauge = nil
+        guard let snapshot = try SystemSnapshotStore.read(expectedOwner: owner), !snapshot.isStale(),
+              let data = UserDefaults.standard.data(forKey: configurationKey) else {
+            return response(true, queueActivity(nil, kind: nil))
+        }
+        let configuration = try JSONDecoder().decode(Configuration.self, from: data)
+        return response(true, queueActivity(snapshot, kind: vehicleKind(snapshot, configuration: configuration)))
+    }
+
     /// One-shot mailbox consumption never executes a vehicle command. The COUI caller
     /// must revalidate its live session/owner, then show a fresh explicit confirmation.
     /// Also delivers internal background keep-alive refresh ticks to keep charging records & Live Activities fresh.
     func pollAction() -> String? {
         lock.lock(); defer { lock.unlock() }
+        if let pending = pendingChargeHistory {
+            pendingChargeHistory = nil
+            if enabled, (try? SystemSnapshotStore.currentOwner()) == pending.owner {
+                let route: [String: Any] = [
+                    "id": UUID().uuidString, "action": "charge_history",
+                    "ownerID": pending.owner.ownerIdentifierString, "createdAt": pending.createdAt,
+                    "expiresAt": pending.createdAt + 120_000, "requiresConfirmation": false
+                ]
+                let data = try? JSONSerialization.data(withJSONObject: route)
+                return data.flatMap { String(data: $0, encoding: .utf8) }
+            }
+        }
         if let pending = IosLocationKeepAliveManager.shared.consumePendingRefreshTick(),
            let owner = try? SystemSnapshotStore.currentOwner(),
            pending.ownerID == owner.ownerIdentifierString {
@@ -230,11 +297,24 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
 
     func handleOpenURL(_ url: URL) {
         // URLs carry no executable command. Only the signed shared mailbox can request confirmation.
-        guard url.scheme == "zeehocoui", url.host == "widget-confirm" else { return }
+        guard url.scheme == "zeehocoui" else { return }
+        if url.host == "charge-history" {
+            lock.lock(); defer { lock.unlock() }
+            guard enabled, let owner = try? SystemSnapshotStore.currentOwner(),
+                  url.path == "/" + owner.scopeID, url.query == nil, url.fragment == nil else { return }
+            pendingChargeHistory = (owner, Int64(Date().timeIntervalSince1970 * 1000))
+            return
+        }
+        guard url.host == "widget-confirm" else { return }
         NotificationCenter.default.post(name: Notification.Name("ZeehoCouiWidgetConfirmationAvailable"), object: nil)
     }
 
     private func revoke() throws {
+        pendingChargeHistory = nil
+        lastSyncAt = nil
+        activeGauge = nil
+        gaugeEnabled = false
+        defer { if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() } }
         guard SystemSnapshotStore.isAvailable() else {
             WidgetCenter.shared.reloadTimelines(ofKind: "ZeehoVehicleWidget")
             return
@@ -260,7 +340,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             liveAuthorized = ActivityAuthorizationInfo().areActivitiesEnabled
         }
         let owner = try? SystemSnapshotStore.currentOwner()
-        let runtime: [String: Any] = [
+        var runtime: [String: Any] = [
             "liveActivityAuthorized": liveAuthorized,
             "liveActivityGeneration": generation,
             "liveActivityOutcome": CouiLiveActivityStatusStore.shared.outcome(for: owner?.ownerIdentifierString, generation: generation),
@@ -271,6 +351,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             "locationAuth": IosLocationKeepAliveManager.shared.locationAuthString,
             "appGroupAvailable": SystemSnapshotStore.isAvailable(),
         ]
+        if enabled { runtime["lastSyncAt"] = lastSyncAt }
         var object: [String: Any] = [
             "ok": ok,
             "code": code,
@@ -290,7 +371,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
     }
 
     @discardableResult
-    private func queueActivity(_ snapshot: SystemSnapshot?, kind: ZeehoActivityKind?) -> String {
+    private func queueActivity(_ snapshot: SystemSnapshot?, kind: ZeehoActivityKind?, allowReceipt: Bool = false) -> String {
         generation &+= 1
         let ticket = generation
         let ownerID = snapshot?.owner.ownerIdentifierString
@@ -305,7 +386,8 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         CouiLiveActivityStatusStore.shared.record(CouiLiveActivityStatus(
             outcome: queued ? .queued : .disabled, ownerID: ownerID, kind: kind?.rawValue,
             generation: ticket, activityID: nil, errorType: nil))
-        Task { await CouiLiveActivities.shared.synchronize(snapshot, kind: queued ? kind : nil, generation: ticket) }
+        Task { await CouiLiveActivities.shared.synchronize(snapshot, kind: queued ? kind : nil, generation: ticket,
+            allowReceipt: allowReceipt && ActivityAuthorizationInfo().areActivitiesEnabled) }
         return queued ? "snapshot_written_activity_queued" : "snapshot_written_activity_disabled"
     }
 }
@@ -677,39 +759,74 @@ private actor CouiLiveActivities {
             generation: ticket, activityID: activityID, errorType: errorType))
     }
 
-    private func content(_ snapshot: SystemSnapshot, kind: ZeehoActivityKind, previousStart: Double?) -> ZeehoActivityAttributes.ContentState {
+    private func content(_ snapshot: SystemSnapshot, kind: ZeehoActivityKind,
+                         previous: ZeehoActivityAttributes.ContentState? = nil,
+                         receipt: SystemChargeReceipt? = nil) -> ZeehoActivityAttributes.ContentState {
         let settings = try? SystemSnapshotStore.widgetSettings(expectedOwner: snapshot.owner)
         let stats = kind == .charging && settings?.chargingStats.isEmpty == false ? settings?.chargingStats : settings?.stats
+        let continuous = previous.flatMap { SystemActivityPolicy.continuesCharge(previous: $0.snapshot, next: snapshot) ? $0 : nil }
+        let baseline = kind == .charging && receipt == nil && settings?.design.showReceipt == true
+            ? continuous?.chargeBaseline ?? SystemChargeObservation(snapshot, charging: true) : nil
+        var design = settings?.design ?? SystemWidgetDesign()
+        if settings == nil { design.lockPrivacy = true }
         return ZeehoActivityAttributes.ContentState(snapshot: snapshot,
-            chargeStartedAt: SystemActivityPolicy.chargeStartedAt(kind: kind, snapshot: snapshot, previous: previousStart),
+            chargeStartedAt: SystemActivityPolicy.chargeStartedAt(kind: kind, snapshot: snapshot, previous: continuous?.chargeStartedAt),
             compactLeading: settings?.compactLeading, compactTrailing: settings?.compactTrailing,
-            stats: stats?.isEmpty == false ? stats : nil)
+            stats: stats?.isEmpty == false ? stats : nil, design: design, chargeBaseline: baseline, chargeReceipt: receipt)
     }
 
-    func synchronize(_ snapshot: SystemSnapshot?, kind: ZeehoActivityKind?, generation ticket: UInt64) async {
+    private var recentReceipt: (owner: SystemSnapshotOwner, until: Date)?
+
+    private func finish(_ activity: Activity<ZeehoActivityAttributes>, previous: ZeehoActivityAttributes.ContentState,
+                        snapshot: SystemSnapshot?, allowReceipt: Bool) async {
+        guard allowReceipt, activity.attributes.kind == .charging, let snapshot,
+              activity.attributes.owner == snapshot.owner,
+              let receipt = SystemChargeReceipt(first: previous.chargeBaseline, previous: previous.snapshot, stopped: snapshot) else {
+            if #available(iOS 16.2, *) { await activity.end(nil, dismissalPolicy: .immediate) }
+            else { await activity.end(dismissalPolicy: .immediate) }
+            return
+        }
+        let final = content(snapshot, kind: .charging, receipt: receipt)
+        let until = Date().addingTimeInterval(120)
+        recentReceipt = (snapshot.owner, until)
+        if #available(iOS 16.2, *) {
+            await activity.end(ActivityContent(state: final, staleDate: nil), dismissalPolicy: .after(until))
+        } else {
+            await activity.end(using: final, dismissalPolicy: .after(until))
+        }
+    }
+
+    func synchronize(_ snapshot: SystemSnapshot?, kind: ZeehoActivityKind?, generation ticket: UInt64, allowReceipt: Bool) async {
         guard status.isCurrent(ticket) else { return }
+        if snapshot?.owner != recentReceipt?.owner || kind == .charging { recentReceipt = nil }
+        var updatedID: String?
         for activity in Activity<ZeehoActivityAttributes>.activities {
             await gate.acquire(activity.id)
             guard status.isCurrent(ticket) else { await gate.release(activity.id); return }
-            if snapshot == nil || kind == nil || activity.attributes.owner != snapshot?.owner || activity.attributes.kind != kind {
-                if #available(iOS 16.2, *) { await activity.end(nil, dismissalPolicy: .immediate) }
-                else { await activity.end(dismissalPolicy: .immediate) }
-                if kind == nil {
-                    record(.ended, owner: snapshot?.owner, kind: nil, ticket: ticket, activityID: activity.id)
-                }
-            } else if let snapshot = snapshot, let kind = kind {
-                let previous: ZeehoActivityAttributes.ContentState
-                if #available(iOS 16.2, *) { previous = activity.content.state }
-                else { previous = activity.contentState }
+            let previous: ZeehoActivityAttributes.ContentState
+            if #available(iOS 16.2, *) { previous = activity.content.state }
+            else { previous = activity.contentState }
+            if let snapshot, let kind, activity.attributes.owner == snapshot.owner, activity.attributes.kind == kind,
+               updatedID == nil, activity.activityState != .dismissed, activity.activityState != .ended {
                 let next = SystemActivityPolicy.presentation(snapshot, previous: previous.snapshot, kind: kind)
-                let state = content(next, kind: kind, previousStart: previous.chargeStartedAt)
+                let state = content(next, kind: kind, previous: previous)
                 if #available(iOS 16.2, *) {
                     await activity.update(ActivityContent(state: state, staleDate: SystemActivityPolicy.staleDate(next, kind: kind)))
                 } else { await activity.update(using: state) }
+                updatedID = activity.id
+            } else {
+                await finish(activity, previous: previous, snapshot: snapshot, allowReceipt: allowReceipt)
+                if kind == nil {
+                    record(.ended, owner: snapshot?.owner, kind: nil, ticket: ticket, activityID: activity.id)
+                }
             }
             await gate.release(activity.id)
         }
         guard status.isCurrent(ticket), let snapshot, let kind else { return }
+        if kind == .vehicle, let recentReceipt, recentReceipt.until > Date() {
+            record(.ended, owner: snapshot.owner, kind: kind, ticket: ticket)
+            return
+        }
         guard !snapshot.isStale() else {
             record(.sourceStale, owner: snapshot.owner, kind: kind, ticket: ticket)
             return
@@ -718,9 +835,9 @@ private actor CouiLiveActivities {
             record(.disabled, owner: snapshot.owner, kind: kind, ticket: ticket)
             return
         }
-        // Never fabricate a live activity from unknown inputs; align freshness window with snapshot TTL (900s).
+        // Creation requires a current observation, not just an unexpired container.
         guard let source = SystemActivityPolicy.latestSourceAt(snapshot, kind: kind),
-              SystemSnapshotFreshness.isFresh(source, maxAgeSeconds: kind == .ride || kind == .gauge ? 10 : 900) else {
+              SystemSnapshotFreshness.isFresh(source, maxAgeSeconds: kind == .ride || kind == .gauge ? 10 : 180) else {
             record(.sourceStale, owner: snapshot.owner, kind: kind, ticket: ticket)
             return
         }
@@ -732,10 +849,8 @@ private actor CouiLiveActivities {
             record(.sourceStale, owner: snapshot.owner, kind: kind, ticket: ticket)
             return
         }
-        if let activity = Activity<ZeehoActivityAttributes>.activities.first(where: {
-            $0.attributes.owner == snapshot.owner && $0.attributes.kind == kind && $0.activityState == .active
-        }) {
-            record(.updated, owner: snapshot.owner, kind: kind, ticket: ticket, activityID: activity.id)
+        if let updatedID {
+            record(.updated, owner: snapshot.owner, kind: kind, ticket: ticket, activityID: updatedID)
             return
         }
         let foreground = await MainActor.run { UIApplication.shared.applicationState == .active }
@@ -744,7 +859,7 @@ private actor CouiLiveActivities {
             record(.requiresForeground, owner: snapshot.owner, kind: kind, ticket: ticket)
             return
         }
-        let state = content(snapshot, kind: kind, previousStart: nil)
+        let state = content(snapshot, kind: kind)
         let attributes = ZeehoActivityAttributes(owner: snapshot.owner, kind: kind)
         do {
             let activity: Activity<ZeehoActivityAttributes>
