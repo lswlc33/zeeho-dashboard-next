@@ -44,7 +44,12 @@ internal fun rememberAndroidRideLoad(
         failed = false
         val current = { repository.featureIdentityCurrent(identity) && currentSource.value.matchesHistory(identity) && currentKey.value == requestKey }
         try {
-            val next = loadAndroidRideRequests(capture, requests, current) { capture, endpoint, params ->
+            val next = loadAndroidRideRequests(capture, requests, current, onResult = { key, reply ->
+                if (current()) {
+                    replies = retainAndroidRideReplies(replies, mapOf(key to reply))
+                    failed = failed || !reply.ok
+                }
+            }) { capture, endpoint, params ->
                 repository.callFeature(capture, endpoint, params)
             }
             if (!current()) return@LaunchedEffect

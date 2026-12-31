@@ -35,7 +35,7 @@ internal suspend fun latestHomeRide(
 ): Pair<String, String>? {
     for (date in listOf(today, androidRideShiftDay(today, -1))) {
         val request = androidRideTrackRequest(date)
-        val replies = loadAndroidRideRequests(identity, listOf(request), current, call)
+        val replies = loadAndroidRideRequests(identity, listOf(request), current, call = call)
         if (!current()) return null
         if (replies[request.key]?.ok != true) throw AppFailure("READ_FAILED")
         val trip = androidRideTrips(state.copy(responses = replies), date).firstOrNull() ?: continue
@@ -49,6 +49,7 @@ internal suspend fun loadAndroidRideRequests(
     identity: AppFeatureIdentity,
     requests: List<AndroidRideRequest>,
     current: () -> Boolean,
+    onResult: (String, AppReply) -> Unit = { _, _ -> },
     call: suspend (AppFeatureIdentity, String, Map<String, String>) -> AppReply,
 ): Map<String, AppReply> = coroutineScope {
     requests.map { request -> async {
@@ -76,6 +77,8 @@ internal suspend fun loadAndroidRideRequests(
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { AppReply(code = "HISTORY_READ_FAILED") }
         currentCoroutineContext().ensureActive()
-        if (!current()) null else request.key to reply
+        if (!current()) return@async null
+        onResult(request.key, reply)
+        request.key to reply
     } }.awaitAll().filterNotNull().toMap().takeIf { current() }.orEmpty()
 }
