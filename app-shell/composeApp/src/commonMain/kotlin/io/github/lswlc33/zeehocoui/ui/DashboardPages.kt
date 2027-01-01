@@ -48,7 +48,6 @@ internal fun DashboardPage(
     state: AppState,
     initialTask: UiTask,
     pendingControl: AppControlTicket?,
-    surfaceError: String,
     onDismissPending: () -> Unit,
     onOpen: (AppRoute) -> Unit,
     vehicleRequestId: String?,
@@ -120,7 +119,14 @@ internal fun DashboardPage(
             }
     }
     val currentMediaPort = LocalCurrentMediaHostPort.current
-    val currentMediaSnapshot by currentMediaPort.snapshot.collectAsState()
+    // Position and spectrum updates must not invalidate the whole pager.
+    val mediaSnapshot = if (preferences.currentMediaArtworkBackgroundEnabled) currentMediaPort.snapshot.collectAsState() else null
+    val (artwork, playing) = remember(mediaSnapshot) {
+        derivedStateOf {
+            val media = mediaSnapshot?.value
+            media?.artwork to (media?.playing == true)
+        }
+    }.value
     LaunchedEffect(currentMediaPort) {
         while (true) {
             currentMediaPort.refresh()
@@ -129,8 +135,8 @@ internal fun DashboardPage(
     }
     CurrentMediaArtworkBackgroundHost(
         enabled = preferences.currentMediaArtworkBackgroundEnabled,
-        artwork = currentMediaSnapshot?.artwork,
-        playing = currentMediaSnapshot?.playing == true,
+        artwork = artwork,
+        playing = playing,
     ) {
         val twinGaugeSupported = remember(state.vehicle?.raw) {
             meterInductiveGeneration(null, state.vehicle?.raw) != 3
@@ -227,7 +233,7 @@ internal fun DashboardPage(
                                 nativeEntries = { openAfterDismiss -> SharedNativeSettingsEntries(widgetsAvailable, openAfterDismiss) })
                         }
                         when {
-                            page == 0 -> HomePage(repository, state, initialTask, pendingControl, surfaceError, onDismissPending,
+                            page == 0 -> HomePage(repository, state, initialTask, pendingControl, onDismissPending,
                                 modifier = Modifier.fillMaxSize(), onOpen = onOpen, iosDiagnosticsEnabled = iosDiagnosticsEnabled,
                                 vehicleRequestId = vehicleRequestId, consumeLiveCharge = consumeLiveCharge,
                                 pageActive = tab == 0 && pagerState.currentPage == 0 && pagerState.settledPage == 0 && !pagerState.isScrollInProgress,

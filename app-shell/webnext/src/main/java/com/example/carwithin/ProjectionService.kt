@@ -50,7 +50,9 @@ import kotlinx.serialization.json.contentOrNull
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Bounded wait for the instrument route and the P2P rescan throttle. */
@@ -630,12 +632,18 @@ class ProjectionService : Service() {
     }
 
     /** Copies the latest mirrored or car link frame into [target] for the Compose preview. */
-    internal fun copyPreviewForUi(serial: Long, target: Bitmap?): Pair<Long, Bitmap?> =
-        preview.copyForPreview(serial, target)
+    internal suspend fun copyPreviewForUi(serial: Long, target: Bitmap?): Pair<Long, Bitmap?> {
+        val capture = localScreenCapture
+        val result = withContext(Dispatchers.Default) { preview.copyForPreview(serial, target) }
+        return if (capture === localScreenCapture) result else serial to null
+    }
 
     /** Copies the exact composed navigation frame also sent to InstrumentOutput. */
-    internal fun copyNavigationPreviewForUi(serial: Long, target: Bitmap?): Pair<Long, Bitmap?> =
-        navigationRenderer?.preview?.copyForPreview(serial, target) ?: (serial to null)
+    internal suspend fun copyNavigationPreviewForUi(serial: Long, target: Bitmap?): Pair<Long, Bitmap?> {
+        val renderer = navigationRenderer ?: return serial to null
+        val result = withContext(Dispatchers.Default) { renderer.preview.copyForPreview(serial, target) }
+        return if (renderer === navigationRenderer) result else serial to null
+    }
 
     /** Sends the animated test pattern on the same instrument output as real content. */
     internal fun runDynamicTest(): Boolean {

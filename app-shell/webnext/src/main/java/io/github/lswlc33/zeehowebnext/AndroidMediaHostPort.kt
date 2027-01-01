@@ -404,7 +404,8 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 // The car link decodes its own Surface; the mirror has no Surface, so its
                 // latest frame comes from the engine preview bitmap.
                 mirroring?.booleanOrNull == true && carLink?.booleanOrNull != true ->
-                    ProjectionFramePreview(held, { foreground && current(requireNotNull(identity)) }, modifier, onFrameState = onFrameState)
+                    ProjectionFramePreview(held, { foreground && projection === held && carLifeOwner == identity && current(requireNotNull(identity)) },
+                        modifier, onFrameState = onFrameState)
                 else -> {
                     // factory 不是组合作用域，圆角像素值要先在这里算好。
                     val radius = with(LocalDensity.current) { PREVIEW_CORNER_RADIUS.toPx() }
@@ -475,7 +476,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                     // changed): Compose may still be drawing the previous one, so it is
                     // never reused as the destination buffer.
                     val (nextSerial, next) = if (navigation) service.copyNavigationPreviewForUi(serial, null) else service.copyPreviewForUi(serial, null)
-                    if (next != null) {
+                    if (next != null && current()) {
                         serial = nextSerial
                         frame = next.asImageBitmap()
                         reportFrameState.value(true)

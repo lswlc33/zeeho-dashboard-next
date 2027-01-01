@@ -58,6 +58,27 @@ class AppRepositoryTest {
         assertTrue(repository.state.value.responses.keys.none { it.startsWith("profile:social:") })
     }
 
+    @Test fun snapshotReadAndDurableWriteUseTheConfiguredDispatcher() = runTest {
+        val worker = StandardTestDispatcher(testScheduler, name = "snapshot")
+        val platform = SyntheticPlatform()
+        val store = object : SecureAppStore {
+            var snapshot = AppSnapshotCodec.encode(syntheticState())
+            override suspend fun read(): String {
+                assertSame(worker, currentCoroutineContext()[kotlin.coroutines.ContinuationInterceptor])
+                return snapshot
+            }
+            override suspend fun write(value: String) {
+                assertSame(worker, currentCoroutineContext()[kotlin.coroutines.ContinuationInterceptor])
+                snapshot = value
+            }
+        }
+        val repository = AppRepository(store, platform, SyntheticTransport(platform), worker)
+        repository.load()
+        repository.selectAccount(syntheticB.id)
+        assertEquals(syntheticB.id, AppSnapshotCodec.decode(store.snapshot).currentAccountId)
+        assertEquals(syntheticB.id, repository.state.value.currentAccountId)
+    }
+
     @Test fun firstLoadIsEmptyAndDoesNotContactServer() = runTest {
         val p=SyntheticPlatform(); val store=SyntheticStore(); val wire=SyntheticTransport(p)
         val repo=AppRepository(store,p,wire)

@@ -437,24 +437,26 @@ final class Notify {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
-        channel(nm, CH_SERVICE, c.getString(R.string.channel_service),
+        java.util.List<NotificationChannel> channels = new java.util.ArrayList<>();
+        channel(channels, CH_SERVICE, c.getString(R.string.channel_service),
             c.getString(R.string.channel_service_desc), NotificationManager.IMPORTANCE_MIN, false);
-        channel(nm, CH_MSG, c.getString(R.string.channel_messages),
+        channel(channels, CH_MSG, c.getString(R.string.channel_messages),
             c.getString(R.string.channel_messages_desc), NotificationManager.IMPORTANCE_DEFAULT, true);
-        channel(nm, CH_CHARGE, c.getString(R.string.channel_charging),
+        channel(channels, CH_CHARGE, c.getString(R.string.channel_charging),
             c.getString(R.string.channel_charging_desc), NotificationManager.IMPORTANCE_LOW, true);
-        channel(nm, CH_CHARGE_EVENT, c.getString(R.string.channel_charge_events),
+        channel(channels, CH_CHARGE_EVENT, c.getString(R.string.channel_charge_events),
             c.getString(R.string.channel_charge_events_desc), NotificationManager.IMPORTANCE_HIGH, true);
-        channel(nm, CH_TASK, c.getString(R.string.channel_tasks),
+        channel(channels, CH_TASK, c.getString(R.string.channel_tasks),
             c.getString(R.string.channel_tasks_desc), NotificationManager.IMPORTANCE_HIGH, true);
-        channel(nm, CH_ACTION, c.getString(R.string.channel_actions),
+        channel(channels, CH_ACTION, c.getString(R.string.channel_actions),
             c.getString(R.string.channel_actions_desc), NotificationManager.IMPORTANCE_LOW, false);
-        channel(nm, CH_ALERTS, c.getString(R.string.channel_alerts),
+        channel(channels, CH_ALERTS, c.getString(R.string.channel_alerts),
             c.getString(R.string.channel_alerts_desc), NotificationManager.IMPORTANCE_HIGH, true);
-        channel(nm, CH_CAPTURE_WAIT, c.getString(R.string.channel_capture_wait),
+        channel(channels, CH_CAPTURE_WAIT, c.getString(R.string.channel_capture_wait),
             c.getString(R.string.channel_capture_wait_desc), NotificationManager.IMPORTANCE_LOW, false);
-        channel(nm, CH_CAPTURE_DONE, c.getString(R.string.channel_capture_done),
+        channel(channels, CH_CAPTURE_DONE, c.getString(R.string.channel_capture_done),
             c.getString(R.string.channel_capture_done_desc), NotificationManager.IMPORTANCE_HIGH, true);
+        nm.createNotificationChannels(channels);
         // 旧渠道（DEFAULT，没有横幅）已经不再使用；删掉，避免设置里留下两个同名开关。
         delete(nm, "charge_events");
         delete(nm, "tasks");
@@ -468,7 +470,7 @@ final class Notify {
         try { nm.deleteNotificationChannel(id); } catch (Exception ignored) { }
     }
 
-    private static void channel(NotificationManager nm, String id, String name, String desc,
+    private static void channel(java.util.List<NotificationChannel> channels, String id, String name, String desc,
                                 int importance, boolean sound) {
         NotificationChannel ch = new NotificationChannel(id, name, importance);
         ch.setDescription(desc);
@@ -478,7 +480,7 @@ final class Notify {
             || CH_MSG.equals(id) || CH_CHARGE.equals(id)) {
             ch.enableVibration(true);
         }
-        nm.createNotificationChannel(ch);
+        channels.add(ch);
     }
 
     static boolean allowed(Context c) {

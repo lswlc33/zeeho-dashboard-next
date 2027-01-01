@@ -31,6 +31,9 @@ import platform.MapKit.*
 import platform.UIKit.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import platform.darwin.NSObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -105,6 +108,7 @@ public class IosHistoryHostPort(
         val raw = data.toWidgetHistoryBytes()
         val rows = runCatching { json.parseToJsonElement(raw.decodeToString()).jsonArray }.getOrNull() ?: return
         val ledger = loadLedger(scope).toMutableList()
+        val originalSize = ledger.size
         for (item in rows) {
             val obj = item.jsonObject
             if (obj.text("ownerID") != active) continue
@@ -119,11 +123,13 @@ public class IosHistoryHostPort(
             val record = BatteryRecord(t, v, a, w, soc, state = chargeState.takeIf { it in 0..2 } ?: -1,
                 powered = if (chargeState in 1..2) 1 else -1,
                 odo = obj.number("totalMileKm")?.takeIf { it >= 0 }?.let { (it * 1000).roundToInt() } ?: -1)
-            if (!record.valid(now) || ledger.any { it.t == record.t }) continue
-            val previous = ledger.lastOrNull()
-            if (previous == null || BatteryHistory.wanted(previous, record)) ledger.add(record)
+            // loadLedger is sorted and wanted rejects any timestamp at or before the tail.
+            if (record.valid(now) && BatteryHistory.wanted(ledger.lastOrNull(), record)) ledger.add(record)
         }
-        if (ledger.isNotEmpty()) saveLedger(scope, trim(ledger.sortedBy { it.t }, now))
+        if (ledger.isEmpty()) return
+        if (ledger.size == originalSize && ledger.size <= MAX_RECORDS && ledger.first().t >= now - LEDGER_RETENTION_MS &&
+            ledger.indices.none { it > 0 && ledger[it - 1].t == ledger[it].t }) return
+        saveLedger(scope, trim(ledger, now))
     }
 
     private fun scopeOf(state: AppState): Pair<AppFeatureIdentity, IosLedgerScope>? {
@@ -479,6 +485,11 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
 
     override suspend fun read(request: HistoryReadRequest): HistoryHostReadout? {
         if (!repository.featureIdentityCurrent(request.identity)) return null
+        return withContext(Dispatchers.Default) { readHistory(request) }
+            .takeIf { repository.featureIdentityCurrent(request.identity) }
+    }
+
+    private suspend fun readHistory(request: HistoryReadRequest): HistoryHostReadout {
         val scope = scopeOf(request.identity)
         val now = nowMillis()
         val ledger = scope?.let { loadLedger(it) }.orEmpty()
@@ -486,7 +497,9 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
             scope?.let { loadLegacyRecords(it.vin) }.orEmpty()
         val from = request.fromMs ?: (now - windowMs(request.range))
         val to = request.toMs ?: now
+        kotlin.coroutines.coroutineContext.ensureActive()
         val telemetry = scope?.let { loadTelemetry(it) }.orEmpty()
+        kotlin.coroutines.coroutineContext.ensureActive()
         val samples = (records.filter { it.t in from..to }.map { record ->
             AppHistorySample(
                 accountId = request.identity.accountId, ownerAccountId = request.identity.ownerAccountId,
@@ -505,7 +518,9 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
                 soc = newer.soc ?: older.soc,
             ) }
         }.sortedBy { it.timeMs }
+        kotlin.coroutines.coroutineContext.ensureActive()
         val analysis = if (request.includeAnalysis) analyze(records, scope?.let(::loadBatterySpec), request.range, now) else BatteryAnalysis()
+        kotlin.coroutines.coroutineContext.ensureActive()
         val charge = if (request.includeAnalysis) scope?.let { chargeHistory(it, records, now) } else null
         val breaks = records.filter { it.state == 1 }.map { it.t }.toSet()
         return HistoryHostReadout(request.identity, samples, analysis, chargeHistory = charge, localAnalysisAvailable = records.isNotEmpty() || telemetry.isNotEmpty(), socBreaks = breaks)

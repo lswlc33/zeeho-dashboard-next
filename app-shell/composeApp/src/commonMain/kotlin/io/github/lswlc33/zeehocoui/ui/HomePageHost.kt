@@ -113,7 +113,6 @@ internal fun HomePage(
     state: AppState,
     initialTask: UiTask,
     pendingControl: AppControlTicket? = null,
-    surfaceError: String = "",
     onDismissPending: () -> Unit = {},
     modifier: Modifier = Modifier,
     bottomBar: @Composable () -> Unit = {},

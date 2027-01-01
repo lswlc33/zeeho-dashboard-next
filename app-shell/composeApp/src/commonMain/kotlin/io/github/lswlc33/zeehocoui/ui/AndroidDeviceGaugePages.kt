@@ -288,19 +288,16 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
     var mediaAccessRequired by remember { mutableStateOf(currentMediaHost.accessRequired) }
     var showCurrentMediaAccessDialog by remember(visit) { mutableStateOf(false) }
     var currentMediaAccessPrompted by remember(visit) { mutableStateOf(visit != null) }
-    val mediaPulseTransition = rememberInfiniteTransition(label = "current_media_page_beat")
-    val mediaPulse by mediaPulseTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "current_media_page_pulse",
-    )
-    val spectrumEnergy = currentMediaSnapshot?.spectrum
-        ?.takeIf { it.isNotEmpty() }
-        ?.maxOfOrNull { it.coerceIn(0f, 1f) }
-    val mediaPulseAmount = if (currentMediaSnapshot?.playing == true) {
-        spectrumEnergy ?: (0.18f + mediaPulse * 0.22f)
-    } else 0f
+    val playing = currentMediaSnapshot?.playing == true
+    val spectrumEnergy = currentMediaSnapshot?.takeIf { it.playing }?.spectrum?.maxOfOrNull { it.coerceIn(0f, 1f) }
+    val mediaPulse = if (playing && spectrumEnergy == null) {
+        rememberInfiniteTransition(label = "current_media_page_beat").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "current_media_page_pulse",
+        )
+    } else null
     LaunchedEffect(currentMediaHost) {
         while (true) {
             currentMediaHost.refresh()
@@ -319,12 +316,13 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
     CurrentMediaArtworkBackgroundHost(
         enabled = themePreferences.currentMediaArtworkBackgroundEnabled,
         artwork = currentMediaSnapshot?.artwork,
-        playing = currentMediaSnapshot?.playing == true,
+        playing = playing,
     ) {
         Box(modifier.fillMaxSize().background(if (LocalMediaRootWallpaper.current) Color.Transparent else COUITheme.colorScheme.background)) {
     CouiPage(title = stringResource(gaugeTitle),
         onBack = ::back, topBarStyle = CouiTopBarStyle.Small,
         modifier = Modifier.fillMaxSize().graphicsLayer {
+            val mediaPulseAmount = spectrumEnergy ?: mediaPulse?.let { 0.18f + it.value * 0.22f } ?: 0f
             val scale = 1f + mediaPulseAmount * 0.004f
             scaleX = scale
             scaleY = scale

@@ -57,7 +57,6 @@ public fun ZeehoCouiApp(
 ) {
     val state by repository.state.collectAsState()
     val surfaceTicket = if (surfaces != null) surfaces.pendingControl.collectAsState().value else null
-    val surfaceError = if (surfaces != null) surfaces.state.collectAsState().value.errorCode else ""
     val snackbar = remember(state.accountEpoch, state.vehicleEpoch) { SnackbarHostState() }
     val currentSnackbar by rememberUpdatedState(snackbar)
     val initialTask = rememberUiTask(snackbar, state.responses)
@@ -247,7 +246,7 @@ public fun ZeehoCouiApp(
                     NavDisplay(backStack = stack, onBack = ::back, modifier = Modifier.fillMaxSize()) {
                     appEntry(AppRoute.Home) {
                         io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort.current.HomeWallpaper(Modifier.fillMaxSize()) {
-                            DashboardPage(repository, state, initialTask, surfaceTicket, surfaceError,
+                            DashboardPage(repository, state, initialTask, surfaceTicket,
                                 onDismissPending = { surfaces?.dismissPendingControl() }, onOpen = ::open,
                                 vehicleRequestId = vehicleRequest?.id,
                                 consumeLiveCharge = {

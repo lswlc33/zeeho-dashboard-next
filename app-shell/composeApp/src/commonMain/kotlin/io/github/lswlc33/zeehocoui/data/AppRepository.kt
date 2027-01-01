@@ -155,15 +155,21 @@ public class AppRepository(
         return AppVehicleStatus(sample.timeMs, soc, voltage, temperature, stale = true)
     }
 
+    private suspend fun <T> onSnapshotDispatcher(block: suspend () -> T): T =
+        if (snapshotDispatcher == null) block() else withContext(snapshotDispatcher) { block() }
+
     public suspend fun load() {
         mutex.withLock {
             if (initialized) return
             try {
-                val loaded = store.readWithRoot()
-                val root = loaded?.second ?: (loaded?.first ?: store.read())?.let(AppSnapshotCodec::parseRoot)
-                val restored = root?.let(AppSnapshotCodec::decodeRoot) ?: AppState(accountsLoaded = true)
-                val attempts = AppFeatureUploadJournal.decodeRoot(root)
-                val cached = cachedStatus(restored)
+                val (restored, attempts, cached) = onSnapshotDispatcher {
+                    val loaded = store.readWithRoot()
+                    val root = loaded?.second ?: (loaded?.first ?: store.read())?.let(AppSnapshotCodec::parseRoot)
+                    val restored = root?.let(AppSnapshotCodec::decodeRoot) ?: AppState(accountsLoaded = true)
+                    val attempts = AppFeatureUploadJournal.decodeRoot(root)
+                    val cached = cachedStatus(restored)
+                    Triple(restored, attempts, cached)
+                }
                 currentCoroutineContext().ensureActive()
                 mutableState.value = restored.copy(accountEpoch=state.value.accountEpoch+1,vehicleEpoch=state.value.vehicleEpoch+1,
                     status=cached, updatedAt=cached?.observedAt ?: 0L, mapVisible=restored.mapVisible && !mapDisplayIntent.value.hidden)
@@ -464,14 +470,14 @@ public class AppRepository(
         currentCoroutineContext().ensureActive()
         val showing = showMapVersion != null && showMapVersion == mapDisplayIntent.value.version
         val candidate = if (mapDisplayIntent.value.hidden && !showing) next.copy(mapVisible = false) else next
-        // Platform roots provide Default; keeping the optional seam preserves deterministic offline hosts.
-        val encode = { encodeSnapshotBounded(candidate, attempts) }
-        val (bounded, text) = snapshotDispatcher?.let { withContext(it) { encode() } } ?: encode()
+        val (bounded, text) = onSnapshotDispatcher { encodeSnapshotBounded(candidate, attempts) }
         currentCoroutineContext().ensureActive()
         withContext(NonCancellable) {
             try {
-                if (verifiedAccountIds.isNotEmpty() && store is VerifiedSecureAppStore) store.writeVerified(text, verifiedAccountIds)
-                else store.write(text)
+                onSnapshotDispatcher {
+                    if (verifiedAccountIds.isNotEmpty() && store is VerifiedSecureAppStore) store.writeVerified(text, verifiedAccountIds)
+                    else store.write(text)
+                }
             } catch (_: Exception) { fail("STORAGE_WRITE") }
             featureAttempts=attempts
             if (showing) mapDisplayIntent.update { intent -> if (intent.version == showMapVersion) intent.copy(hidden = false) else intent }
