@@ -7,6 +7,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 internal object InductiveTelemetry {
+    private fun dashKey(number: Int): String = when (number) {
+        1 -> "speedKph"; 2 -> "powerRaw"; 3 -> "odometerRaw"; 4 -> "socRaw"; 5 -> "modeRaw"; 6 -> "lightRaw"; else -> ""
+    }
+
     fun decode(frame: InductiveKeyCodec.Frame, at: Long): JsonObject {
         require(at >= 0) { "invalid_time" }
         val dash = frame.command == InductiveKeyCodec.DASH_RESULT
@@ -27,7 +31,6 @@ internal object InductiveTelemetry {
         try {
             val fields = InductiveKeyCodec.fields(frame.payload)
             val duplicates = fields.groupingBy { it.number }.eachCount().filterValues { it > 1 }.keys
-            val values = fields.associate { it.number to it.value }
             for (field in fields) {
                 val v = field.value
                 val meta = linkedMapOf<String, kotlinx.serialization.json.JsonElement>("wire" to JsonPrimitive(v.wire))
@@ -68,9 +71,7 @@ internal object InductiveTelemetry {
                     6 -> floating("tempC", -50.0, 150.0)
                     else -> reason("field_unverified")
                 } else if (dash) {
-                    val key = when (field.number) {
-                        1 -> "speedKph"; 2 -> "powerRaw"; 3 -> "odometerRaw"; 4 -> "socRaw"; 5 -> "modeRaw"; 6 -> "lightRaw"; else -> ""
-                    }
+                    val key = dashKey(field.number)
                     if (key.isEmpty()) reason("field_unverified") else {
                         val max = when (field.number) { 1 -> 300L; 2 -> 100000L; else -> 0xffffffffL }
                         if (unsigned(key, max) != null) {
@@ -81,11 +82,14 @@ internal object InductiveTelemetry {
                 }
                 metadata["field${field.number}"] = JsonObject(meta)
             }
-            // 完整且无扩展/重复的 F3 才应用已证实的 proto3 零速度省略语义。
-            if (dash && 1 !in values && duplicates.isEmpty() && (2..5).all { it in values }
-                && values.all { (n, v) -> n in 1..6 && v.wire == 0 && v.numeric >= 0 && v.numeric <= if (n == 2) 100000 else 0xffffffffL }) {
-                telemetry["speedKph"] = JsonPrimitive(0)
-                metadata["field1"] = buildJsonObject { put("present", false); put("reason", "proto3_default") }
+            // 完整 F3 以 2/3/4 为锚点；未知、重复、类型或范围错误的字段不会进入 telemetry。
+            if (dash && (2..4).all { dashKey(it) in telemetry } && fields.all { dashKey(it.number) in telemetry }) {
+                for (number in listOf(1, 5, 6)) {
+                    val key = dashKey(number)
+                    if (key in telemetry) continue
+                    telemetry[key] = JsonPrimitive(0)
+                    metadata["field$number"] = buildJsonObject { put("present", false); put("reason", "proto3_default") }
+                }
             }
             if (duplicates.isNotEmpty()) metadata["ambiguous"] = JsonPrimitive(true)
         } catch (_: IllegalArgumentException) {

@@ -29,6 +29,31 @@ class SharedCoreTest {
         val telem = jsonObject(protocol.decodeTelemetryJSON(protocol.encodeFrameHex(253, "08"), 10))
         assertTrue((telem["fields"] as JsonObject).containsKey("error"))
     }
+    @Test fun dashDefaultsRequireCompleteValidatedLayout() {
+        val protocol = SharedProtocol()
+        fun decode(payload: String) = jsonObject(protocol.decodeTelemetryJSON(protocol.encodeFrameHex(0xf3, payload), 10))
+        val anchors = "10dc0b18012002" // Synthetic fields 2..4: 1500, 1, 2.
+        val stopped = decode(anchors)
+        val metrics = stopped["telemetry"] as JsonObject
+        val fields = stopped["fields"] as JsonObject
+        for ((number, key) in listOf(1 to "speedKph", 5 to "modeRaw", 6 to "lightRaw")) {
+            assertEquals(0L, metrics.long(key, -1))
+            val meta = fields["field$number"] as JsonObject
+            assertEquals("proto3_default", meta.text("reason"))
+            assertEquals("false", meta["present"].toString())
+        }
+        val moving = decode("082a" + anchors + "2807")["telemetry"] as JsonObject
+        assertEquals(42L, moving.long("speedKph"))
+        assertEquals(7L, moving.long("modeRaw"))
+        assertEquals(0L, moving.long("lightRaw", -1))
+        for (payload in listOf(
+            "10dc0b1801", anchors + "3801", anchors + "1802", anchors + "2d00000000",
+            "08ad02" + anchors, "10a18d0618012002", anchors + "30",
+        )) {
+            val invalid = decode(payload)["telemetry"] as JsonObject
+            assertTrue(listOf("speedKph", "modeRaw", "lightRaw").none { it in invalid }, payload)
+        }
+    }
     @Test fun readingSamplingV4AndNoInventedEnergy() {
         assertEquals(-1, BatteryReading.chargeState(null, null))
         assertEquals(0, BatteryReading.chargeState("2", "\u672a\u5145\u7535"))

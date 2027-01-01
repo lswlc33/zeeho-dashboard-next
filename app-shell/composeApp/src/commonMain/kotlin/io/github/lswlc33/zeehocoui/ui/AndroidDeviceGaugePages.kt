@@ -58,6 +58,9 @@ import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.platform.*
 import kotlinx.serialization.json.*
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
@@ -176,6 +179,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         else -> Res.string.device_parity_cg_reconnect
     }
     val hostSession = LocalDeviceHostSession.current
+    val iosGauge = LocalAppHostCapabilities.current.platform == AppHostPlatform.Ios
     val androidGauge = LocalAppHostCapabilities.current.androidSystem && !isGen3Meter && hostSession != null
     val visit = LocalGaugeVisit.current
     var showExit by remember(linked, visit) { mutableStateOf(false) }
@@ -202,14 +206,18 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         onDispose { if (androidGauge) registerBack(null) }
     }
     var handledTrigger by remember { mutableIntStateOf(0) }
-    LaunchedEffect(hostSession, linked, busy, connState, manualTrigger, isGen3Meter, host.foreground, leaving) {
-        if (isGen3Meter || leaving || !host.foreground) return@LaunchedEffect
+    // iOS suspends through authorization and GATT setup. Progress and permission-sheet
+    // focus changes must not cancel the command that produced them.
+    val progressKey = if (iosGauge) null else Triple(busy, connState, host.foreground)
+    LaunchedEffect(hostSession, linked, progressKey, manualTrigger, isGen3Meter, leaving) {
+        if (isGen3Meter || leaving || hostSession == null) return@LaunchedEffect
+        if (iosGauge) hostSession.state.first { it.foreground } else if (!host.foreground) return@LaunchedEffect
         if (linked) {
             reconnectAttempts = 0
             showReconnect = false
             return@LaunchedEffect
         }
-        if (busy || hostSession == null) return@LaunchedEffect
+        if (busy) return@LaunchedEffect
         // The Android runtime keeps both retry tiers alive without a composed page.
         if (androidGauge && live.isNotEmpty() && handledTrigger == manualTrigger) {
             if (live["needsUser"] == JsonPrimitive(true) || bluetoothOff || locationOff) showReconnect = true
@@ -227,7 +235,12 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         val result = runCatching {
             hostSession.perform(DeviceHostCommand(DeviceHostAction.GaugeConnect, if (silent) mapOf("silent" to "true") else emptyMap()))
         }.getOrNull()
+        currentCoroutineContext().ensureActive()
         lastResultCode = result?.code.orEmpty()
+        if (iosGauge) {
+            showReconnect = result?.acknowledged != true
+            return@LaunchedEffect
+        }
         reconnectAttempts += 1
         val needsManual = result?.code in setOf("PERMISSION_REQUIRED", "BLUETOOTH_REQUIRED", "LOCATION_REQUIRED") ||
             connReason in setOf("PERMISSION_REQUIRED", "BLUETOOTH_REQUIRED", "authorization_expired")
@@ -235,8 +248,8 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
             showReconnect = true
         }
     }
-    LaunchedEffect(linked) {
-        if (linked) return@LaunchedEffect
+    LaunchedEffect(linked, isGen3Meter) {
+        if (iosGauge || linked || isGen3Meter) return@LaunchedEffect
         kotlinx.coroutines.delay(18_000L)
         if (!linked) showReconnect = true
     }
@@ -370,7 +383,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
             }
         },
         actions = {
-            if (showReconnect && !linked) {
+            if (showReconnect && !linked && !isGen3Meter && (!iosGauge || host.foreground && !busy)) {
                 Button(
                     onClick = {
                         showReconnect = false

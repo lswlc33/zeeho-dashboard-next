@@ -65,15 +65,20 @@ private fun externalFamilyLabel(family: AndroidDeviceExternalFamily): StringReso
     AndroidDeviceExternalFamily.XIAOHA -> Res.string.device_parity_cext_family_xiaoha
 }
 
-private fun externalConnectionLabel(state: String): StringResource = when (state) {
-    "CONNECTING" -> Res.string.device_acceptance_cext_connecting
-    "DISCOVERING" -> Res.string.device_acceptance_cext_discovering
-    "SUBSCRIBING" -> Res.string.device_acceptance_cext_subscribing
-    "WAITING_DATA" -> Res.string.device_acceptance_cext_waiting_data
-    "CONNECTED" -> Res.string.device_acceptance_cext_connected
-    "RECONNECTING" -> Res.string.device_acceptance_cext_reconnecting
-    else -> Res.string.device_acceptance_cext_disconnected
-}
+@Composable
+private fun DeviceExternalSnapshot.timedOut(): Boolean =
+    stale && LocalAppHostCapabilities.current.platform == AppHostPlatform.Ios
+
+private fun externalConnectionLabel(state: String, timedOut: Boolean): StringResource =
+    if (timedOut) Res.string.device_acceptance_cext_error_timeout else when (state) {
+        "CONNECTING" -> Res.string.device_acceptance_cext_connecting
+        "DISCOVERING" -> Res.string.device_acceptance_cext_discovering
+        "SUBSCRIBING" -> Res.string.device_acceptance_cext_subscribing
+        "WAITING_DATA" -> Res.string.device_acceptance_cext_waiting_data
+        "CONNECTED" -> Res.string.device_acceptance_cext_connected
+        "RECONNECTING" -> Res.string.device_acceptance_cext_reconnecting
+        else -> Res.string.device_acceptance_cext_disconnected
+    }
 
 private fun externalErrorLabel(error: String): StringResource = when (error) {
     "PERMISSION" -> Res.string.device_acceptance_cext_error_permission
@@ -169,7 +174,7 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
                     val row = snapshot.remembered ?: snapshot.telemetryDevice
                     BasicComponent(title = row?.name?.ifBlank { stringResource(Res.string.device_parity_cext_unnamed_device) }
                         ?: stringResource(Res.string.device_parity_cext_remembered_empty),
-                        summary = row?.let { stringResource(externalFamilyLabel(it.family)) + " · " + it.id + "\n" + stringResource(externalConnectionLabel(snapshot.connection)) }
+                        summary = row?.let { stringResource(externalFamilyLabel(it.family)) + " · " + it.id + "\n" + stringResource(externalConnectionLabel(snapshot.connection, snapshot.timedOut())) }
                             ?: stringResource(Res.string.device_parity_cext_remembered_hint), endActions = {
                             snapshot.remembered?.let { remembered -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 val disconnected = snapshot.connection in setOf("DISCONNECTED", "RECONNECTING")
@@ -262,13 +267,15 @@ internal val DeviceExternalSnapshot.hasHomeTelemetry: Boolean
 @Composable
 internal fun AndroidDeviceExternalTelemetry(snapshot: DeviceExternalSnapshot, onClick: (() -> Unit)? = null) {
     val device = snapshot.telemetryDevice ?: return
+    val timedOut = snapshot.timedOut()
+    val data = snapshot.takeUnless { timedOut }
     val values = listOf(
-        Res.string.device_acceptance_cext_voltage to androidDeviceNumber(snapshot.voltage, 2),
-        Res.string.device_acceptance_cext_current to androidDeviceNumber(snapshot.current, 2),
-        Res.string.device_acceptance_cext_power to androidDeviceNumber(snapshot.power, 0),
-        Res.string.device_acceptance_cext_delta to androidDeviceNumber(snapshot.deltaVoltage?.times(1000), 0),
-        Res.string.device_acceptance_cext_temperature to androidDeviceNumber(snapshot.temperature, 1),
-        Res.string.device_acceptance_cext_charge_state to stringResource(when (snapshot.chargeState) {
+        Res.string.device_acceptance_cext_voltage to androidDeviceNumber(data?.voltage, 2),
+        Res.string.device_acceptance_cext_current to androidDeviceNumber(data?.current, 2),
+        Res.string.device_acceptance_cext_power to androidDeviceNumber(data?.power, 0),
+        Res.string.device_acceptance_cext_delta to androidDeviceNumber(data?.deltaVoltage?.times(1000), 0),
+        Res.string.device_acceptance_cext_temperature to androidDeviceNumber(data?.temperature, 1),
+        Res.string.device_acceptance_cext_charge_state to stringResource(when (data?.chargeState) {
             "CHARGING" -> Res.string.device_acceptance_cext_charging
             "DISCHARGING" -> Res.string.device_acceptance_cext_discharging
             "IDLE" -> Res.string.device_acceptance_cext_idle
@@ -279,7 +286,7 @@ internal fun AndroidDeviceExternalTelemetry(snapshot: DeviceExternalSnapshot, on
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(device.name.ifBlank { stringResource(Res.string.device_parity_cext_unnamed_device) }, Modifier.weight(1f), style = COUITheme.textStyles.bodyM, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(stringResource(externalConnectionLabel(snapshot.connection)), Modifier.weight(1f),
+                Text(stringResource(externalConnectionLabel(snapshot.connection, timedOut)), Modifier.weight(1f),
                     style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, textAlign = TextAlign.End, maxLines = 2)
             }
             Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

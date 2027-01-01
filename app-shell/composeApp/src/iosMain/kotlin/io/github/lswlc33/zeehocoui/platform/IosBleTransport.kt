@@ -8,8 +8,12 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import platform.CoreBluetooth.*
 import platform.Foundation.NSData
@@ -78,6 +82,8 @@ internal class IosBleTransport {
     private var pendingDiscoverPeripheral: CBPeripheral? = null
     private var pendingWriteCharacteristic: CBCharacteristic? = null
     private var pendingNotifyCharacteristic: CBCharacteristic? = null
+    private var notifyTarget: CBCharacteristic? = null
+    private val writeMutex = Mutex()
     private var generation = 0L
     // Central callbacks carry no attempt ID. Drain cancellation before reusing the same UUID.
     private val disconnecting = mutableMapOf<String, CompletableDeferred<Unit>>()
@@ -132,6 +138,7 @@ internal class IosBleTransport {
     ): Boolean {
         val mgr = ensureCentral()
         if (mgr.state != CBManagerStatePoweredOn) return false
+        stopScan()
         discoveredPeripherals.clear()
         onScanDevice = onDevice
         onScanInterrupted = onInterrupted
@@ -175,6 +182,8 @@ internal class IosBleTransport {
     ): List<IosBleCharacteristicInfo>? {
         val mgr = ensureCentral()
         if (mgr.state != CBManagerStatePoweredOn) return null
+        currentCoroutineContext().ensureActive()
+        stopScan()
         disconnect()
         val attempt = generation
         var ready = false
@@ -186,6 +195,7 @@ internal class IosBleTransport {
             onDisconnected = onDisconnect
             val connected = withTimeoutOrNull(timeoutMs) {
                 suspendCancellableCoroutine<Boolean> { cont ->
+                    if (!cont.isActive) return@suspendCancellableCoroutine
                     pendingConnect = cont
                     pendingConnectPeripheral = peripheral
                     mgr.connectPeripheral(peripheral, options = null)
@@ -196,6 +206,7 @@ internal class IosBleTransport {
             peripheral.delegate = peripheralDelegate
             val found = withTimeoutOrNull(timeoutMs) {
                 suspendCancellableCoroutine<List<IosBleCharacteristicInfo>> { cont ->
+                    if (!cont.isActive) return@suspendCancellableCoroutine
                     pendingDiscover = cont
                     pendingDiscoverPeripheral = peripheral
                     peripheral.discoverServices(null)
@@ -210,9 +221,7 @@ internal class IosBleTransport {
     }
 
     private fun matchUuid(actual: String, expected: String): Boolean {
-        val a = ExternalBmsIdentity.normalizeUuid(actual)
-        val e = ExternalBmsIdentity.normalizeUuid(expected)
-        return a == e || actual.equals(expected, ignoreCase = true) || actual.endsWith(expected, ignoreCase = true)
+        return ExternalBmsIdentity.normalizeUuid(actual) == ExternalBmsIdentity.normalizeUuid(expected)
     }
 
     private fun findCharacteristic(characteristicUuid: String, serviceUuid: String? = null): IosBleCharacteristicInfo? {
@@ -225,6 +234,10 @@ internal class IosBleTransport {
     fun enableNotify(characteristicUuid: String, serviceUuid: String? = null): Boolean {
         val peripheral = connectedPeripheral ?: return false
         val target = findCharacteristic(characteristicUuid, serviceUuid) ?: return false
+        if (!target.notifiable || pendingNotifyCharacteristic != null) return false
+        notifyTarget = target.characteristic
+        if (target.characteristic.isNotifying) return true
+        pendingNotifyCharacteristic = target.characteristic
         peripheral.setNotifyValue(true, forCharacteristic = target.characteristic)
         return true
     }
@@ -236,17 +249,19 @@ internal class IosBleTransport {
     ): Boolean {
         val peripheral = connectedPeripheral ?: return false
         val target = findCharacteristic(characteristicUuid, serviceUuid) ?: return false
+        if (!target.notifiable || pendingNotifyCharacteristic != null) return false
+        currentCoroutineContext().ensureActive()
+        val attempt = generation
+        notifyTarget = target.characteristic
         if (target.characteristic.isNotifying) return true
         return withTimeoutOrNull(timeoutMs) {
-            suspendCancellableCoroutine { cont ->
+            suspendCancellableCoroutine<Boolean> { cont ->
+                if (!cont.isActive) return@suspendCancellableCoroutine
                 pendingNotify = cont
                 pendingNotifyCharacteristic = target.characteristic
-                cont.invokeOnCancellation {
-                    if (pendingNotify === cont) { pendingNotify = null; pendingNotifyCharacteristic = null }
-                }
                 peripheral.setNotifyValue(true, forCharacteristic = target.characteristic)
             }
-        } ?: target.characteristic.isNotifying
+        } ?: (attempt == generation && target.characteristic.isNotifying)
     }
 
     suspend fun write(
@@ -260,6 +275,7 @@ internal class IosBleTransport {
         val peripheral = connectedPeripheral ?: return false
         val target = findCharacteristic(characteristicUuid, serviceUuid) ?: return false
         val attempt = generation
+        if (!target.writable) return false
         val useWithResponse = when {
             withResponse && target.supportsWriteWithResponse -> true
             !withResponse && target.supportsWriteWithoutResponse -> false
@@ -269,33 +285,42 @@ internal class IosBleTransport {
         // Vehicle and BMS firmware share a 20-byte ATT frame contract. Keep both write modes
         // on that boundary even when CoreBluetooth reports a larger negotiated MTU.
         val chunkLimit = (maxChunkBytes ?: 20).coerceIn(1, 20)
-        var offset = 0
-        while (offset < payload.size || (payload.isEmpty() && offset == 0)) {
-            val end = (offset + chunkLimit).coerceAtMost(payload.size)
-            val chunk = if (offset == 0 && end == payload.size) payload else payload.copyOfRange(offset, end)
-            val nsData = chunk.toNSData()
-            if (!useWithResponse) {
-                peripheral.writeValue(nsData, forCharacteristic = target.characteristic, type = writeType)
-            } else {
-                val ok = withTimeoutOrNull(timeoutMs) {
-                    suspendCancellableCoroutine { cont ->
-                        pendingWrite = cont
-                        pendingWriteCharacteristic = target.characteristic
-                        cont.invokeOnCancellation {
-                            if (pendingWrite === cont) { pendingWrite = null; pendingWriteCharacteristic = null }
+        return writeMutex.withLock {
+            // A timeout cancels the waiter, not the ATT operation. Keep its slot until the
+            // callback or disconnect, so a late response cannot acknowledge a later write.
+            if (useWithResponse && pendingWrite != null) return false
+            var offset = 0
+            do {
+                currentCoroutineContext().ensureActive()
+                if (attempt != generation) return false
+                val end = (offset + chunkLimit).coerceAtMost(payload.size)
+                val chunk = if (offset == 0 && end == payload.size) payload else payload.copyOfRange(offset, end)
+                val nsData = chunk.toNSData()
+                if (useWithResponse) {
+                    val ok = withTimeoutOrNull(timeoutMs) {
+                        suspendCancellableCoroutine<Boolean> { cont ->
+                            if (!cont.isActive) return@suspendCancellableCoroutine
+                            pendingWrite = cont
+                            pendingWriteCharacteristic = target.characteristic
+                            peripheral.writeValue(nsData, forCharacteristic = target.characteristic, type = writeType)
                         }
-                        peripheral.writeValue(nsData, forCharacteristic = target.characteristic, type = writeType)
                     }
-                } ?: false
-                if (!ok || attempt != generation) return false
-            }
-            if (payload.isEmpty()) break
-            offset = end
-            // Avoid interleaving vendor GATT operations: Android uses 60 ms for no-response
-            // writes and 20 ms for response writes as well.
-            delay(if (useWithResponse) 20L else 60L)
+                    if (ok != true || attempt != generation) return false
+                } else {
+                    if (!peripheral.canSendWriteWithoutResponse) {
+                        withTimeoutOrNull(timeoutMs) {
+                            while (attempt == generation && !peripheral.canSendWriteWithoutResponse) delay(10L)
+                        } ?: return false
+                        if (attempt != generation) return false
+                    }
+                    peripheral.writeValue(nsData, forCharacteristic = target.characteristic, type = writeType)
+                }
+                if (payload.isEmpty()) break
+                offset = end
+                delay(if (useWithResponse) 20L else 60L)
+            } while (offset < payload.size)
+            attempt == generation
         }
-        return true
     }
 
     fun maxWriteLength(withResponse: Boolean = false): Int {
@@ -318,6 +343,7 @@ internal class IosBleTransport {
         peripheralDelegate = null
         connectedPeripheral = null
         characteristics.clear()
+        notifyTarget = null
         onNotifyData = null
         onDisconnected = null
         pendingConnect = null
@@ -344,8 +370,10 @@ internal class IosBleTransport {
     fun close() {
         stopScan()
         disconnect()
-        pendingPowerOn?.complete(false)
+        discoveredPeripherals.clear()
+        val power = pendingPowerOn
         pendingPowerOn = null
+        power?.complete(false)
         disconnecting.values.toList().forEach { it.complete(Unit) }
         disconnecting.clear()
     }
@@ -496,6 +524,7 @@ internal class IosBleTransport {
             error: NSError?,
         ) {
             if (attempt != generation || connectedPeripheral !== peripheral || error != null) return
+            if (notifyTarget !== didUpdateValueForCharacteristic) return
             val data = didUpdateValueForCharacteristic.value ?: return
             val bytes = data.toByteArray()
             if (bytes.isNotEmpty()) {
@@ -510,10 +539,11 @@ internal class IosBleTransport {
             error: NSError?,
         ) {
             if (attempt != generation || pendingNotifyCharacteristic !== didUpdateNotificationStateForCharacteristic) return
-            val cont = pendingNotify ?: return
+            val enabled = error == null && didUpdateNotificationStateForCharacteristic.isNotifying
+            val cont = pendingNotify
             pendingNotify = null
             pendingNotifyCharacteristic = null
-            if (cont.isActive) cont.resume(error == null && didUpdateNotificationStateForCharacteristic.isNotifying)
+            if (cont?.isActive == true) cont.resume(enabled)
         }
 
         @ObjCSignatureOverride

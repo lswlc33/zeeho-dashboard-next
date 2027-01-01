@@ -1,4 +1,5 @@
-// Source checks and offline Kotlin name matching only: no Bluetooth, account, vehicle or iOS runtime.
+// Source checks and offline Kotlin name matching and synthetic BMS readings: no Bluetooth, account, vehicle or iOS runtime.
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -36,16 +37,36 @@ ordered(external, 'fun handleExternalForget(', 'val key = externalKey ?: return'
 assert.match(host, /!closed && sessionId == bleSessionId && repository[.]featureIdentityCurrent[(]identity[)]/);
 const guard = 'if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)';
 ordered(external, 'hit.await()', guard, 'ble.stopScan()', 'ble.connect(', 'onDisconnect =',
-  'if (activeBleSession(sessionId)) resetExternal()', guard, 'if (chars == null)', 'resetExternal("CONNECT_FAILED")',
-  'ble.enableNotifyAndWait(', guard, 'if (!notifyOk', 'delay(120L)', guard, 'telemetryDevice = device',
-  'sendExternalFrames(sessionId, protocol.initialFrames())', guard, 'externalWriteFlipped = true',
-  'sendExternalFrames(sessionId, protocol.initialFrames())', guard, 'externalPollJob = scope.launch',
-  'delay(1_000L)', 'if (!activeBleSession(sessionId)) break', 'sendExternalFrames(sessionId, pollFrames)');
+  'if (activeBleSession(sessionId)) resetExternal("CONNECT_FAILED")', guard, 'if (chars == null)', 'failure = "CONNECT_FAILED"',
+  'externalChannels(family, chars)', 'failure = startExternalChannel(', guard, 'if (failure.isEmpty())',
+  'externalPollJob = scope.launch', 'delay(1_000L)', 'if (!activeBleSession(sessionId)) break',
+  'resetExternal("DATA_TIMEOUT")', 'sendExternalFrames(sessionId, protocol.nextPollFrames())',
+  'ble.disconnect()', 'protocol.reset()', 'externalReadings = IosBmsReadings()', guard, 'resetExternal(failure)');
+const channel = section(host, 'fun startExternalChannel(', 'fun handleExternalDisconnect(');
+const active = 'if (!activeBleSession(sessionId)) return "STALE_RESULT"';
+ordered(channel, 'ble.enableNotifyAndWait(', active, 'if (!notifyOk', 'delay(120L)', active,
+  'connected = false, busy = true, connection = "WAITING_DATA"', 'protocol.initialFrames()',
+  'sendExternalFrames(sessionId, frames)', active, 'return "WRITE_FAILED"', 'delay(1_000L)', active,
+  'written && externalReadings.lastPrimaryAt > 0L', 'publishExternal(now)', 'return ""',
+  'return "DATA_TIMEOUT"', 'externalWriteWithResponse = !externalWriteWithResponse', 'flipped = true');
+assert.doesNotMatch(channel, /connected = true/);
 ordered(host, 'fun sendExternalFrames(', 'for (frame in frames)', 'if (!activeBleSession(sessionId)) return false',
-  'ble.write(', 'if (!ok || !activeBleSession(sessionId)) return false', 'delay(60L)', 'fun handleExternalNotify(', 'if (!activeBleSession(sessionId)');
+  'ble.write(', 'if (!ok || !activeBleSession(sessionId)) return false', 'fun handleExternalNotify(', 'if (!activeBleSession(sessionId)',
+  'externalReadings.accept(it, now)', 'fun publishExternal(', 'externalReadings.fresh(now)', 'connected = true');
+ordered(ble, 'writeMutex.withLock', 'if (useWithResponse && pendingWrite != null)', 'currentCoroutineContext().ensureActive()',
+  'if (attempt != generation) return false', 'peripheral.canSendWriteWithoutResponse', 'delay(if (useWithResponse) 20L else 60L)',
+  'if (notifyTarget !== didUpdateValueForCharacteristic) return');
+ordered(host, 'identity != externalIdentity', 'externalSession?.close()', 'val session = ensureExternalSession(identity)',
+  'if (route == "gauge")', 'session.externalFeed', 'externalSource.collect', 'it.copy(external = reading)');
+const gauge = section(host, 'fun handleGaugeConnect(', 'fun activeBleSession(');
+ordered(gauge, 'ble.enableNotifyAndWait(', guard, 'sendGaugeCommand(BLE1_AUTH', guard,
+  'sendGaugeCommand(BLE1_RESPONSE', guard, 'if (authStatus != 0L)', 'dashRequested = true',
+  'sendGaugeCommand(BLE1_VIRTUAL', guard, 'periodRequested = true', 'sendGaugeCommand(BLE1_PERIOD', guard,
+  'expireGaugeMetrics(', 'if (failedWrites || !hasGaugeReadings())', 'return DeviceHostResult("DEVICE_NOT_CONNECTED", false)',
+  'gaugeConnected = true', 'gaugeWatch = scope.launch', 'resetGaugeSession("disconnected", "telemetry_timeout")');
 const reset = section(host, 'fun resetExternal(', 'fun parseManufacturerIds(');
 ordered(reset, 'bleSessionId++', 'externalScanId++', 'externalPollJob?.cancel()', 'externalProtocol?.reset()',
-  'externalLastReading = ExternalBmsReading()', 'ble.stopScan()', 'ble.disconnect()', 'externalLookup?.complete(null)',
+  'externalReadings = IosBmsReadings()', 'ble.stopScan()', 'ble.disconnect()', 'externalLookup?.complete(null)',
   'DeviceExternalSnapshot(', 'remembered = snap.external.remembered');
 assert.doesNotMatch(reset, /telemetryDevice = snap|connected = true|snap[.]external[.]copy/);
 
@@ -76,6 +97,50 @@ const candidate = compileKotlinOffline({ sources: [], mainClass: 'CandidateKt', 
   '}',
 ].join('\n') } });
 try { candidate.run(); } finally { candidate.dispose(); }
+
+const common = new URL(platform.href.replace('/iosMain/', '/commonMain/'));
+const types = readFileSync(new URL('DeviceHostPort.kt', common), 'utf8');
+const samples = readFileSync(new URL('./coui-external-protocol-contract.kt', import.meta.url), 'utf8');
+const bms = compileKotlinOffline({
+  sources: [fileURLToPath(new URL('ExternalBmsProtocol.kt', common)), fileURLToPath(new URL('IosBmsReadings.kt', platform))],
+  mainClass: 'io.github.lswlc33.zeehocoui.platform.ReadingsKt',
+  generated: { 'Samples.kt': samples.replace('package io.github.lswlc33.zeehowebnext', 'package io.github.lswlc33.zeehocoui.platform')
+    .replace('fun main() {', 'fun runProtocolSamples() {')
+    .replaceAll('ExternalFamily', 'DeviceExternalFamily').replaceAll('ExternalDeviceIdentity', 'ExternalBmsIdentity')
+    .replaceAll('ExternalDeviceProtocol', 'ExternalBmsProtocol').replaceAll('ExternalReading', 'ExternalBmsReading')
+    .replaceAll('ExternalChargeState', 'ExternalBmsChargeState'),
+    'Readings.kt': [
+    'package io.github.lswlc33.zeehocoui.platform',
+    section(types, 'public enum class DeviceExternalFamily(', 'public data class DeviceExternalDevice('),
+    section(samples, 'private fun ByteArray.put16', 'private fun ByteArray.put32'),
+    section(samples, 'private fun jbd(', 'private fun jk('),
+    'fun main() {',
+    'runProtocolSamples()',
+    section(samples, 'val basic = ByteArray(25)', 'val jr ='),
+    section(samples, 'val cellData = ByteArray(4)', 'val cellsOnly ='),
+    'val supported = DeviceExternalFamily.entries.filter { it.supportsConnection }',
+    'check(supported.size == 9)',
+    'for (family in supported) {',
+    '  check(ExternalBmsIdentity.gattProfiles(family).isNotEmpty())',
+    '  check(ExternalBmsProtocol.forFamily(family, "123456") != null)',
+    '}',
+    'val j = checkNotNull(ExternalBmsProtocol.forFamily(DeviceExternalFamily.JBD))',
+    'val r = IosBmsReadings()',
+    'val cells = j.onNotification(jbd(4, cellData)).single()',
+    'r.accept(cells, 1000L); check(r.lastPrimaryAt == 0L)',
+    'val frame = jbd(3, basic)',
+    'check(j.onNotification(frame.copyOfRange(0, 7)).isEmpty())',
+    'r.accept(j.onNotification(frame.copyOfRange(7, frame.size)).single(), 2000L)',
+    'check(r.fresh(2000L).let { it.current == -1.0 && it.voltage == 64.0 && it.power == -64.0 })',
+    'r.accept(cells, 16000L); check(r.lastPrimaryAt == 2000L)',
+    'r.accept(ExternalBmsReading(voltage = 65.0, current = Double.NaN), 16500L)',
+    'check(r.fresh(16999L).current == -1.0)',
+    'check(r.fresh(17000L).let { it.voltage == 65.0 && it.current == null && it.power == null && it.deltaVoltage != null })',
+    'check(r.fresh(31500L) == ExternalBmsReading())',
+    '}',
+  ].join('\n') },
+});
+try { process.stdout.write(bms.run()); } finally { bms.dispose(); }
 
 // The central may report an old cancellation after an immediate retry for the same UUID.
 ordered(ble, 'suspend fun connect(', 'val attempt = generation', 'disconnecting[peripheral.identifier.UUIDString]',
