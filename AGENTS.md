@@ -95,7 +95,7 @@ node test/run-coui-runtime-regressions.mjs
 
 - 版本源为 `app-shell/gradle.properties` 的 `webnext.versionName` / `webnext.versionCode`。**Android 与 iOS 共用同一个版本号**：一次发布集只占一个构建号，任一平台预约后另一平台不得重复使用。
 - CI 分两条，**都不强制升号、随时可构建**；构建成功即把产物存档到本仓库 GitHub Releases：
-  - **预发布**：push `main` 自动触发（`Android APK · CI prerelease` / `iOS IPA · CI prerelease`），tag 形如 `<平台>-prerelease-v<版本>-build<构建号>-<短SHA>-<runId>-<attempt>`。它只代表编译与静态契约通过，**未经真机验证**，仅作构建存档，不对外分发、不得写入产物仓库；存档数量不设上限。
+  - **预发布**：push `main` 自动触发（`Android APK · CI prerelease` / `iOS IPA · CI prerelease`），tag 形如 `<平台>-prerelease-v<版本>-build<构建号>-<短SHA>-<runId>-<attempt>`。它只代表编译与静态契约通过，**未经真机验证**，仅作构建存档，不对外分发、不得写入产物仓库；自动预发布按平台只保留最新有效构建，手动构建、正式版、草稿和 Git 标签不参与滚动清理。
   - **正式版**：手动触发（`Android APK · Release` / `iOS IPA · Release`，`workflow_dispatch`），tag 形如 `<平台>-release-…`。它同样是存档，但可作为可分发来源与产物移交的输入。
 - 仅在用户明确提出发布新版本时升号：修复/界面完善升 patch，新能力升 minor，破坏兼容或重大架构变化升 major；低位到 99 按项目规则进位。源码提交、测试构建、文档修改和预发布构建都不单独升号；同一版本号的重复构建靠 `runId` / `runAttempt` 区分（仅预发布通道）。
 - 版本规划前必须核对线上发布清单与本机高水位，统一使用中立工具 `node tools/version.mjs plan|bump patch|minor|major`（`--published` 显式提供清单，缺清单即停止，不猜测、不绕过校验）。Android 的历史预约状态（`.state/android-release.json`）只作为输入之一，不再单独决定跨平台版本号。

@@ -1,0 +1,43 @@
+name: Retain latest CI prereleases
+
+on:
+  workflow_run:
+    workflows: ['Android APK · CI prerelease', 'iOS IPA · CI prerelease']
+    branches: [main]
+    types: [completed]
+  schedule:
+    - cron: '23 19 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply deletions (leave unchecked for a dry-run)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: prerelease-retention
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: >-
+      github.repository == 'lswlc33/zeeho-dashboard-next' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Reconcile both platforms (manual runs preview by default)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/cleanup-prereleases.mjs ${{ (github.event_name != 'workflow_dispatch' || inputs.apply) && '--apply' || '' }}
