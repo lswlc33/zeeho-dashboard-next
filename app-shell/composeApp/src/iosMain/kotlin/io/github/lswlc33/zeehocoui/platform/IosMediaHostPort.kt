@@ -2,6 +2,10 @@
 
 package io.github.lswlc33.zeehocoui.platform
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -11,10 +15,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitView
 import io.github.lswlc33.zeehocoui.data.*
@@ -169,6 +177,14 @@ public class IosMediaHostPort(
         val delegate = screenCast ?: return
         UIKitView(modifier = modifier, factory = { delegate.pickerView }, update = {})
     }
+
+    private class HeroPhoto(
+        val owner: AppFeatureIdentity, val source: String, val revision: Long,
+        val official: Boolean, val bitmap: ImageBitmap,
+    )
+    private var heroPhoto by mutableStateOf<HeroPhoto?>(null)
+    private var localPhotoRevision by mutableLongStateOf(0L)
+    private var artworkOwner by mutableStateOf<AppFeatureIdentity?>(null)
     private val mutable = MutableStateFlow(MediaHostSnapshot())
     override val snapshot: StateFlow<MediaHostSnapshot> = mutable.asStateFlow()
 
@@ -429,6 +445,7 @@ public class IosMediaHostPort(
         } else null
         mutable.update { old -> old.copy(home = home, homeImage = image, homeRevision = old.homeRevision + 1,
             artwork = artwork ?: old.artwork, artworkRevision = if (artwork != null) old.artworkRevision + 1 else old.artworkRevision) }
+        if (artwork != null) artworkOwner = identity
     }
 
     override suspend fun saveHomeAppearance(value: MediaHomeAppearance, image: MediaAsset?, remove: Boolean): Boolean = withContext(Dispatchers.Default) {
@@ -489,6 +506,7 @@ public class IosMediaHostPort(
             val url = localAssetUrl(vin, value.channel3d) ?: return false
             try {
                 iosWriteProtected(url, asset.bytes)
+                if (!value.channel3d) localPhotoRevision++
             } catch (_: Exception) {
                 return false
             }
@@ -1076,7 +1094,11 @@ public class IosMediaHostPort(
         onDoubleTap: (() -> Unit)?,
         fallback: @Composable (Modifier) -> Unit,
     ) {
-        RenderIosArtwork(identity, modifier, paintColorOverride = null, paintFinishOverride = null, onDoubleTap = onDoubleTap, fallback = fallback)
+        if (identity == null) {
+            fallback(modifier)
+            return
+        }
+        RenderIosArtwork(identity, modifier, paintColorOverride = null, paintFinishOverride = null, hero = true, onDoubleTap = onDoubleTap, fallback = fallback)
     }
 
     @Composable
@@ -1099,18 +1121,31 @@ public class IosMediaHostPort(
         RenderIosArtwork(identity, modifier, paintColorOverride, paintFinishOverride, fallback = fallback)
     }
 
+    private suspend fun loadPhoto(localPath: String?, url: String): ImageBitmap? = try {
+        val bytes = if (localPath != null) withContext(Dispatchers.Default) {
+            iosReadBounded(NSURL.fileURLWithPath(localPath, isDirectory = false), IMAGE_PICK_LIMIT)
+        } else client.get(url).readRawBytes().takeIf { it.size <= IMAGE_PICK_LIMIT }
+        bytes?.let { decodeImage(it) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
     @Composable
     private fun RenderIosArtwork(
         identity: AppFeatureIdentity?,
         modifier: Modifier,
         paintColorOverride: String?,
         paintFinishOverride: String?,
+        hero: Boolean = false,
         onDoubleTap: (() -> Unit)? = null,
         fallback: @Composable (Modifier) -> Unit,
     ) {
         val appState by repository.state.collectAsState()
         val appearance by snapshot.collectAsState()
         LaunchedEffect(identity) { loadAppearance(identity) }
+        if (hero && artworkOwner != identity) return
 
         val home = (appState.responses["vehicle_home"]?.data as? JsonObject)?.takeIf {
             val vin = it.text("vinNo").ifBlank { it.text("vin") }
@@ -1172,14 +1207,47 @@ public class IosMediaHostPort(
         }
 
         val localPicPath = if (localArtUrl != null && !art.channel3d) localArtUrl else null
+        if (hero && identity != null) {
+            val source = localPicPath ?: activePicUrl
+            val revision = if (localPicPath != null) localPhotoRevision else 0L
+            val official = art.source == "default"
+            val cached = heroPhoto?.takeIf {
+                it.owner == identity && (it.source == source || (official && it.official))
+            }
+            var failed by remember(identity, source, revision) { mutableStateOf(false) }
+            LaunchedEffect(identity, source, revision, official) {
+                if (source.isBlank() || (cached?.source == source && cached.revision == revision)) return@LaunchedEffect
+                val framed = loadPhoto(localPicPath, activePicUrl)?.let { frameHeroPhoto(it) }
+                currentCoroutineContext().ensureActive()
+                if (!repository.featureIdentityCurrent(identity)) return@LaunchedEffect
+                if (framed != null) heroPhoto = HeroPhoto(identity, source, revision, official, framed)
+                failed = framed == null
+            }
+            // Do not render a differently sized fallback while the first real photo is loading.
+            if (cached == null) {
+                val unavailable = source.isBlank() && !appState.busy &&
+                    (appState.responses["vehicle_home"] != null || appState.error.isNotBlank())
+                if (failed || unavailable) fallback(modifier)
+                return
+            }
+            val visible = remember(identity) { MutableTransitionState(false).apply { targetState = true } }
+            AnimatedVisibility(visibleState = visible, enter = fadeIn(tween(160))) {
+                Image(
+                    bitmap = cached.bitmap,
+                    contentDescription = art.name.ifBlank { appState.vehicle?.name },
+                    alignment = Alignment.BottomCenter,
+                    contentScale = ContentScale.Fit,
+                    modifier = modifier.padding(bottom = 2.dp).pointerInput(identity) {
+                        detectTapGestures(onDoubleTap = { doubleTap() })
+                    },
+                )
+            }
+            return
+        }
         if (localPicPath != null || activePicUrl.isNotBlank()) {
             var bitmap by remember(artIdentity) { mutableStateOf<ImageBitmap?>(null) }
             LaunchedEffect(artIdentity) {
-                bitmap = runCatching {
-                    val bytes = if (localPicPath != null) iosReadBounded(NSURL.fileURLWithPath(localPicPath, isDirectory = false), IMAGE_PICK_LIMIT)
-                    else client.get(activePicUrl).readRawBytes().takeIf { it.size <= IMAGE_PICK_LIMIT }
-                    bytes?.let { decodeImage(it) }
-                }.getOrNull()
+                bitmap = loadPhoto(localPicPath, activePicUrl)
             }
             val bmp = bitmap
             if (bmp != null) {
@@ -1195,6 +1263,47 @@ public class IosMediaHostPort(
             }
         }
         fallback(modifier)
+    }
+}
+
+// Match Android Hero framing before the first visible frame, not after the fade.
+private suspend fun frameHeroPhoto(source: ImageBitmap): ImageBitmap = withContext(Dispatchers.Default) {
+    val edge = maxOf(source.width, source.height)
+    val image = if (edge <= 1280) source else {
+        val w = (source.width * 1280L / edge).toInt().coerceAtLeast(1)
+        val h = (source.height * 1280L / edge).toInt().coerceAtLeast(1)
+        ImageBitmap(w, h).also {
+            Canvas(it).drawImageRect(source, dstSize = IntSize(w, h), paint = Paint())
+        }
+    }
+    val width = image.width
+    val height = image.height
+    val pixels = IntArray(width * height)
+    image.readPixels(pixels)
+    var left = width
+    var top = height
+    var right = -1
+    var bottom = -1
+    for (y in 0 until height) {
+        ensureActive()
+        for (x in 0 until width) {
+            if (pixels[y * width + x] ushr 24 < 24) continue
+            left = minOf(left, x)
+            top = minOf(top, y)
+            right = maxOf(right, x)
+            bottom = y
+        }
+    }
+    if (right < left) return@withContext image
+    val rim = (maxOf(width, height) / 100).coerceAtLeast(1)
+    left = (left - rim).coerceAtLeast(0)
+    top = (top - rim).coerceAtLeast(0)
+    right = (right + rim + 1).coerceAtMost(width)
+    bottom = (bottom + rim + 1).coerceAtMost(height)
+    if (left == 0 && top == 0 && right == width && bottom == height) return@withContext image
+    val size = IntSize(right - left, bottom - top)
+    ImageBitmap(size.width, size.height).also {
+        Canvas(it).drawImageRect(image, IntOffset(left, top), size, IntOffset.Zero, size, Paint())
     }
 }
 
