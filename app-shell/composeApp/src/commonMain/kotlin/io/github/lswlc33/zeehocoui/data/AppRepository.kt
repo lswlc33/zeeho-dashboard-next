@@ -437,7 +437,7 @@ public class AppRepository(
                     if (endpoint.id=="vehicle_home") reply.obj() else null,
                     if (endpoint.id=="battery_info") reply.obj() else null,
                     at.takeIf { endpoint.id=="vehicle_home" },at.takeIf { endpoint.id=="battery_info" }))
-                commitLocked(next)
+                publishObservationLocked(next)
             } else mutableState.value=next
         }
         reply
@@ -1092,6 +1092,12 @@ public class AppRepository(
         }
     }
 
+    /** These updates change only transient replies, status and history. Only history goes to disk. */
+    private suspend fun publishObservationLocked(next: AppState) {
+        if (next.history != state.value.history) return commitLocked(next)
+        mutableState.value = next
+    }
+
     /** Foreground status polling never reloads the garage or replaces successful unrelated responses. */
     public suspend fun refreshForeground() {
         ensureLoaded()
@@ -1138,7 +1144,7 @@ public class AppRepository(
                     }
                 }
                 val nextStatus = if (hasCore) status(responses, at) else before.status
-                commitLocked(before.copy(responses = responses, status = nextStatus, updatedAt = at,
+                publishObservationLocked(before.copy(responses = responses, status = nextStatus, updatedAt = at,
                     history = appendHistory(before, frame, home, battery, homeAt, batteryAt)))
             }
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -1332,7 +1338,7 @@ public class AppRepository(
                 val next = previous.copy(responses = responses,
                     status = status(responses, updatedAt), updatedAt = updatedAt,
                     history = appendHistory(previous, frame, reply.obj(), null, at, null))
-                commitLocked(next)
+                publishObservationLocked(next)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* A silent refresh never replaces a verified point or creates an error banner. */ }
@@ -1972,7 +1978,9 @@ public class AppRepository(
         s: AppState, f: Frame, home: JsonObject?, battery: JsonObject?, homeAt: Long?, batteryAt: Long?,
     ): List<AppHistorySample> {
         val now=platform.nowMillis()
-        val retained=s.history.filter { it.timeMs>=now-AppSnapshotCodec.RETENTION_MS && it.timeMs<=now+60_000 }
+        val retained = s.history.filterTo(ArrayList(s.history.size + 2)) {
+            it.timeMs >= now - AppSnapshotCodec.RETENTION_MS && it.timeMs <= now + 60_000
+        }
         val account=f.account ?: return retained; val vehicle=f.vehicle ?: return retained; val owner=f.owner ?: return retained
         val observations=linkedMapOf<Long,AppVehicleStatus>()
         fun observe(at: Long?, homeSource: JsonObject?, batterySource: JsonObject?) {
@@ -1986,11 +1994,20 @@ public class AppRepository(
             else AppHistorySample(account.id,owner.id,vehicle.vin,at,value.voltage,value.temperatureC,value.soc)
         }
         if (samples.isEmpty()) return retained
-        val merged=(retained+samples).groupBy { listOf(it.accountId,it.ownerAccountId,it.vin,it.timeMs.toString()) }.values.map { rows ->
-            val latest=rows.last()
-            latest.copy(voltage=rows.mapNotNull { it.voltage }.lastOrNull(),temperatureC=rows.mapNotNull { it.temperatureC }.lastOrNull(),soc=rows.mapNotNull { it.soc }.lastOrNull())
+        // Snapshots already enforce unique history keys. Only the two incoming readings can collide.
+        for (sample in samples) {
+            val index = retained.indexOfLast { it.timeMs == sample.timeMs && it.vin == sample.vin &&
+                it.accountId == sample.accountId && it.ownerAccountId == sample.ownerAccountId }
+            if (index < 0) {
+                retained.add(sample)
+                continue
+            }
+            val old = retained[index]
+            retained[index] = sample.copy(voltage = sample.voltage ?: old.voltage,
+                temperatureC = sample.temperatureC ?: old.temperatureC, soc = sample.soc ?: old.soc)
         }
-        return merged.sortedBy { it.timeMs }.takeLast(AppSnapshotCodec.MAX_HISTORY)
+        if ((1 until retained.size).any { retained[it - 1].timeMs > retained[it].timeMs }) retained.sortBy { it.timeMs }
+        return if (retained.size > AppSnapshotCodec.MAX_HISTORY) retained.takeLast(AppSnapshotCodec.MAX_HISTORY) else retained
     }
     private fun newId(): String {
         val id=platform.randomId().replace("-","")

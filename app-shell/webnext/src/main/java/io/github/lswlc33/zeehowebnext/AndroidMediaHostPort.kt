@@ -173,6 +173,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     private var projectionCollection: Job? = null
     private var wallpaperJobs: WallpaperTransferJobs? = null
     private var wallpaperTicket = ""
+    private var wallpaperReadVersion = 0L
     private var openingWallpaperWifiSettings = false
     private var wallpaperIdentity: AppFeatureIdentity? = null
     private var sharedViewerSession: CouiVehicleViewerSession? = null
@@ -907,6 +908,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         openingWallpaperWifiSettings = false
         val jobs = wallpaperJobs ?: return
         if (wallpaperIdentity?.let(::current) != true) return discardWallpaperPreparation()
+        wallpaperReadVersion++
         jobs.resumed()
         val status = json(JSONObject(jobs.poll(null, wallpaperTicket)))
         mutable.update { it.copy(wallpaper = status) }
@@ -918,9 +920,24 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     }
     override suspend fun wallpaper(identity:AppFeatureIdentity,action:String,spec:JsonObject,main:MediaAsset?,speed:MediaAsset?,manual:Boolean):Boolean {
         if(action=="cancel") { discardWallpaperPreparation();return true }
+        if (action == "poll") {
+            val jobs = wallpaperJobs ?: return false
+            val ticket = wallpaperTicket
+            if (wallpaperIdentity != identity || ticket.isEmpty()) return false
+            val version = ++wallpaperReadVersion
+            val (frame, status) = withContext(Dispatchers.IO) {
+                val captured = native(identity)
+                ensureActive()
+                captured to json(JSONObject(jobs.poll(null, ticket)))
+            }
+            if (wallpaperJobs !== jobs || wallpaperTicket != ticket || !current(identity) || NativeStore.receiptState(frame) != 1) return false
+            // A resume or control action may already have published a newer snapshot of this ticket.
+            if (version == wallpaperReadVersion) mutable.update { it.copy(wallpaper = status) }
+            return true
+        }
         check(current(identity));val frame=native(identity)
         // Never replace a lost or cancelled ticket with an empty job while awaiting a transfer.
-        if (action in setOf("poll", "confirm-preparation", "apply") &&
+        if (action in setOf("confirm-preparation", "apply") &&
             (wallpaperIdentity != identity || wallpaperJobs == null || wallpaperTicket.isEmpty())) return false
         if(wallpaperIdentity!=identity || wallpaperJobs==null) {
             wallpaperJobs?.close();wallpaperTicket="";wallpaperIdentity=identity
@@ -950,15 +967,23 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
             wallpaperTicket=jobs.begin(null,identity.vin,frame.vehicleEpoch,connectionSpec.toString());check(wallpaperTicket.isNotEmpty())
             withTimeout(16_000) { while(JSONObject(jobs.poll(null,wallpaperTicket)).optString("status")=="initializing") { check(current(identity));delay(60) } }
         }
-        if(action=="poll") { mutable.update { it.copy(wallpaper=json(JSONObject(jobs.poll(null,wallpaperTicket)))) };return true }
+        if (wallpaperJobs !== jobs || !current(identity)) return false
         val reply=when(action) {
             "prepare" -> {
                 fun png(asset:MediaAsset?)=asset?.let { "data:image/png;base64,"+android.util.Base64.encodeToString(it.bytes,android.util.Base64.NO_WRAP) }
-                jobs.prepareNative(wallpaperTicket,spec.toString(),png(main),png(speed))
+                val ticket = wallpaperTicket
+                val (mainPng, speedPng) = if (main == null && speed == null) null to null else withContext(Dispatchers.Default) {
+                    val encodedMain = png(main)
+                    ensureActive()
+                    encodedMain to png(speed)
+                }
+                if (wallpaperJobs !== jobs || wallpaperTicket != ticket || !current(identity) || NativeStore.receiptState(frame) != 1) return false
+                jobs.prepareNative(ticket, spec.toString(), mainPng, speedPng)
             }
             "connect","check","wifi-settings","confirm-preparation","download","apply" -> jobs.action(null,wallpaperTicket,action,manual)
             else -> return false
         }
+        wallpaperReadVersion++
         mutable.update { it.copy(wallpaper=json(JSONObject(jobs.poll(null,wallpaperTicket)))) }
         return JSONObject(reply).optBoolean("accepted") && current(identity)
     }

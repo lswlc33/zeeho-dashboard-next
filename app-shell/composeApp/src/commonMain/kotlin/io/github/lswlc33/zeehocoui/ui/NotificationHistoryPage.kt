@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,7 +38,12 @@ internal fun AndroidNotificationHistoryPage(state: AppState, onBack: () -> Unit,
     val session = rememberAndroidSystemSession("notification_history", state, feedback.snackbar)
     val (pulling, pullRefresh) = rememberCouiPullRefresh(session.busy) { session.refresh() }
     var selectedFilter by rememberSaveable { mutableStateOf(0) }
-    val projection = projectNotificationHistory(session.loaded, session.data)
+    val projection = remember(session, session.loaded, session.data) {
+        projectNotificationHistory(session.loaded, session.data)
+    }
+    val visible by remember(session, projection) {
+        derivedStateOf { filterNotificationHistoryEntries(projection.entries, persistent = selectedFilter == 1) }
+    }
     CouiPage(
         title = stringResource(Res.string.asp_cs_notify_history), modifier = modifier, onBack = onBack,
         snackbarHostState = feedback.snackbar, refreshing = pulling, onRefresh = pullRefresh,
@@ -66,7 +73,6 @@ internal fun AndroidNotificationHistoryPage(state: AppState, onBack: () -> Unit,
                 NotificationHistoryStateCard(stringResource(Res.string.asp_cs_notify_history_empty))
             }
             NotificationHistoryLoadState.Content -> {
-                val visible = filterNotificationHistoryEntries(projection.entries, persistent = selectedFilter == 1)
                 if (visible.isEmpty()) item("history_filtered_empty") {
                     NotificationHistoryStateCard(stringResource(Res.string.nh_history_filtered_empty))
                 }

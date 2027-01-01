@@ -14,7 +14,8 @@ private enum ScreenCastShared {
     private static let previewSeqKey = "zeehocoui.screen-cast.preview-seq.v1"
     private static let previewFileName = "screen-cast-preview.jpg"
     private static let logLock = NSLock()
-    private static var previewSeq: Int64 = 0
+    // A restarted extension must not reuse the frame number still decoding in the host.
+    private static var previewSeq = Int64.random(in: 0...(Int64.max / 2))
 
     static func log(_ event: String, count: Int? = nil) {
         guard let defaults else { return }

@@ -7,6 +7,41 @@ import kotlin.test.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppForegroundRefreshTest {
+    @Test fun sameTimeHistoryKeepsOtherOwnersAndMergesOnlyPresentFields() = runTest {
+        val p = SyntheticPlatform()
+        val wire = SyntheticTransport(p)
+        val sample = AppHistorySample(syntheticA.id, syntheticA.id, SYNTHETIC_VEHICLE, p.now, 71.0, 21.0, 50.0)
+        val other = sample.copy(ownerAccountId = syntheticB.id)
+        val earlier = sample.copy(timeMs = p.now - 5000)
+        val store = SyntheticStore(AppSnapshotCodec.encode(syntheticState().copy(history = listOf(other, sample, earlier))))
+        val repo = AppRepository(store, p, wire)
+        wire.handler = { request -> when (request.endpointId) {
+            "battery_info" -> AppReply(ok = true, code = "10000", receivedAt = p.now,
+                data = kotlinx.serialization.json.Json.parseToJsonElement("{\"soc\":42}"))
+            else -> wire.reply(request)
+        } }
+        repo.loadAndRefresh()
+        assertEquals(listOf(earlier, other, sample.copy(soc = 42.0)), repo.state.value.history)
+        assertEquals(repo.state.value.history, AppSnapshotCodec.decode(store.value!!).history)
+    }
+
+    @Test fun transientForegroundRepliesDoNotRewriteTheSnapshot() = runTest {
+        val p = SyntheticPlatform()
+        val wire = SyntheticTransport(p)
+        val store = SyntheticStore(AppSnapshotCodec.encode(syntheticState(false)))
+        val repo = AppRepository(store, p, wire)
+        repo.loadAndRefresh()
+        val writes = store.writes
+        p.now += 30_000
+        wire.handler = { request -> when (request.endpointId) {
+            "vehicle_home", "battery_info" -> AppReply(ok = false, code = "TIMEOUT")
+            else -> wire.reply(request)
+        } }
+        repo.refreshForeground()
+        assertEquals(p.now, repo.state.value.responses.getValue("tire_monitor").receivedAt)
+        assertEquals(writes, store.writes)
+    }
+
     @Test fun foregroundTickReadsOnlyLiveVehicleObservationsWithoutRecheckingGarage() = runTest {
         val p = SyntheticPlatform(); val wire = SyntheticTransport(p)
         val repo = AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState(false))), p, wire)
@@ -118,7 +153,11 @@ class AppForegroundRefreshTest {
             override fun dispatch(context: CoroutineContext, block: Runnable) { queue.addLast(block) }
         }
         val repo = AppRepository(store, p, SyntheticTransport(p), snapshotDispatcher = dispatcher)
-        repo.load(); val before = repo.state.value
+        val load = launch(start = CoroutineStart.UNDISPATCHED) { repo.load() }
+        queue.removeFirst().run()
+        load.join()
+        val before = repo.state.value
+        assertTrue(before.accountsLoaded)
         val change = launch { repo.setMapVisible(true) }; runCurrent()
         assertTrue(queue.isNotEmpty()); assertEquals(before, repo.state.value)
         change.cancel()

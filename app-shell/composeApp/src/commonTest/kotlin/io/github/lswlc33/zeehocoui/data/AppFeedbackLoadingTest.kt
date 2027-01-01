@@ -13,8 +13,10 @@ class AppFeedbackLoadingTest {
         val initial = syntheticState().copy(selectedVehicleAccountId = syntheticB.id)
         val repo = AppRepository(SyntheticStore(AppSnapshotCodec.encode(initial)), clock, wire)
         repo.load(); repo.refreshProfile("2026-12")
-        assertEquals(setOf("user_info", "account_uid_like", "integral_total", "signin_count", "vehicle_home", "service_recharge", "analyse"), wire.requests.map { it.endpointId }.toSet())
-        assertTrue(wire.requests.filter { it.endpointId in setOf("user_info", "account_uid_like", "integral_total", "signin_count") }.all { it.token == SYNTHETIC_TOKEN_A })
+        val viewerReads = setOf("user_info", "account_uid_like", "integral_total", "signin_count",
+            "user_growth_level", "user_growth_equity", "user_growth_statistic", "user_growth_badge_list")
+        assertEquals(viewerReads + setOf("vehicle_home", "service_recharge", "analyse"), wire.requests.map { it.endpointId }.toSet())
+        assertTrue(wire.requests.filter { it.endpointId in viewerReads }.all { it.token == SYNTHETIC_TOKEN_A })
         assertTrue(wire.requests.filter { it.endpointId in setOf("vehicle_home", "service_recharge", "analyse") }.all { it.token == SYNTHETIC_TOKEN_B })
         assertEquals(mapOf("vinNo" to SYNTHETIC_VEHICLE, "month" to "2026.12"), wire.requests.single { it.endpointId == "analyse" }.query)
         assertEquals(mapOf("vinNo" to SYNTHETIC_VEHICLE), wire.requests.single { it.endpointId == "service_recharge" }.query)

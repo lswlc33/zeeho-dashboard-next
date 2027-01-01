@@ -237,10 +237,26 @@ internal fun HomePage(
             catch (_: Exception) { /* Unavailable months remain missing, never fabricated zeroes. */ }
         }
     }
-    val rideSamples = homeRideRequiredMonths(rideToday).flatMap { month ->
-        val rows = state.responses[homeRideMonthResponseKey(month)]?.takeIf { it.ok }?.obj()?.get("rideRecordList") as? JsonArray
-        rows.orEmpty().filterIsInstance<JsonObject>().map { row ->
-            HomeRideDay(row.text("date"), row.number("rideMileage"))
+    val rideDays = if (readOnlyPreview) {
+        remember(rideToday) {
+            val mileage = listOf(4, 9, 7, 0, 11, 14, 19)
+            homeRideDays(emptyList(), rideToday).mapIndexed { index, day ->
+                day.copy(mileageKm = mileage[index].toDouble())
+            }
+        }
+    } else {
+        val monthKeys = remember(rideToday) {
+            homeRideRequiredMonths(rideToday).map { month -> homeRideMonthResponseKey(month) }
+        }
+        val replies = monthKeys.map { state.responses[it] }
+        remember(parkingIdentity, rideToday, replies) {
+            val samples = replies.flatMap { reply ->
+                val rows = reply?.takeIf { it.ok }?.obj()?.get("rideRecordList") as? JsonArray
+                rows.orEmpty().filterIsInstance<JsonObject>().map { row ->
+                    HomeRideDay(row.text("date"), row.number("rideMileage"))
+                }
+            }
+            homeRideDays(samples, rideToday)
         }
     }
     // A battery update must never renew the clock of the home/lock reply, or vice versa.
@@ -285,9 +301,7 @@ internal fun HomePage(
         monthMileageKm = if (readOnlyPreview) 186.5 else home?.number("rideMileageMonth", "monthMile", "monthKm"),
         monthRideMinutes = if (readOnlyPreview) 426.0 else home?.number("ridingTimeMonthUnitMinute", "monthMinutes", "rideMinutes") ?: ride?.number("ridingTimeMonthUnitMinute"),
         averageSpeed = if (readOnlyPreview) 26.3 else home?.number("avgVelocityMonth", "avgSpeed"),
-        rideDays = if (readOnlyPreview) homeRideDays(emptyList(), rideToday).mapIndexed { index, day ->
-            day.copy(mileageKm = listOf(4, 9, 7, 0, 11, 14, 19)[index].toDouble())
-        } else homeRideDays(rideSamples, rideToday),
+        rideDays = rideDays,
     )
     val tireReply = state.responses["tire_monitor"]
     val tires = remember(parkingIdentity, tireReply, nowMs, readOnlyPreview) {

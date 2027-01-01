@@ -37,7 +37,7 @@ public final class ScreenCastBridge: NSObject {
     private let heartbeatKey = "zeehocoui.screen-cast.heartbeat.v1"
     private let commandKey = "zeehocoui.screen-cast.command.v1"
     private let previewSeqKey = "zeehocoui.screen-cast.preview-seq.v1"
-    private let previewFileName = "screen-cast-preview.jpg"
+    private static let previewFileName = "screen-cast-preview.jpg"
     private let extensionIdentifierKey = "ZeehoScreenCastExtensionBundleIdentifier"
     private let targetOverride: String?
     private var previousHeartbeat: Double?
@@ -93,7 +93,7 @@ public final class ScreenCastBridge: NSObject {
         status() == .active && displayedSequence > 0
     }
 
-    fileprivate func previewFileURL() -> URL? {
+    fileprivate static func previewFileURL() -> URL? {
         let resolution = AppGroup.resolve()
         guard resolution.available,
               let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: resolution.identifier) else { return nil }
@@ -327,6 +327,8 @@ private final class ScreenCastPreviewView: UIView {
     private weak var bridge: ScreenCastBridge?
     private let imageView = UIImageView()
     private var timer: Timer?
+    private var loadingFrame = false
+    private var generation: UInt64 = 0
 
     init(bridge: ScreenCastBridge) {
         self.bridge = bridge
@@ -373,6 +375,7 @@ private final class ScreenCastPreviewView: UIView {
     }
 
     private func clearFrame() {
+        generation &+= 1
         imageView.image = nil
         bridge?.displayedSequence = 0
     }
@@ -381,11 +384,28 @@ private final class ScreenCastPreviewView: UIView {
         guard let bridge, bridge.status() == .active else { return clearFrame() }
         let seq = bridge.previewSequence()
         guard seq > 0 else { return clearFrame() }
-        guard seq != bridge.displayedSequence else { return }
-        guard let url = bridge.previewFileURL(), let data = try? Data(contentsOf: url),
-              let image = UIImage(data: data) else { return clearFrame() }
-        imageView.image = image
-        bridge.displayedSequence = seq
+        guard !loadingFrame, seq != bridge.displayedSequence else { return }
+        loadingFrame = true
+        let ticket = generation
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let image = autoreleasepool { () -> UIImage? in
+                guard let url = ScreenCastBridge.previewFileURL(), let data = try? Data(contentsOf: url),
+                      let frame = UIImage(data: data) else { return nil }
+                return frame.preparingForDisplay() ?? frame
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.loadingFrame = false
+                guard self.window != nil, self.generation == ticket else { return }
+                guard let bridge = self.bridge, bridge.status() == .active else { return self.clearFrame() }
+                let latest = bridge.previewSequence()
+                guard latest > 0 else { return self.clearFrame() }
+                guard latest == seq else { return }
+                guard let image else { return self.clearFrame() }
+                self.imageView.image = image
+                bridge.displayedSequence = seq
+            }
+        }
     }
 
     deinit {
