@@ -39,7 +39,10 @@ internal data class DeviceFirmwareMetadata(
     val instrumentPackages: List<AndroidDeviceFirmwarePackage>,
     val contentFailed: Boolean,
     val officialPackages: List<AndroidDeviceFirmwarePackage>,
-)
+) {
+    fun confirmedBy(code: String?): Boolean = !infoFailed && !contentFailed &&
+        (code == "DEVICE_FIRMWARE_AVAILABLE" || code == "DEVICE_FIRMWARE_CURRENT")
+}
 
 internal class DeviceFirmwareCheck(
     private val active: () -> Boolean,
@@ -53,6 +56,7 @@ internal class DeviceFirmwareCheck(
 
     suspend fun check() {
         if (busy || !active()) return
+        busy = true
         var code: String? = null
         try {
             val replies = coroutineScope {
@@ -86,6 +90,9 @@ internal class DeviceFirmwareCheck(
                     else -> "DEVICE_FIRMWARE_UNKNOWN"
                 }
             }
+        } catch (_: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            code = "DEVICE_FIRMWARE_FAILED"
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             val failureCode = (failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED"
@@ -111,14 +118,16 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
     val handle = LocalAndroidDeviceCloud.current
     val model = androidDeviceMeterModel(state)
     val owned = androidDeviceOwnedMeter(state)
-    var result by remember(handle, model) { mutableStateOf<String?>(null) }
+    val currentModel by rememberUpdatedState(model)
+    val center = LocalFirmwareCenter.current
+    val cachedOfficial = center?.lastOfficial?.takeIf { it.first == handle?.identity }?.second?.takeIf { it.model == model }
+    var result by remember(handle, model) { mutableStateOf(cachedOfficial?.result) }
     val firmwareCheck = remember(handle, model) {
         DeviceFirmwareCheck({ handle?.active() == true }, { endpoint, params ->
             checkNotNull(handle).read(endpoint, params)
         }, { result = it })
     }
     val files = LocalFirmwareFiles.current
-    val center = LocalFirmwareCenter.current
     val media = LocalMediaHostPort.current
     val client = remember(media) { media.createFirmwareClient() }
     DisposableEffect(client) { onDispose { client?.close() } }
@@ -127,7 +136,8 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
     var selected by remember { mutableStateOf(stockFeedUrl) }
     val source = sources.firstOrNull { it.url == selected }
     val tab = source?.url ?: stockFeedUrl
-    var refreshing by remember { mutableStateOf(false) }
+    var refreshing by remember(handle, model) { mutableStateOf(false) }
+    var starting by remember(center, handle?.identity, model) { mutableStateOf(true) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     var downloading by remember { mutableStateOf<AndroidDeviceFirmwarePackage?>(null) }
     var downloadTab by remember { mutableStateOf("") }
@@ -135,17 +145,28 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
     val progressFlow = remember { MutableStateFlow(FirmwareDownloadProgress()) }
     val progress by progressFlow.collectAsState()
 
-    fun check() {
+    fun startCheck(automatic: Boolean) {
         if (refreshing || downloading != null) return
+        val readOfficial = handle != null && (!automatic || cachedOfficial == null)
+        val urls = (listOf(stockFeedUrl) + sources.map { it.url }).filter { url ->
+            !automatic || center?.feeds?.get(model to url) == null
+        }
+        if (!readOfficial && (urls.isEmpty() || client == null)) return
         refreshing = true
         scope.launch {
             try {
                 coroutineScope {
-                    if (handle != null) launch {
+                    if (handle != null && readOfficial) launch official@ {
+                        result = null
                         firmwareCheck.check()
-                        if (handle.active()) firmwareCheck.metadata?.let { center?.lastOfficial = handle.identity to it }
+                        val code = result ?: return@official
+                        if (!handle.active() || currentModel != model) return@official
+                        val metadata = firmwareCheck.metadata
+                        if (metadata != null && metadata.confirmedBy(code)) {
+                            center?.lastOfficial = handle.identity to OfficialFirmware(model, metadata, code)
+                        } else center?.lastOfficial = null
                     }
-                    if (client != null && center != null) for (url in listOf(stockFeedUrl) + sources.map { it.url }) launch {
+                    if (client != null && center != null) for (url in urls) launch {
                         val feed = try { client.readFirmwareFeed(url, model) }
                         catch (_: TimeoutCancellationException) { null }
                         catch (cancelled: CancellationException) { throw cancelled }
@@ -157,8 +178,11 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
         }
     }
 
-    LaunchedEffect(center, model) {
-        if (center?.checkedModels?.add(model) == true) check()
+    fun check() = startCheck(automatic = false)
+
+    LaunchedEffect(center, handle?.identity, model) {
+        startCheck(automatic = true)
+        starting = false
     }
 
     fun download(pkg: AndroidDeviceFirmwarePackage, label: String) {
@@ -220,9 +244,10 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
     }
 
     // Keep the last complete set visible until both metadata and feed reads finish.
-    val feeds = if (refreshing) remember { center?.feeds?.toMap() } else center?.feeds
-    val latestMetadata = firmwareCheck.metadata ?: center?.lastOfficial?.takeIf { it.first == handle?.identity }?.second
-    val metadata = if (refreshing) remember { latestMetadata } else latestMetadata
+    val feeds = if (refreshing) remember(center, model) { center?.feeds?.toMap() } else center?.feeds
+    val latestMetadata = firmwareCheck.metadata ?: cachedOfficial?.metadata
+    val metadata = if (refreshing) remember(handle, model) { latestMetadata } else latestMetadata
+    val officialFailed = source == null && !refreshing && result != null && metadata?.confirmedBy(result) != true
     val installed = metadata?.info?.text("softwareVersion", "currentVersion").orEmpty()
     val stock = feeds?.get(model to stockFeedUrl)
     val feed = feeds?.get(model to tab)
@@ -252,11 +277,21 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
                 onTabSelected = { selected = sources.getOrNull(it - 1)?.url ?: stockFeedUrl },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).searchFocusFlashOverlay(flashAlpha, highlightColor, 14.dp))
         }
-        if (!checked && (refreshing || center?.checkedModels?.contains(model) == false)) {
+        if (!checked && (refreshing || starting)) {
             item("firmware_loading") { LoadingPlaceholder(height = 200.dp) }
             return@CouiPage
         }
-        if (packages.isEmpty()) item("firmware_empty") {
+        if (officialFailed) item("firmware_official_retry") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item { BasicComponent(title = stringResource(Res.string.ota_official),
+                        summary = stringResource(Res.string.device_acceptance_fwc_failed),
+                        endActions = { Text(stringResource(Res.string.device_acceptance_cext_retry_short)) },
+                        enabled = downloading == null, onClick = ::check) }
+                }
+            }
+        }
+        if (!officialFailed && packages.isEmpty()) item("firmware_empty") {
             val text = when {
                 model.isBlank() -> Res.string.device_acceptance_fwc_no_vehicle
                 !checked -> Res.string.device_parity_firmware_unchecked

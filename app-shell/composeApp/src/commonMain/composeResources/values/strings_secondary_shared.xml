@@ -14,6 +14,8 @@
     <string name="secondary_home_settings_account_name">Account name</string>
     <string name="secondary_home_settings_login_state">Login state</string>
     <string name="secondary_home_settings_logged_in">Signed in</string>
+    <string name="secondary_home_settings_invalid_list">Invalid vehicle list. Try again.</string>
+    <string name="secondary_home_partial_data">Some vehicle data could not be updated. The last successful reading for the affected data was at %1$s.</string>
     <string name="secondary_home_settings_vehicles">Vehicles</string>
     <string name="secondary_home_settings_vehicle_count">%1$d</string>
     <string name="secondary_coui_login_credential">Login credential</string>

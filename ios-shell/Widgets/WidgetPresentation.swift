@@ -109,33 +109,24 @@ struct WidgetVehiclePresentation {
     let snapshot: SystemSnapshot?
     let date: Date
     var requiresRefresh = false
-    // 保持实况已有接口；桌面用每个字段自己的观测时间判断。
-    var keepsLastKnown = false
-    var freshWindow = SystemSnapshotFreshness.vehicleMaxAgeSeconds
+    private static let freshWindow = WidgetRefreshPolicy.displayMaxAgeSeconds
     var vehicle: SystemVehicleSnapshot? { snapshot?.vehicle }
     var name: String { vehicle?.name ?? WidgetStrings.vehicle }
     var ownerID: String { snapshot?.owner.ownerIdentifierString ?? "" }
     var isStale: Bool {
-        guard let snapshot = snapshot else { return false }
-        if requiresRefresh { return true }
-        guard let vehicle = vehicle else { return snapshot.isStale(at: date) }
-        if freshWindow > SystemSnapshotFreshness.vehicleMaxAgeSeconds {
-            return !SystemSnapshotFreshness.isFresh(updatedAt, at: date, maxAgeSeconds: freshWindow)
-        }
-        if snapshot.isStale(at: date) { return true }
-        return (vehicle.socPercent != nil && vehicle.visibleSOCPercent(at: date) == nil)
-            || (vehicle.charging != nil && vehicle.visibleCharging(at: date) == nil)
-            || (vehicle.chargeProgressPercent != nil && vehicle.visibleChargeProgress(at: date) == nil)
+        snapshot != nil && (requiresRefresh || !SystemSnapshotFreshness.isFresh(updatedAt, at: date,
+            maxAgeSeconds: Self.freshWindow))
     }
-    var soc: Double? { keepsLastKnown ? vehicle?.socPercent : (isStale ? nil : vehicle?.visibleSOCPercent(at: date)) }
-    var charging: Bool? { keepsLastKnown ? vehicle?.charging : (isStale ? nil : vehicle?.visibleCharging(at: date)) }
+    // 整体更新时间只用来标注；新充电状态不能延长旧电量的有效期，反之亦然。
+    var soc: Double? { vehicle?.visibleSOCPercent(at: date, maxAgeSeconds: Self.freshWindow) }
+    var charging: Bool? { vehicle?.visibleCharging(at: date, maxAgeSeconds: Self.freshWindow) }
     var chargeProgress: Double? {
         guard charging == true else { return nil }
-        return keepsLastKnown ? vehicle?.chargeProgressPercent : vehicle?.visibleChargeProgress(at: date)
+        return vehicle?.visibleChargeProgress(at: date, maxAgeSeconds: Self.freshWindow)
     }
     var updatedAt: Int64? { snapshot.flatMap { SystemActivityPolicy.widgetSourceAt($0, at: date) } }
     /// 续航与电量都经过同一帧的新鲜度过滤；未知值保持可读占位，不降级为 0。
-    var rangeKm: Double? { vehicle?.visibleRange(at: date) }
+    var rangeKm: Double? { vehicle?.visibleRange(at: date, maxAgeSeconds: Self.freshWindow) }
     var rangeLabel: String { rangeKm.map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing }
     var socLabel: String { WidgetValueText.percent(soc) }
 }

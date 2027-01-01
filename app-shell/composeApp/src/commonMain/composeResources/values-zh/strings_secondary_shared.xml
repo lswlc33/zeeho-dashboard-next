@@ -14,6 +14,8 @@
     <string name="secondary_home_settings_account_name">账号名</string>
     <string name="secondary_home_settings_login_state">登录状态</string>
     <string name="secondary_home_settings_logged_in">已登录</string>
+    <string name="secondary_home_settings_invalid_list">车辆列表数据无效，请重试。</string>
+    <string name="secondary_home_partial_data">部分车辆数据未更新。未更新的数据上次读取成功时间：%1$s。</string>
     <string name="secondary_home_settings_vehicles">车辆</string>
     <string name="secondary_home_settings_vehicle_count">%1$d 台</string>
     <string name="secondary_coui_login_credential">登录凭据</string>

@@ -47,6 +47,33 @@ final class SystemSurfaceModelTests: XCTestCase {
         XCTAssertNil(value.vehicle?.visibleSOCPercent(at: now))
         XCTAssertEqual(SystemActivityPolicy.widgetSourceAt(value, at: now), timestamp - 181_000)
     }
+    func testWidgetTodayMileageEndsAtBeijingMidnightBeforeSampleExpiry() {
+        // 2026-12-31 23:59 +08:00 → 2027-01-01 00:00 +08:00。
+        let midnightMs: Int64 = 1_798_732_800_000
+        let midnight = Date(timeIntervalSince1970: Double(midnightMs) / 1000)
+        let before = midnightMs - 60_000
+        let vehicle = SystemVehicleSnapshot(updatedAt: before, todayMileKm: 18, totalMileKm: 300, statsUpdatedAt: before)
+        XCTAssertEqual(vehicle.todayMileDay?.end, midnight)
+        XCTAssertEqual(vehicle.visibleTodayMile(at: midnight.addingTimeInterval(-1), maxAgeSeconds: 2700), 18)
+        XCTAssertNil(vehicle.visibleTodayMile(at: midnight, maxAgeSeconds: 2700))
+        XCTAssertNil(vehicle.visibleTodayMile(at: midnight.addingTimeInterval(60), maxAgeSeconds: 2700))
+        XCTAssertEqual(vehicle.visibleTotalMile(at: midnight), 300)
+        let next = SystemVehicleSnapshot(updatedAt: midnightMs, todayMileKm: 0, statsUpdatedAt: midnightMs)
+        XCTAssertEqual(next.visibleTodayMile(at: midnight, maxAgeSeconds: 2700), 0)
+        XCTAssertNil(next.visibleTodayMile(at: midnight.addingTimeInterval(2700), maxAgeSeconds: 2700))
+    }
+    func testWidgetCoreReadingsExpireIndependentlyAtDisplayDeadline() {
+        let window: Double = 45 * 60
+        let vehicle = SystemVehicleSnapshot(socPercent: 70, socUpdatedAt: timestamp - 2_700_000,
+            charging: true, chargingUpdatedAt: timestamp - 2_699_000, updatedAt: timestamp,
+            rangeKm: 40, statsUpdatedAt: timestamp - 2_699_000)
+        XCTAssertNil(vehicle.visibleSOCPercent(at: now, maxAgeSeconds: window))
+        XCTAssertEqual(vehicle.visibleCharging(at: now, maxAgeSeconds: window), true)
+        XCTAssertEqual(vehicle.visibleRange(at: now, maxAgeSeconds: window), 40)
+        let deadline = now.addingTimeInterval(1)
+        XCTAssertNil(vehicle.visibleCharging(at: deadline, maxAgeSeconds: window))
+        XCTAssertNil(vehicle.visibleRange(at: deadline, maxAgeSeconds: window))
+    }
     func testSettingsRejectDuplicatesAndKeepHiddenSlots() throws {
         let good = SystemWidgetSettings(accountHash: owner.accountHash!, stats: [.voltage, .range], statsHidden: true)
         XCTAssertEqual(try good.validated().stats, [.voltage, .range])

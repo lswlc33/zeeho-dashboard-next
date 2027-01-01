@@ -227,10 +227,10 @@ public enum WidgetCredentialStore {
             guard readUnlocked(at: Date()) == credential,
                   let owner = try SystemSnapshotStore.currentOwner(), owner == snapshot.owner,
                   owner.ownerIdentifierString == credential.ownerID else { return false }
-            guard !Task.isCancelled, WidgetFetchCache.write(snapshot) else { return false }
+            guard !Task.isCancelled, vehicle.coreOnly || WidgetFetchCache.write(snapshot) else { return false }
             // Owner revocation can run independently of this lock; remove any late write.
             guard (try SystemSnapshotStore.currentOwner()) == owner else {
-                _ = WidgetFetchCache.clear()
+                if !vehicle.coreOnly { _ = WidgetFetchCache.clear() }
                 return false
             }
             // 撤权不能插入缓存提交与历史追加之间。

@@ -91,8 +91,8 @@ private fun createMainViewController(
         }
         val profilePort = remember(repository, client) { IosProfileHostPort(repository, client) }
         val carPlayBridge = remember(carPlay) { carPlay?.let { IosNativeCarPlayBridge(it) } }
-        val mediaPort = remember(repository, client, screenCast, carPlayBridge) {
-            IosMediaHostPort(repository, client, { controller }, screenCast, carPlayBridge)
+        val mediaPort = remember(repository, client, screenCast, carPlayBridge, meterApps) {
+            IosMediaHostPort(repository, client, { controller }, screenCast, carPlayBridge).also { it.wallpaperWifi = meterApps }
         }
         val projectionHost = remember(mediaPort, carPlayBridge) {
             MediaProjectionHostAdapter(mediaPort, carPlayBridge ?: io.github.lswlc33.zeehocoui.platform.NoIosCarPlayBridge)

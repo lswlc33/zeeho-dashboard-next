@@ -368,11 +368,10 @@ abstract class BaseWidget extends AppWidgetProvider {
                 rv.setViewVisibility(R.id.w_seat, st.isEmpty() ? View.GONE : View.VISIBLE);
             }
             if (has(size, R.id.w_online)) {
-                boolean online = s.online != 0;
-                text(rv, size, R.id.w_online, c.getString(online
-                    ? R.string.widget_online : R.string.widget_offline), t.muted);
+                int label = onlineLabel(s, hasData);
+                text(rv, size, R.id.w_online, c.getString(label), t.muted);
                 rv.setViewVisibility(R.id.w_online_dot,
-                    hasData && s.online == 1 ? View.VISIBLE : View.GONE);
+                    label == R.string.widget_online ? View.VISIBLE : View.GONE);
             }
         }
 
@@ -746,8 +745,7 @@ abstract class BaseWidget extends AppWidgetProvider {
                 .format(new java.util.Date(s.updatedAt)), "");
         }
         if (f == WidgetStats.ONLINE) {
-            if (!hasData || s.online < 0) return new StatCell("", "—", "");
-            return new StatCell("", s.online == 0 ? c.getString(R.string.widget_offline) : c.getString(R.string.widget_online), "");
+            return new StatCell("", c.getString(onlineLabel(s, hasData)), "");
         }
         return new StatCell("", "—", "");
     }
@@ -1004,6 +1002,13 @@ abstract class BaseWidget extends AppWidgetProvider {
 
     // ---------------- 文案组装 ----------------
 
+    private static int onlineLabel(NativeStore.Status s, boolean hasData) {
+        if (!hasData) return R.string.widget_state_unknown;
+        if (s.online == 1) return R.string.widget_online;
+        if (s.online == 0) return R.string.widget_offline;
+        return R.string.widget_state_unknown;
+    }
+
     private static String state(Context c, NativeStore.Status s, boolean hasData, boolean authFailed) {
         // 登录态失效时先说实话：否则微件会一直停在"未充电/已锁车"这种看起来正常的状态。
         if (authFailed) return c.getString(R.string.widget_auth_failed);
@@ -1127,30 +1132,21 @@ abstract class BaseWidget extends AppWidgetProvider {
         return Integer.parseInt(value.substring(0, 2)) < 24 ? value : "";
     }
 
-    /** 1×1/2×2 空间小，只给短时间；4×2/4×4 可以带"可能已过期"提示。 */
-    private static String updated(Context c, NativeStore.Status s, boolean compact, long now) {
+    /** 1×1/2×2 只给短时间；大组件超过 30 分钟附带过期提示。 */
+    private static String updatedForMode(Context c, NativeStore.Status s, int mode, boolean compact, long now) {
         if (s.updatedAt <= 0) return "";
         long age = now - s.updatedAt;
         if (age > 30 * 60_000L) {
             String stamp = new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(s.updatedAt));
             return compact ? stamp : c.getString(R.string.widget_updated_stale, stamp);
         }
-        return c.getString(R.string.widget_updated,
-            new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(s.updatedAt)));
-    }
-
-    /**
-     * 按用户设置的方式显示「更新于」：0 相对时间（默认）、1 绝对时间（HH:mm）。
-     * 超过 30 分钟的仍退回「具体时刻」——那时候「38 分钟前」不如直接看几点。
-     */
-    private static String updatedForMode(Context c, NativeStore.Status s, int mode, boolean compact, long now) {
-        if (s.updatedAt <= 0) return "";
-        if (now - s.updatedAt > 30 * 60_000L) return updated(c, s, compact, now);
-        if (mode == 1) {
+        if (mode == 1 || age < 0) {
             String stamp = new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(s.updatedAt));
             return compact ? stamp : c.getString(R.string.widget_updated, stamp);
         }
-        return updated(c, s, compact, now);
+        int minutes = (int) (age / 60_000L);
+        if (minutes == 0) return c.getString(R.string.home_charge_just_now);
+        return c.getResources().getQuantityString(R.plurals.home_charge_minutes_ago, minutes, minutes);
     }
 
     static PendingIntent openApp(Context c) {

@@ -114,6 +114,8 @@ public data class AppControlResult(
     val accepted: Boolean = false, val readback: AppReply? = null, val error: String = "",
 )
 
+public enum class AccountFailure { Network, InvalidData, Service, AuthExpired }
+
 public data class AppState(
     val accounts: List<AppAccount> = emptyList(), val currentAccountId: String = "",
     val vehicles: List<AppVehicle> = emptyList(), val selectedVin: String = "",
@@ -123,6 +125,9 @@ public data class AppState(
     val mapVisible: Boolean = false, val failedAccountIds: Set<String> = emptySet(),
     val vehicleListRefreshing: Boolean = false, val status: AppVehicleStatus? = null,
     val history: List<AppHistorySample> = emptyList(), val control: AppControlResult? = null,
+    /** Session-only evidence; failedAccountIds still gates unverified garage memberships. */
+    val accountFailures: Map<String, AccountFailure> = emptyMap(),
+    val accountRefreshPending: Boolean = false,
 ) {
     val account: AppAccount? get() = accounts.firstOrNull { it.id == currentAccountId }
     /** Never borrow a same-VIN membership from a different owner. */

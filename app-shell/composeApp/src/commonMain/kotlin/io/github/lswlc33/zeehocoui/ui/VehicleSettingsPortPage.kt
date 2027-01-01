@@ -30,6 +30,7 @@ import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.compose.resources.stringResource
@@ -105,7 +106,8 @@ fun VehicleSettingsPage(
     val parentScope = rememberCoroutineScope()
     val scope = remember(port, identity, model, pageActive) { CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job])) }
     DisposableEffect(scope) { onDispose { scope.cancel() } }
-    val snackbar = remember { SnackbarHostState() }
+    val snackbar = remember(scope) { SnackbarHostState() }
+    val feedback = remember(scope) { VehicleSettingsFeedback() }
     var searching by rememberSaveable(identity) { mutableStateOf(false) }
     var query by rememberSaveable(identity) { mutableStateOf("") }
     var searchFocus by remember(identity, initialSearchFocus) { mutableStateOf(initialSearchFocus) }
@@ -119,7 +121,6 @@ fun VehicleSettingsPage(
     }
     var loading by remember(port, identity, model) { mutableStateOf(false) }
     var writingKeys by remember(port, identity, model) { mutableStateOf<Set<String>>(emptySet()) }
-    var status by remember(port, identity, model) { mutableStateOf("") }
     var reload by remember(port, identity, model) { mutableStateOf(0) }
     var showUnavailable by remember(port) { mutableStateOf(false) }
     var pending by remember(port, identity, model) { mutableStateOf<PendingVehicleWrite?>(null) }
@@ -198,7 +199,7 @@ fun VehicleSettingsPage(
                 platformSnapshotLoaded = true
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (port.state.value.identity == identity) status = latestText(VehicleSettingsText.cv_read_error, emptyList()) }
+        catch (_: Exception) { if (port.state.value.identity == identity) feedback.post(latestText(VehicleSettingsText.cv_read_error, emptyList())) }
     }
     LaunchedEffect(platform) {
         val session = platform ?: return@LaunchedEffect
@@ -331,8 +332,10 @@ fun VehicleSettingsPage(
             }
         }
     }
-    LaunchedEffect(status, writingKeys) {
-        if (status.isNotBlank() && writingKeys.isEmpty()) snackbar.showSnackbar(status)
+    LaunchedEffect(feedback) {
+        feedback.messages.collect { message ->
+            if (latestActive && port.state.value.identity == identity) snackbar.showSnackbar(message)
+        }
     }
     LaunchedEffect(port, identity, model, pageActive, state.accountsLoaded, state.preview, state.noVehicleConfirmed, state.demo, reload) {
         if (!active) return@LaunchedEffect
@@ -344,19 +347,19 @@ fun VehicleSettingsPage(
             if (!read.items.ok || read.items.data !is JsonArray || !read.info.ok || read.info.data !is JsonObject) {
                 snapshot = vehicleSettingsReadSnapshot(read, identity, snapshot, live = true)
                     .copy(itemsFreshness = VehicleSettingsFreshness.Failed, infoFreshness = VehicleSettingsFreshness.Failed)
-                status = latestText(VehicleSettingsText.cv_read_error, emptyList())
+                feedback.post(latestText(VehicleSettingsText.cv_read_error, emptyList()))
             } else {
                 snapshot = vehicleSettingsReadSnapshot(read, identity, snapshot, live = true)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (port.state.value.identity == identity) status = latestText(VehicleSettingsText.cv_read_error, emptyList()) }
+        catch (_: Exception) { if (port.state.value.identity == identity) feedback.post(latestText(VehicleSettingsText.cv_read_error, emptyList())) }
         finally { loading = false }
     }
 
     fun offer(spec: VehicleSetting, value: String) {
         if (!active) return
         val frozen = port.state.value
-        if (frozen.identity != identity) { status = string(VehicleSettingsText.cv_stale); return }
+        if (frozen.identity != identity) { feedback.post(string(VehicleSettingsText.cv_stale)); return }
         val prepared = CouiVehicleWriteGuard.prepare(spec, value, latestSnapshot.values,
             CouiVehicleSettingResolver.valueOf(spec, latestSnapshot),
             CouiVehicleSettingResolver.supported(spec, latestContext, latestSnapshot), frozen, loading, spec.rowKey in writingKeys)
@@ -365,10 +368,10 @@ fun VehicleSettingsPage(
             try {
                 val receipt = port.captureReceipt(prepared.identity)
                 if (receipt == null || port.state.value.identity != prepared.identity || !port.validReceipt(prepared.identity, receipt)) {
-                    status = latestText(VehicleSettingsText.cv_stale, emptyList())
+                    feedback.post(latestText(VehicleSettingsText.cv_stale, emptyList()))
                 } else pending = prepared.capture(receipt)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { status = latestText(VehicleSettingsText.cv_unconfirmed, emptyList()) }
+            catch (_: Exception) { feedback.post(latestText(VehicleSettingsText.cv_unconfirmed, emptyList())) }
         }
     }
     fun execute(write: PendingVehicleWrite) {
@@ -376,21 +379,23 @@ fun VehicleSettingsPage(
         writingKeys = writingKeys + write.setting.rowKey
         scope.launch {
             try {
-                CouiVehicleSettingsService(object : CouiVehicleSettingsService.Host {
-                    override fun validIdentity(write: PendingVehicleWrite) = CouiVehicleWriteGuard.validIdentity(write,
-                        port.state.value, port.validReceipt(write.identity, write.receipt))
-                    override fun supported(spec: VehicleSetting) = CouiVehicleSettingResolver.supported(spec, latestContext, latestSnapshot)
-                    override suspend fun call(id: String, body: JsonObject?, isCurrent: (() -> Boolean)?) =
-                        port.call(id, write.identity, write.receipt, body = body,
-                            isCurrent = { validIdentity(write) && (isCurrent?.invoke() ?: true) })
-                    override fun updateValues(values: JsonObject) { if (validIdentity(write)) snapshot = snapshot.copy(values = values) }
-                    override fun speedReadValid(valid: Boolean) { snapshot = snapshot.copy(speedReadValid = valid) }
-                    override fun writing(key: String?) {
-                        writingKeys = if (key == null) writingKeys - write.setting.rowKey else writingKeys + key
-                    }
-                    override fun status(message: String) { status = message }
-                    override fun text(resource: Int, vararg args: Any) = latestText(resource, args.toList())
-                }).execute(write)
+                feedback.reportWrite(latestText(write.setting.title, emptyList())) { report ->
+                    CouiVehicleSettingsService(object : CouiVehicleSettingsService.Host {
+                        override fun validIdentity(write: PendingVehicleWrite) = CouiVehicleWriteGuard.validIdentity(write,
+                            port.state.value, port.validReceipt(write.identity, write.receipt))
+                        override fun supported(spec: VehicleSetting) = CouiVehicleSettingResolver.supported(spec, latestContext, latestSnapshot)
+                        override suspend fun call(id: String, body: JsonObject?, isCurrent: (() -> Boolean)?) =
+                            port.call(id, write.identity, write.receipt, body = body,
+                                isCurrent = { validIdentity(write) && (isCurrent?.invoke() ?: true) })
+                        override fun updateValues(values: JsonObject) { if (validIdentity(write)) snapshot = snapshot.copy(values = values) }
+                        override fun speedReadValid(valid: Boolean) { snapshot = snapshot.copy(speedReadValid = valid) }
+                        override fun writing(key: String?) {
+                            writingKeys = if (key == null) writingKeys - write.setting.rowKey else writingKeys + key
+                        }
+                        override fun status(message: String) { report(message) }
+                        override fun text(resource: Int, vararg args: Any) = latestText(resource, args.toList())
+                    }).execute(write)
+                }
             } finally {
                 writingKeys = writingKeys - write.setting.rowKey
             }
@@ -406,15 +411,15 @@ fun VehicleSettingsPage(
             try {
                 val receipt = port.captureReceipt(frozen)
                 if (receipt == null || port.state.value.identity != frozen || !port.validReceipt(frozen, receipt)) {
-                    status = latestText(VehicleSettingsText.cv_stale, emptyList()); return@launch
+                    feedback.post(latestText(VehicleSettingsText.cv_stale, emptyList())); return@launch
                 }
                 val saved = port.setLocal(key, value, frozen, receipt)
                 if (port.state.value.identity == frozen) {
-                    if (!saved) status = latestText(error, emptyList())
+                    if (!saved) feedback.post(latestText(error, emptyList()))
                     else if (key == "local-seat-visibility") seatOpen = false
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (port.state.value.identity == frozen) status = latestText(error, emptyList()) }
+            catch (_: Exception) { if (port.state.value.identity == frozen) feedback.post(latestText(error, emptyList())) }
             finally { localSavingKeys = localSavingKeys - key }
         }
     }
@@ -443,11 +448,11 @@ fun VehicleSettingsPage(
             try {
                 val result = session.saveMeterBattery(expected, volts, ampHours, restore)
                 if (port.state.value.identity == identity) {
-                    status = latestText(vehicleSettingsPlatformMessage(result, meter = true), emptyList())
+                    feedback.post(latestText(vehicleSettingsPlatformMessage(result, meter = true), emptyList()))
                     meterDraft = null
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (port.state.value.identity == identity) { status = latestText(VehicleSettingsText.ae5i_unconfirmed, emptyList()); meterDraft = null } }
+            catch (_: Exception) { if (port.state.value.identity == identity) { feedback.post(latestText(VehicleSettingsText.ae5i_unconfirmed, emptyList())); meterDraft = null } }
             finally { platformSavingKeys = platformSavingKeys - "meter-battery" }
         }
     }
@@ -530,7 +535,7 @@ fun VehicleSettingsPage(
                         enabled = row.canEdit && active && localSupported && "ck_mode" !in localSavingKeys,
                         onSelectedIndexChange = { index -> if (row.canEdit && localSupported && !preview && index in 0..1) saveLocal("ck_mode",
                             if (index == 1) CouiVehicleSettingPolicy.CkMode.Combo.key else CouiVehicleSettingPolicy.CkMode.Independent.key)
-                            else status = string(VehicleSettingsText.csd_read_only) })
+                            else feedback.post(string(VehicleSettingsText.csd_read_only)) })
                     true
                 }
                 else -> false
@@ -585,7 +590,7 @@ fun VehicleSettingsPage(
                                         if (port.state.value.identity == identity) {
                                             if (result == VehicleSettingsPlatformResult.Saved) {
                                                 tireOpen = false; tireDraft = null
-                                                status = latestText(VehicleSettingsText.cv_tire_band_saved, emptyList())
+                                                feedback.post(latestText(VehicleSettingsText.cv_tire_band_saved, emptyList()))
                                             } else tireError = result
                                         }
                                     } catch (cancelled: CancellationException) { throw cancelled }

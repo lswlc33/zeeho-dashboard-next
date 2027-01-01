@@ -209,47 +209,46 @@ public class ProjectionOrchestrator(
         val serial = ++operationSerial
         activeSerial = serial
         activeRequest = request
-        publish(request, ProjectionPhase.Connecting, ProjectionStep.VehicleOutput, event = "开始动态图投送测试")
+        publish(request, ProjectionPhase.Connecting, ProjectionStep.VehicleOutput, event = "开始动态图投送测试", dynamicTest = true)
         return try {
-            // The test pattern rides the same instrument route as real content, so the
-            // vehicle network has to be up before any frame can leave the phone.
-            if (mutableSnapshot.value.connected.not()) {
-                val link = driver.connectVehicle(request)
-                if (!isCurrent(request, serial)) return false
-                mutableSnapshot.value = mutableSnapshot.value.copy(wifi = link.wifi)
-                if (!link.accepted || !link.connected) {
-                    fail(request, serial, link.message.ifBlank { "车机网络未连接，无法投送测试图" })
-                    return false
-                }
-                appendLog("车机网络已连接")
+            val link = driver.connectVehicle(request)
+            if (!isCurrent(request, serial)) return false
+            mutableSnapshot.value = mutableSnapshot.value.copy(wifi = link.wifi)
+            if (!link.accepted || !link.connected) {
+                fail(request, serial, link.message.ifBlank { "车机网络未连接，无法投送测试图" })
+                return false
             }
+            appendLog("车机网络已连接")
             val result = driver.runDynamicTest(request)
             if (!isCurrent(request, serial)) return false
-            if (!result.accepted) {
-                fail(request, serial, result.message.ifBlank { "动态图测试失败" })
-                false
-            } else if (result.connected && (result.firstFrame || result.previewAvailable)) {
-                mutableSnapshot.value = mutableSnapshot.value.copy(
-                    phase = ProjectionPhase.Streaming,
-                    connected = true,
-                    firstFrame = result.firstFrame,
-                    previewAvailable = result.previewAvailable,
-                    completedSteps = mutableSnapshot.value.completedSteps + ProjectionStep.VehicleOutput,
-                    message = result.message,
-                )
-                appendLog("动态图已出画")
-                true
-            } else {
-                mutableSnapshot.value = mutableSnapshot.value.copy(
-                    phase = ProjectionPhase.WaitingFirstFrame,
-                    connected = result.connected,
-                    message = result.message.ifBlank { "等待动态图首帧" },
-                )
-                appendLog("等待动态图首帧")
-                false
-            }
+            observeDynamicTest(request, result)
+            mutableSnapshot.value.firstFrame
         } finally {
             busy = false
+        }
+    }
+
+    /** A test has no local preview. Only its own live output can confirm a sent frame. */
+    internal fun observeDynamicTest(request: ProjectionRequest, result: ProjectionDriverResult) {
+        mutableSnapshot.update { current ->
+            if (!current.dynamicTest || current.request !== request || !current.active ||
+                current.phase == ProjectionPhase.Stopping || !isCurrent(request, activeSerial)) return@update current
+            val (phase, event) = when {
+                !result.accepted || !result.connected -> ProjectionPhase.Failed to result.message.ifBlank { "动态图测试失败" }
+                result.firstFrame -> ProjectionPhase.Streaming to "动态图首帧已发送"
+                current.firstFrame -> ProjectionPhase.Failed to "动态图投送已中断"
+                else -> ProjectionPhase.WaitingFirstFrame to "等待动态图首帧"
+            }
+            if (current.phase == phase) return@update current
+            val sent = phase == ProjectionPhase.Streaming
+            current.copy(
+                phase = phase,
+                connected = phase != ProjectionPhase.Failed,
+                firstFrame = sent,
+                completedSteps = if (sent) setOf(ProjectionStep.VehicleOutput) else emptySet(),
+                message = event,
+                logs = (current.logs + ProjectionLogEntry(nowMillis(), event)).takeLast(100),
+            )
         }
     }
 
@@ -429,6 +428,7 @@ public class ProjectionOrchestrator(
             if (!command()) return false
             mutableSnapshot.value = mutableSnapshot.value.copy(
                 request = null,
+                dynamicTest = false,
                 phase = ProjectionPhase.Idle,
                 step = null,
                 completedSteps = emptySet(),
@@ -646,8 +646,10 @@ public class ProjectionOrchestrator(
         phase: ProjectionPhase,
         step: ProjectionStep?,
         event: String,
+        dynamicTest: Boolean = false,
     ) {
         mutableSnapshot.value = ProjectionSnapshot(
+            dynamicTest = dynamicTest,
             request = request,
             phase = phase,
             step = step,

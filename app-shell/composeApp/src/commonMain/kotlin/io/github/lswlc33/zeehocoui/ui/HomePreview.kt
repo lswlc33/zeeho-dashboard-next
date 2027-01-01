@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import io.github.lswlc33.zeehocoui.data.AppReply
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.text
 
@@ -24,8 +25,11 @@ internal data class HomeVehicleDisplay(
     val temperatureC: Double? = null,
 )
 
-internal fun homeVehicleDisplay(state: AppState): HomeVehicleDisplay {
-    val home = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
+internal fun AppReply.freshForHome(nowMs: Long): Boolean =
+    live && receivedAt > 0 && nowMs - receivedAt in 0 until HOME_DATA_STALE_AFTER_MS
+
+internal fun homeVehicleDisplay(state: AppState, nowMs: Long): HomeVehicleDisplay {
+    val home = state.responses["vehicle_home"]?.takeIf { it.freshForHome(nowMs) }?.obj()
     return HomeVehicleDisplay(
         onlineStatus = home?.text("onlineStatus"),
         chargeState = home?.text("chargeState"),

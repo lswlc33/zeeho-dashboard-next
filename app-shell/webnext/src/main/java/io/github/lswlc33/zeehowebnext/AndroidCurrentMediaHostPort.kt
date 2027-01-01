@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -41,8 +42,17 @@ private class AndroidCurrentMediaHostPort(context: Context) : CurrentMediaHostPo
     private val listenerComponent = ComponentName(app, CurrentMediaNotificationListenerService::class.java)
     private val state = MutableStateFlow<CurrentMediaSnapshot?>(null)
     private var activeController: MediaController? = null
-    private var artworkCacheKey = ""
-    private var artworkCache: ImageBitmap? = null
+    private data class ArtworkKey(
+        val session: MediaSession.Token,
+        val mediaId: String?,
+        val title: String,
+        val artist: String,
+        val album: String,
+        val uri: String,
+        val bitmapGeneration: Int?,
+    )
+
+    @Volatile private var artworkCache: Pair<ArtworkKey, ImageBitmap>? = null
 
     override val supported: Boolean = true
     @Volatile override var accessRequired: Boolean = false
@@ -119,7 +129,7 @@ private class AndroidCurrentMediaHostPort(context: Context) : CurrentMediaHostPo
             artist = artist,
             album = album,
             artworkUrl = artworkUri,
-            artwork = artworkOf(metadata, artworkUri, title, album),
+            artwork = artworkOf(controller.sessionToken, metadata, artworkUri, title, artist, album),
             durationMs = duration,
             positionMs = position,
             playing = playback?.state == android.media.session.PlaybackState.STATE_PLAYING,
@@ -127,15 +137,24 @@ private class AndroidCurrentMediaHostPort(context: Context) : CurrentMediaHostPo
         )
     }
 
-    private fun artworkOf(metadata: MediaMetadata?, artworkUri: String, title: String, album: String): ImageBitmap? {
-        val key = artworkUri + "|" + title + "|" + album
-        if (key == artworkCacheKey) return artworkCache
-        val bitmap = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+    private fun artworkOf(
+        session: MediaSession.Token,
+        metadata: MediaMetadata?,
+        artworkUri: String,
+        title: String,
+        artist: String,
+        album: String,
+    ): ImageBitmap? {
+        val embedded = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: decodeArtworkUri(artworkUri)
-        artworkCacheKey = key
-        artworkCache = bitmap?.scaleForArtwork()?.asImageBitmap()
-        return artworkCache
+        val key = ArtworkKey(
+            session, metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID),
+            title, artist, album, artworkUri, embedded?.generationId,
+        )
+        artworkCache?.let { if (it.first == key) return it.second }
+        val artwork = (embedded ?: decodeArtworkUri(artworkUri))?.scaleForArtwork()?.asImageBitmap()
+        artworkCache = artwork?.let { key to it }
+        return artwork
     }
 
     private fun decodeArtworkUri(value: String): Bitmap? {

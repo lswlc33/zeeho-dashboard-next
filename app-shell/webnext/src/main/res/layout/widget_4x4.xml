@@ -118,7 +118,8 @@
                 android:layout_width="4dp"
                 android:layout_height="4dp"
                 android:layout_marginEnd="4dp"
-                android:background="@drawable/widget_dot" />
+                android:background="@drawable/widget_dot"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/w_online"
@@ -127,7 +128,7 @@
                 android:includeFontPadding="false"
                 android:maxLines="1"
                 android:singleLine="true"
-                android:text="@string/widget_online"
+                android:text="@string/widget_state_unknown"
                 android:textColor="@color/widget_text_secondary"
                 android:textSize="10sp" />
         </LinearLayout>

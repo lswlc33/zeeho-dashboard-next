@@ -273,7 +273,10 @@ public class MediaProjectionHostAdapter(
 
     override suspend fun runDynamicTest(request: ProjectionRequest): Boolean {
         if (!begin(request)) return false
-        return orchestrator.runDynamicTest(request)
+        val sent = orchestrator.runDynamicTest(request)
+        // A frame or a terminal event can arrive while the start command is still returning.
+        syncNativeState()
+        return sent && snapshot.value.request === request && snapshot.value.firstFrame
     }
 
     override fun availableCarLinkProtocols(): List<String> {
@@ -475,6 +478,12 @@ public class MediaProjectionHostAdapter(
     private fun syncNativeState() {
         val request = currentRequest ?: return
         val current = snapshot.value
+        if (current.dynamicTest) {
+            if (current.phase == ProjectionPhase.WaitingFirstFrame || current.phase == ProjectionPhase.Streaming) {
+                orchestrator.observeDynamicTest(request, dynamicTestState())
+            }
+            return
+        }
         if (request.amapProtocol != null && (current.active || current.sourceReady)) {
             val native = nativeState(request)
             orchestrator.observeAmap(request, native.result(), native.outputStarted)
@@ -565,7 +574,18 @@ public class MediaProjectionHostAdapter(
             outputStarted = engine.text("outputRunning") == "true",
             message = engine.text("error", "connection", "output", fallback = engine.text("source")),
             wifi = wifiState(),
-            testPattern = engine.text("testPattern") == "true",
+        )
+    }
+
+    private fun dynamicTestState(): ProjectionDriverResult {
+        val engine = media.snapshot.value.carLife
+        val error = engine.text("outputError", "linkError")
+        val running = engine.text("testPattern") == "true" && engine.text("outputRunning") == "true"
+        return ProjectionDriverResult(
+            accepted = running && error.isBlank(),
+            connected = engine.text("connected") == "true",
+            firstFrame = engine.text("firstFrame") == "true",
+            message = error,
         )
     }
 
@@ -700,17 +720,11 @@ public class MediaProjectionHostAdapter(
             if (ProjectionCapability.DynamicTest !in capabilities) {
                 return ProjectionDriverResult(accepted = false, message = "此设备不支持动态图投送测试")
             }
-            val accepted = command(request) { media.project(it, "test") }
+            if (!command(request) { media.project(it, "test") }) {
+                return ProjectionDriverResult(accepted = false, message = "动态图测试启动失败，请先连接车机")
+            }
             pollNative(request)
-            val state = nativeState(request)
-            val streaming = state.testPattern
-            return state.result(
-                accepted = accepted || streaming,
-                firstFrame = streaming,
-                previewAvailable = streaming,
-                connected = streaming || state.connected,
-                message = if (streaming) "动态测试图正在投送" else state.message.ifBlank { "动态图测试启动失败，请先连接车机" },
-            )
+            return dynamicTestState()
         }
 
         override suspend fun stop(): Boolean {
@@ -740,7 +754,6 @@ public class MediaProjectionHostAdapter(
         val outputStarted: Boolean = false,
         val message: String = "",
         val wifi: ProjectionWifiState = ProjectionWifiState(),
-        val testPattern: Boolean = false,
     ) {
         fun result(
             accepted: Boolean = this.accepted,

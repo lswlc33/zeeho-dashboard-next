@@ -94,6 +94,9 @@ internal fun deviceNotice(code: String) = when (code) {
     "LOCATION_REQUIRED" -> Res.string.device_wiring_location
     "STALE_RESULT", "STALE" -> Res.string.device_wiring_stale
     "PAIR_REQUEST_STARTED" -> Res.string.device_wiring_pair_started
+    "EXTERNAL_CONNECTED" -> Res.string.device_acceptance_cext_connected
+    "INDUCTIVE_SUBSCRIBED" -> Res.string.device_wiring_inductive_subscribed
+    "INDUCTIVE_TARGET_MISSING" -> Res.string.device_wiring_inductive_missing
     "DEVICE_AUDIO_QUEUED" -> Res.string.device_wiring_audio_queued
     "CONTROLLER_SENT" -> Res.string.device_wiring_controller_sent
     else -> Res.string.device_wiring_failed
@@ -187,6 +190,8 @@ internal fun androidDeviceIdentityAvailable(state: AppState?, identity: AppFeatu
 }
 
 internal fun deviceConnectionNotice(state: String, reason: String = "") = when {
+    state == "inductive_subscribed" -> Res.string.device_wiring_inductive_subscribed
+    reason == "inductive_target_missing" -> Res.string.device_wiring_inductive_missing
     reason in setOf("permission_required", "PERMISSION") -> Res.string.device_wiring_permission
     reason in setOf("bluetooth_unavailable", "bluetooth_disabled", "BLUETOOTH_OFF") -> Res.string.device_wiring_bluetooth
     reason in setOf("LOCATION_OFF", "location_disabled") -> Res.string.device_wiring_location

@@ -88,14 +88,17 @@ public class SystemSurfacesController(
     private var job: Job? = null
     private var identity: Frame? = null
     private var scopeID = ""
-    private val consumed = mutableSetOf<String>()
+    private var actionsSince = 0L
+    private val consumed = linkedMapOf<String, Long>()
     private data class Frame(val account: AppAccount, val owner: AppAccount, val vin: String,
         val accountEpoch: Long, val vehicleEpoch: Long)
     private fun frame(s: AppState = repository.state.value): Frame? {
         val a=s.account ?: return null
         val v=s.vehicle ?: return null
         val owner=s.accounts.firstOrNull { it.id==v.ownerAccountId } ?: return null
-        return Frame(a,owner,v.vin,s.accountEpoch,s.vehicleEpoch)
+        // Profile labels are not part of the credential or vehicle session.
+        fun AppAccount.session() = AppAccount(id, token, userid)
+        return Frame(a.session(), owner.session(), v.vin, s.accountEpoch, s.vehicleEpoch)
     }
     private fun current(f: Frame?): Boolean = frame()==f
     public fun start(scope: CoroutineScope) {
@@ -217,10 +220,18 @@ public class SystemSurfacesController(
     }
 
     private suspend fun transition(f: Frame?) {
-        if (attached && identity == f) return
+        val previous = identity
+        if (attached && previous == f) return
         mutablePending.value = null
         chargeHistory.value = null
-        consumed.clear()
+        // Removing an unrelated account advances both epochs. Retire old work, not this grant.
+        if (previous != null && f != null && previous.account == f.account &&
+            previous.owner == f.owner && previous.vin == f.vin) {
+            actionsSince = appPlatform.nowMillis()
+            identity = f
+            return
+        }
+        actionsSince = 0L
         mutableState.update { it.copy(lastBackgroundSampleAt = null, backgroundSampleFailed = false) }
         // Only adopt a cold-start receipt after checking both account/vehicle hashes and its scope.
         if (!attached && f != null) {
@@ -425,6 +436,19 @@ public class SystemSurfacesController(
     public suspend fun consumePendingAction(): PendingSurfaceAction? = actionMutex.withLock {
         consumeActionLocked()
     }
+    // Only actionMutex touches this window. Scope keys isolate owners without clearing it mid-poll.
+    private fun acceptAction(id: String, created: Long, expires: Long, now: Long): Boolean {
+        if (id.isBlank() || id.length > 128 || created < actionsSince ||
+            created > now + 30_000 || created < now - 120_000 ||
+            expires<=now || expires > created + 120_000) return false
+        val key = "$scopeID:$id"
+        consumed.entries.removeAll { it.value <= now }
+        if (key in consumed) return false
+        // 900 ms polling normally yields fewer than 170 live IDs, including clock skew.
+        if (consumed.size >= 512) consumed.remove(consumed.keys.first())
+        consumed[key] = expires
+        return true
+    }
     private suspend fun consumeActionLocked(): PendingSurfaceAction? {
         if (!platform.supported || !state.value.loaded) return null
         val raw=platform.pollAction() ?: return null
@@ -441,10 +465,7 @@ public class SystemSurfacesController(
                 val expires=(json["expiresAt"] as? JsonPrimitive)?.longOrNull ?: return null
                 val now=appPlatform.nowMillis()
                 if (identity != f || json.text("ownerID") != ownerID(f) || epoch != expectedOwner.text("scopeID") ||
-                    id.isBlank() || id.length>128 || consumed.contains(id) || created>now+30_000 ||
-                    created<now-120_000 || expires<=now || expires>created+120_000) return null
-                if (consumed.size>=256) consumed.clear()
-                consumed+=id
+                    !acceptAction(id, created, expires, now)) return null
                 if (!state.value.enabled || state.value.keepAliveMode == "off") return null
                 // The repository publishes one combined state; the collector above owns snapshot delivery.
                 val sampledAt = try {
@@ -469,9 +490,7 @@ public class SystemSurfacesController(
             val navigation = action == "charge_history"
             if (identity!=f || json.text("ownerID")!=ownerID(f) ||
                 (json["requiresConfirmation"] as? JsonPrimitive)?.booleanOrNull != !navigation ||
-                id.isBlank() || id.length>128 || consumed.contains(id) || created>now+30_000 || created<now-120_000 || expires<=now || expires>created+120_000) return null
-            if (consumed.size>=256) return null
-            consumed+=id
+                !acceptAction(id, created, expires, now)) return null
             val result=PendingSurfaceAction(id,action,json.text("ownerID"),created)
             if (navigation) {
                 chargeHistory.value = result

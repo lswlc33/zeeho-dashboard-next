@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.data.AccountFailure
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
@@ -204,6 +205,13 @@ internal fun SharedCommonTopBarSheets(
     )
 }
 
+private fun AccountFailure.messageResource() = when (this) {
+    AccountFailure.AuthExpired -> Res.string.secondary_cvl_token_expired
+    AccountFailure.Network -> Res.string.ios_error_network
+    AccountFailure.InvalidData -> Res.string.secondary_home_settings_invalid_list
+    AccountFailure.Service -> Res.string.ios_error_vehicle_list
+}
+
 @Composable
 internal fun SharedCommonTopBarAppSettingsSheet(
     show: Boolean,
@@ -254,8 +262,11 @@ internal fun SharedCommonTopBarAppSettingsSheet(
                             checked = account.id == state.currentAccountId,
                             onCheckedChange = { if (account.id != state.currentAccountId) task.run { repository.selectAccount(account.id) } },
                             title = accountLabel(state, account.id),
-                            summary = if (account.id in state.failedAccountIds) stringResource(Res.string.secondary_cvl_expired_count, count)
-                                else count.takeIf { it > 0 }?.let { stringResource(Res.string.secondary_home_settings_vehicle_count, it) },
+                            summary = when (val failure = state.accountFailures[account.id]) {
+                                AccountFailure.AuthExpired -> stringResource(Res.string.secondary_cvl_expired_count, count)
+                                null -> count.takeIf { it > 0 }?.let { stringResource(Res.string.secondary_home_settings_vehicle_count, it) }
+                                else -> stringResource(failure.messageResource())
+                            },
                             onClick = { detailAccountId = account.id },
                         )
                     }
@@ -286,6 +297,7 @@ internal fun SharedCommonTopBarAppSettingsSheet(
     ) {
         if (shown != null) {
             val isCurrent = shown.id == state.currentAccountId
+            val failure = state.accountFailures[shown.id]
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 CardListGroup {
                     item { BasicComponent(title = stringResource(Res.string.secondary_home_settings_account_name), summary = accountLabel(state, shown.id)) }
@@ -303,7 +315,12 @@ internal fun SharedCommonTopBarAppSettingsSheet(
                     ) }
                     item { BasicComponent(
                         title = stringResource(Res.string.secondary_home_settings_login_state),
-                        summary = stringResource(if (shown.id in state.failedAccountIds) Res.string.secondary_cvl_token_expired else Res.string.secondary_home_settings_logged_in),
+                        summary = stringResource(failure?.messageResource() ?: Res.string.secondary_home_settings_logged_in),
+                    ) }
+                    if (failure != null && failure != AccountFailure.AuthExpired) item { BasicComponent(
+                        title = stringResource(Res.string.ios_retry),
+                        enabled = !task.busy && !state.busy && !state.vehicleListRefreshing,
+                        onClick = { task.run { repository.refreshForUi() } },
                     ) }
                     item { BasicComponent(
                         title = stringResource(Res.string.secondary_home_settings_vehicles),

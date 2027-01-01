@@ -53,6 +53,9 @@ internal object IosMeterNetworkClient {
     internal fun openConnectedSocketInternal(host: String, port: Int, timeoutMs: Int, ota: IosMeterOtaTransfer? = null): Int? =
         openConnectedSocket(host, port, timeoutMs, ota = ota)
 
+    internal fun openWallpaperSocket(phone: String, transfer: IosMeterOtaTransfer): Int? =
+        openConnectedSocket("192.168.0.1", 10950, 7_000, local = phone, ota = transfer)
+
     internal fun writeAllInternal(fd: Int, bytes: ByteArray, timeoutMs: Int, ota: IosMeterOtaTransfer? = null,
                                  startsTransfer: Boolean = false): Boolean =
         writeAll(fd, bytes, timeoutMs, ota, startsTransfer)

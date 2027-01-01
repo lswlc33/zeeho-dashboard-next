@@ -654,7 +654,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         // A running source is not a delivered frame: firstFrame/previewAvailable only come
         // from real engine output (the frameSent callback or a live preview bitmap).
         put("firstFrame", state.firstFrameSent)
-        put("previewAvailable", (state.amapProtocol.isNotEmpty() && state.carLifeRunning) || state.firstFrameSent || state.localScreenRunning || state.navigationRunning || state.testPattern)
+        put("previewAvailable", (state.amapProtocol.isNotEmpty() && state.carLifeRunning) || state.firstFrameSent || state.localScreenRunning || state.navigationRunning)
         // The consent stays valid until it is consumed by a start, the session stops or the
         // identity changes; a granted-but-not-yet-started capture is still "permission granted".
         put("permissionGranted", state.localScreenRunning || grantedCapture != null)

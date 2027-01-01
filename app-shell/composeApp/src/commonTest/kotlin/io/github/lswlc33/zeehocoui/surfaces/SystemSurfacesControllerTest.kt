@@ -118,6 +118,79 @@ class SystemSurfacesControllerTest {
         controller.publishGauge(identity, "session", "ble", 12.0, time)
         assertEquals(2, f.host.payloads.size)
     }
+    @Test fun profileNicknameKeepsActiveSurfacePreferencesButMembershipSwitchRevokesThem() = runTest {
+        val f = SyntheticSurfaceRepo(); val controller = f.ready()
+        f.host.configuration = JsonObject(f.host.configuration + ("keepAliveMode" to JsonPrimitive("always")))
+        assertTrue(controller.setKeepAliveMode("always").ok)
+        assertTrue(controller.setPresentation(false, false, false, true, 1, listOf("soc"), true).ok)
+        assertTrue(controller.setBackgroundRefresh(false).ok)
+        val owner = assertNotNull(f.host.owner)
+        val configuration = f.host.configuration
+        f.host.payloads.clear()
+        f.transport.handler = { request ->
+            val reply = f.transport.reply(request)
+            if (request.endpointId == "user_info") reply.copy(data = buildJsonObject {
+                put("uid", SYNTHETIC_UID_A); put("nickName", "Synthetic nickname")
+            }) else reply
+        }
+        f.repository.refreshProfile("2026-12")
+        assertEquals("Synthetic nickname", f.repository.state.value.account?.confirmedName)
+        assertTrue(controller.synchronize().ok)
+        assertEquals(owner, f.host.owner)
+        assertEquals(configuration, f.host.configuration)
+        assertEquals("always", controller.state.value.keepAliveMode)
+        assertFalse(controller.state.value.liveVehicle)
+        assertFalse(controller.state.value.liveCharging)
+        assertTrue(f.host.payloads.none { "clear" in it || "credential" in it })
+
+        // Same VIN, different membership: no inherited sharing or keep-alive.
+        f.repository.selectVehicle(syntheticB.id, SYNTHETIC_VEHICLE)
+        assertTrue(controller.synchronize().ok)
+        assertTrue(f.host.payloads.any { it["clear"] == JsonPrimitive(true) })
+        assertNull(f.host.owner)
+        assertFalse(controller.state.value.enabled)
+        assertEquals("off", controller.state.value.keepAliveMode)
+    }
+    @Test fun unrelatedAccountRemovalRetiresActionsButOnlyCredentialRotationRevokesSharing() = runTest {
+        val f = SyntheticSurfaceRepo(); val controller = f.ready()
+        assertTrue(controller.setPresentation(false, false, true, false, 1, listOf("range"), false).ok)
+        assertTrue(controller.setBackgroundRefresh(true, true).ok)
+        val owner = assertNotNull(f.host.owner)
+        val configuration = f.host.configuration
+        val old = f.repository.state.value
+        f.host.action = f.command("horn")
+        assertNotNull(controller.consumePendingAction())
+        assertNotNull(controller.pendingControl.value)
+        f.host.action = f.command("charge_history", "history", false)
+        assertNotNull(controller.consumePendingAction())
+        f.host.action = f.command("charge_history", "queued", false)
+        f.host.payloads.clear()
+        f.clock.now += 1_000
+        f.repository.removeAccount(syntheticB.id)
+        assertTrue(controller.synchronize().ok)
+        assertEquals(owner, f.host.owner)
+        assertEquals(configuration, f.host.configuration)
+        assertTrue(f.host.payloads.none { "clear" in it || "credential" in it })
+        assertNull(controller.pendingControl.value)
+        assertNull(controller.pendingChargeHistory.value)
+        assertNull(controller.consumePendingAction())
+        assertEquals("STALE_RESULT", controller.setEnabled(false, old.accountEpoch, old.vehicleEpoch).code)
+        f.host.action = f.command("charge_history", "fresh", false)
+        assertNotNull(controller.consumePendingAction())
+
+        f.transport.handler = { request ->
+            val reply = f.transport.reply(request)
+            if (request.endpointId.startsWith("account_uid")) reply.copy(data = buildJsonObject {
+                put("ps0004_01_004_VO", buildJsonObject { put("id", SYNTHETIC_UID_A) })
+            }) else reply
+        }
+        f.repository.addToken("SYNTHETIC_ONLY_ROTATED_TOKEN", SYNTHETIC_UID_A)
+        assertTrue(controller.synchronize().ok)
+        assertTrue(f.host.payloads.any { it["clear"] == JsonPrimitive(true) })
+        assertNull(f.host.owner)
+        assertFalse(controller.state.value.backgroundRefresh)
+        assertFalse(controller.state.value.enabled)
+    }
     @Test fun sameOwnerRestartPreservesPresentationAndIndependentRefresh() = runTest {
         val f=SyntheticSurfaceRepo();val first=f.ready()
         assertTrue(first.setPresentation(true,true,false,false,1,listOf("soc","voltage"),true).ok)
@@ -216,6 +289,34 @@ class SystemSurfacesControllerTest {
         val stale = assertNotNull(c.consumePendingAction())
         f.repository.selectAccount(syntheticB.id)
         assertFalse(c.takeChargeHistory(stale))
+    }
+    @Test fun mailboxAcceptsEvents255To257AndKeepsRecentIdsAcrossEviction() = runTest {
+        val f = SyntheticSurfaceRepo(); val controller = f.ready()
+        val sent = f.transport.requests.size
+        suspend fun navigate(index: Int) {
+            f.host.action = f.command("charge_history", "event-$index", false)
+            val request = assertNotNull(controller.consumePendingAction())
+            assertTrue(controller.takeChargeHistory(request))
+        }
+        for (index in 1..256) navigate(index)
+        val horn = f.command("horn", "event-257")
+        f.host.action = horn
+        assertNotNull(controller.consumePendingAction())
+        assertEquals("horn", controller.pendingControl.value?.action)
+        controller.dismissPendingControl()
+        for (index in listOf(1, 255, 256)) {
+            f.host.action = f.command("charge_history", "event-$index", false)
+            assertNull(controller.consumePendingAction())
+        }
+        for (index in 258..513) navigate(index)
+        f.host.action = horn
+        assertNull(controller.consumePendingAction())
+        assertNull(controller.pendingControl.value)
+        assertEquals(sent, f.transport.requests.size)
+        f.clock.now += 120_000
+        f.host.action = horn
+        assertNull(controller.consumePendingAction())
+        navigate(514)
     }
     @Test fun mailboxControlOnlyPreparesOneUseConfirmationTicket() = runTest {
         val f=SyntheticSurfaceRepo();val c=f.ready();val sent=f.transport.requests.size

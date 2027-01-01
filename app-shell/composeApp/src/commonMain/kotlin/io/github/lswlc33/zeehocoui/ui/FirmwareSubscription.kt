@@ -206,13 +206,14 @@ internal data class DownloadedFirmware(
     val identity: AppFeatureIdentity, val pkg: AndroidDeviceFirmwarePackage, val source: String, val file: FirmwareFile,
 )
 
+internal data class OfficialFirmware(val model: String, val metadata: DeviceFirmwareMetadata, val result: String)
+
 internal class FirmwareCenter(private val files: PlatformFileExchange?, val activeRoute: () -> String) {
     var sources by mutableStateOf(storedFirmwareSources(files?.firmwareSources.orEmpty()))
         private set
     val feeds = mutableStateMapOf<Pair<String, String>, FirmwareFeed?>()
-    var lastOfficial by mutableStateOf<Pair<AppFeatureIdentity, DeviceFirmwareMetadata>?>(null)
+    var lastOfficial by mutableStateOf<Pair<AppFeatureIdentity, OfficialFirmware>?>(null)
     var downloadInProgress by mutableStateOf(false)
-    val checkedModels = mutableSetOf<String>()
 
     fun saveSources(next: List<FirmwareSource>) {
         checkNotNull(files).firmwareSources = Json.encodeToString(next)

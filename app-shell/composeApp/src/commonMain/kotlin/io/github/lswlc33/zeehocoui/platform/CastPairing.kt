@@ -36,7 +36,12 @@ public data class CastPairing(
         private val p2pMacPattern = Regex("(?:[0-9A-F]{2}:){5}[0-9A-F]{2}")
 
         /** Returns null when the text is blank or not a complete, well-formed pairing payload. */
-        public fun parse(raw: String?): CastPairing? {
+        public fun parse(raw: String?): CastPairing? = parse(raw, requireMac = true)
+
+        // A wallpaper session may verify a manually joined SSID without a Wi-Fi Direct MAC.
+        internal fun parseForWallpaper(raw: String?): CastPairing? = parse(raw, requireMac = false)
+
+        private fun parse(raw: String?, requireMac: Boolean): CastPairing? {
             val text = raw?.trim().orEmpty()
             if (text.isEmpty() || text.length > QR_MAX_CHARS) return null
             val map = splitQuery(text)
@@ -49,12 +54,12 @@ public data class CastPairing(
             val serial = pick(map, "sn", "serial")
             if (versionRaw.isNotEmpty() && parseIntPrefix(versionRaw) != SUPPORTED_VERSION) return null
             if (modeRaw != SUPPORTED_MODE) return null
-            if (modelId.isEmpty() || ssid.isEmpty() || password.isEmpty() || macRaw.isEmpty()) return null
+            if (modelId.isEmpty() || ssid.isEmpty() || password.isEmpty() || (requireMac && macRaw.isEmpty())) return null
             if (!modelIdPattern.matches(modelId)) return null
             if (ssid.length > SSID_MAX_CHARS || '\u0000' in ssid) return null
             if (password.length !in PASSWORD_MIN..PASSWORD_MAX) return null
             val p2pMac = macRaw.replace('-', ':').uppercase()
-            if (!p2pMacPattern.matches(p2pMac)) return null
+            if (p2pMac.isNotEmpty() && !p2pMacPattern.matches(p2pMac)) return null
             if (serial.length > SERIAL_MAX_CHARS) return null
             return CastPairing(modelId, ssid, password, p2pMac, serial)
         }

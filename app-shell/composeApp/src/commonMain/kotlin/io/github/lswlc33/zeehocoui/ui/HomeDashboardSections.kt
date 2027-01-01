@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -171,8 +172,14 @@ fun HomeDashboardHero(
     tireBackground: @Composable (Modifier) -> Modifier = { it.tireBubbleChip() },
 ) {
     val fontScale = LocalDensity.current.fontScale
-    val artworkEntry = remember(model.vehicle.identity, model.vehicle.accountEpoch, model.vehicle.vehicleEpoch) { Animatable(0f) }
-    LaunchedEffect(artworkEntry) { artworkEntry.animateTo(1f, tween(440, easing = FastOutSlowInEasing)) }
+    // The keyed lazy item saves only this flag, not the vehicle or the artwork renderer.
+    val entered = rememberSaveable(model.vehicle.identity, model.vehicle.accountEpoch, model.vehicle.vehicleEpoch) { mutableStateOf(false) }
+    val artworkEntry = remember(entered) { Animatable(if (entered.value) 1f else 0f) }
+    LaunchedEffect(artworkEntry) {
+        if (entered.value) return@LaunchedEffect
+        entered.value = true
+        artworkEntry.animateTo(1f, tween(440, easing = FastOutSlowInEasing))
+    }
     val layout = HomeDashboardLayout.hero(model.frontTire != null || model.rearTire != null, fontScale)
     val stageHeight = maxOf(heroStageHeight, layout.stageHeight.dp + 4.dp)
     HomeVehicleHeroCard(model.vehicle, modifier = modifier, hideSeatStatus = model.hideSeatStatus,

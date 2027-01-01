@@ -22,6 +22,7 @@ import io.github.lswlc33.zeehocoui.projection.ProjectionConnectionMode
 import io.github.lswlc33.zeehocoui.projection.ProjectionContent
 import io.github.lswlc33.zeehocoui.projection.ProjectionMapKind
 import io.github.lswlc33.zeehocoui.projection.ProjectionMode
+import io.github.lswlc33.zeehocoui.projection.ProjectionPhase
 import io.github.lswlc33.zeehocoui.projection.ProjectionRequest
 import io.github.lswlc33.zeehocoui.projection.ProjectionSettings
 import io.github.lswlc33.zeehocoui.projection.ProjectionWifiState
@@ -32,6 +33,8 @@ import io.github.lswlc33.zeehocoui.resources.proj_log_stop_rejected
 import io.github.lswlc33.zeehocoui.resources.proj_log_stop_stopped
 import io.github.lswlc33.zeehocoui.resources.projection_stop
 import io.github.lswlc33.zeehocoui.resources.projection_connection_category
+import io.github.lswlc33.zeehocoui.resources.projection_hero_failed
+import io.github.lswlc33.zeehocoui.resources.projection_hero_preparing
 import io.github.lswlc33.zeehocoui.resources.projection_logs_copied
 import io.github.lswlc33.zeehocoui.resources.projection_map_driving
 import io.github.lswlc33.zeehocoui.resources.projection_map_electric
@@ -121,7 +124,6 @@ internal fun ProjectionSettingsPage(
     var settings by remember(host) { mutableStateOf(host.settings()) }
     var wifi by remember(mediaSnapshot, host) { mutableStateOf(catalog.wifi) }
     val copiedText = stringResource(Res.string.projection_settings_wifi_copied)
-    val dynamicRunning = stringResource(Res.string.projection_settings_dynamic_running)
     val dynamicFailed = stringResource(Res.string.projection_settings_dynamic_failed)
     val stopFailed = stringResource(Res.string.proj_log_stop_rejected)
     val stopDone = stringResource(Res.string.proj_log_stop_stopped)
@@ -129,7 +131,9 @@ internal fun ProjectionSettingsPage(
     val testActions = remember(identity) { ProjectionActions(scope) }
     val testId = "projection-settings-test"
     val testSession = snapshot.request?.let { it.requestId == testId && it.identity == identity } == true
-    val testing = testSession && snapshot.active || mediaSnapshot.carLife.text("testPattern") == "true"
+    val testing = testSession && snapshot.active || mediaSnapshot.carLife.text("testPattern") == "true" &&
+        snapshot.request == null && mediaSnapshot.carLife.text("outputRunning") == "true" &&
+        mediaSnapshot.carLife.text("connected") == "true"
     val canStartTest = !snapshot.active && mediaSnapshot.carLife.text("navigationRunning") != "true"
 
     fun toggleDynamicTest() {
@@ -150,8 +154,10 @@ internal fun ProjectionSettingsPage(
                 identity = identity,
                 requestId = testId,
             )
-            val started = host.runDynamicTest(request) && media.snapshot.value.carLife.text("testPattern") == "true"
-            scope.launch { snackbar.showSnackbar(if (started) dynamicRunning else dynamicFailed) }
+            // A pending first frame is not a failed command. Show live progress in the row.
+            if (!host.runDynamicTest(request) && host.snapshot.value.request !== request) {
+                scope.launch { snackbar.showSnackbar(dynamicFailed) }
+            }
         }
     }
 
@@ -312,7 +318,15 @@ internal fun ProjectionSettingsPage(
                         item {
                             BasicComponent(
                                 title = stringResource(if (testing) Res.string.projection_stop else Res.string.projection_settings_dynamic_test),
-                                summary = stringResource(if (testing) Res.string.projection_settings_dynamic_test else Res.string.projection_settings_dynamic_test_summary),
+                                summary = stringResource(
+                                    when {
+                                        testSession && snapshot.phase == ProjectionPhase.Failed -> Res.string.projection_hero_failed
+                                        testSession && snapshot.phase == ProjectionPhase.Streaming && snapshot.firstFrame ->
+                                            Res.string.projection_settings_dynamic_running
+                                        testing -> Res.string.projection_hero_preparing
+                                        else -> Res.string.projection_settings_dynamic_test_summary
+                                    },
+                                ),
                                 enabled = identity != null && !testActions.stopping && (testing || canStartTest),
                                 onClick = ::toggleDynamicTest,
                             )

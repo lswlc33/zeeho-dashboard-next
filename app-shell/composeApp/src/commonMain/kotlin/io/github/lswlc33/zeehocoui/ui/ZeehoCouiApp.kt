@@ -182,6 +182,17 @@ public fun ZeehoCouiApp(
             }
         }
     }
+    // Dismissing the account sheet must not cancel verification. A later switch owns a new task.
+    key(repository, state.accountEpoch) {
+        val switchTask = rememberUiTask(snackbar, state.responses)
+        val epoch = state.accountEpoch
+        LaunchedEffect(Unit) {
+            if (state.accountRefreshPending) switchTask.run {
+                repository.refreshAfterAccountSwitch(epoch)
+                repository.requireUiSuccess()
+            }
+        }
+    }
     LaunchedEffect(snackbar, state.control) {
         val result = state.control ?: return@LaunchedEffect
         val message = when (result.phase) {

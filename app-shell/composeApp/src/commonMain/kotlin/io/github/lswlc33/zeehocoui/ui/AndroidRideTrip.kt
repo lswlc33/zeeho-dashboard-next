@@ -92,14 +92,8 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
                 ExpandableGroupContent(expanded = trackExpanded) {
                     if (trackExpanded) {
                         AndroidRideTripPreview(record.text("trajectory"), state, selection.value,
-                            Modifier.fillMaxWidth().height(220.dp).clickable { onOpen("ride_replay/$date/$rawKey") })
-                        val endpoints = remember(record) {
-                            rideTrackEndpoints(androidRideTrack(record.text("trajectory")).map { HistoryMapPoint(it.latitude, it.longitude) })
-                        }
-                        Column {
-                            RideTripEndpointRow(stringResource(Res.string.ride_route_start), androidRideTripPlaceLabel(record.text("startAddr")), endpoints.firstOrNull(), state.historyIdentity(), LocalHistoryHostPort.current, stringResource(Res.string.ride_route_navigate_start))
-                            RideTripEndpointRow(stringResource(Res.string.ride_route_end), androidRideTripPlaceLabel(record.text("endAddr")), endpoints.lastOrNull(), state.historyIdentity(), LocalHistoryHostPort.current, stringResource(Res.string.ride_route_navigate_end))
-                        }
+                            record.text("startAddr"), record.text("endAddr"),
+                            onOpenReplay = { onOpen("ride_replay/$date/$rawKey") })
                     }
                 }
             } }
@@ -191,7 +185,8 @@ internal fun androidRideUiSpeed(row: JsonObject?): List<AndroidRidePoint> {
 
 @Composable
 private fun AndroidRideTripPreview(
-    trajectory: String, state: AppState, selectedMs: Long?, modifier: Modifier = Modifier,
+    trajectory: String, state: AppState, selectedMs: Long?,
+    startAddress: String, endAddress: String, onOpenReplay: () -> Unit,
 ) {
     val identity = state.historyIdentity(); val host = LocalHistoryHostPort.current
     val repository = LocalAndroidRideRepository.current
@@ -202,18 +197,28 @@ private fun AndroidRideTripPreview(
         if (repository?.featureIdentityCurrent(identity) != false) parsed = track
     }
     val track = parsed
-    Box(modifier) {
-        if (track == null) {
-            CircularProgressIndicator()
-            return@Box
+    val points = remember(track, host) { if (host == null) emptyList() else track.ridePreviewPoints() }
+    Column {
+        Box(Modifier.fillMaxWidth().height(220.dp).clickable(onClick = onOpenReplay)) {
+            if (track == null) {
+                CircularProgressIndicator()
+                return@Box
+            }
+            val playhead = RideTrackPolicy.selectedFrame(track, selectedMs)?.mapPlayhead()
+            if (host == null) {
+                AndroidRideTrackOffline(track, playhead, modifier = Modifier.fillMaxSize())
+                return@Box
+            }
+            host.MapSurface(HistoryMapRequest(identity, visible = true, rideVisible = true,
+                track = points, interactive = false, playhead = playhead), Modifier.fillMaxSize())
         }
-        val playhead = RideTrackPolicy.selectedFrame(track, selectedMs)?.mapPlayhead()
-        if (host == null) {
-            AndroidRideTrackOffline(track, playhead, modifier = Modifier.fillMaxSize())
-            return@Box
-        }
-        val points = remember(track) { track.samples.map { HistoryMapPoint(it.latitude, it.longitude, it.gapBefore, it.speedKmh) } }
-        host.MapSurface(HistoryMapRequest(identity, visible = true, rideVisible = true,
-            track = points, interactive = false, playhead = playhead), Modifier.fillMaxSize())
+        RideTripEndpointRow(stringResource(Res.string.ride_route_start), androidRideTripPlaceLabel(startAddress),
+            points.firstOrNull(), identity, host, stringResource(Res.string.ride_route_navigate_start))
+        RideTripEndpointRow(stringResource(Res.string.ride_route_end), androidRideTripPlaceLabel(endAddress),
+            points.lastOrNull(), identity, host, stringResource(Res.string.ride_route_navigate_end))
     }
 }
+
+/** Preview and navigation share the accepted samples, including gaps but never rejected GPS jumps. */
+internal fun RideTrack?.ridePreviewPoints(): List<HistoryMapPoint> =
+    this?.samples.orEmpty().map { HistoryMapPoint(it.latitude, it.longitude, it.gapBefore, it.speedKmh) }

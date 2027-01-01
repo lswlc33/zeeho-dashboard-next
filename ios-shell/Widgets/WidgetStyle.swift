@@ -181,10 +181,11 @@ struct WidgetStatValue {
             value.map { String(format: "%.\(decimals)f", $0) } ?? "—"
         }
         let vehicleWindow = maxAgeSeconds ?? SystemSnapshotFreshness.vehicleMaxAgeSeconds
-        let statsFresh = SystemSnapshotFreshness.isFresh(vehicle.statsUpdatedAt, at: date,
-            maxAgeSeconds: maxAgeSeconds ?? SystemSnapshotFreshness.widgetStatsMaxAgeSeconds)
+        let statsWindow = maxAgeSeconds ?? SystemSnapshotFreshness.widgetStatsMaxAgeSeconds
+        let statsFresh = SystemSnapshotFreshness.isFresh(vehicle.statsUpdatedAt, at: date, maxAgeSeconds: statsWindow)
         switch field {
-        case .today: return WidgetStatValue(label: field.title, value: statsFresh ? km(vehicle.todayMileKm) : "—", unit: "km")
+        case .today:
+            return WidgetStatValue(label: field.title, value: km(vehicle.visibleTodayMile(at: date, maxAgeSeconds: statsWindow)), unit: "km")
         case .last: return WidgetStatValue(label: field.title, value: statsFresh ? km(vehicle.lastMileKm) : "—", unit: "km")
         case .duration: return WidgetStatValue(label: field.title, value: statsFresh ? num(vehicle.lastRideMinutes) : "—", unit: WidgetStrings.localized("分", "min"))
         case .total: return WidgetStatValue(label: field.title, value: statsFresh ? km(vehicle.totalMileKm) : "—", unit: "km")

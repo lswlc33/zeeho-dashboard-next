@@ -22,6 +22,10 @@
     <string name="device_wiring_learn_waiting">请将卡片靠近车辆 NFC 感应区</string>
     <string name="device_wiring_learn_stopping">正在退出 NFC 学习…</string>
     <string name="device_wiring_learn_naming">正在命名已学习的卡片…</string>
+    <string name="device_wiring_lanbao_session">匹配码仅在本次会话中使用。重新打开应用后，重试时需要再次输入。</string>
+    <string name="device_wiring_inductive_confirm">连接当前车辆并订阅蓝牙通知？如果 iOS 提示配对，请按系统提示操作。</string>
+    <string name="device_wiring_inductive_subscribed">已订阅当前车辆的蓝牙通知，尚未确认系统配对。</string>
+    <string name="device_wiring_inductive_missing">缺少当前车辆的蓝牙标识，请先刷新车辆资料。</string>
     <string name="device_wiring_pair_started">已发起系统配对请求；这不表示配对已验证完成。</string>
     <string name="device_wiring_controller_sent">控制器已确认指令。草稿数值不代表车辆回读。</string>
     <string name="device_wiring_confirm_controller">向当前控制器发送所选电压与电流？</string>

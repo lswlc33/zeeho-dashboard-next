@@ -96,6 +96,15 @@ private fun externalErrorLabel(error: String): StringResource = when (error) {
 }
 
 @Composable
+private fun LanbaoMatchingCode(secret: String, onChange: (String) -> Unit) {
+    InputPreference(value = secret, onValueChange = { onChange(it.take(12)) },
+        title = stringResource(Res.string.device_parity_cext_secret_title), hint = stringResource(Res.string.device_parity_cext_secret_hint),
+        maxCount = 12, showPasswordToggle = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        visualTransformation = PasswordVisualTransformation(),
+        errorMessage = if (secret.isEmpty() || androidDeviceExternalSecretValid(secret)) "" else stringResource(Res.string.device_parity_cext_secret_invalid))
+}
+
+@Composable
 internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier, snapshot: AndroidDeviceExternalSnapshot, searchFocus: String? = null) {
     val listState = rememberLazyListState()
     val targetIndex = when (searchFocus) { "external-scan" -> if (snapshot.telemetryDevice != null) 2 else 1; else -> if (snapshot.telemetryDevice != null) 1 else 0 }
@@ -104,10 +113,12 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
     val feedback = rememberDevicePageFeedback()
     val host = deviceHostSnapshot()
     var candidate by remember { mutableStateOf<AndroidDeviceExternalRow?>(null) }
+    var retryId by remember { mutableStateOf<String?>(null) }
     var forget by remember { mutableStateOf<String?>(null) }
     var family by remember { mutableStateOf(AndroidDeviceExternalFamily.UNKNOWN) }
     var secret by remember { mutableStateOf("") }
-    fun dismiss() { candidate = null; secret = "" }
+    val ios = LocalAppHostCapabilities.current.platform == AppHostPlatform.Ios
+    fun dismiss() { candidate = null; retryId = null; secret = "" }
     LaunchedEffect(snapshot.vehicleAvailable) { if (!snapshot.vehicleAvailable) { dismiss(); forget = null } }
     CouiPage(title = stringResource(Res.string.device_parity_cext_title), onBack = onBack, modifier = modifier, listState = listState,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar, overlays = {
@@ -126,12 +137,8 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
                             if (family == AndroidDeviceExternalFamily.UNKNOWN) item { BasicComponent(summary = stringResource(Res.string.device_parity_cext_select_family)) }
                             else if (!family.supportsConnection) item { BasicComponent(summary = stringResource(Res.string.device_parity_cext_identify_only)) }
                             if (family == AndroidDeviceExternalFamily.LANBAO) {
-                                item { InputPreference(value = secret, onValueChange = { secret = it.take(12) },
-                                    title = stringResource(Res.string.device_parity_cext_secret_title), hint = stringResource(Res.string.device_parity_cext_secret_hint),
-                                    maxCount = 12, showPasswordToggle = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    errorMessage = if (androidDeviceExternalSecretValid(secret)) "" else stringResource(Res.string.device_parity_cext_secret_invalid)) }
-                                item { BasicComponent(summary = stringResource(Res.string.device_parity_cext_secret_note)) }
+                                item { LanbaoMatchingCode(secret) { secret = it } }
+                                item { BasicComponent(summary = stringResource(if (ios) Res.string.device_wiring_lanbao_session else Res.string.device_parity_cext_secret_note)) }
                             }
                         }
                     }
@@ -150,6 +157,29 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
                             val parameters = mapOf("id" to chosen.id, "family" to family.name, "secret" to secret)
                             dismiss()
                             feedback.host(DeviceHostAction.ExternalConnect, parameters)
+                        }
+                    })
+            }
+            CouiOverlayDialog(show = retryId != null && retryId == snapshot.remembered?.id && snapshot.vehicleAvailable,
+                title = stringResource(Res.string.device_parity_cext_connect_title),
+                summary = snapshot.remembered?.name, onDismissRequest = ::dismiss, customContent = {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
+                        CardListGroup {
+                            item { LanbaoMatchingCode(secret) { secret = it } }
+                            item { BasicComponent(summary = stringResource(Res.string.device_wiring_lanbao_session)) }
+                        }
+                    }
+                }) {
+                DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cext_cancel)) { dismiss() },
+                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cext_retry_short), recommended = true,
+                        enabled = host.foreground && snapshot.vehicleAvailable && !snapshot.busy && snapshot.needsMatchingCode &&
+                            retryId == snapshot.remembered?.id && androidDeviceExternalSecretValid(secret)) {
+                        val id = retryId
+                        if (id != null && id == snapshot.remembered?.id && host.foreground && snapshot.vehicleAvailable &&
+                            !snapshot.busy && snapshot.needsMatchingCode && androidDeviceExternalSecretValid(secret)) {
+                            val parameters = mapOf("id" to id, "secret" to secret)
+                            dismiss()
+                            feedback.host(DeviceHostAction.ExternalRetry, parameters)
                         }
                     })
             }
@@ -183,7 +213,11 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
                                     enabled = host.foreground && snapshot.vehicleAvailable && snapshot.remembered?.id == remembered.id,
                                     onClick = {
                                         if (host.foreground && snapshot.vehicleAvailable && snapshot.remembered?.id == remembered.id) {
-                                            feedback.host(if (disconnected) DeviceHostAction.ExternalRetry else DeviceHostAction.ExternalDisconnect, emptyMap())
+                                            when {
+                                                !disconnected -> feedback.host(DeviceHostAction.ExternalDisconnect, emptyMap())
+                                                snapshot.needsMatchingCode -> { secret = ""; retryId = remembered.id }
+                                                else -> feedback.host(DeviceHostAction.ExternalRetry, mapOf("id" to remembered.id))
+                                            }
                                         }
                                     },
                                 )

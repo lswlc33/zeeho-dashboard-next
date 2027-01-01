@@ -38,9 +38,29 @@ assert.ok(layout.includes('charging && !mediumChargingStats.isEmpty ? mediumChar
 
 // Desktop has one display window. Activity stats must not inherit it.
 assert.ok(style.includes('displayMaxAgeSeconds: Double = 45 * 60'));
-for (const field of ['visibleSOCPercent', 'visibleCharging']) {
-    assert.ok(layout.includes(`${field}(at: date, maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)`));
+const presentation = read('ios-shell/Widgets/WidgetPresentation.swift');
+const vehicleView = presentation.split('struct WidgetVehiclePresentation {')[1].split('struct WidgetSyncAge')[0];
+assert.ok(vehicleView.includes('private static let freshWindow = WidgetRefreshPolicy.displayMaxAgeSeconds'));
+for (const field of ['visibleSOCPercent', 'visibleCharging', 'visibleChargeProgress', 'visibleRange']) {
+    assert.ok(vehicleView.includes(`${field}(at: date, maxAgeSeconds: Self.freshWindow)`));
 }
+assert.doesNotMatch(vehicleView, /keepsLastKnown|vehicle\?\.(socPercent|charging|chargeProgressPercent)\b/);
+assert.ok(layout.includes('var visibleSOC: Double? { presentation.soc }'));
+assert.ok(layout.includes('let charging = presentation.charging == true'));
+assert.ok(layout.includes('WidgetValueText.charging(presentation.charging)'));
+assert.ok(layout.includes('presentation.socLabel'));
+assert.ok(style.includes('vehicle.visibleTodayMile(at: date, maxAgeSeconds: statsWindow)'));
+assert.match(layout, /vehicle\.todayMileDay\?\.end.*?deadlines\.insert\(midnight\).*?for deadline in deadlines\.sorted\(\) where deadline > entry\.date/s);
+
+// A background charge probe must never replace (or clear) the richer display cache,
+// regardless of whether the probe commits before or after a normal WidgetKit refresh.
+const client = read('ios-shell/Shared/WidgetVehicleClient.swift');
+const commit = read('ios-shell/Shared/WidgetCredential.swift').split('public static func commitRefresh(')[1]
+    .split('public static func permitsDelivery(')[0];
+assert.ok(client.includes('WidgetFetchedVehicle(sampledAt: homeAt, coreOnly: coreOnly)'));
+assert.ok(commit.includes('guard !Task.isCancelled, vehicle.coreOnly || WidgetFetchCache.write(snapshot)'));
+assert.ok(commit.includes('if !vehicle.coreOnly { _ = WidgetFetchCache.clear() }'));
+assert.ok(commit.includes('WidgetHistoryStore.append(vehicle, ownerID: credential.ownerID)'));
 for (const fragment of ['WidgetStatusText.soc(entry.visibleSOC)', 'SOCProgress(percent: entry.visibleSOC,',
     'WidgetStatusText.updated(presentation.updatedAt,']) {
     assert.ok(layout.split(fragment).length - 1 >= 3, `missing in one of the widget sizes: ${fragment}`);
@@ -91,6 +111,5 @@ assert.match(layout, /if #available\(iOS 16\.0, \*\).*accessoryContent/s);
 assert.ok(layout.includes('.widgetAccentable()'));
 assert.ok(layout.includes('.privacySensitive()'));
 assert.ok(layout.includes('WidgetVehicleFallback'));
-const presentation = read('ios-shell/Widgets/WidgetPresentation.swift');
 assert.ok(presentation.includes('var rangeKm: Double?'));
 assert.ok(presentation.includes('WidgetStrings.rangeMissing'));

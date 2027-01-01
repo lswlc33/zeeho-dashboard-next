@@ -427,9 +427,7 @@ public class AppRepository(
                 error=if (reply.ok) "" else if (reply.auth) "AUTH_EXPIRED" else reply.code.ifEmpty { "FEATURE_REQUEST_FAILED" })
             if (reply.ok && endpoint.id in setOf("battery_info","vehicle_home") && reply.data is JsonObject) {
                 val at=reply.receivedAt.takeIf { it>0 } ?: platform.nowMillis()
-                val home=next.responses["vehicle_home"]?.takeIf { it.ok }
-                val battery=next.responses["battery_info"]?.takeIf { it.ok }
-                next=next.copy(status=status(home?.obj(),battery?.obj(),at),updatedAt=at,history=appendHistory(s,f,
+                next=next.copy(status=status(responses,at),updatedAt=at,history=appendHistory(s,f,
                     if (endpoint.id=="vehicle_home") reply.obj() else null,
                     if (endpoint.id=="battery_info") reply.obj() else null,
                     at.takeIf { endpoint.id=="vehicle_home" },at.takeIf { endpoint.id=="battery_info" }))
@@ -497,7 +495,9 @@ public class AppRepository(
         val cached = cachedStatus(s)
         return s.copy(mapVisible=s.mapVisible && !mapDisplayIntent.value.hidden, accountEpoch=state.value.accountEpoch+1,
             vehicleEpoch=state.value.vehicleEpoch+1,responses=emptyMap(),status=cached,updatedAt=cached?.observedAt ?: 0L,
-            control=null,busy=false,vehicleListRefreshing=false,error="",failedAccountIds=emptySet())
+            control=null,busy=false,vehicleListRefreshing=false,error="",failedAccountIds=emptySet(),
+            accountFailures = s.accountFailures.filterKeys { id -> s.accounts.any { it.id == id } },
+            accountRefreshPending = false)
     }
     private fun clearAccountWork() { clearFeatureWrites(); verifiedRoutes = emptySet(); rejectedWhileListing = null; settingsRouteState.value=emptySet(); imports.clear(); controls.clear(); refreshSequence++ }
     private fun choose(s: AppState): AppState {
@@ -516,7 +516,7 @@ public class AppRepository(
             if (old.currentAccountId==id) return@withLock
             val target=old.vehicles.firstOrNull { it.ownerAccountId==id && !it.retained && !it.stale }
             val next=advanced(old.copy(currentAccountId=id,selectedVin=target?.vin.orEmpty(),selectedVehicleAccountId=target?.ownerAccountId.orEmpty()))
-            commitLocked(next); clearAccountWork()
+            commitLocked(next.copy(accountRefreshPending = true)); clearAccountWork()
         }
     }
 
@@ -742,7 +742,7 @@ public class AppRepository(
             val next=advanced(choose(old.copy(accounts=accounts,vehicles=vehicles,
                 currentAccountId=old.currentAccountId.ifEmpty { accounts.firstOrNull()?.id.orEmpty() })))
             val verifiedAccountIds=entries.mapNotNull { entry -> accounts.firstOrNull { it.userid==entry.uid }?.id }.toSet()
-            commitLocked(next, verifiedAccountIds); clearAccountWork()
+            commitLocked(next.copy(accountFailures = next.accountFailures - verifiedAccountIds), verifiedAccountIds); clearAccountWork()
             for (entry in entries) accounts.firstOrNull { it.userid==entry.uid }?.let { verifiedRoutes+=it.id }
             settingsRouteState.value=verifiedRoutes.toSet()
         }
@@ -771,7 +771,14 @@ public class AppRepository(
         val isHome = id == "vehicle_home"
         val history = appendHistory(s, frame, if (isHome) home else null, if (!isHome) battery else null,
             observed.takeIf { isHome }, observed.takeUnless { isHome })
-        return next.copy(status = status(home, battery, at), history = history, updatedAt = at)
+        return next.copy(status = status(next.responses, at), history = history, updatedAt = at)
+    }
+
+    private fun garageVehicles(array: JsonArray, owner: String): List<AppVehicle>? = try {
+        parseVehicles(array, owner)
+    } catch (failure: AppFailure) {
+        if (failure.code != "VEHICLE_LIMIT" && failure.code != "VEHICLE_FIELDS") throw failure
+        null // Reject the entire malformed list, not valid results for other accounts.
     }
 
     /** Only merge accounts for which this round has results. A separate owner+VIN pair never
@@ -781,15 +788,24 @@ public class AppRepository(
     ): Pair<AppState, Set<String>> {
         var vehicles = s.vehicles
         val failed = mutableSetOf<String>()
+        val failures = s.accountFailures.toMutableMap()
         val verifiedIds = mutableSetOf<String>()
         val rejected = rejectedWhileListing.orEmpty()
         for ((account, reply) in replies) {
-            if (reply.live && reply.data is JsonArray && account.id !in rejected) {
-                val parsed = parseVehicles(reply.data, account.id)
+            val parsed = if (reply.live && reply.data is JsonArray && account.id !in rejected)
+                garageVehicles(reply.data, account.id) else null
+            if (parsed != null) {
                 vehicles = vehicles.filterNot { it.ownerAccountId == account.id } + parsed
                 verifiedIds += account.id
+                failures.remove(account.id)
             } else {
                 failed += account.id
+                failures[account.id] = when {
+                    reply.auth || account.id in rejected || failures[account.id] == AccountFailure.AuthExpired -> AccountFailure.AuthExpired
+                    reply.code == "NETWORK" || reply.code == "NETWORK_TIMEOUT" -> AccountFailure.Network
+                    reply.ok || reply.code == "RESPONSE_JSON" || reply.code == "RESPONSE_SIZE" -> AccountFailure.InvalidData
+                    else -> AccountFailure.Service
+                }
                 vehicles = vehicles.map {
                     if (it.ownerAccountId == account.id) it.copy(retained = true, stale = true) else it
                 }
@@ -800,24 +816,28 @@ public class AppRepository(
             failed.isNotEmpty() -> "VEHICLE_LIST_FAILED"
             else -> ""
         }
-        return s.copy(vehicles = vehicles, failedAccountIds = failed, vehicleListRefreshing = pending,
+        return s.copy(vehicles = vehicles, failedAccountIds = failed, accountFailures = failures, vehicleListRefreshing = pending,
             error = error.ifEmpty { s.error }) to verifiedIds
     }
 
     public suspend fun refresh() = refreshGarage(startup = false)
 
-    private suspend fun refreshGarage(startup: Boolean) {
+    internal suspend fun refreshAfterAccountSwitch(epoch: Long) = refreshGarage(startup = false, switchedEpoch = epoch)
+
+    private suspend fun refreshGarage(startup: Boolean, switchedEpoch: Long? = null) {
         val timing = currentCoroutineContext()[StartupTiming]
         timing?.mark(StartupTiming.Stage.REFRESH_STARTED)
         ensureLoaded()
         timing?.mark(StartupTiming.Stage.RESTORED)
         val start = mutex.withLock {
             val s = state.value
+            // Any full refresh consumes this epoch’s request under the same lock as the serial.
+            if (switchedEpoch != null && (s.accountEpoch != switchedEpoch || !s.accountRefreshPending)) return
             if (s.accounts.isEmpty()) { mutableState.value = s.copy(busy = false, vehicleListRefreshing = false, error = ""); return }
             val serial = ++refreshSequence
             rejectedWhileListing = mutableSetOf()
             settingsRouteState.value = emptySet()
-            mutableState.value = s.copy(busy = true, vehicleListRefreshing = true, error = "")
+            mutableState.value = s.copy(busy = true, vehicleListRefreshing = true, error = "", accountRefreshPending = false)
             Triple(frameLocked(), serial, s.accounts)
         }
         val (f, serial, accounts) = start
@@ -851,7 +871,7 @@ public class AppRepository(
                     val ownerList = primary.firstOrNull { it.first.id == f.owner?.id }?.second?.data as? JsonArray
                     val canSplit = ownerList != null && lists.values.any { !it.isCompleted } &&
                         primary.all { (_, reply) -> reply.live && reply.data is JsonArray } &&
-                        parseVehicles(ownerList, checkNotNull(f.owner).id).any { it.vin == f.vehicle?.vin }
+                        garageVehicles(ownerList, checkNotNull(f.owner).id)?.any { it.vin == f.vehicle?.vin } == true
                     val published = mutableSetOf<String>()
                     suspend fun saveWithLivePreview(
                         next: AppState,
@@ -1058,9 +1078,7 @@ public class AppRepository(
                 val sampledAt = accepted.values.maxOfOrNull { it.receivedAt } ?: fail("READ_FAILED")
                 val responses = before.responses + accepted
                 val at = maxOf(before.updatedAt, sampledAt)
-                mutableState.value = before.copy(responses = responses, updatedAt = at, status = status(
-                    responses["vehicle_home"]?.takeIf { it.live }?.obj(),
-                    responses["battery_info"]?.takeIf { it.live }?.obj(), at))
+                mutableState.value = before.copy(responses = responses, updatedAt = at, status = status(responses, at))
                 sampledAt
             }
         } finally {
@@ -1080,6 +1098,7 @@ public class AppRepository(
         }
         fun guard() { requireCurrent(frame); if (serial != refreshSequence) fail("STALE_RESULT") }
         try {
+            val started = platform.nowMillis()
             val replies = coroutineScope {
                 listOf("vehicle_home", "battery_info", "tire_monitor", "ride_home").map { id -> async {
                     id to request(id, frame.owner!!.token, frame, guard = ::guard)
@@ -1089,19 +1108,30 @@ public class AppRepository(
                 guard(); currentCoroutineContext().ensureActive()
                 if (state.value.busy || state.value.vehicleListRefreshing) return
                 val before = state.value
+                val core = listOf("vehicle_home", "battery_info")
                 val successful = replies.filter { (id, reply) ->
-                    reply.ok && !reply.auth && freshObservation(reply, before.responses[id])
+                    reply.live && (id !in core || reply.data is JsonObject) && freshObservation(reply, before.responses[id])
                 }
                 if (successful.isEmpty()) return
-                val responses = before.responses + successful
+                val responses = (before.responses + successful).toMutableMap()
                 val home = successful["vehicle_home"]?.obj()
                 val battery = successful["battery_info"]?.obj()
                 val homeAt = successful["vehicle_home"]?.receivedAt?.takeIf { it > 0 }
                 val batteryAt = successful["battery_info"]?.receivedAt?.takeIf { it > 0 }
-                val at = (listOfNotNull(homeAt, batteryAt).maxOrNull() ?: before.updatedAt).coerceAtLeast(before.updatedAt)
-                val nextStatus = if (home != null || battery != null) status(
-                    responses["vehicle_home"]?.takeIf { it.ok }?.obj(), responses["battery_info"]?.takeIf { it.ok }?.obj(), at)
-                    else before.status
+                val at = maxOf(before.updatedAt, homeAt ?: 0L, batteryAt ?: 0L)
+                val hasCore = home != null || battery != null
+                if (hasCore) for (id in core) {
+                    if (id in successful) continue
+                    val reply = replies.getValue(id)
+                    val previous = before.responses[id]
+                    val attempt = if (!reply.live && reply.requestAt == 0L && reply.receivedAt == 0L)
+                        reply.copy(requestAt = started, receivedAt = started) else reply
+                    if (freshObservation(attempt, previous)) {
+                        // Keep parking data and its original clock, but not as a live lock/SOC source.
+                        responses[id] = (previous?.takeIf { it.ok && !it.auth } ?: reply).copy(retained = true, stale = true)
+                    }
+                }
+                val nextStatus = if (hasCore) status(responses, at) else before.status
                 commitLocked(before.copy(responses = responses, status = nextStatus, updatedAt = at,
                     history = appendHistory(before, frame, home, battery, homeAt, batteryAt)))
             }
@@ -1291,9 +1321,10 @@ public class AppRepository(
                 val existing = previous.responses["vehicle_home"]
                 if (!freshObservation(reply, existing)) return
                 val at = reply.receivedAt.takeIf { it > 0 } ?: platform.nowMillis()
-                val battery = previous.responses["battery_info"]?.takeIf { it.ok }?.obj()
-                val next = previous.copy(responses = previous.responses + ("vehicle_home" to reply),
-                    status = status(reply.obj(), battery, at), updatedAt = at,
+                val updatedAt = maxOf(previous.updatedAt, at)
+                val responses = previous.responses + ("vehicle_home" to reply)
+                val next = previous.copy(responses = responses,
+                    status = status(responses, updatedAt), updatedAt = updatedAt,
                     history = appendHistory(previous, frame, reply.obj(), null, at, null))
                 commitLocked(next)
             }
@@ -1615,6 +1646,11 @@ public class AppRepository(
                 requireCurrent(f); guard(); currentCoroutineContext().ensureActive()
                 val rejected=state.value.accounts.filter { it.token==token }.map { it.id }.toSet()
                 rejectedWhileListing?.addAll(rejected)
+                if (rejected.isNotEmpty()) {
+                    val current = state.value
+                    mutableState.value = current.copy(accountFailures = current.accountFailures +
+                        rejected.associateWith { AccountFailure.AuthExpired })
+                }
                 verifiedRoutes -= rejected
                 settingsRouteState.value=settingsRouteState.value-rejected
                 controls.entries.removeAll { it.value.first.ownerAccountId in rejected }
@@ -1903,16 +1939,27 @@ public class AppRepository(
             if (!seen.add(vin)) null else AppVehicle(vin,row.text("vehicleName"),owner,row,retained=false,stale=false)
         }
     }
-    // Match the production Android dashboard fields; never derive capacity or fill missing readings.
-    private fun status(home: JsonObject?, battery: JsonObject?, at: Long): AppVehicleStatus = AppVehicleStatus(at,
-        soc=listOfNotNull(home?.number("bmssoc"), battery?.number("bmssoc"),
-            battery?.let { batteryNumber(it,"soc") }).firstOrNull { it in 0.0..100.0 },
-        voltage=listOfNotNull(battery?.number("voltage","bmsVoltage"),
-            home?.number("voltage","bmsVoltage"), battery?.let { batteryNumber(it,"voltage") }).firstOrNull { it > 0.0 && it <= 300.0 },
-        temperatureC=listOfNotNull(battery?.let { batteryNumber(it,"batteryTemp") }, battery?.number("temp"),
-            home?.number("batteryTemp","temp")).firstOrNull { it != 0.0 && it in -50.0..150.0 },
-        mileageKm=home?.number("totalRideMile","totalMileage","mileage")?.takeIf { it>=0 },
-        raw=home ?: JsonObject(emptyMap()))
+    private fun status(responses: Map<String, AppReply>, at: Long): AppVehicleStatus {
+        val home = responses["vehicle_home"]?.takeIf { it.live }
+        val battery = responses["battery_info"]?.takeIf { it.live }
+        return status(home?.obj(), battery?.obj(), at, (battery?.receivedAt ?: 0L) > (home?.receivedAt ?: 0L))
+    }
+
+    // Equal-time history samples retain dashboard precedence; newer valid SOC wins across sources.
+    private fun status(home: JsonObject?, battery: JsonObject?, at: Long, batteryFirst: Boolean = false): AppVehicleStatus {
+        val homeSoc = home?.number("bmssoc")?.takeIf { it in 0.0..100.0 }
+        val pack = (battery?.get("batteryInfoList") as? JsonArray)?.firstOrNull() as? JsonObject
+        val batterySoc = listOfNotNull(battery?.number("bmssoc"), battery?.number("soc"), pack?.number("soc"))
+            .firstOrNull { it in 0.0..100.0 }
+        return AppVehicleStatus(at,
+            soc = if (batteryFirst) batterySoc ?: homeSoc else homeSoc ?: batterySoc,
+            voltage=listOfNotNull(battery?.number("voltage","bmsVoltage"),
+                home?.number("voltage","bmsVoltage"), battery?.let { batteryNumber(it,"voltage") }).firstOrNull { it > 0.0 && it <= 300.0 },
+            temperatureC=listOfNotNull(battery?.let { batteryNumber(it,"batteryTemp") }, battery?.number("temp"),
+                home?.number("batteryTemp","temp")).firstOrNull { it != 0.0 && it in -50.0..150.0 },
+            mileageKm=home?.number("totalRideMile","totalMileage","mileage")?.takeIf { it>=0 },
+            raw=home ?: JsonObject(emptyMap()))
+    }
     private fun batteryNumber(battery: JsonObject, key: String): Double? = battery.number(key)
         ?: ((battery["batteryInfoList"] as? JsonArray)?.firstOrNull() as? JsonObject)?.number(key)
     private fun appendHistory(

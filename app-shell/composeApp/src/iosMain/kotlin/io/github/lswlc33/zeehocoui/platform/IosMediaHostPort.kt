@@ -149,7 +149,7 @@ public class IosMediaHostPort(
         const val AUDIO_PICK_LIMIT = 10 * 1024 * 1024
         const val IMAGE_PICK_LIMIT = 24 * 1024 * 1024
         const val MODEL_PICK_LIMIT = 20 * 1024 * 1024
-        const val IOS_SOUND_MAX_PAYLOAD = 65_000
+        const val IOS_SOUND_MAX_PAYLOAD = 0xFFFF - 5
         const val IMAGE_PIXEL_LIMIT = 32_000_000L
         const val RENDER_PIXEL_LIMIT = 16_000_000L
         const val RENDER_EDGE_LIMIT = 4096
@@ -437,8 +437,10 @@ public class IosMediaHostPort(
         val enabled = defaults.boolForKey(HOME_PREF + ".enabled")
         val imageName = defaults.stringForKey(HOME_PREF + ".name").orEmpty()
         val image = if (enabled && imageName == HOME_FILE) readHomeImage() else null
-        val home = MediaHomeAppearance(enabled && image != null, defaults.doubleForKey(HOME_PREF + ".alpha").toFloat().takeIf { it > 0f } ?: 1f,
-            defaults.boolForKey(HOME_PREF + ".blur"), if (image != null) HOME_FILE else "")
+        val alphaKey = HOME_PREF + ".alpha"
+        val alpha = if (defaults.objectForKey(alphaKey) == null) 1f else defaults.doubleForKey(alphaKey).toFloat().coerceIn(0f, 1f)
+        // Choosing the first image requires the preference to stay enabled without a file.
+        val home = MediaHomeAppearance(enabled, alpha, defaults.boolForKey(HOME_PREF + ".blur"), imageName)
         val artwork = if (identity != null && repository.featureIdentityCurrent(identity)) {
             val raw = repository.state.value.responses["vehicle_home"]?.data as? JsonObject
             readChoice(identity.vin, raw?.text("vehiclePic3dUrl")?.trim().orEmpty())
@@ -464,7 +466,7 @@ public class IosMediaHostPort(
             if (serial != homeOperationSerial) return@withContext false
             val retainedImage = !remove && image == null && defaults.stringForKey(HOME_PREF + ".name") == HOME_FILE && homeImageUrl()?.let { NSFileManager.defaultManager.fileExistsAtPath(it.path ?: "") } == true
             val hasImage = image != null || retainedImage
-            defaults.setBool(value.enabled && hasImage, forKey = HOME_PREF + ".enabled")
+            defaults.setBool(value.enabled, forKey = HOME_PREF + ".enabled")
             defaults.setDouble(value.alpha.coerceIn(0f, 1f).toDouble(), forKey = HOME_PREF + ".alpha")
             defaults.setBool(value.blur, forKey = HOME_PREF + ".blur")
             defaults.setObject(if (hasImage) HOME_FILE else "", forKey = HOME_PREF + ".name")
@@ -533,41 +535,46 @@ public class IosMediaHostPort(
         return true
     }
 
+    private var soundOwner: AppFeatureIdentity? = null
+
+    private fun soundCandidate(device: IosBleScannedDevice): Boolean {
+        val names = listOfNotNull(device.name, device.peripheral.name).map { it.filterNot(Char::isWhitespace).uppercase() }
+        fun String.matchesModel(model: String) = this == model || startsWith("$model-") || startsWith("${model}_")
+        if (names.any { it.matchesModel("K2") || it.startsWith("ZEEHOK2") }) return false
+        return device.serviceUuids.any { it.equals(ZeehoBleUuids.BLE2_SOUND_SERVICE, ignoreCase = true) } ||
+            names.any { it.matchesModel("K1") || it.matchesModel("ZEEHOK1") || it.startsWith("CFMOTO") }
+    }
+
     override suspend fun scanSound(identity: AppFeatureIdentity): Boolean {
         if (!repository.featureIdentityCurrent(identity)) return false
-        if (!bleSound.isAuthorized()) {
-            bleSound.requestAuthorizationIfNeeded(true)
-            mutable.update { it.copy(sound = buildJsonObject { put("state", "error"); put("reason", "permission_required") }) }
-            return false
-        }
-        if (!bleSound.waitForPoweredOn()) {
-            mutable.update { it.copy(sound = buildJsonObject { put("state", "error"); put("reason", "bluetooth_unavailable") }) }
-            return false
-        }
-        val found = LinkedHashMap<String, JsonObject>()
+        soundOwner = null
         mutable.update { it.copy(sound = buildJsonObject { put("scanning", true); put("state", "scanning") }) }
+        var reason = "permission_required"
         try {
-            val started = bleSound.startScan(listOf(ZeehoBleUuids.BLE2_SOUND_SERVICE)) { dev ->
-                found[dev.id] = buildJsonObject {
-                    put("address", dev.id)
-                    put("name", dev.name)
-                    put("rssi", dev.rssi)
-                }
-            }
-            if (!started) return false
-            delay(12_000L)
+            if (!bleSound.awaitAuthorization()) return false
+            reason = "bluetooth_unavailable"
+            if (!bleSound.waitForPoweredOn() || !repository.featureIdentityCurrent(identity)) return false
+            val interrupted = CompletableDeferred<Unit>()
+            if (!bleSound.startScan(onInterrupted = { interrupted.complete(Unit) }) {}) return false
+            if (withTimeoutOrNull(12_000L) { interrupted.await() } != null) return false
+            currentCoroutineContext().ensureActive()
             if (!repository.featureIdentityCurrent(identity)) return false
+            val devices = bleSound.scannedDevices().filter(::soundCandidate).sortedByDescending { it.rssi }
+            soundOwner = identity
+            mutable.update { snap -> snap.copy(sound = buildJsonObject {
+                put("scanning", false)
+                put("state", "idle")
+                put("devices", buildJsonArray { devices.forEach { dev -> add(buildJsonObject {
+                    put("address", dev.id); put("name", dev.name); put("rssi", dev.rssi)
+                }) } })
+            }) }
+            return true
         } finally {
             bleSound.stopScan()
-            mutable.update { snap ->
-                snap.copy(sound = buildJsonObject {
-                    put("scanning", false)
-                    put("state", "idle")
-                    put("devices", buildJsonArray { found.values.forEach { add(it) } })
-                })
-            }
+            if (soundOwner == null) mutable.update { snap -> snap.copy(sound = buildJsonObject {
+                put("scanning", false); put("state", "error"); put("reason", reason)
+            }) }
         }
-        return true
     }
 
     override suspend fun sendSound(
@@ -577,56 +584,58 @@ public class IosMediaHostPort(
         audioNo: Int,
         payload: ByteArray,
     ): Boolean {
-        if (!repository.featureIdentityCurrent(identity) || payload.isEmpty() || payload.size > IOS_SOUND_MAX_PAYLOAD) return false
-        if (audioNo !in 1..255) return false
-        val mac = address.trim().replace('-', ':').uppercase()
-        if (!Regex("[0-9A-F]{2}(:[0-9A-F]{2}){5}").matches(mac)) return false
-        // CoreBluetooth exposes random UUIDs, not MAC addresses. Only a scanned peripheral id can be used.
-        val peripheral = bleSound.findPeripheral(address) ?: bleSound.findPeripheral(mac) ?: return false
+        if (identity != soundOwner || !repository.featureIdentityCurrent(identity)) return false
+        if (audioNo !in 1..255 || payload.size !in 1..IOS_SOUND_MAX_PAYLOAD) return false
+        // The selection is the CoreBluetooth identifier from this account and vehicle scan.
+        val device = bleSound.scannedDevices().singleOrNull { it.id == address && it.name == deviceName } ?: return false
+        if (!soundCandidate(device)) return false
+        val service = ZeehoBleUuids.BLE2_SOUND_SERVICE
         val acked = CompletableDeferred<Boolean>()
-        val chars = try {
-            bleSound.connect(
-                peripheral = peripheral,
-                timeoutMs = 15_000L,
-                onNotify = { uuid, bytes ->
-                    if (iosSoundAckResult(bytes) >= 0) acked.complete(iosSoundAckResult(bytes) == 0)
-                },
-            )
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
-        if (chars.isNullOrEmpty()) {
-            mutable.update { it.copy(sound = buildJsonObject { put("state", "error"); put("reason", "connect_failed") }) }
-            return false
-        }
+        var lastWriteStarted = false
+        var reason = "connect_failed"
         try {
-            bleSound.enableNotify(ZeehoBleUuids.NOTIFY_CHAR, serviceUuid = ZeehoBleUuids.BLE2_SOUND_SERVICE)
+            val chars = bleSound.connect(device.peripheral, timeoutMs = 15_000L,
+                onNotify = { uuid, bytes ->
+                    if (lastWriteStarted && uuid.equals(ZeehoBleUuids.NOTIFY_CHAR, ignoreCase = true)) {
+                        val result = iosSoundAckResult(bytes)
+                        if (result >= 0) acked.complete(result == 0)
+                    }
+                },
+                onDisconnect = { acked.complete(false) },
+            ) ?: return false
+            if (!repository.featureIdentityCurrent(identity)) return false
+            reason = "write_unavailable"
+            if (chars.none { it.serviceUuid.equals(service, true) && it.uuid.equals(ZeehoBleUuids.WRITE_CHAR, true) && it.supportsWriteWithResponse }) return false
+            reason = "notify_failed"
+            if (!bleSound.enableNotifyAndWait(ZeehoBleUuids.NOTIFY_CHAR, serviceUuid = service)) return false
             val frame = iosSoundFrame(audioNo, payload)
-            val chunkSize = 200
+            val chunkSize = minOf(200, bleSound.maxWriteLength(withResponse = true))
             var offset = 0
+            reason = "write_failed"
             while (offset < frame.size) {
-                if (!repository.featureIdentityCurrent(identity)) return false
+                if (!repository.featureIdentityCurrent(identity) || acked.isCompleted) return false
                 val end = (offset + chunkSize).coerceAtMost(frame.size)
-                val ok = bleSound.write(ZeehoBleUuids.WRITE_CHAR, frame.copyOfRange(offset, end), withResponse = true, serviceUuid = ZeehoBleUuids.BLE2_SOUND_SERVICE)
-                if (!ok) {
-                    mutable.update { it.copy(sound = buildJsonObject { put("state", "error"); put("reason", "write_failed") }) }
-                    return false
-                }
+                lastWriteStarted = end == frame.size
+                if (!bleSound.write(ZeehoBleUuids.WRITE_CHAR, frame.copyOfRange(offset, end),
+                    withResponse = true, serviceUuid = service, maxChunkBytes = chunkSize)) return false
                 offset = end
                 if (offset < frame.size) delay(90L)
             }
-            val acknowledged = withTimeoutOrNull(20_000L) { acked.await() } == true
-            if (!acknowledged) {
-                mutable.update { it.copy(sound = buildJsonObject { put("state", "error"); put("reason", "response_timeout") }) }
-                return false
-            }
-            if (!repository.featureIdentityCurrent(identity)) return false
-            mutable.update { it.copy(sound = buildJsonObject { put("state", "done"); put("reason", "vehicle_acked") }) }
+            reason = "response_timeout"
+            val accepted = withTimeoutOrNull(20_000L) { acked.await() } ?: return false
+            reason = "vehicle_rejected"
+            if (!accepted || !repository.featureIdentityCurrent(identity)) return false
+            reason = "vehicle_acked"
             return true
         } finally {
             bleSound.disconnect()
+            if (repository.featureIdentityCurrent(identity)) mutable.update { snap ->
+                snap.copy(sound = buildJsonObject {
+                    put("state", if (reason == "vehicle_acked") "done" else "error")
+                    put("reason", reason)
+                    snap.sound["devices"]?.let { put("devices", it) }
+                })
+            }
         }
     }
 
@@ -1045,6 +1054,18 @@ public class IosMediaHostPort(
         UIKitView(modifier = modifier, factory = { delegate.previewView }, update = {})
     }
 
+    internal var wallpaperWifi: IosMeterAppsDelegate? = null
+    private val wallpaperTransfer = IosWallpaperTransfer(
+        repository, client, { wallpaperWifi?.wifiAddress() }, ::joinCarWithinHotspot,
+    ) { status -> mutable.update { it.copy(wallpaper = status) } }
+
+    override fun discardWallpaperPreparation() = wallpaperTransfer.discard()
+
+    override fun cancel() {
+        discardWallpaperPreparation()
+        stopPreview()
+    }
+
     override suspend fun wallpaper(
         identity: AppFeatureIdentity,
         action: String,
@@ -1052,29 +1073,7 @@ public class IosMediaHostPort(
         main: MediaAsset?,
         speed: MediaAsset?,
         manual: Boolean,
-    ): Boolean {
-        if (!repository.featureIdentityCurrent(identity)) return false
-        val host = spec["host"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "192.168.0.1"
-        val port = spec["port"]?.jsonPrimitive?.intOrNull ?: IosMeterNetworkClient.DEFAULT_OTA_PORT
-        return when (action) {
-            "scan", "connect" -> {
-                val endpoints = IosMeterNetworkClient.discoverMeters()
-                mutable.update { snap ->
-                    snap.copy(wallpaper = buildJsonObject {
-                        put("connected", endpoints.isNotEmpty())
-                        put("host", endpoints.firstOrNull()?.host ?: host)
-                    })
-                }
-                endpoints.isNotEmpty()
-            }
-            "send", "upload" -> {
-                val bytes = main?.bytes ?: speed?.bytes ?: return false
-                val reply = IosMeterNetworkClient.sendBinary(host, port, "WALLPAPER " + bytes.size, bytes)
-                reply.ok
-            }
-            else -> true
-        }
-    }
+    ): Boolean = wallpaperTransfer.action(identity, action, spec, main, speed, manual)
 
     override suspend fun copyText(value: String): Boolean {
         UIPasteboard.generalPasteboard.string = value

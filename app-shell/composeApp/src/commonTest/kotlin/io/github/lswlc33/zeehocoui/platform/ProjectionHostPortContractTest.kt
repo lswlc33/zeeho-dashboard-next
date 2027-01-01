@@ -377,6 +377,69 @@ class ProjectionHostPortContractTest {
     }
 
     @Test
+    fun dynamicTestRequiresItsOwnSentFrameAndRetriesAfterOutputOrRouteLoss() = runTest {
+        val media = object : MediaHostPort {
+            override val capabilities = setOf(MediaCapability.CarLife)
+            override val snapshot = MutableStateFlow(MediaHostSnapshot())
+            var accept = true
+
+            fun publish(test: Boolean = true, sent: Boolean = false, connected: Boolean = true, error: String = "") {
+                snapshot.value = MediaHostSnapshot(carLife = buildJsonObject {
+                    put("connected", connected)
+                    put("testPattern", test)
+                    put("outputRunning", test)
+                    put("outputError", error)
+                    put("previewAvailable", true)
+                    put("firstFrame", sent)
+                })
+            }
+
+            override suspend fun project(
+                identity: AppFeatureIdentity, action: String, content: ProjectionContent?, args: JsonObject,
+            ): Boolean {
+                if (action != "test") return action == "status"
+                publish(sent = !accept)
+                return accept
+            }
+        }
+        val host = MediaProjectionHostAdapter(media)
+        val test = request(ProjectionMode.CarLink).copy(requestId = "projection-settings-test")
+        try {
+            media.publish(test = false, sent = true)
+            assertFalse(host.runDynamicTest(test))
+            val waiting = host.snapshot.value
+            assertEquals(ProjectionPhase.WaitingFirstFrame, waiting.phase)
+            assertFalse(waiting.firstFrame || waiting.previewAvailable)
+            assertTrue(waiting.completedSteps.isEmpty())
+
+            media.publish(test = false, error = "output failed")
+            assertFalse(host.snapshot.first { it.phase == ProjectionPhase.Failed }.active)
+            assertFalse(host.runDynamicTest(test.copy()))
+            media.publish(sent = true)
+            val live = host.snapshot.first { it.phase == ProjectionPhase.Streaming }
+            assertTrue(live.firstFrame && live.connected)
+            assertTrue(ProjectionStep.VehicleOutput in live.completedSteps)
+
+            media.publish(test = false)
+            val ended = host.snapshot.first { it.phase == ProjectionPhase.Failed }
+            assertFalse(ended.active || ended.connected || ended.firstFrame || ended.previewAvailable)
+            assertTrue(ended.completedSteps.isEmpty())
+            assertFalse(host.runDynamicTest(test.copy()))
+            assertEquals(ProjectionPhase.WaitingFirstFrame, host.snapshot.value.phase)
+            media.publish(sent = true, connected = false)
+            assertFalse(host.snapshot.first { it.phase == ProjectionPhase.Failed }.firstFrame)
+
+            media.publish(test = false)
+            media.accept = false
+            assertFalse(host.runDynamicTest(test.copy()))
+            assertEquals(ProjectionPhase.Failed, host.snapshot.value.phase)
+            assertFalse(host.snapshot.value.firstFrame)
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test
     fun stoppedDynamicTestIgnoresALateVehicleConnection() = runTest {
         val connected = CompletableDeferred<Unit>()
         val actions = mutableListOf<String>()

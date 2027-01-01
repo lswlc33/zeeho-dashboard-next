@@ -2,7 +2,9 @@ package io.github.lswlc33.zeehocoui.vehicle.settings
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject as JSONObject
 
@@ -31,6 +33,20 @@ object CouiVehicleWriteGuard {
         if (spec.bodyKind == "button_test" && CouiVehicleSettingPolicy.customValue(value, false) == null) return null
         if (spec.bodyKind.startsWith("speed:") && CouiVehicleSettingPolicy.customValue(value, true) == null) return null
         return PreparedVehicleWrite(spec, value, CouiVehicleSettingActions.comparisonValue(values, spec), frozenState.identity)
+    }
+}
+
+/** 每次确认独立收集状态，只将最终结果送到本次页面会话的提示队列。 */
+internal class VehicleSettingsFeedback {
+    private val queue = Channel<String>(Channel.UNLIMITED)
+    val messages = queue.receiveAsFlow()
+
+    fun post(message: String) { queue.trySend(message) }
+
+    suspend fun reportWrite(title: String, execute: suspend ((String) -> Unit) -> Unit) {
+        var result = ""
+        execute { result = it }
+        if (result.isNotBlank()) post("$title · $result")
     }
 }
 

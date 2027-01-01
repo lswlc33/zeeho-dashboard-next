@@ -240,6 +240,8 @@ fun VehicleSettingsRow(
         return
     }
     val spec = setting.spec
+    val writing = spec.rowKey in writingKeys
+    val progress: (@Composable () -> Unit)? = if (writing) ({ CircularProgressIndicator(size = 18.dp) }) else null
     val raw = setting.raw
     val summary = settingDescriptor(spec, raw, setting.issue, setting.explanation, text)
     when {
@@ -248,10 +250,10 @@ fun VehicleSettingsRow(
         row.definition.kind == VehicleEntryKind.LocalSetting || spec.bodyKind == "tire_band" || spec.bodyKind == "batteryInfo" ->
             ArrowPreference(title = title, summary = summary, enabled = row.canOpen, onClick = { if (row.canOpen) onBrowse() })
         spec.noState || spec.bodyKind.startsWith("speed:") || spec.control == VehicleControl.Palette || spec.bodyKind == "button_test" ->
-            ArrowPreference(title = title, summary = summary, enabled = true, onClick = { onEdit(spec) })
+            ArrowPreference(title = title, summary = summary, startAction = progress, enabled = !writing, onClick = { onEdit(spec) })
         spec.noWrite || spec.control == VehicleControl.Value -> BasicComponent(title = title, summary = summary, enabled = setting.supported)
         spec.control == VehicleControl.Switch -> SwitchLoadingPreference(checked = raw == "1",
-            title = title, summary = summary, enabled = row.canEdit || browseOnly, isLoading = spec.rowKey in writingKeys,
+            title = title, summary = summary, enabled = !writing && (row.canEdit || browseOnly), isLoading = writing,
             onCheckedChange = { onOffer(spec, if (it) "1" else "0") })
         spec.control == VehicleControl.Choice -> {
             val known = spec.options.indexOfFirst { it.first == raw }
@@ -259,7 +261,7 @@ fun VehicleSettingsRow(
             val options = (if (offset == 1) listOf(string(VehicleSettingsText.cvp_choose_value)) else emptyList()) +
                 spec.options.map { optionLabel(spec, it.first, text) }
             OverlayDropdownPreference(items = options, selectedIndex = if (known < 0) 0 else known,
-                title = title, summary = summary, enabled = row.canOpen || browseOnly,
+                title = title, summary = summary, startAction = progress, enabled = !writing && (row.canOpen || browseOnly),
                 onSelectedIndexChange = { spec.options.getOrNull(it - offset)?.let { option -> onOffer(spec, option.first) } })
         }
         spec.control == VehicleControl.Slider -> {
@@ -269,9 +271,9 @@ fun VehicleSettingsRow(
             var draft by remember(spec.rowKey) { mutableStateOf(current ?: spec.range.start) }
             LaunchedEffect(current, spec.options, editing) { if (!editing) draft = current ?: spec.range.start }
             if (current == null || current !in spec.range) BasicComponent(title = title, summary = summary, enabled = false)
-            else SliderPreference(value = draft, onValueChange = { editing = true; draft = it }, title = title, summary = summary,
+            else SliderPreference(value = draft, onValueChange = { editing = true; draft = it }, title = title, summary = summary, startAction = progress,
                 valueText = if (power) spec.options.getOrNull(draft.roundToInt())?.first?.let { settingValueLabel(spec,it,text) }.orEmpty() else "${draft.roundToInt()}%",
-                enabled = row.canOpen || browseOnly, valueRange = spec.range, steps = spec.steps, onValueChangeFinished = {
+                enabled = !writing && (row.canOpen || browseOnly), valueRange = spec.range, steps = spec.steps, onValueChangeFinished = {
                     val value = if (power) CouiVehicleSettingPolicy.chargePowerWriteValue(draft.roundToInt(),spec.options.mapNotNull { it.first.toIntOrNull() })
                         else { val step = if (spec.key == "soundEffectSetting.soundSize") 10 else 5; ((draft/step).roundToInt()*step).toString() }
                     if (value != null && value != raw) onOffer(spec,value)

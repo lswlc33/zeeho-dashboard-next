@@ -53,7 +53,7 @@ import org.jetbrains.compose.resources.stringResource
 internal fun AndroidMediaMallPage(route: String, state: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier) {
     val repository = LocalMediaRepository.current
     val account = state.account
-    if (repository == null || account == null || account.token.isBlank() || account.userid.isBlank() || account.id in state.failedAccountIds) {
+    if (repository == null || account == null || account.token.isBlank() || account.userid.isBlank() || state.accountFailures[account.id] == AccountFailure.AuthExpired) {
         CouiPage(stringResource(Res.string.media_cmall_title), modifier, onBack = onBack, wide = isWideWindow()) {
             item { AndroidMediaCard { item { ArrowPreference(title = stringResource(Res.string.media_cmall_need_account), onClick = { onOpen("accounts") }) } } }
         }

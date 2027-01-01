@@ -33,17 +33,11 @@ struct ZeehoVehicleEntry: TimelineEntry {
     var authorizationProof: String? = nil
 
     var presentation: WidgetVehiclePresentation {
-        // 过期标记以真实来源时间为准，各展示字段按同一窗口独立判断。
-        var value = WidgetVehiclePresentation(snapshot: snapshot, date: date, requiresRefresh: requiresRefresh)
-        value.keepsLastKnown = true
-        value.freshWindow = WidgetRefreshPolicy.displayMaxAgeSeconds
-        return value
+        WidgetVehiclePresentation(snapshot: snapshot, date: date, requiresRefresh: requiresRefresh)
     }
 
     /// 数字与进度条始终使用同一个可见值。
-    var visibleSOC: Double? {
-        snapshot?.vehicle?.visibleSOCPercent(at: date, maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)
-    }
+    var visibleSOC: Double? { presentation.soc }
 
     /// 解析实际生效的深浅色。
     func isDark(_ environment: ColorScheme) -> Bool {
@@ -57,7 +51,7 @@ struct ZeehoVehicleEntry: TimelineEntry {
     /// 该档位实际使用的统计指标：4×2 只读中号列表、4×4 只读大号列表，空则用该档默认。
     func statFields(for family: WidgetFamily) -> [WidgetStatField] {
         // 按这一帧的时间选择，避免充电状态过期后仍沿用充电布局。
-        let charging = snapshot?.vehicle?.visibleCharging(at: date, maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds) == true
+        let charging = presentation.charging == true
         let configured: [WidgetStatField]
         let defaults: [WidgetStatField]
         switch family {
@@ -268,11 +262,18 @@ struct ZeehoVehicleProvider: TimelineProvider {
         if let snapshot = entry.snapshot, let vehicle = snapshot.vehicle {
             // 系统可能推迟或停用刷新。预排各来源的过期帧，无需再联网才能撤掉过期值。
             let source = entry.presentation.updatedAt
-            let times = [source, vehicle.socUpdatedAt, vehicle.chargingUpdatedAt, vehicle.statsUpdatedAt]
-            for time in Set(times.compactMap { $0 }).sorted() {
-                let deadline = Date(timeIntervalSince1970: Double(time) / 1000)
-                    .addingTimeInterval(WidgetRefreshPolicy.displayMaxAgeSeconds)
-                guard deadline > now else { continue }
+            let times = [source, vehicle.socUpdatedAt, vehicle.chargingUpdatedAt, vehicle.statsUpdatedAt,
+                         vehicle.chargeProgressUpdatedAt]
+            var deadlines = Set(times.compactMap { $0 }.map {
+                Date(timeIntervalSince1970: Double($0) / 1000 + WidgetRefreshPolicy.displayMaxAgeSeconds)
+            })
+            // 即使关掉自动刷新，跨午夜也要撤下仍在 45 分钟窗口内的昨日里程。
+            if let midnight = vehicle.todayMileDay?.end,
+               SystemSnapshotFreshness.isFresh(vehicle.statsUpdatedAt, at: midnight,
+                   maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds) {
+                deadlines.insert(midnight)
+            }
+            for deadline in deadlines.sorted() where deadline > entry.date {
                 let stale = !SystemSnapshotFreshness.isFresh(source, at: deadline,
                     maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)
                 entries.append(ZeehoVehicleEntry(date: deadline, snapshot: snapshot, requiresRefresh: stale,
@@ -472,8 +473,7 @@ struct ZeehoVehicleWidgetView: View {
     private var presentation: WidgetVehiclePresentation { entry.presentation }
     private var colors: WidgetPalette.Colors {
         WidgetPalette.colors(dark: entry.isDark(colorScheme), accent: entry.design.accent,
-            charging: entry.snapshot?.vehicle?.visibleCharging(at: entry.date,
-                maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds) == true, systemInk: false)
+            charging: presentation.charging == true, systemInk: false)
     }
 
     @ViewBuilder
@@ -598,14 +598,14 @@ struct ZeehoVehicleWidgetView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
                     .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
-                if let range = vehicle?.visibleRange(at: entry.date) {
+                if let range = presentation.rangeKm {
                     Text(String(format: "%.0f km", range)).font(.caption.monospacedDigit())
                 } else {
                     Text(WidgetStrings.rangeMissing).font(.caption)
                 }
                 Spacer(minLength: 0)
             }
-            if let goal = entry.design.targetKm, let range = vehicle?.visibleRange(at: entry.date),
+            if let goal = entry.design.targetKm, let range = presentation.rangeKm,
                let difference = entry.design.difference(rangeKm: range) {
                 DepartureRail(rangeKm: range, targetKm: goal, difference: difference, tint: colors.accent, compact: true)
             }
@@ -648,7 +648,7 @@ struct ZeehoVehicleWidgetView: View {
 
     @ViewBuilder
     private func departureLine(compact: Bool) -> some View {
-        if let goal = entry.design.targetKm, let range = presentation.vehicle?.visibleRange(at: entry.date),
+        if let goal = entry.design.targetKm, let range = presentation.rangeKm,
            let difference = entry.design.difference(rangeKm: range) {
             DepartureRail(rangeKm: range, targetKm: goal, difference: difference, tint: colors.accent, compact: compact)
         } else {
@@ -736,7 +736,7 @@ struct ZeehoVehicleWidgetView: View {
                         .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
                 }
                 departureLine(compact: true).frame(maxWidth: .infinity, alignment: .leading)
-                Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing)
+                Text(presentation.rangeLabel)
                     .font(.headline.monospacedDigit()).foregroundColor(colors.text)
             }
             SOCProgress(percent: entry.visibleSOC, height: 5, colors: colors)
@@ -760,7 +760,7 @@ struct ZeehoVehicleWidgetView: View {
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(WidgetStrings.localized("剩余续航", "RANGE")).font(.caption2).foregroundColor(colors.muted)
-                    Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing)
+                    Text(presentation.rangeLabel)
                         .font(.headline.monospacedDigit())
                 }
             }
@@ -777,7 +777,7 @@ struct ZeehoVehicleWidgetView: View {
                 Text("\(WidgetStatusText.soc(entry.visibleSOC))% \(WidgetStrings.soc)").font(.headline.monospacedDigit())
             }
             HStack(spacing: 10) {
-                Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing)
+                Text(presentation.rangeLabel)
                     .font(.subheadline.monospacedDigit()).foregroundColor(colors.muted)
                 chargeLine(fontSize: 11)
                 styleUpdated
@@ -799,7 +799,7 @@ struct ZeehoVehicleWidgetView: View {
                     Text(WidgetStrings.soc).font(.caption).foregroundColor(colors.muted)
                     Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
                         .font(.system(size: 48, weight: .bold, design: .rounded).monospacedDigit())
-                    Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing)
+                    Text(presentation.rangeLabel)
                         .font(.headline.monospacedDigit()).foregroundColor(colors.muted)
                 }.frame(minWidth: 95, alignment: .leading)
                 departureLine(compact: false).frame(maxWidth: .infinity, alignment: .leading)
@@ -826,7 +826,7 @@ struct ZeehoVehicleWidgetView: View {
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 3) {
                     Text(WidgetStrings.soc.uppercased()).font(.caption2).foregroundColor(colors.muted)
-                    Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing)
+                    Text(presentation.rangeLabel)
                         .font(.title3.monospacedDigit())
                     Text(WidgetValueText.charging(presentation.charging)).font(.caption).foregroundColor(colors.muted)
                 }
@@ -845,7 +845,7 @@ struct ZeehoVehicleWidgetView: View {
                 Text("\(WidgetStatusText.soc(entry.visibleSOC))%").font(.title3.monospacedDigit())
             }
             HStack {
-                Text(presentation.vehicle?.visibleRange(at: entry.date).map { String(format: "%.0f km", $0) } ?? WidgetStrings.rangeMissing).font(.headline.monospacedDigit())
+                Text(presentation.rangeLabel).font(.headline.monospacedDigit())
                 Spacer(minLength: 4)
                 chargeLine(fontSize: 12)
                 styleUpdated

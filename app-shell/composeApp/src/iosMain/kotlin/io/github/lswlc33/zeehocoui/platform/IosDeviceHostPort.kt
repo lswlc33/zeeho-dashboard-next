@@ -244,7 +244,7 @@ private class IosDeviceHostSession(
                     delay(250L)
                     val current = state.value.external
                     if (activeBleSession(sessionId) && !current.connected && !current.busy && !current.scanning &&
-                        current.remembered?.family != DeviceExternalFamily.LANBAO) handleExternalRetry()
+                        current.remembered?.family != DeviceExternalFamily.LANBAO) handleExternalRetry(remembered.id)
                 }
             }
         }
@@ -342,6 +342,7 @@ private class IosDeviceHostSession(
             gpsMode = gpsMode,
             external = DeviceExternalSnapshot(
                 remembered = remembered,
+                needsMatchingCode = remembered?.family == DeviceExternalFamily.LANBAO,
                 bluetoothSupported = true,
                 bluetoothEnabled = ble.isPoweredOn(),
                 permissionGranted = ble.isAuthorized(),
@@ -420,13 +421,13 @@ private class IosDeviceHostSession(
             DeviceHostAction.ExternalStopScan -> handleExternalStopScan()
             DeviceHostAction.ExternalConnect -> handleExternalConnect(command.params)
             DeviceHostAction.ExternalDisconnect -> handleExternalDisconnect()
-            DeviceHostAction.ExternalRetry -> handleExternalRetry()
+            DeviceHostAction.ExternalRetry -> handleExternalRetry(command.params["id"], command.params["secret"])
             DeviceHostAction.ExternalForget -> handleExternalForget(command.params["id"])
             DeviceHostAction.ExternalPermissionSettings -> openAppSettings()
 
 
-            DeviceHostAction.InductiveRefresh -> handleInductiveRefresh()
-            DeviceHostAction.InductivePair -> handleInductivePair(command.params)
+            DeviceHostAction.InductiveRefresh -> handleInductive(explicit = command.params["explicit"] == "true")
+            DeviceHostAction.InductivePair -> handleInductive(explicit = true, pair = true)
 
             DeviceHostAction.MeterScan -> handleMeterScan()
             DeviceHostAction.MeterStop -> handleMeterStop()
@@ -1187,6 +1188,7 @@ private class IosDeviceHostSession(
         mutable.update { snap ->
             snap.copy(external = DeviceExternalSnapshot(
                 devices = snap.external.devices, remembered = snap.external.remembered,
+                needsMatchingCode = snap.external.remembered?.family == DeviceExternalFamily.LANBAO && externalActiveSecret == null,
                 vehicleAvailable = externalKey != null, bluetoothSupported = true,
                 permissionGranted = ble.isAuthorized(), bluetoothEnabled = ble.isPoweredOn(), error = error,
             ))
@@ -1309,12 +1311,15 @@ private class IosDeviceHostSession(
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
-    private suspend fun handleExternalRetry(): DeviceHostResult {
+    private suspend fun handleExternalRetry(id: String?, secret: String? = null): DeviceHostResult {
         val remembered = mutable.value.external.remembered ?: return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        if (id != remembered.id) return DeviceHostResult("STALE_RESULT", false)
         val params = buildMap {
             put("id", remembered.id)
             put("family", remembered.family.name)
-            externalActiveSecret?.let { put("secret", it) }
+            if (remembered.family == DeviceExternalFamily.LANBAO) {
+                (secret ?: externalActiveSecret)?.let { put("secret", it) }
+            }
         }
         return handleExternalConnect(params)
     }
@@ -1361,10 +1366,10 @@ private class IosDeviceHostSession(
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
         val device = DeviceExternalDevice(id, scanned?.name ?: prevRemembered?.name ?: id.take(8), family, scanned?.rssi)
-        externalActiveSecret = secret
+        externalActiveSecret = null
         defaults.setObject("${device.id}|${device.family.name}|${device.name}", forKey = key)
         mutable.update {
-            it.copy(external = it.external.copy(permissionGranted = true, bluetoothEnabled = true, remembered = device))
+            it.copy(external = it.external.copy(permissionGranted = true, bluetoothEnabled = true, remembered = device, needsMatchingCode = false))
         }
         var peripheral = ble.findPeripheral(id) ?: ble.retrievePeripheral(id)
         if (peripheral == null) {
@@ -1409,6 +1414,7 @@ private class IosDeviceHostSession(
             failure = startExternalChannel(sessionId, device, protocol, writeChar, notifyChar)
             if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
             if (failure.isEmpty()) {
+                externalActiveSecret = secret
                 externalPollJob = scope.launch {
                     while (activeBleSession(sessionId)) {
                         delay(1_000L)
@@ -1425,7 +1431,7 @@ private class IosDeviceHostSession(
                         }
                     }
                 }
-                return DeviceHostResult("DEVICE_SAVED", true)
+                return DeviceHostResult("EXTERNAL_CONNECTED", true)
             }
             if (externalReadings.lastPrimaryAt != 0L || tried.size >= 4 || channels.keys.all { it in tried }) break
             ble.disconnect()
@@ -1495,7 +1501,7 @@ private class IosDeviceHostSession(
         resetExternal()
         externalActiveSecret = null
         defaults.removeObjectForKey(key)
-        mutable.update { it.copy(external = it.external.copy(remembered = null)) }
+        mutable.update { it.copy(external = it.external.copy(remembered = null, needsMatchingCode = false)) }
         return DeviceHostResult("DEVICE_SAVED", true)
     }
 
@@ -1514,50 +1520,106 @@ private class IosDeviceHostSession(
     }
 
 
-    private suspend fun handleInductiveRefresh(): DeviceHostResult {
+    private fun inductiveOwnerCurrent(): Boolean = repository.state.value.vehicle?.let {
+        it.vin == identity.vin && it.vin.isNotBlank() && !it.shared && !it.stale && !it.retained
+    } == true
+
+    private fun publishInductive(phase: String, busy: Boolean = false, reason: String = "") {
         val authorized = ble.isAuthorized()
-        if (!authorized) ble.requestAuthorizationIfNeeded(false)
-        val powered = if (authorized) ble.waitForPoweredOn(1_500L) else false
-        mutable.update {
-            it.copy(inductive = buildJsonObject {
+        val powered = ble.isPoweredOn()
+        mutable.update { snap ->
+            snap.copy(inductive = buildJsonObject {
+                put("state", phase); put("busy", busy); put("reason", reason)
                 put("bluetoothEnabled", powered); put("permissionGranted", authorized)
-                put("canPair", authorized && powered && identity.vin.isNotBlank())
-                put("state", if (authorized && powered) "ready" else "unavailable")
+                put("canPair", !busy && authorized && powered && inductiveOwnerCurrent())
             })
-        }
-        return when {
-            !authorized -> DeviceHostResult("PERMISSION_REQUIRED", false)
-            !powered -> DeviceHostResult("BLUETOOTH_REQUIRED", false)
-            else -> DeviceHostResult("DEVICE_SAVED", true)
         }
     }
 
-    private suspend fun handleInductivePair(params: Map<String, String>): DeviceHostResult {
-        if (!ensureBluetoothAuthorized(true)) {
-            return DeviceHostResult("PERMISSION_REQUIRED", false)
+    private suspend fun handleInductive(explicit: Boolean, pair: Boolean = false): DeviceHostResult {
+        if (!inductiveOwnerCurrent()) return DeviceHostResult("DEVICE_OWNER_REQUIRED", false)
+        if (state.value.inductive["busy"] == JsonPrimitive(true)) return DeviceHostResult("DEVICE_BUSY", false)
+        val sessionId = ++bleSessionId
+        publishInductive("refreshing", busy = true)
+        var subscribed = false
+        try {
+            val authorized = ensureBluetoothAuthorized(explicit)
+            if (!activeBleSession(sessionId) || !inductiveOwnerCurrent()) return DeviceHostResult("STALE_RESULT", false)
+            if (!authorized) {
+                publishInductive("unavailable", reason = "permission_required")
+                return DeviceHostResult("PERMISSION_REQUIRED", false)
+            }
+            val powered = ble.waitForPoweredOn()
+            if (!activeBleSession(sessionId) || !inductiveOwnerCurrent()) return DeviceHostResult("STALE_RESULT", false)
+            if (!powered) {
+                publishInductive("unavailable", reason = "bluetooth_disabled")
+                return DeviceHostResult("BLUETOOTH_REQUIRED", false)
+            }
+            if (!pair) {
+                publishInductive("ready")
+                return DeviceHostResult(acknowledged = true)
+            }
+            val result = handleInductivePair(sessionId)
+            subscribed = result.acknowledged
+            return result
+        } finally {
+            if (sessionId == bleSessionId && !closed) {
+                if (pair && !subscribed) {
+                    ble.stopScan()
+                    ble.disconnect()
+                }
+                if (activeBleSession(sessionId) && state.value.inductive["busy"] == JsonPrimitive(true)) publishInductive("disconnected")
+            }
         }
-        if (!ble.waitForPoweredOn()) return DeviceHostResult("BLUETOOTH_REQUIRED", false)
-        val opId = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
-        val runId = "ios-ind-" + opId
-        mutable.update {
-            it.copy(inductive = buildJsonObject {
-                put("state", "pairing"); put("bluetoothEnabled", true); put("permissionGranted", true); put("operationId", opId)
-                put("events", buildJsonArray {
-                    add(buildJsonObject {
-                        put("event", "pair_request_started"); put("runid", runId)
-                        put("detail", buildJsonObject { put("operationId", opId); put("accepted", true) })
-                    })
-                })
-            })
+    }
+
+    private suspend fun handleInductivePair(sessionId: Long): DeviceHostResult {
+        fun current() = activeBleSession(sessionId) && inductiveOwnerCurrent()
+        fun address(data: JsonObject): ByteArray? {
+            if (data.text("sharedFlag") in setOf("1", "true") || data.text("shared") == "true") return null
+            if (listOf("vinNo", "vin").any { data.text(it).let { vin -> vin.isNotBlank() && vin != identity.vin } }) return null
+            return macToBytes(data.text("bluetoothAddress", "bleMac"))?.takeUnless { bytes ->
+                bytes.all { it == 0.toByte() } || bytes.all { it == (-1).toByte() }
+            }
         }
-        var found: IosBleScannedDevice? = null
-        ble.startScan(listOf(ZeehoBleUuids.BLE1_SERVICE)) { dev -> if (found == null) found = dev }
-        delay(3_000L)
+        val snapshot = repository.state.value
+        val verifiedId = defaults.stringForKey(KEY_GAUGE_PERIPHERAL_PREFIX + identity.vin).orEmpty()
+        val mac = listOf("vehicle_home", "vehicle_set_info").firstNotNullOfOrNull { endpoint ->
+            snapshot.responses[endpoint]?.takeIf { it.live }?.obj()?.takeIf { it.text("vinNo", "vin") == identity.vin }?.let(::address)
+        } ?: snapshot.vehicle?.raw?.let(::address)
+        if (mac == null && verifiedId.isBlank()) {
+            publishInductive("unavailable", reason = "inductive_target_missing")
+            return DeviceHostResult("INDUCTIVE_TARGET_MISSING", false)
+        }
+
+        // A shared service, brand name or short address suffix cannot identify the selected vehicle.
+        publishInductive("scanning", busy = true)
+        val hit = CompletableDeferred<CBPeripheral?>()
+        val started = ble.startScan(listOf(ZeehoBleUuids.BLE1_SERVICE), onInterrupted = { hit.complete(null) }) { dev ->
+            if (current() && matchesInductiveTarget(verifiedId, mac, dev.id, dev.manufacturerData)) hit.complete(dev.peripheral)
+        }
+        if (!started) return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        val target = withTimeoutOrNull(3_000L) { hit.await() }
+        if (!current()) return DeviceHostResult("STALE_RESULT", false)
         ble.stopScan()
-        val target = found ?: return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
-        val chars = ble.connect(target.peripheral) ?: return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
-        if (chars.isNotEmpty()) ble.enableNotify(ZeehoBleUuids.NOTIFY_CHAR)
-        return DeviceHostResult("PAIR_REQUEST_STARTED", true)
+        if (target == null) return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        publishInductive("connecting", busy = true)
+        val chars = ble.connect(target, onDisconnect = {
+            if (current()) publishInductive("disconnected")
+        })
+        if (!current()) return DeviceHostResult("STALE_RESULT", false)
+        if (chars.isNullOrEmpty()) return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        val subscribed = ble.enableNotifyAndWait(ZeehoBleUuids.NOTIFY_CHAR, serviceUuid = ZeehoBleUuids.BLE1_SERVICE)
+        if (!current()) return DeviceHostResult("STALE_RESULT", false)
+        if (!subscribed) return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
+        // CoreBluetooth reports a notification subscription, not a system pairing request or bond.
+        publishInductive("inductive_subscribed")
+        return DeviceHostResult("INDUCTIVE_SUBSCRIBED", true)
+    }
+
+    private fun matchesInductiveTarget(verifiedId: String, mac: ByteArray?, id: String, manufacturer: ByteArray): Boolean {
+        if (verifiedId.isNotBlank() && id == verifiedId) return true
+        return mac != null && (containsSubarray(manufacturer, mac) || containsSubarray(manufacturer, mac.reversedArray()))
     }
 
     private fun appendMeterLog(line: String) {

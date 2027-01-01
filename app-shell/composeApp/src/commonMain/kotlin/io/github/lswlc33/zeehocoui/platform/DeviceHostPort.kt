@@ -65,6 +65,7 @@ public data class DeviceExternalSnapshot(
     val telemetryDevice: DeviceExternalDevice? = null, val connection: String = "DISCONNECTED",
     val vehicleAvailable: Boolean = false, val bluetoothSupported: Boolean = false, val locationRequired: Boolean = false,
     val stale: Boolean = false, val lastDataAtMs: Long = 0, val lastDataLabel: String = "",
+    val needsMatchingCode: Boolean = false,
 )
 
 public data class DeviceHostSnapshot(

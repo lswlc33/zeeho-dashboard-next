@@ -277,7 +277,7 @@ object CouiVehicleSettingResolver {
         text: (Int, List<Any>) -> String): VehicleSettingsPageModel {
         if (!context.hasVehicle) return VehicleSettingsPageModel(emptyMap(), emptyList())
         // Evidence and option labels do not depend on transient request activity.
-        val availabilityContext = context.copy(loading = false, writing = false, seatSaving = false)
+        val availabilityContext = context.copy(loading = false, writing = false, writingKeys = emptySet(), seatSaving = false)
         fun entry(definition: VehicleEntryDefinition): ResolvedVehicleEntry {
             val rowContext = availabilityContext
             val setting = definition.setting?.let { resolve(it, rowContext, snapshot, text) }

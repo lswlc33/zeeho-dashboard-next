@@ -244,7 +244,17 @@ internal fun HomePage(
             HomeRideDay(row.text("date"), row.number("rideMileage"))
         }
     }
-    val display = if (readOnlyPreview) firstRunPreviewDisplay() else homeVehicleDisplay(state)
+    // A battery update must never renew the clock of the home/lock reply, or vice versa.
+    val dataNow = remember(nowMs, state.responses["vehicle_home"], state.responses["battery_info"]) {
+        Clock.System.now().toEpochMilliseconds()
+    }
+    val staleSource = listOfNotNull(state.responses["vehicle_home"], state.responses["battery_info"])
+        .firstOrNull { !it.freshForHome(dataNow) }
+    val staleData = !readOnlyPreview && state.vehicle != null &&
+        (state.status?.stale == true || staleSource != null ||
+            (displayUpdatedAt != null && dataNow - displayUpdatedAt >= HOME_DATA_STALE_AFTER_MS))
+    val staleDataLabel = if (staleData) stringResource(Res.string.home_dashboard_data_stale_label) else null
+    val display = if (readOnlyPreview) firstRunPreviewDisplay() else homeVehicleDisplay(state, dataNow)
     val voltage = if (readOnlyPreview) 71.6 else battery?.number("voltage", "bmsVoltage")?.takeIf { it > 0 }
         ?: home?.number("voltage", "bmsVoltage")?.takeIf { it > 0 } ?: display.voltage
     val shownPrimary = if (primaryMetric == "range") {
@@ -271,7 +281,7 @@ internal fun HomePage(
         syncedAt = if (!readOnlyPreview && parkingIdentity != null && initialTask.busy && state.busy &&
             state.responses["vehicle_home"]?.live != true && state.responses["battery_info"]?.live != true) {
             stringResource(Res.string.home_dashboard_syncing)
-        } else updatedClock?.let { stringResource(Res.string.home_dashboard_synced_at, it) }, signal = home?.text("signalLevel", "signal")?.takeIf { it.isNotBlank() },
+        } else updatedClock?.takeUnless { staleData }?.let { stringResource(Res.string.home_dashboard_synced_at, it) }, signal = home?.text("signalLevel", "signal")?.takeIf { it.isNotBlank() },
         todayMileageKm = if (readOnlyPreview) 18.6 else ride?.number("rideMileageDay") ?: home?.number("rideMileageDay", "todayMile", "todayKm"),
         monthMileageKm = if (readOnlyPreview) 186.5 else home?.number("rideMileageMonth", "monthMile", "monthKm"),
         monthRideMinutes = if (readOnlyPreview) 426.0 else home?.number("ridingTimeMonthUnitMinute", "monthMinutes", "rideMinutes") ?: ride?.number("ridingTimeMonthUnitMinute"),
@@ -325,20 +335,11 @@ internal fun HomePage(
     val seatVisibilityKey = if (readOnlyPreview || seatSnapshot == null) "off"
         else seatSnapshot.local["local-seat-visibility"].orEmpty()
     val seatVisibility = io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy.SeatVisibility.fromKey(seatVisibilityKey)
-    val lastVehicleDataAt = state.status?.observedAt?.takeIf { it > 0 } ?: state.updatedAt.takeIf { it > 0 }
-    val retainedCloudData = listOf("vehicle_home", "battery_info").any { key ->
-        state.responses[key]?.let { it.retained || it.stale } == true
-    }
-    // Fifteen minutes is the home page freshness policy for cloud vehicle data.
-    val staleData = !readOnlyPreview && state.vehicle != null &&
-        (state.status?.stale == true || retainedCloudData ||
-            (lastVehicleDataAt != null && nowMs - lastVehicleDataAt >= HOME_DATA_STALE_AFTER_MS))
-    val staleDataLabel = if (staleData) stringResource(Res.string.home_dashboard_data_stale_label) else null
     val capabilities = LocalAppHostCapabilities.current
     val tip = remember(capabilities) { homeDashboardTip(capabilities) }
     val footerTitle = listOfNotNull(
         LocalSystemHostPort.current.appVersionLabel,
-        updatedClock?.let { stringResource(Res.string.home_dashboard_updated_at, it) },
+        updatedClock?.takeUnless { staleData }?.let { stringResource(Res.string.home_dashboard_updated_at, it) },
     ).joinToString(" · ")
     val dashboard = HomeDashboardModel(
         vehicle = vehicleModel, vehicleName = vehicleName,
@@ -369,7 +370,11 @@ internal fun HomePage(
                 current.accountEpoch == capture.accountEpoch && current.vehicleEpoch == capture.vehicleEpoch) control = ticket
         }
     }
-    val lockAction = if (display.headLock?.lowercase() in listOf("1", "true")) "unlock" else "lock"
+    val lockAction = when (display.headLock?.lowercase()) {
+        "1", "true" -> "unlock"
+        "0", "false" -> "lock"
+        else -> null
+    }
     val shortcutIdentity = parkingIdentity?.takeIf {
         pageActive && homeWindowFocused && vehicleModel.canInteract && !selectionTask.busy && !vehiclePicker &&
             !batterySettings && !chargeSheet && currentTicket == null && repository.featureIdentityCurrent(it)
@@ -395,7 +400,7 @@ internal fun HomePage(
         onBatterySettings = if (historyHost == null) null else shortcut { batterySettings = true },
         onHorn = if (readOnlyPreview) null else ({ request("horn") }),
         onLoudHorn = if (readOnlyPreview) null else ({ request("loud") }),
-        onLock = if (readOnlyPreview) null else ({ request(lockAction) }),
+        onLock = if (readOnlyPreview || lockAction == null) null else ({ request(lockAction) }),
         onSeat = if (readOnlyPreview) null else ({ request("seat") }),
         onLocation = openParking,
         onParkingDetail = openParking,
@@ -535,8 +540,9 @@ internal fun HomePage(
             ) {
                 Text(
                     stringResource(
-                        Res.string.home_dashboard_data_stale_detail,
-                        updatedClock ?: stringResource(Res.string.home_dashboard_data_time_unknown),
+                        if (staleSource != null) Res.string.secondary_home_partial_data else Res.string.home_dashboard_data_stale_detail,
+                        (if (staleSource == null) updatedClock else staleSource.receivedAt.takeIf { staleSource.ok && it > 0 }
+                            ?.let { formatHomeLocalDateTime(it, "HH:mm") }) ?: stringResource(Res.string.home_dashboard_data_time_unknown),
                     ),
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
                     color = COUITheme.colorScheme.labelSecondary,

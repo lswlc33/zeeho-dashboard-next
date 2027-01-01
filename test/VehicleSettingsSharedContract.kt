@@ -2,6 +2,9 @@ package io.github.lswlc33.zeehocoui.vehicle.settings
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
@@ -53,6 +56,39 @@ private class Host(val before: JsonObject, val reads: List<JsonObject> = listOf(
 }
 
 fun main() = runBlocking {
+    val home = VehicleSettingsSnapshot(values = json("comeHomeWithYou" to 1, "comeHomeWithYouTime" to 30),
+        itemsFreshness = VehicleSettingsFreshness.Live, infoFreshness = VehicleSettingsFreshness.Live)
+    for (showUnavailable in listOf(false, true)) {
+        fun rows(writing: Set<String>) = CouiVehicleSettingResolver.resolvePage(
+            VehicleSettingsContext(model = "AE7", showUnavailable = showUnavailable, writingKeys = writing), home,
+            { key, _ -> key.toString() }).groups.values.flatten()
+        val idle = rows(emptySet())
+        val busy = rows(setOf("comeHomeWithYou"))
+        verify(idle.map { it.definition.id } == busy.map { it.definition.id }, "writing preserves visible row keys and order")
+        verify(idle.single { it.setting?.spec?.rowKey == "comeHomeWithYou" }.canEdit, "live switch starts editable")
+        verify(busy.single { it.setting?.spec?.rowKey == "comeHomeWithYou" }.let { !it.canOpen && !it.canEdit },
+            "writing disables the switch in place")
+        verify(busy.single { it.setting?.spec?.rowKey == "comeHomeWithYouTime" }.canEdit, "unrelated row stays editable")
+    }
+    for (failureFirst in listOf(false, true)) {
+        val feedback = VehicleSettingsFeedback()
+        val release = CompletableDeferred<Unit>()
+        val outcomes = listOf("switch" to "rejected", "duration" to "verified").let { if (failureFirst) it else it.reversed() }
+        val second = launch {
+            feedback.reportWrite(outcomes.last().first) { report ->
+                report("accepted")
+                release.await()
+                report(outcomes.last().second)
+            }
+        }
+        launch {
+            feedback.reportWrite(outcomes.first().first) { report -> report(outcomes.first().second) }
+            release.complete(Unit)
+        }
+        second.join()
+        val messages = withTimeout(2000) { feedback.messages.take(2).toList() }
+        verify(messages == outcomes.map { "${it.first} · ${it.second}" }, "each write queues its own final status in completion order")
+    }
     val max = CouiVehicleSettingCatalog.settings.first { it.bodyKind == "maxspeed" }
     val initial = json("maximumSpeed" to 1, "maximumSpeedLimit" to 10)
     val reached = json("maximumSpeed" to 1, "maximumSpeedLimit" to 20)

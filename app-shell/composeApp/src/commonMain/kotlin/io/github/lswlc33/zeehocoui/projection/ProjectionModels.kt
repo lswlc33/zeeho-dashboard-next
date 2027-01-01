@@ -204,6 +204,7 @@ public data class ProjectionSnapshot(
     val message: String = "",
     val logs: List<ProjectionLogEntry> = emptyList(),
     val wifi: ProjectionWifiState = ProjectionWifiState(),
+    val dynamicTest: Boolean = false,
 ) {
     public val active: Boolean
         get() = phase != ProjectionPhase.Idle && phase != ProjectionPhase.Failed

@@ -146,10 +146,10 @@ internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, mo
     val host = deviceHostSnapshot()
     val data = host.inductive
     val busy = (data["busy"] as? JsonPrimitive)?.booleanOrNull == true
-    val pairable = (data["canPair"] as? JsonPrimitive)?.booleanOrNull == true && host.foreground && !busy
+    val eligible = androidDeviceOwnedMeter(state)
+    val pairable = eligible && (data["canPair"] as? JsonPrimitive)?.booleanOrNull == true && host.foreground && !busy
     var confirm by remember { mutableStateOf(false) }
     val session = LocalDeviceHostSession.current
-    val eligible = androidDeviceOwnedMeter(state)
     LaunchedEffect(session, host.foreground, eligible) {
         if (!host.foreground) { confirm = false; return@LaunchedEffect }
         if (eligible && session != null) {
@@ -161,14 +161,16 @@ internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, mo
     CouiPage(title = stringResource(Res.string.device_parity_ciu_title), onBack = onBack, modifier = modifier, listState = listState,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar,
         actions = {
-            IconButton(onClick = { feedback.host(DeviceHostAction.InductiveRefresh, emptyMap()) },
+            IconButton(onClick = { feedback.host(DeviceHostAction.InductiveRefresh, mapOf("explicit" to "true")) },
                 enabled = androidDeviceOwnedMeter(state) && !busy && host.foreground) {
                 Icon(COUIIcons.Refresh, stringResource(Res.string.device_parity_cap_refresh))
             }
         },
         overlays = {
             CouiOverlayDialog(show = confirm, title = stringResource(Res.string.device_parity_ciu_pair_step_pair),
-                summary = stringResource(Res.string.device_wiring_pair_confirm), onDismissRequest = { confirm = false }) {
+                summary = stringResource(if (LocalAppHostCapabilities.current.platform == AppHostPlatform.Ios)
+                    Res.string.device_wiring_inductive_confirm else Res.string.device_wiring_pair_confirm),
+                onDismissRequest = { confirm = false }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_cancel)) { confirm = false },
                     positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_confirm), enabled = pairable, recommended = true) {
                         confirm = false; feedback.host(DeviceHostAction.InductivePair, emptyMap())
@@ -231,7 +233,7 @@ internal fun AndroidDeviceInductive3Page(state: AppState?, onBack: () -> Unit, m
     CouiPage(title = stringResource(Res.string.device_parity_ciu3_title), onBack = onBack, modifier = modifier, listState = listState,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar,
         actions = {
-            IconButton(onClick = { feedback.host(DeviceHostAction.InductiveRefresh, emptyMap()) },
+            IconButton(onClick = { feedback.host(DeviceHostAction.InductiveRefresh, mapOf("explicit" to "true")) },
                 enabled = androidDeviceOwnedMeter(state) && !busy && host.foreground) {
                 Icon(COUIIcons.Refresh, stringResource(Res.string.device_parity_cap_refresh))
             }

@@ -62,6 +62,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
@@ -559,7 +560,16 @@ private const val CURRENT_MEDIA_PAGE_COUNT = 100_001
 private const val CURRENT_MEDIA_INITIAL_PAGE = 50_000
 
 private fun currentMediaTrackKey(snapshot: CurrentMediaSnapshot?): String? = snapshot?.let {
-    listOf(it.title, it.artist, it.album, it.artworkUrl, it.durationMs.toString()).joinToString("\u0000")
+    listOf(it.title, it.artist, it.album, it.durationMs.toString()).joinToString("\u0000")
+}
+
+private suspend fun skipCurrentMedia(host: CurrentMediaHostPort, action: CurrentMediaAction) {
+    val previous = currentMediaTrackKey(host.snapshot.value)
+    withTimeoutOrNull(2_500L) {
+        if (!host.control(action)) return@withTimeoutOrNull
+        // The gauge already refreshes the session every 900 ms. Dispatch alone does not confirm a skip.
+        host.snapshot.first { it != null && currentMediaTrackKey(it) != previous }
+    }
 }
 
 @Composable
@@ -571,36 +581,22 @@ private fun CurrentMediaCard(
 ) {
     val haptic = rememberCouiHaptic()
     val pagerState = rememberPagerState(initialPage = CURRENT_MEDIA_INITIAL_PAGE) { CURRENT_MEDIA_PAGE_COUNT }
-    val latestSnapshot by rememberUpdatedState(snapshot)
     var activePage by remember { mutableIntStateOf(CURRENT_MEDIA_INITIAL_PAGE) }
-    var loadingPage by remember { mutableStateOf<Int?>(null) }
-    var requestedTrackKey by remember { mutableStateOf<String?>(null) }
+    var skipping by remember { mutableStateOf(false) }
     var seeking by remember(snapshot?.title, snapshot?.durationMs) { mutableStateOf(false) }
-    val currentActivePage by rememberUpdatedState(activePage)
-    val currentLoadingPage by rememberUpdatedState(loadingPage)
 
     LaunchedEffect(pagerState, host, accessRequired) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
-            if (page == currentActivePage || currentLoadingPage != null || !host.supported || accessRequired) return@collect
-            val action = if (page < currentActivePage) CurrentMediaAction.Previous else CurrentMediaAction.Next
+            if (page == activePage || !host.supported || accessRequired) return@collect
+            val action = if (page < activePage) CurrentMediaAction.Previous else CurrentMediaAction.Next
             activePage = page
-            loadingPage = page
-            requestedTrackKey = currentMediaTrackKey(latestSnapshot)
             haptic(CouiHapticEffect.Switch)
-            host.control(action)
-            host.refresh()
-        }
-    }
-
-    LaunchedEffect(host, loadingPage, requestedTrackKey) {
-        if (loadingPage == null) return@LaunchedEffect
-        while (true) {
-            val next = host.refresh()
-            if (currentMediaTrackKey(next) != requestedTrackKey) {
-                loadingPage = null
-                return@LaunchedEffect
+            skipping = true
+            try {
+                skipCurrentMedia(host, action)
+            } finally {
+                skipping = false
             }
-            kotlinx.coroutines.delay(180L)
         }
     }
 
@@ -610,19 +606,19 @@ private fun CurrentMediaCard(
         contentPadding = PaddingValues(horizontal = 16.dp),
         pageSpacing = 12.dp,
         beyondViewportPageCount = 1,
-        userScrollEnabled = host.supported && !accessRequired && !seeking && loadingPage == null,
+        userScrollEnabled = host.supported && !accessRequired && !seeking && !skipping,
         key = { it },
     ) { page ->
         val pageOffset = pagerState.currentPage - page + pagerState.currentPageOffsetFraction
         val distance = abs(pageOffset).coerceIn(0f, 1f)
         val isActivePage = page == activePage
-        val pageSnapshot = snapshot.takeIf { isActivePage && loadingPage == null }
+        val pageSnapshot = snapshot.takeIf { isActivePage }
         CurrentMediaSurface(
             host = host,
             accessRequired = accessRequired,
             snapshot = pageSnapshot,
-            showContent = isActivePage && loadingPage == null,
-            interactive = isActivePage && loadingPage == null && pageSnapshot != null,
+            showContent = isActivePage,
+            interactive = !skipping && pageSnapshot != null,
             modifier = Modifier.fillMaxWidth().graphicsLayer {
                 val scale = 1f - distance * 0.08f
                 scaleX = scale

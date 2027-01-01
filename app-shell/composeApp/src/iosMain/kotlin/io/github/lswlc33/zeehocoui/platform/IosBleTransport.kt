@@ -282,9 +282,11 @@ internal class IosBleTransport {
             else -> target.supportsWriteWithResponse
         }
         val writeType = if (useWithResponse) CBCharacteristicWriteWithResponse else CBCharacteristicWriteWithoutResponse
-        // Vehicle and BMS firmware share a 20-byte ATT frame contract. Keep both write modes
-        // on that boundary even when CoreBluetooth reports a larger negotiated MTU.
-        val chunkLimit = (maxChunkBytes ?: 20).coerceIn(1, 20)
+        // Ordinary vehicle/BMS writes stay at 20 bytes. B555 sound writes explicitly opt
+        // into larger acknowledged packets, bounded by the negotiated CoreBluetooth limit.
+        val chunkLimit = if (maxChunkBytes != null && maxChunkBytes > 20 && useWithResponse) {
+            minOf(maxChunkBytes, maxWriteLength(withResponse = true))
+        } else (maxChunkBytes ?: 20).coerceIn(1, 20)
         return writeMutex.withLock {
             // A timeout cancels the waiter, not the ATT operation. Keep its slot until the
             // callback or disconnect, so a late response cannot acknowledge a later write.

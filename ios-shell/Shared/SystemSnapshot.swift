@@ -42,6 +42,12 @@ public enum SystemSnapshotFreshness {
     // 用 180 秒判会让这些整块恒为空。
     public static let widgetStatsMaxAgeSeconds: Double = 30 * 60
     public static let futureToleranceSeconds: Double = 30
+    // rideMileageDay 按服务端北京时间结算，不随手机时区变化。
+    static let rideCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        return calendar
+    }()
     public static func isFresh(_ timestamp: Int64?, at date: Date = Date(), maxAgeSeconds: Double) -> Bool {
         guard let timestamp = timestamp else { return false }
         let age = date.timeIntervalSince1970 - Double(timestamp) / 1000
@@ -109,8 +115,6 @@ public struct SystemVehicleSnapshot: Codable, Equatable, Hashable, Sendable {
     // 云端时间是接口同步时间，不宣称是传感器时间；缺时间或超过 maxAgeSeconds 一律显示未知。
     //
     // `maxAgeSeconds` 必须可覆盖：桌面小组件由系统按十几分钟一次的节奏唤醒，
-    // 用 180 秒判会让刚拉到/刚同步的数据一渲染就掉成「--」（1.1.17 的真实事故：
-    // 三档布局一直调这些方法，`keepsLastKnown` 那条路等于被废掉）。
     // 默认值保持 180 秒，Live Activity 等会话级展示不受影响。
     public func visibleSOCPercent(at date: Date = Date(),
                                   maxAgeSeconds: Double = SystemSnapshotFreshness.vehicleMaxAgeSeconds) -> Double? {
@@ -176,8 +180,19 @@ public struct SystemVehicleSnapshot: Codable, Equatable, Hashable, Sendable {
     public func visibleTotalMile(at date: Date = Date()) -> Double? {
         visibleStatistics(at: date) ? totalMileKm : nil
     }
-    public func visibleRange(at date: Date = Date()) -> Double? {
-        visibleStatistics(at: date) ? rangeKm : nil
+    public func visibleRange(at date: Date = Date(),
+                             maxAgeSeconds: Double = SystemSnapshotFreshness.widgetStatsMaxAgeSeconds) -> Double? {
+        SystemSnapshotFreshness.isFresh(statsUpdatedAt, at: date, maxAgeSeconds: maxAgeSeconds) ? rangeKm : nil
+    }
+    public var todayMileDay: DateInterval? {
+        guard todayMileKm != nil, let statsUpdatedAt else { return nil }
+        return SystemSnapshotFreshness.rideCalendar.dateInterval(of: .day,
+            for: Date(timeIntervalSince1970: Double(statsUpdatedAt) / 1000))
+    }
+    public func visibleTodayMile(at date: Date, maxAgeSeconds: Double) -> Double? {
+        guard let day = todayMileDay, day.start <= date, date < day.end,
+              SystemSnapshotFreshness.isFresh(statsUpdatedAt, at: date, maxAgeSeconds: maxAgeSeconds) else { return nil }
+        return todayMileKm
     }
 }
 

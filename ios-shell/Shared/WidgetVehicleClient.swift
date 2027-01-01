@@ -75,6 +75,8 @@ public struct WidgetFetchedVehicle: Equatable, Sendable {
     public var tireRearTemp: Double?
     /// 车况类采样的响应到达时刻（毫秒）。
     public var sampledAt: Int64
+    /// 轻量充电探测只交付给调用方并记录实际观测，不替换完整展示缓存。
+    let coreOnly: Bool
     /// 统计类字段的响应到达时刻（毫秒）；一个统计字段都没拿到时为 nil。
     public var statsUpdatedAt: Int64?
 
@@ -207,7 +209,7 @@ public enum WidgetVehicleClient {
         let ride = rideResult.flatMap { value($0) }.flatMap { $0["data"] as? [String: Any] }
         let tires = tireResult.flatMap { value($0) }.flatMap { $0["data"] as? [String: Any] }
 
-        var out = WidgetFetchedVehicle(sampledAt: homeAt)
+        var out = WidgetFetchedVehicle(sampledAt: homeAt, coreOnly: coreOnly)
         // ---- 车况（vehicleHomePageV2）----
         out.socPercent = percent(number(home["bmssoc"]))
         // 只接受服务端明确的充电枚举；未知值保持 nil，不能把“未识别”显示成未充电。
@@ -245,7 +247,11 @@ public enum WidgetVehicleClient {
         }
         // ---- 骑行（homeRideInfo）----
         if let ride = ride {
-            out.todayMileKm = nonNegative(number(ride["rideMileageDay"]))
+            // 并发取数跨午夜时无法确认当日里程归属，不能用整批完成时间给昨日值续期。
+            if SystemSnapshotFreshness.rideCalendar.isDate(Date(timeIntervalSince1970: Double(homeAt) / 1000),
+                inSameDayAs: Date(timeIntervalSince1970: Double(statsAt) / 1000)) {
+                out.todayMileKm = nonNegative(number(ride["rideMileageDay"]))
+            }
             out.lastMileKm = nonNegative(number(ride["lastRideMileage"]))
             out.lastRideMinutes = nonNegative(number(ride["lastRidingTimeUnitMinute"]))
         }

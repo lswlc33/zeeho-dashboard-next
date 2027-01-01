@@ -22,6 +22,10 @@
     <string name="device_wiring_learn_waiting">Hold the card near the vehicle sensor</string>
     <string name="device_wiring_learn_stopping">Exiting NFC learning…</string>
     <string name="device_wiring_learn_naming">Naming the learned card…</string>
+    <string name="device_wiring_lanbao_session">The code is kept only for this session. Enter it again to reconnect after restarting the app.</string>
+    <string name="device_wiring_inductive_confirm">Connect to this vehicle and subscribe to Bluetooth notifications? Follow any pairing prompt from iOS.</string>
+    <string name="device_wiring_inductive_subscribed">Subscribed to Bluetooth notifications from this vehicle. System pairing is not confirmed.</string>
+    <string name="device_wiring_inductive_missing">Bluetooth ID unavailable for this vehicle. Refresh the vehicle details first.</string>
     <string name="device_wiring_pair_started">The system pairing request started. This is not a verified pairing result.</string>
     <string name="device_wiring_controller_sent">The controller acknowledged the command. Draft values are not vehicle readback.</string>
     <string name="device_wiring_confirm_controller">Send the selected voltage and current to this controller?</string>
