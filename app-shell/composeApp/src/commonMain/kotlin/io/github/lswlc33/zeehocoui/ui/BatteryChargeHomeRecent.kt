@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import io.github.lswlc33.zeehocoui.battery.BatteryHealthValues
 import io.github.lswlc33.zeehocoui.battery.BatteryStat
 import io.github.lswlc33.zeehocoui.battery.batteryNumberText
@@ -75,12 +77,21 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
     val short = dayText.orEmpty()
     MediaHomeSurfaceCard(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), animateHeight = false) {
         Column {
-            BasicComponent(title = stringResource(Res.string.battery_recent_title),
-                summary = short.takeIf { it.isNotBlank() }?.let { stringResource(Res.string.battery_recent_since) + " · " + it },
-                onClick = { expanded = !expanded }, endActions = {
-                    Icon(COUIIcons.ExpandMore, stringResource(if (expanded) Res.string.battery_recent_collapse else Res.string.battery_recent_expand),
-                        Modifier.size(20.dp).rotate(if (expanded) 180f else 0f))
-                })
+            BasicComponent(onClick = { expanded = !expanded }, endActions = {
+                Icon(COUIIcons.ExpandMore, stringResource(if (expanded) Res.string.battery_recent_collapse else Res.string.battery_recent_expand),
+                    Modifier.size(20.dp).rotate(if (expanded) 180f else 0f))
+            }, content = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stringResource(Res.string.battery_recent_title), style = COUITheme.textStyles.headlineXS)
+                    Box(Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.CenterStart) {
+                        androidx.compose.animation.AnimatedVisibility(visible = short.isNotBlank(), enter = fadeIn(tween(180)), exit = fadeOut(tween(120))) {
+                            Text(stringResource(Res.string.battery_recent_since) + " · " + short,
+                                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            })
             AnimatedVisibility(visible = expanded, modifier = Modifier.fillMaxWidth(),
                 enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                 exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()) {
