@@ -86,7 +86,7 @@ bash tools/ci-build-ios.sh
 | [Ktor](https://github.com/ktorio/ktor) | HTTP 客户端（OkHttp / Darwin） | 3.6.1 | 运行时 / 测试时 |
 | [Shizuku API / Provider](https://github.com/RikkaApps/Shizuku-API) | `dev.rikka.shizuku:api`、`dev.rikka.shizuku:provider`，高德特权投屏可选授权与用户服务，MIT | 13.1.5 | Android 运行时 |
 | [libsu Service](https://github.com/topjohnwu/libsu) | `com.github.topjohnwu.libsu:service`，高德特权投屏可选 Root 服务，Apache-2.0 | 6.0.0 | Android 运行时 |
-| [Okio](https://github.com/square/okio) | HKP 解压和二进制读写，Apache-2.0 | 3.18.2 | 运行时 |
+| [Okio](https://github.com/lysine-dev/okio) | HKP 解压和二进制读写，Apache-2.0 | 3.18.2 | 运行时 |
 | [Bouncy Castle](https://github.com/bcgit/bc-java) | Android 仪表应用认证，Bouncy Castle Licence（MIT） | bcprov-jdk18on 1.87 | 运行时 |
 | [model-viewer](https://github.com/google/model-viewer/tree/v4.0.0) | 首页 3D 车模渲染 | 4.0.0 | 运行时（Web 资源） |
 | [Draco](https://github.com/google/draco/tree/1.5.6) | 3D 几何解码器 | 1.5.6 | 运行时（Web 资源） |
