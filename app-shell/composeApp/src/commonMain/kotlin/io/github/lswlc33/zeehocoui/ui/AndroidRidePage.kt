@@ -46,7 +46,8 @@ internal fun AndroidRidePage(
             val route = path.substringBefore('?').trim('/').split('/')
             when (route.firstOrNull()) {
                 "ride_day" -> AndroidRideDayPage(route.getOrNull(1).orEmpty(), state, onBack, onOpen, modifier)
-                "ride_trip" -> AndroidRideTripPage(route.getOrNull(1).orEmpty(), route.drop(2).joinToString("/"), state, onBack, modifier)
+                "ride_trip" -> AndroidRideTripPage(route.getOrNull(1).orEmpty(), route.drop(2).joinToString("/"), state, onBack, onOpen, modifier)
+                "ride_replay" -> AndroidRideReplayPage(route.getOrNull(1).orEmpty(), route.drop(2).joinToString("/"), state, onBack, modifier)
                 "charge" -> AndroidRideChargePage(state, onBack, modifier, path.substringAfter("?session=", "").let(::androidRideDecode))
                 "big_map", "location" -> AndroidRideLocationPage(state, onBack, modifier)
                 "battery_telemetry_history" -> AndroidRideTelemetryPage(state, onBack, modifier)
@@ -139,12 +140,13 @@ internal fun AndroidRideMetrics(cells: List<Triple<String, String, String>>) {
 }
 
 @Composable
-internal fun AndroidRideFold(title: String, content: @Composable () -> Unit) {
-    var open by remember { mutableStateOf(false) }
+internal fun AndroidRideFold(title: String, expandedState: MutableState<Boolean>? = null, content: @Composable () -> Unit) {
+    val state = expandedState ?: remember { mutableStateOf(false) }
+    val open by state
     AndroidRideCard(animateHeight = false) {
         CardListGroup { item { BasicComponent(title = title,
             summary = stringResource(if (open) Res.string.ride_parity_collapse else Res.string.ride_parity_expand),
-            onClick = { open = !open }) } }
+            onClick = { state.value = !state.value }) } }
         ExpandableGroupContent(expanded = open) { if (open) content() }
     }
 }

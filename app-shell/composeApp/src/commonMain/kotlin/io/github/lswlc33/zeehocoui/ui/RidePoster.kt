@@ -116,9 +116,9 @@ private fun ridePosterTheme(trip: RidePosterSeries.Trip): RidePosterTheme {
 }
 
 @Composable
-internal fun RidePosterCard(title: String, content: @Composable () -> RidePosterStats) {
+internal fun RidePosterCard(title: String, expandedState: MutableState<Boolean>? = null, content: @Composable () -> RidePosterStats) {
     val share = LocalRidePosterShare.current ?: return
-    AndroidRideFold(title) { RidePosterPreview(content(), share) }
+    AndroidRideFold(title, expandedState) { RidePosterPreview(content(), share) }
 }
 
 @Composable

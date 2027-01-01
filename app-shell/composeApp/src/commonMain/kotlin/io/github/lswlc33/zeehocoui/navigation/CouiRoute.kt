@@ -93,6 +93,10 @@ public sealed interface CouiRoute : NavKey {
         override val path: String get() = "ride_trip/$date/$key"
     }
 
+    @Serializable public data class RideReplay(public val date: String, public val key: String) : CouiRoute {
+        override val path: String get() = "ride_replay/$date/$key"
+    }
+
     @Serializable public data class CustomDriveModeDetail(public val mode: String) : CouiRoute {
         init { require(mode in setOf("CUSTOM_M1", "CUSTOM_M2")) }
         override val path: String get() = "custom_drive_mode/$mode"
@@ -125,6 +129,9 @@ public fun parseCouiRoute(path: String): CouiRoute {
     val tripParts = path.split('/', limit = 3)
     if (tripParts.size == 3 && tripParts[0] == "ride_trip" && tripParts[1].isNotBlank() && tripParts[2].isNotBlank()) {
         return CouiRoute.RideTrip(tripParts[1], tripParts[2])
+    }
+    if (tripParts.size == 3 && tripParts[0] == "ride_replay" && tripParts[1].isNotBlank() && tripParts[2].isNotBlank()) {
+        return CouiRoute.RideReplay(tripParts[1], tripParts[2])
     }
     val detail = Regex("vehicles/([A-Za-z0-9_-]{1,80})/([A-Za-z0-9_-]{1,128})").matchEntire(path)
     if (detail != null) return CouiRoute.VehicleDetail(detail.groupValues[1], detail.groupValues[2])

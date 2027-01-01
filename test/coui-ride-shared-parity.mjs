@@ -53,8 +53,10 @@ assert.match(trip, /var trackExpanded by remember \{ mutableStateOf\(false\) \}/
     const trackDisplayStart = trip.indexOf('if (trackExpanded) {');
     assert.ok(trackDisplayStart >= 0);
     for (const sensitive of ['AndroidRideTripPreview(record.text("trajectory")', 'record.text("startAddr")', 'record.text("endAddr")']) assert.ok(trip.indexOf(sensitive) > trackDisplayStart, sensitive);
-assert.match(trip, /if \(trackOpen && trackExpanded && record != null\)/);
-assert.match(trip, /onClick = \{ trackOpen = false; trackExpanded = !trackExpanded \}/);
+assert.match(trip, /onOpen\("ride_replay\/\$date\/\$rawKey"\)/);
+assert.doesNotMatch(trip, /trackOpen/);
+assert.match(trip, /AndroidRideReplayPage/);
+ordered(trip, ['val moreExpanded = remember', 'val posterExpanded = remember', 'val listState = rememberLazyListState()', 'onOpen("ride_replay/$date/$rawKey")', 'expandedState = moreExpanded', 'expandedState = posterExpanded']);
 assert.match(trackPage, /val active = rememberUpdatedState\(focused && identityCurrent.value\)/);
 assert.match(trackPage, /if \(identity == null\) return@LaunchedEffect/);
 assert.match(trackPage, /if \(identityCurrent.value\) track = parsed/);

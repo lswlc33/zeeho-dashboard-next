@@ -2,14 +2,18 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.number
 import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import org.jetbrains.compose.resources.stringResource
@@ -23,7 +27,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 @Composable
-internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val load = rememberAndroidRideLoad(source, androidRideDayRequests(date))
     val state = load.state; val key = androidRideDecode(rawKey)
     val record = androidRideDate(date)?.let { androidRideTrips(state, it).firstOrNull { row -> androidRideTripKey(row) == key } }
@@ -39,25 +43,17 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
     }
     val used = androidRideUsed(soc, bounds)
     val feedback = rememberAndroidRideFeedback(load.copy(loading = load.loading || span.loading, error = load.error || span.error, refresh = { load.refresh(); span.refresh() }))
-    var trackExpanded by remember { mutableStateOf(false) }; var trackOpen by remember { mutableStateOf(false) }
-    val registerBack = LocalRideBackHandler.current
-    val closeReplay = rememberUpdatedState { trackOpen = false; trackExpanded = false }
-    DisposableEffect(trackOpen, registerBack) {
-        val registered = trackOpen
-        if (registered) registerBack { closeReplay.value() }
-        onDispose { if (registered) registerBack(null) }
-    }
+    var trackExpanded by remember { mutableStateOf(false) }
+    val moreExpanded = remember { mutableStateOf(false) }
+    val posterExpanded = remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
     val selection = remember(state.historyIdentity(), date, key) { mutableStateOf<Long?>(null) }
     val title = if (record == null) stringResource(Res.string.ride_parity_trip) else {
         val start = record.text("startTime"); val end = record.text("endTime")
         if (androidRideDate(start) == androidRideDate(end)) androidRideClock(start) + " – " + androidRideClock(end) else start + " – " + end
     }
-    // The track map is opened by the rider explicitly, so the home map-visibility preference does not gate it.
-    if (trackOpen && trackExpanded && record != null) {
-        AndroidRideTrackPage(record.text("trajectory"), state, selection, onBack = closeReplay.value, modifier = modifier)
-        return
-    }
-    AndroidRideScaffold(title, state, onBack, modifier, feedback, showVehicleSubtitle = false) {
+    // The track map is opened as a real route so NavDisplay owns its transition.
+    AndroidRideScaffold(title, state, onBack, modifier, feedback, showVehicleSubtitle = false, listState = listState) {
         item("ride_stats") { AndroidRideMetrics(listOf(
             Triple(stringResource(Res.string.ride_parity_mileage), androidRideNumber(miles), "km"),
             Triple(stringResource(Res.string.ride_parity_duration), androidRideMinutes(minutes), ""),
@@ -92,26 +88,28 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
             item("ride_track") { AndroidRideCard(animateHeight = false) {
                 CardListGroup { item { BasicComponent(title = stringResource(Res.string.ride_parity_track),
                     summary = stringResource(if (trackExpanded) Res.string.ride_parity_collapse else Res.string.ride_parity_expand_track),
-                    onClick = { trackOpen = false; trackExpanded = !trackExpanded }) } }
+                    onClick = { trackExpanded = !trackExpanded }) } }
                 ExpandableGroupContent(expanded = trackExpanded) {
                     if (trackExpanded) {
                         AndroidRideTripPreview(record.text("trajectory"), state, selection.value,
-                            Modifier.fillMaxWidth().height(220.dp).clickable { trackOpen = true })
-                        CardListGroup {
-                            item { BasicComponent(summary = stringResource(Res.string.android_ride_track_hint), onClick = { trackOpen = true }) }
-                            item { BasicComponent(title = stringResource(Res.string.ride_parity_start), summary = androidRideTripPlaceLabel(record.text("startAddr"))) }
-                            item { BasicComponent(title = stringResource(Res.string.ride_parity_end), summary = androidRideTripPlaceLabel(record.text("endAddr"))) }
+                            Modifier.fillMaxWidth().height(220.dp).clickable { onOpen("ride_replay/$date/$rawKey") })
+                        val endpoints = remember(record) {
+                            rideTrackEndpoints(androidRideTrack(record.text("trajectory")).map { HistoryMapPoint(it.latitude, it.longitude) })
+                        }
+                        Column {
+                            RideTripEndpointRow(stringResource(Res.string.ride_route_start), androidRideTripPlaceLabel(record.text("startAddr")), endpoints.firstOrNull(), state.historyIdentity(), LocalHistoryHostPort.current, stringResource(Res.string.ride_route_navigate_start))
+                            RideTripEndpointRow(stringResource(Res.string.ride_route_end), androidRideTripPlaceLabel(record.text("endAddr")), endpoints.lastOrNull(), state.historyIdentity(), LocalHistoryHostPort.current, stringResource(Res.string.ride_route_navigate_end))
                         }
                     }
                 }
             } }
-            item("ride_more") { AndroidRideFold(stringResource(Res.string.ride_parity_more_stats)) {
+            item("ride_more") { AndroidRideFold(stringResource(Res.string.ride_parity_more_stats), expandedState = moreExpanded) {
                 AndroidRideDrivingStatsOneRow(listOf(record))
                 RideDrivingAnalysis(record, speed, if (span.hasSnapshot) soc else emptyList(), bounds)
             } }
             if (load.hasSnapshot) item("ride_poster") {
                 key(state.historyIdentity(), date, rawKey) {
-                    RidePosterCard(stringResource(Res.string.ride_poster_title)) {
+                    RidePosterCard(stringResource(Res.string.ride_poster_title), expandedState = posterExpanded) {
                         remember(record, bounds, speed) {
                             RidePosterStats(date, miles, minutes, record.number("maxSpeed"),
                                 RidePosterSeries.Trip(
@@ -124,6 +122,38 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
             }
         }
     }
+}
+
+@Composable
+internal fun AndroidRideReplayPage(date: String, rawKey: String, source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val load = rememberAndroidRideLoad(source, androidRideDayRequests(date))
+    val state = load.state
+    val key = androidRideDecode(rawKey)
+    val record = androidRideDate(date)?.let { androidRideTrips(state, it).firstOrNull { row -> androidRideTripKey(row) == key } }
+    val selection = remember(state.historyIdentity(), date, key) { mutableStateOf<Long?>(null) }
+    val feedback = rememberAndroidRideFeedback(load)
+    if (record == null) {
+        AndroidRideScaffold(stringResource(Res.string.android_ride_track_title), state, onBack, modifier, feedback, showVehicleSubtitle = false) {
+            item("ride_replay_missing") { AndroidRideNotice(stringResource(Res.string.ride_parity_no_trip)) }
+        }
+    } else {
+        AndroidRideTrackPage(record.text("trajectory"), state, selection, onBack, modifier)
+    }
+}
+
+@Composable
+private fun RideTripEndpointRow(label: String, address: String, point: HistoryMapPoint?, identity: AppFeatureIdentity?, host: HistoryHostPort?, navigateDescription: String) {
+    BasicComponent(
+        title = label,
+        summary = address,
+        endActions = {
+            IconButton(onClick = {
+                if (point != null && identity != null && host != null) host.navigate(identity, point.latitude, point.longitude, address)
+            }, enabled = point != null && identity != null && host != null) {
+                Icon(COUIIcons.Send, navigateDescription, tint = COUITheme.colorScheme.primary)
+            }
+        },
+    )
 }
 
 /** Read only a human place label from the native address JSON contract. */

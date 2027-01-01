@@ -87,6 +87,10 @@
     <string name="ride_parity_speed">速度</string>
     <string name="ride_parity_speed_soc">速度与 SOC</string>
     <string name="ride_parity_standard_map">标准地图</string>
+    <string name="ride_route_start">开始</string>
+    <string name="ride_route_end">起始</string>
+    <string name="ride_route_navigate_start">导航到开始位置</string>
+    <string name="ride_route_navigate_end">导航到起始位置</string>
     <string name="ride_parity_start">起点 / 开始</string>
     <string name="ride_parity_telemetry">电池测量历史</string>
     <string name="ride_parity_telemetry_hint">电池电压与温度</string>

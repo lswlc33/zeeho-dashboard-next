@@ -87,6 +87,10 @@
     <string name="ride_parity_speed">Speed</string>
     <string name="ride_parity_speed_soc">Speed and SOC</string>
     <string name="ride_parity_standard_map">Standard</string>
+    <string name="ride_route_start">Start</string>
+    <string name="ride_route_end">Origin</string>
+    <string name="ride_route_navigate_start">Navigate to start</string>
+    <string name="ride_route_navigate_end">Navigate to origin</string>
     <string name="ride_parity_start">Start</string>
     <string name="ride_parity_telemetry">Battery measurements</string>
     <string name="ride_parity_telemetry_hint">Battery voltage and temperature</string>

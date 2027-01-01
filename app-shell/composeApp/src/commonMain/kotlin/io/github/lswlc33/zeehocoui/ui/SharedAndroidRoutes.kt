@@ -81,7 +81,7 @@ internal val sharedAndroidDestinations: List<AppRoute> = listOf(
     AppRoute.Gauge,
     AppRoute.Catalog,
     AppRoute.VehicleBind, AppRoute.VehicleDetail("synthetic_owner", "SYNTHETIC_VIN"),
-    AppRoute.RideDay("2000-01-01"), AppRoute.RideTrip("2000-01-01", "entry"),
+    AppRoute.RideDay("2000-01-01"), AppRoute.RideTrip("2000-01-01", "entry"), AppRoute.RideReplay("2000-01-01", "entry"),
     AppRoute.CustomDriveModeDetail("CUSTOM_M1"),
     AppRoute.SoundApply("1"), AppRoute.Feature("unregistered"),
 )
@@ -150,7 +150,7 @@ internal fun SharedAndroidRoutePage(
         root in setOf("controller", "external_devices", "inductive", "inductive3", "gauge", "gauge_settings",
             "vehicle_share", "vehicle_nfc", "app_center", "ota", "ota_push", "ota_settings", "tire") ->
             AndroidDevicePage(root, onBack, onOpen, state = state, repository = repository, searchFocus = path.substringAfter("?focus=", "").takeIf(String::isNotBlank))
-        root in setOf("ride", "ride_day", "ride_trip", "charge", "big_map", "location", "battery_telemetry_history") ->
+        root in setOf("ride", "ride_day", "ride_trip", "ride_replay", "charge", "big_map", "location", "battery_telemetry_history") ->
             AndroidRidePage(path, state, onBack, onOpen, repository = repository)
         else -> SharedUnregisteredRoutePage(onBack)
     }
