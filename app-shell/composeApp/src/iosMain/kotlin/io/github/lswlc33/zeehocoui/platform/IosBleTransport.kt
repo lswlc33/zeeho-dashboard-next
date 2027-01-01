@@ -106,13 +106,12 @@ internal class IosBleTransport {
     suspend fun awaitAuthorization(timeoutMs: Long = 60_000L): Boolean {
         if (isAuthorized()) return true
         val mgr = ensureCentral()
-        if (mgr.state == CBManagerState.Unsupported || mgr.state == CBManagerState.Unauthorized) return false
+        if (mgr.state == CBManagerStateUnsupported || mgr.state == CBManagerStateUnauthorized) return false
         return withTimeoutOrNull(timeoutMs) {
-            while (!isAuthorized()) {
-                if (mgr.state == CBManagerState.Unsupported || mgr.state == CBManagerState.Unauthorized) return false
+            while (!isAuthorized() && mgr.state != CBManagerStateUnsupported && mgr.state != CBManagerStateUnauthorized) {
                 delay(100L)
             }
-            true
+            isAuthorized()
         } ?: isAuthorized()
     }
 
