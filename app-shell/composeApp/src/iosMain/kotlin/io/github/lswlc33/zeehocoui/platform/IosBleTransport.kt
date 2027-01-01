@@ -8,6 +8,7 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import platform.CoreBluetooth.*
@@ -99,9 +100,20 @@ internal class IosBleTransport {
      * action may do that; automatic page-entry reconnect attempts stay silent.
      */
     fun requestAuthorizationIfNeeded(explicit: Boolean) {
-        if (explicit && CBCentralManager.authorization == CBManagerAuthorizationNotDetermined) {
-            ensureCentral()
-        }
+        if (explicit) ensureCentral()
+    }
+
+    suspend fun awaitAuthorization(timeoutMs: Long = 60_000L): Boolean {
+        if (isAuthorized()) return true
+        val mgr = ensureCentral()
+        if (mgr.state == CBManagerState.Unsupported || mgr.state == CBManagerState.Unauthorized) return false
+        return withTimeoutOrNull(timeoutMs) {
+            while (!isAuthorized()) {
+                if (mgr.state == CBManagerState.Unsupported || mgr.state == CBManagerState.Unauthorized) return false
+                delay(100L)
+            }
+            true
+        } ?: isAuthorized()
     }
 
     fun isPoweredOn(): Boolean = central?.state == CBManagerStatePoweredOn
@@ -255,10 +267,9 @@ internal class IosBleTransport {
             else -> target.supportsWriteWithResponse
         }
         val writeType = if (useWithResponse) CBCharacteristicWriteWithResponse else CBCharacteristicWriteWithoutResponse
-        // CoreBluetooth returns 512 for WriteWithResponse (ATT Long Write), which many vehicle & BMS
-        // chips reject. WriteWithoutResponse returns the actual ATT_MTU - 3 single-packet payload limit.
-        val attPayloadLimit = peripheral.maximumWriteValueLengthForType(CBCharacteristicWriteWithoutResponse).toInt().coerceAtLeast(20)
-        val chunkLimit = (maxChunkBytes?.coerceAtLeast(1) ?: attPayloadLimit).coerceAtMost(attPayloadLimit)
+        // Vehicle and BMS firmware share a 20-byte ATT frame contract. Keep both write modes
+        // on that boundary even when CoreBluetooth reports a larger negotiated MTU.
+        val chunkLimit = (maxChunkBytes ?: 20).coerceIn(1, 20)
         var offset = 0
         while (offset < payload.size || (payload.isEmpty() && offset == 0)) {
             val end = (offset + chunkLimit).coerceAtMost(payload.size)
@@ -281,6 +292,9 @@ internal class IosBleTransport {
             }
             if (payload.isEmpty()) break
             offset = end
+            // Avoid interleaving vendor GATT operations: Android uses 60 ms for no-response
+            // writes and 20 ms for response writes as well.
+            delay(if (useWithResponse) 20L else 60L)
         }
         return true
     }
@@ -439,6 +453,15 @@ internal class IosBleTransport {
             error: NSError?,
         ) {
             if (attempt != generation || pendingDiscoverPeripheral !== peripheral) return
+            if (error != null) {
+                characteristics.clear()
+                pendingServicesCount = 0
+                val cont = pendingDiscover ?: return
+                pendingDiscover = null
+                pendingDiscoverPeripheral = null
+                if (cont.isActive) cont.resume(emptyList())
+                return
+            }
             val svcUuid = didDiscoverCharacteristicsForService.UUID.UUIDString
             val chars = didDiscoverCharacteristicsForService.characteristics?.mapNotNull { it as? CBCharacteristic }.orEmpty()
             for (ch in chars) {

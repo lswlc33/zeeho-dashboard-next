@@ -27,8 +27,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -62,8 +65,80 @@ public class IosDeviceHostPort(
     private val presenter: () -> UIViewController?,
     private val surfaces: SystemSurfacesController?,
 ) : DeviceHostPort {
-    override fun open(identity: AppFeatureIdentity, route: String): DeviceHostSession =
-        IosDeviceHostSession(repository, identity, route, meterApps, presenter, surfaces)
+    private var externalSessionKey = ""
+    private var externalSession: IosDeviceHostSession? = null
+    private var externalHomeActive = false
+    private var externalPageLeases = 0
+
+    private fun externalKey(identity: AppFeatureIdentity): String =
+        identity.accountId + "|" + identity.ownerAccountId + "|" + identity.vin
+
+    private fun ensureExternalSession(identity: AppFeatureIdentity): IosDeviceHostSession {
+        val key = externalKey(identity)
+        if (key != externalSessionKey) {
+            externalSession?.close()
+            externalSessionKey = key
+            externalSession = IosDeviceHostSession(repository, identity, "external_devices", meterApps, presenter, surfaces)
+            externalHomeActive = false
+            externalPageLeases = 0
+        }
+        return requireNotNull(externalSession)
+    }
+
+    override fun open(identity: AppFeatureIdentity, route: String): DeviceHostSession {
+        if (route != "external_devices") return IosDeviceHostSession(repository, identity, route, meterApps, presenter, surfaces)
+        val key = externalKey(identity)
+        val session = ensureExternalSession(identity)
+        externalPageLeases += 1
+        return IosDeviceHostLease(session) {
+            if (externalSession === session && externalSessionKey == key) {
+                externalPageLeases = (externalPageLeases - 1).coerceAtLeast(0)
+                if (!externalHomeActive && externalPageLeases == 0) {
+                    session.close()
+                    externalSession = null
+                    externalSessionKey = ""
+                }
+            }
+        }
+    }
+
+    override fun homeExternal(identity: AppFeatureIdentity): StateFlow<DeviceExternalSnapshot>? {
+        if (identity.vin.isBlank()) {
+            externalSession?.close()
+            externalSession = null
+            externalSessionKey = ""
+            externalHomeActive = false
+            externalPageLeases = 0
+            return null
+        }
+        val session = ensureExternalSession(identity)
+        externalHomeActive = true
+        return session.externalFeed
+    }
+}
+
+private class IosDeviceHostLease(
+    private val delegate: IosDeviceHostSession,
+    private val release: () -> Unit,
+) : DeviceHostSession {
+    private var released = false
+
+    override val state: StateFlow<DeviceHostSnapshot> = delegate.state
+    override val defaultFlashPort: Int get() = delegate.defaultFlashPort
+    override val supportsBluetoothOta: Boolean get() = delegate.supportsBluetoothOta
+    override suspend fun pickMeterAppFile(key: Boolean): ByteArray? = delegate.pickMeterAppFile(key)
+    override fun openMeterApps(revision: String): MeterAppConnection = delegate.openMeterApps(revision)
+    override fun setScreenAwake(enabled: Boolean) { delegate.setScreenAwake(enabled) }
+    override fun gaugeNotificationVisible(): Boolean = delegate.gaugeNotificationVisible()
+    override fun keepGaugeNotification() { delegate.keepGaugeNotification() }
+    override fun stopGauge() { delegate.stopGauge() }
+    override suspend fun perform(command: DeviceHostCommand): DeviceHostResult = delegate.perform(command)
+    override suspend fun loadFirmware(file: FirmwareFile, localOnly: Boolean): Boolean = delegate.loadFirmware(file, localOnly)
+    override fun close() {
+        if (released) return
+        released = true
+        release()
+    }
 }
 
 private class IosDeviceHostSession(
@@ -141,6 +216,9 @@ private class IosDeviceHostSession(
 
     private val mutable = MutableStateFlow(initialSnapshot())
     override val state: StateFlow<DeviceHostSnapshot> = mutable.asStateFlow()
+    internal val externalFeed: StateFlow<DeviceExternalSnapshot> = state
+        .map { it.external }
+        .stateIn(scope, SharingStarted.Eagerly, state.value.external)
 
     init {
         if (route == "external_devices" && ble.isAuthorized()) {
@@ -149,6 +227,11 @@ private class IosDeviceHostSession(
                 val on = ble.waitForPoweredOn(1_500L)
                 if (!activeBleSession(sessionId)) return@launch
                 mutable.update { snap -> snap.copy(external = snap.external.copy(permissionGranted = ble.isAuthorized(), bluetoothEnabled = on)) }
+                val remembered = state.value.external.remembered
+                if (on && remembered != null && activeBleSession(sessionId)) {
+                    delay(250L)
+                    if (!state.value.external.connected && !state.value.external.busy) handleExternalRetry()
+                }
             }
         }
     }
@@ -190,6 +273,13 @@ private class IosDeviceHostSession(
             put("wifiPhone", phone)
             put("wifiAddress", address.takeIf { it != phone }.orEmpty())
         }) }
+    }
+
+    private suspend fun ensureBluetoothAuthorized(explicit: Boolean): Boolean {
+        if (ble.isAuthorized()) return true
+        if (!explicit) return false
+        ble.requestAuthorizationIfNeeded(true)
+        return ble.awaitAuthorization()
     }
 
     private fun requireWsVehicle() {
@@ -735,8 +825,7 @@ private class IosDeviceHostSession(
 
     private suspend fun handleGaugeConnect(params: Map<String, String>): DeviceHostResult {
         val silent = params["silent"] == "true"
-        if (!ble.isAuthorized()) {
-            ble.requestAuthorizationIfNeeded(!silent)
+        if (!ensureBluetoothAuthorized(!silent)) {
             resetGaugeSession("error", "PERMISSION_REQUIRED")
             return DeviceHostResult("PERMISSION_REQUIRED", false)
         }
@@ -862,8 +951,7 @@ private class IosDeviceHostSession(
 
     private suspend fun connectController(sessionId: Long, params: Map<String, String>): DeviceHostResult {
         val automatic = params["automatic"] == "true"
-        if (!ble.isAuthorized()) {
-            ble.requestAuthorizationIfNeeded(!automatic)
+        if (!ensureBluetoothAuthorized(!automatic)) {
             updateController("error", "permission_required")
             return DeviceHostResult("PERMISSION_REQUIRED", false)
         }
@@ -1049,7 +1137,7 @@ private class IosDeviceHostSession(
                 maxChunkBytes = 20,
             )
             if (!ok || !activeBleSession(sessionId)) return false
-            if (frames.size > 1) delay(60L)
+            if (frames.size > 1) delay(if (externalWriteWithResponse) 20L else 60L)
         }
         return true
     }
@@ -1098,8 +1186,7 @@ private class IosDeviceHostSession(
         if (externalKey == null || mutable.value.external.busy) return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         val sessionId = bleSessionId
         val scanId = ++externalScanId
-        if (!ble.isAuthorized()) {
-            ble.requestAuthorizationIfNeeded(true)
+        if (!ensureBluetoothAuthorized(true)) {
             mutable.update { it.copy(external = it.external.copy(permissionGranted = false, error = "PERMISSION")) }
             return DeviceHostResult("PERMISSION_REQUIRED", false)
         }
@@ -1154,8 +1241,7 @@ private class IosDeviceHostSession(
     }
 
     private suspend fun connectExternal(sessionId: Long, key: String, id: String, params: Map<String, String>): DeviceHostResult {
-        if (!ble.isAuthorized()) {
-            ble.requestAuthorizationIfNeeded(true)
+        if (!ensureBluetoothAuthorized(true)) {
             resetExternal("PERMISSION")
             return DeviceHostResult("PERMISSION_REQUIRED", false)
         }
@@ -1244,13 +1330,17 @@ private class IosDeviceHostSession(
                 ),
             )
         }
-        val initOk = sendExternalFrames(sessionId, protocol.initialFrames())
+        var initOk = sendExternalFrames(sessionId, protocol.initialFrames())
         if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
         if (!initOk && writeChar.supportsWriteWithResponse && writeChar.supportsWriteWithoutResponse) {
             externalWriteWithResponse = !externalWriteWithResponse
             externalWriteFlipped = true
-            sendExternalFrames(sessionId, protocol.initialFrames())
+            initOk = sendExternalFrames(sessionId, protocol.initialFrames())
             if (!activeBleSession(sessionId)) return DeviceHostResult("STALE_RESULT", false)
+        }
+        if (!initOk) {
+            resetExternal("WRITE_FAILED")
+            return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
         externalPollJob = scope.launch {
             val canFlip = writeChar.supportsWriteWithResponse && writeChar.supportsWriteWithoutResponse
@@ -1327,8 +1417,7 @@ private class IosDeviceHostSession(
     }
 
     private suspend fun handleInductivePair(params: Map<String, String>): DeviceHostResult {
-        if (!ble.isAuthorized()) {
-            ble.requestAuthorizationIfNeeded(true)
+        if (!ensureBluetoothAuthorized(true)) {
             return DeviceHostResult("PERMISSION_REQUIRED", false)
         }
         if (!ble.waitForPoweredOn()) return DeviceHostResult("BLUETOOTH_REQUIRED", false)
@@ -1832,6 +1921,7 @@ private class IosDeviceHostSession(
         if (route == "controller") resetController()
         stopGpsUpdates()
         ble.close()
+        scope.cancel()
     }
 
     private companion object {
