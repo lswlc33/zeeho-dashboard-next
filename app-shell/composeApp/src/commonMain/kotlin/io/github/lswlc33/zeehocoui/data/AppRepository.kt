@@ -394,8 +394,10 @@ public class AppRepository(
                 requireCurrent(pending.frame)
                 appFeatureValidateWrite(pending.endpoint.id, pending.spec.body, state.value)
                 if (pending.multipart!=null) {
-                    val fingerprint=AppFeatureUploadJournal.fingerprint(platform, pending.endpoint.id,
-                        pending.frame.owner!!.userid, pending.frame.vehicle!!.vin, pending.multipart)
+                    val fingerprint = onSnapshotDispatcher {
+                        AppFeatureUploadJournal.fingerprint(platform, pending.endpoint.id,
+                            pending.frame.owner!!.userid, pending.frame.vehicle!!.vin, pending.multipart)
+                    }
                     val attempts=AppFeatureUploadJournal.add(featureAttempts, fingerprint)
                     // Reserve durably before handing bytes to the transport. Unknown/cancelled results keep the tombstone.
                     commitLocked(state.value, attempts=attempts)
@@ -489,7 +491,7 @@ public class AppRepository(
         var current = candidate
         while (true) {
             try {
-                return current to AppFeatureUploadJournal.encode(AppSnapshotCodec.encode(current), attempts)
+                return current to AppSnapshotCodec.encode(current, attempts)
             } catch (failure: AppFailure) {
                 if (failure.code != "JSON_SIZE" || current.history.isEmpty()) throw failure
                 val keep = current.history.size / 2
@@ -1095,7 +1097,8 @@ public class AppRepository(
     /** These updates change only transient replies, status and history. Only history goes to disk. */
     private suspend fun publishObservationLocked(next: AppState) {
         if (next.history != state.value.history) return commitLocked(next)
-        mutableState.value = next
+        currentCoroutineContext().ensureActive()
+        mutableState.update { current -> if (current.mapVisible == next.mapVisible) next else next.copy(mapVisible = current.mapVisible) }
     }
 
     /** Foreground status polling never reloads the garage or replaces successful unrelated responses. */

@@ -26,7 +26,6 @@ internal class UiTask(
         private set
     private var job: Job? = null
     private var generation = 0L
-    private var reportedError = ""
 
     fun run(block: suspend () -> Unit) {
         if (busy) return
@@ -50,9 +49,7 @@ internal class UiTask(
                     busy = false
                     hasFinishedOnce = true
                     job = null
-                    if (error.isBlank()) reportedError = ""
-                    else if (error !in setOf("STALE_RESULT", "CANCELLED") && error != reportedError) {
-                        reportedError = error
+                    if (error.isNotBlank() && error != "STALE_RESULT" && error != "CANCELLED") {
                         reportError(error)
                     }
                 }

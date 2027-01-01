@@ -75,13 +75,18 @@ internal fun rememberAndroidRideLoad(
     } + replies
     val readout = local?.takeIf { it.identity == identity }
     val charge = readout?.chargeHistory?.let { mapOf("charge_history" to AppReply(ok = true, data = it)) }.orEmpty()
-    val history = (if (telemetryOnly) readout?.samples.orEmpty().filter { it.voltage != null || it.temperatureC != null }
-        else source.history + readout?.samples.orEmpty()).groupBy { it.timeMs }.map { (_, rows) ->
-        // Merge only measurements from the same identity; missing temperature/voltage/SOC stay unknown.
-        val scoped = rows.filter { it.accountId == source.currentAccountId && it.ownerAccountId == source.selectedVehicleAccountId && it.vin == source.selectedVin }
-        scoped.lastOrNull()?.copy(voltage = scoped.asReversed().firstNotNullOfOrNull { it.voltage },
-            temperatureC = scoped.asReversed().firstNotNullOfOrNull { it.temperatureC })
-    }.filterNotNull().sortedBy { it.timeMs }
+    val history = remember(
+        source.currentAccountId, source.selectedVehicleAccountId, source.selectedVin, source.accountEpoch, source.vehicleEpoch,
+        telemetryOnly, if (telemetryOnly) null else source.history, readout?.samples,
+    ) {
+        (if (telemetryOnly) readout?.samples.orEmpty().filter { it.voltage != null || it.temperatureC != null }
+            else source.history + readout?.samples.orEmpty()).groupBy { it.timeMs }.map { (_, rows) ->
+            // Merge only measurements from the same identity; missing temperature/voltage/SOC stay unknown.
+            val scoped = rows.filter { it.accountId == source.currentAccountId && it.ownerAccountId == source.selectedVehicleAccountId && it.vin == source.selectedVin }
+            scoped.lastOrNull()?.copy(voltage = scoped.asReversed().firstNotNullOfOrNull { it.voltage },
+                temperatureC = scoped.asReversed().firstNotNullOfOrNull { it.temperatureC })
+        }.filterNotNull().sortedBy { it.timeMs }
+    }
     val pending = repository != null && identity != null && repository.featureIdentityCurrent(identity) && completedKey != requestKey
     val hasSnapshot = when {
         repository == null -> true

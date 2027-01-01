@@ -5,6 +5,23 @@ import kotlin.test.*
 
 /** Synthetic-only protocol fixtures. No personal account, credential or VIN. */
 class AppCodecTest {
+    @Test fun journalSharesTheFinalSnapshotLimitAndStableOrdering() {
+        val state = syntheticState(false)
+        val plain = AppSnapshotCodec.encode(state)
+        val attempts = setOf("b".repeat(64), "a".repeat(64))
+        val encoded = AppSnapshotCodec.encode(state, attempts)
+        assertEquals(plain, AppSnapshotCodec.encode(state, emptySet()))
+        assertFalse(AppFeatureUploadJournal.KEY in plain)
+        assertEquals(attempts.sorted(), AppFeatureUploadJournal.decode(encoded).toList())
+        assertEquals(AppSnapshotCodec.decode(plain), AppSnapshotCodec.decode(encoded))
+        val vehicle = state.vehicles.single()
+        val full = state.copy(vehicles = listOf(vehicle.copy(raw = buildJsonObject {
+            put("padding", "x".repeat(AppSnapshotCodec.MAX_BYTES - plain.encodeToByteArray().size - 64))
+        })))
+        AppSnapshotCodec.encode(full)
+        assertEquals("JSON_SIZE", assertFailsWith<AppFailure> { AppSnapshotCodec.encode(full, attempts) }.code)
+    }
+
     @Test fun backupRoundTripHasOnlyCompatibilityFieldsAndDeduplicatesExactly() {
         val encoded=syntheticBackup(syntheticA,syntheticA)
         assertEquals(listOf(AppAccountCodec.Entry(SYNTHETIC_TOKEN_A,SYNTHETIC_UID_A)),AppAccountCodec.decode(encoded))

@@ -10,7 +10,9 @@ public object AppSnapshotCodec {
     internal const val MAX_HISTORY = 2400
     internal const val RETENTION_MS = 7L * 24 * 60 * 60 * 1000
 
-    public fun encode(state: AppState): String {
+    public fun encode(state: AppState): String = encode(state, emptySet())
+
+    internal fun encode(state: AppState, attempts: Set<String>): String {
         val root = buildJsonObject {
             put("v",1); put("active",state.currentAccountId)
             put("selectedVin",state.selectedVin); put("selectedVehicleAccountId",state.selectedVehicleAccountId)
@@ -30,6 +32,7 @@ public object AppSnapshotCodec {
                 put("c",h.temperatureC?.let(::JsonPrimitive) ?: JsonNull)
                 put("soc",h.soc?.let(::JsonPrimitive) ?: JsonNull)
             } }))
+            if (attempts.isNotEmpty()) put(AppFeatureUploadJournal.KEY, AppFeatureUploadJournal.encode(attempts))
         }.toString()
         decode(root)
         return root

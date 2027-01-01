@@ -360,8 +360,12 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         val live = identity != null && current(identity)
         val home = state.artworkHome(identity)
         LaunchedEffect(identity) { loadAppearance(identity) }
-        val baseStyle = remember(identity, home, appearance.artworkRevision, live) {
-            if (live) CouiVehicleStyle.resolve(app, requireNotNull(identity).vin, JSONObject(home.toString())) else null
+        val official = remember(home, live) {
+            if (live) CouiVehicleStyle.officialAssets(JSONObject(home.toString())) else null
+        }
+        // Telemetry changes do not invalidate the persisted style or its custom files.
+        val baseStyle = remember(identity, official, appearance.artworkRevision) {
+            official?.let { CouiVehicleStyle.resolve(app, requireNotNull(identity).vin, it) }
         }
         val style = if (baseStyle != null && (paintColorOverride != null || paintFinishOverride != null)) {
             baseStyle.copy(

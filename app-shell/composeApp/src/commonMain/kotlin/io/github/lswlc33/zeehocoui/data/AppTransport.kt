@@ -8,6 +8,8 @@ import io.ktor.http.*
 import io.ktor.http.content.OutgoingContent
 import io.ktor.utils.io.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
@@ -94,10 +96,14 @@ public class KtorAppTransport(
                     if (total > MAX_RESPONSE_BYTES) { channel.cancel(); return@execute AppReply(code="RESPONSE_SIZE",http=code,requestAt=started,receivedAt=platform.nowMillis()) }
                     chunks += buffer.copyOf(count)
                 }
-                val bytes = ByteArray(total); var offset = 0
-                for (chunk in chunks) { chunk.copyInto(bytes,offset); offset += chunk.size }
-                val root = try { StrictJson.parse(bytes.decodeToString(throwOnInvalidSequence=true), MAX_RESPONSE_BYTES) as? JsonObject }
+                val root = withContext(Dispatchers.Default) {
+                    val bytes = chunks.singleOrNull() ?: ByteArray(total).also { joined ->
+                        var offset = 0
+                        for (chunk in chunks) { chunk.copyInto(joined, offset); offset += chunk.size }
+                    }
+                    try { StrictJson.parse(bytes.decodeToString(throwOnInvalidSequence=true), MAX_RESPONSE_BYTES) as? JsonObject }
                     catch (_: Exception) { null }
+                }
                 request.guard?.invoke()
                 val envelopeCode = root?.text("code").orEmpty()
                 val serverMessage = root?.text("message").orEmpty()

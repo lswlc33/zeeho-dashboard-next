@@ -1,10 +1,41 @@
 import AVFoundation
 import CoreImage
+import Foundation
 import ImageIO
 import Network
 import Security
 import VideoToolbox
 import os
+
+/// Container membership is fixed for the lifetime of a signed process. Retry failed probes.
+final class CastGroupCache {
+    typealias Group = (identifier: String, url: URL)
+    private let lock = NSLock()
+    private var group: Group?
+
+    func resolve(_ probe: () -> Group?) -> Group? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let group { return group }
+        group = probe()
+        return group
+    }
+}
+
+/// A single defaults value publishes both the capture epoch and its frame counter.
+enum CastPreviewSequence {
+    private static let counterBits = 20
+
+    static func newEpoch(after sequence: Int64) -> Int64 {
+        // Uptime also advances across extension restarts while the host stays alive.
+        let milliseconds = Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000)
+        return max(milliseconds, (sequence >> counterBits) + 1) << counterBits
+    }
+
+    static func sameEpoch(_ a: Int64, _ b: Int64) -> Bool {
+        (a >> counterBits) == (b >> counterBits)
+    }
+}
 
 /// One transport for both producers. All socket and encoder transitions run on queue.
 final class InstrumentCastServer {

@@ -20,13 +20,9 @@ internal object AppFeatureUploadJournal {
         }.toSet()
     }
 
-    fun encode(snapshot: String, attempts: Set<String>): String {
-        if (attempts.isEmpty()) return snapshot
+    fun encode(attempts: Set<String>): JsonArray {
         if (attempts.size > MAX) fail("FEATURE_UPLOAD_JOURNAL_LIMIT")
-        val root = StrictJson.parse(snapshot, AppSnapshotCodec.MAX_BYTES) as? JsonObject ?: fail("SNAPSHOT_FIELDS")
-        return JsonObject(root + (KEY to JsonArray(attempts.sorted().map(::JsonPrimitive)))).toString().also {
-            AppSnapshotCodec.decode(it)
-        }
+        return JsonArray(attempts.sorted().map(::JsonPrimitive))
     }
 
     fun add(attempts: Set<String>, fingerprint: String): Set<String> {

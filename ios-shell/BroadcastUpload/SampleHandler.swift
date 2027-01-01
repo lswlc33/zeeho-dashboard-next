@@ -14,8 +14,8 @@ private enum ScreenCastShared {
     private static let previewSeqKey = "zeehocoui.screen-cast.preview-seq.v1"
     private static let previewFileName = "screen-cast-preview.jpg"
     private static let logLock = NSLock()
-    // A restarted extension must not reuse the frame number still decoding in the host.
-    private static var previewSeq = Int64.random(in: 0...(Int64.max / 2))
+    private static var previewSeq: Int64 = 0
+    private static let groupCache = CastGroupCache()
 
     static func log(_ event: String, count: Int? = nil) {
         guard let defaults else { return }
@@ -35,7 +35,11 @@ private enum ScreenCastShared {
         }
     }
 
-    private static var resolvedGroup: (identifier: String, url: URL)? {
+    private static var resolvedGroup: CastGroupCache.Group? {
+        groupCache.resolve(findGroup)
+    }
+
+    private static func findGroup() -> CastGroupCache.Group? {
         for identifier in candidates {
             if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier) {
                 return (identifier, url)
@@ -136,7 +140,8 @@ private enum ScreenCastShared {
     }
 
     static func clearPreviewFrame() {
-        // Clear the published frame without reusing its sequence when capture resumes.
+        // Pause/resume and restart must invalidate host decodes even if polling missed the zero.
+        previewSeq = CastPreviewSequence.newEpoch(after: previewSeq)
         guard let resolved = resolvedGroup else { return }
         let target = resolved.url.appendingPathComponent(previewFileName)
         try? FileManager.default.removeItem(at: target)

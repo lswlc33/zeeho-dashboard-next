@@ -35,13 +35,12 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.compose.resources.stringResource
 
+private fun vehicleSettingsPageEligible(hasVehicle: Boolean, preview: Boolean, demo: Boolean, pageActive: Boolean) =
+    hasVehicle && !preview && !demo && pageActive
+
 internal fun vehicleSettingsPageSessionActive(
     hasVehicle: Boolean, preview: Boolean, demo: Boolean, focused: Boolean, pageActive: Boolean,
-): Boolean {
-    // Focus is request/hardware lifecycle only; it must never change capability facts or cached data.
-    @Suppress("UNUSED_PARAMETER") val ignoredFocus = focused
-    return hasVehicle && !preview && !demo && pageActive
-}
+): Boolean = focused && vehicleSettingsPageEligible(hasVehicle, preview, demo, pageActive)
 
 internal fun vehicleSettingsDisplaySnapshot(
     live: VehicleSettingsPlatformSnapshot,
@@ -131,7 +130,9 @@ fun VehicleSettingsPage(
     val hasVehicle = state.accountsLoaded && identity.vin.isNotBlank()
     // Platform port resolves only current identity-bound model evidence.
     val host = LocalVehicleSettingsPlatformPort.current
-    val active = vehicleSettingsPageSessionActive(hasVehicle, preview, state.demo, focused, pageActive)
+    // Dialogs may take window focus. Pause automatic work without detaching their write session.
+    val active = vehicleSettingsPageEligible(hasVehicle, preview, state.demo, pageActive)
+    val refreshActive = vehicleSettingsPageSessionActive(hasVehicle, preview, state.demo, focused, pageActive)
     val latestActive by rememberUpdatedState(active)
     val platform = remember(port, host, identity, model, active) {
         if (active) host?.open(identity, model) { latestActive && port.state.value.identity == identity && port.state.value.model == model } else null
@@ -190,7 +191,8 @@ fun VehicleSettingsPage(
     val (pullRefreshing, pullRefresh) = rememberCouiPullRefresh(loading || writing) {
         if (active && pending == null && !editorOpen && !seatOpen && !tireOpen && meterDraft == null) reload++
     }
-    LaunchedEffect(platform, reload) {
+    LaunchedEffect(platform, reload, refreshActive) {
+        if (!refreshActive) return@LaunchedEffect
         val session = platform ?: return@LaunchedEffect
         try {
             session.refresh()
@@ -201,7 +203,8 @@ fun VehicleSettingsPage(
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { if (port.state.value.identity == identity) feedback.post(latestText(VehicleSettingsText.cv_read_error, emptyList())) }
     }
-    LaunchedEffect(platform) {
+    LaunchedEffect(platform, refreshActive) {
+        if (!refreshActive) return@LaunchedEffect
         val session = platform ?: return@LaunchedEffect
         while (isActive) {
             delay(15_000)
@@ -337,11 +340,14 @@ fun VehicleSettingsPage(
             if (latestActive && port.state.value.identity == identity) snackbar.showSnackbar(message)
         }
     }
-    LaunchedEffect(port, identity, model, pageActive, state.accountsLoaded, state.preview, state.noVehicleConfirmed, state.demo, reload) {
-        if (!active) return@LaunchedEffect
+    var completedReload by remember(port, identity, model) { mutableIntStateOf(0) }
+    LaunchedEffect(port, identity, model, refreshActive, reload) {
+        if (!refreshActive) return@LaunchedEffect
         loading = port.cachedRead(identity) == null && snapshot.values == null && snapshot.capabilities.isEmpty()
         try {
-            val read = port.read(identity, force = reload > 0)
+            val requestedReload = reload
+            val read = port.read(identity, force = requestedReload != completedReload)
+            completedReload = requestedReload
             if (port.state.value.identity != identity || port.state.value.preview || port.state.value.demo) return@LaunchedEffect
             val home = (read.home.data as? JsonObject)?.takeIf { read.home.ok && it.optString("vinNo") == identity.vin }
             if (!read.items.ok || read.items.data !is JsonArray || !read.info.ok || read.info.data !is JsonObject) {

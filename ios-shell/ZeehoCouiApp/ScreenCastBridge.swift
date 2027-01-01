@@ -69,7 +69,7 @@ public final class ScreenCastBridge: NSObject {
 
     @objc public var targetAvailable: Bool {
         guard resolvedTargetBundleIdentifier != nil else { return false }
-        return AppGroup.resolve().available
+        return Self.resolvedGroup != nil
     }
 
     /// Embed this view in the Compose/UIKit host. The styled control presents ReplayKit's
@@ -93,11 +93,18 @@ public final class ScreenCastBridge: NSObject {
         status() == .active && displayedSequence > 0
     }
 
+    private static let groupCache = CastGroupCache()
+    private static var resolvedGroup: CastGroupCache.Group? {
+        groupCache.resolve {
+            let resolution = AppGroup.resolve()
+            guard resolution.available,
+                  let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: resolution.identifier) else { return nil }
+            return (resolution.identifier, url)
+        }
+    }
+
     fileprivate static func previewFileURL() -> URL? {
-        let resolution = AppGroup.resolve()
-        guard resolution.available,
-              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: resolution.identifier) else { return nil }
-        return container.appendingPathComponent(previewFileName)
+        resolvedGroup?.url.appendingPathComponent(previewFileName)
     }
 
     fileprivate func previewSequence() -> Int64 {
@@ -179,9 +186,8 @@ public final class ScreenCastBridge: NSObject {
     }
 
     private var sharedDefaults: UserDefaults? {
-        let resolution = AppGroup.resolve()
-        guard resolution.available else { return nil }
-        return UserDefaults(suiteName: resolution.identifier)
+        guard let group = Self.resolvedGroup else { return nil }
+        return UserDefaults(suiteName: group.identifier)
     }
 
     private func publishObservedState() {
@@ -384,6 +390,7 @@ private final class ScreenCastPreviewView: UIView {
         guard let bridge, bridge.status() == .active else { return clearFrame() }
         let seq = bridge.previewSequence()
         guard seq > 0 else { return clearFrame() }
+        if bridge.displayedSequence > 0 && !CastPreviewSequence.sameEpoch(seq, bridge.displayedSequence) { clearFrame() }
         guard !loadingFrame, seq != bridge.displayedSequence else { return }
         loadingFrame = true
         let ticket = generation
@@ -399,8 +406,8 @@ private final class ScreenCastPreviewView: UIView {
                 guard self.window != nil, self.generation == ticket else { return }
                 guard let bridge = self.bridge, bridge.status() == .active else { return self.clearFrame() }
                 let latest = bridge.previewSequence()
-                guard latest > 0 else { return self.clearFrame() }
-                guard latest == seq else { return }
+                // A newer frame in the same capture must not starve a slow decoder.
+                guard latest >= seq, CastPreviewSequence.sameEpoch(latest, seq) else { return self.clearFrame() }
                 guard let image else { return self.clearFrame() }
                 self.imageView.image = image
                 bridge.displayedSequence = seq

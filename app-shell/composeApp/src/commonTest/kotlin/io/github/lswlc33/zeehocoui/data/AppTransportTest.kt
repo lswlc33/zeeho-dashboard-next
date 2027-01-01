@@ -57,6 +57,19 @@ class AppTransportTest {
         finally { wire.close(); engine.close() }
     }
 
+    @Test fun multiChunkUtf8ResponseAtLimitKeepsItsLastValue() = runTest {
+        val prefix = "{\"code\":10000,\"data\":\""
+        val suffix = "结尾\"}"
+        val length = KtorAppTransport.MAX_RESPONSE_BYTES - (prefix + suffix).encodeToByteArray().size
+        val engine = MockEngine { respond(prefix + "x".repeat(length) + suffix) }
+        val wire = transport(engine)
+        try {
+            val result = wire.execute(readRequest())
+            assertTrue(result.ok)
+            assertEquals("x".repeat(length) + "结尾", result.data?.jsonPrimitive?.content)
+        } finally { wire.close(); engine.close() }
+    }
+
     @Test fun oversizedResponseIsStoppedAtTransportByteLimit() = runTest {
         val engine=MockEngine { respond("x".repeat(KtorAppTransport.MAX_RESPONSE_BYTES+1)) }; val wire=transport(engine)
         try { assertEquals("RESPONSE_SIZE",wire.execute(readRequest()).code) } finally { wire.close(); engine.close() }
