@@ -44,10 +44,16 @@ for (const marker of ['/v1.0/social/cfmotoserversocial/community/mineArticleInfo
   '/v1.0/social/cfmotoserversocial/fans/list', '/v1.0/social/cfmotoserversocial/follows/list']) {
   assert.ok(endpoints.includes(marker), 'Missing verified native social route: ' + marker);
 }
+const uiPath = root + 'kotlin/io/github/lswlc33/zeehocoui/ui/';
+const dates = readFileSync(source(uiPath + 'AndroidRideData.kt'), 'utf8');
+const history = readFileSync(source(uiPath + 'AndroidRideHistoryData.kt'), 'utf8');
+const calendar = [dates.slice(dates.indexOf('internal fun androidRideDate('), dates.indexOf('internal fun androidRideShiftMonth(')),
+  dates.slice(dates.indexOf('internal fun androidRideShiftDay(')),
+  history.slice(history.indexOf('internal fun androidRideEpochDay('), history.indexOf('/** The cloud trajectory'))].join('\n');
 const runner = compileKotlinOffline({
   sources: [source(root + 'kotlin/io/github/lswlc33/zeehocoui/data/AppModels.kt'), source('test/CouiProfileSocialContract.kt')],
   generated: {
-    'ProfileSocialProjection.kt': 'package io.github.lswlc33.zeehocoui.profile\nimport io.github.lswlc33.zeehocoui.data.AppReply\nimport io.github.lswlc33.zeehocoui.data.AppState\nimport io.github.lswlc33.zeehocoui.data.text\nimport io.github.lswlc33.zeehocoui.data.profileSignDays\nimport kotlinx.serialization.json.*\ninternal data class Dp(val value: Float) { operator fun times(scale: Float) = Dp(value * scale) }\ninternal const val PROFILE_SOCIAL_PAGE_SIZE = 20\ninternal fun profileSocialResponseKey(state: AppState, kind: String, page: Int): String = "profile:social:" + state.accountEpoch + ":" + state.vehicleEpoch + ":" + kind + ":" + page\n' + pure,
+    'ProfileSocialProjection.kt': 'package io.github.lswlc33.zeehocoui.profile\nimport io.github.lswlc33.zeehocoui.data.AppReply\nimport io.github.lswlc33.zeehocoui.data.AppState\nimport io.github.lswlc33.zeehocoui.data.text\nimport io.github.lswlc33.zeehocoui.data.profileSignDays\nimport kotlinx.serialization.json.*\ninternal data class Dp(val value: Float) { operator fun times(scale: Float) = Dp(value * scale) }\ninternal const val PROFILE_SOCIAL_PAGE_SIZE = 20\ninternal fun profileSocialResponseKey(state: AppState, kind: String, page: Int): String = "profile:social:" + state.accountEpoch + ":" + state.vehicleEpoch + ":" + kind + ":" + page\n' + pure + '\n' + calendar,
   },
   extraClasspath: [cachedJar('org.jetbrains.kotlinx', 'kotlinx-serialization-core-jvm'), cachedJar('org.jetbrains.kotlinx', 'kotlinx-serialization-json-jvm')],
   mainClass: 'io.github.lswlc33.zeehocoui.profile.CouiProfileSocialContractKt',

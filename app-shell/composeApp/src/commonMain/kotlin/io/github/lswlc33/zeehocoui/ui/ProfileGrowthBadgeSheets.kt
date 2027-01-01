@@ -386,27 +386,32 @@ internal fun SharedProfileGrowthSheet(
     var tab by remember(shown) { mutableIntStateOf(0) }
     CouiBottomSheet(show = shown, onDismiss = onDismiss, title = stringResource(Res.string.profile_shared_growth_title), heightFraction = 0.86f) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            ProfileGrowthHero(state, growth)
             SegmentButton(
                 items = listOf(
-                    stringResource(Res.string.profile_shared_growth_detail),
-                    stringResource(Res.string.profile_shared_growth_tasks),
                     stringResource(Res.string.profile_shared_growth_equity),
+                    stringResource(Res.string.profile_shared_growth_tasks),
+                    stringResource(Res.string.profile_shared_growth_detail),
                 ),
                 selectedIndex = tab,
                 onSelectedIndexChange = { tab = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
             when (tab) {
-                0 -> ProfileGrowthOverview(state, growth)
-                1 -> ProfileGrowthTasks(state)
-                else -> ProfileGrowthEquities(state, growth)
+                0 -> ProfileGrowthEquities(state)
+                1 -> ProfileGrowthList(profileGrowthTasks(profilePanelReply(state, "user_growth_task_catalog"))) { row ->
+                    ProfileGrowthTaskRow(row)
+                }
+                else -> ProfileGrowthList(profileGrowthHistory(profilePanelReply(state, "user_growth_tasks"))) { row ->
+                    ProfileGrowthLedgerRow(row.text("taskName"), row.text("createDate"), profileSignedGrowth(row.text("singleGrowthValue")))
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ProfileGrowthOverview(state: AppState, growth: ProfileGrowthModel) {
+private fun ProfileGrowthHero(state: AppState, growth: ProfileGrowthModel) {
     val detail = profilePayload(profilePanelReply(state, "user_growth_detail"))
     val detailGrowth = detail["userGrowth"] as? JsonObject ?: JsonObject(emptyMap())
     val level = profilePayload(profilePanelReply(state, "user_growth_level"))
@@ -418,120 +423,138 @@ private fun ProfileGrowthOverview(state: AppState, growth: ProfileGrowthModel) {
     val remaining = pick("nextLevelGrowthValue").ifBlank { growth.nextLevelValue }
     val month = pick("monthGrowthValue").ifBlank { growth.monthValue }
     val day = pick("dayGrowthValue").ifBlank { growth.dayValue }
-    val total = pick("totalGrowthValue").ifBlank { value }
+    val total = statistic.text("totalGrowthValue", fallback = "—")
     val fraction = profileGrowthFraction(value, remaining)
     val primary = COUITheme.colorScheme.primary
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(Modifier.padding(horizontal = 16.dp), insideMargin = PaddingValues(0.dp)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            stringResource(Res.string.profile_shared_growth_value_title),
-                            style = COUITheme.textStyles.bodyS,
-                            color = COUITheme.colorScheme.labelSecondary,
-                        )
-                        RollingMetric(value.ifBlank { "—" }, style = COUITheme.textStyles.displayM,
-                            color = LocalContentColor.current, overflow = TextOverflow.Clip)
-                        Text(
-                            stringResource(Res.string.profile_shared_growth_level, currentLevel.ifBlank { "—" }),
-                            style = COUITheme.textStyles.bodyM,
-                            color = primary,
-                        )
-                    }
-                    Box(
-                        Modifier.size(76.dp).clip(CircleShape).background(primary.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            stringResource(Res.string.profile_shared_badge_level, currentLevel.ifBlank { "—" }),
-                            style = COUITheme.textStyles.headlineM,
-                            color = primary,
-                        )
-                    }
-                }
-                if (fraction != null) {
-                    LinearProgressIndicator(
-                        progress = fraction,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
-                        height = 8.dp,
-                        colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = primary),
+    Card(Modifier.padding(horizontal = 16.dp), insideMargin = PaddingValues(0.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(Res.string.profile_shared_growth_value_title),
+                        style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary,
+                    )
+                    RollingMetric(value.ifBlank { "—" }, style = COUITheme.textStyles.displayM,
+                        color = LocalContentColor.current, overflow = TextOverflow.Clip)
+                    Text(
+                        stringResource(Res.string.profile_shared_growth_level, currentLevel.ifBlank { "—" }),
+                        style = COUITheme.textStyles.bodyM,
+                        color = primary,
                     )
                 }
+                Box(
+                    Modifier.size(76.dp).clip(CircleShape).background(primary.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        stringResource(Res.string.profile_shared_badge_level, currentLevel.ifBlank { "—" }),
+                        style = COUITheme.textStyles.headlineM,
+                        color = primary,
+                    )
+                }
+            }
+            if (fraction != null) {
+                LinearProgressIndicator(
+                    progress = fraction,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                    height = 8.dp,
+                    colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = primary),
+                )
+            }
+            Text(
+                stringResource(Res.string.profile_shared_growth_next, remaining.ifBlank { "—" }),
+                style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ProfileGrowthMetric(
+                    stringResource(Res.string.profile_shared_growth_today_title),
+                    profileSignedGrowth(day),
+                    Modifier.weight(1f),
+                )
+                ProfileGrowthMetric(
+                    stringResource(Res.string.profile_shared_growth_month_title),
+                    profileSignedGrowth(month),
+                    Modifier.weight(1f),
+                )
+                ProfileGrowthMetric(
+                    stringResource(Res.string.profile_shared_growth_total_title),
+                    total.ifBlank { "—" },
+                    Modifier.weight(1f),
+                )
+            }
+            val totalEquity = growth.totalEquityNumber
+            val unlockedEquity = growth.unlockedEquityNumber
+            if (totalEquity != null && totalEquity > 0 && unlockedEquity != null) {
                 Text(
-                    stringResource(Res.string.profile_shared_growth_next, remaining.ifBlank { "—" }),
+                    stringResource(Res.string.profile_shared_growth_equity_count, unlockedEquity, totalEquity),
                     style = COUITheme.textStyles.bodyS,
                     color = COUITheme.colorScheme.labelSecondary,
                 )
             }
         }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            ProfileGrowthMetric(
-                stringResource(Res.string.profile_shared_growth_today_title),
-                profileSignedGrowth(day),
-                Modifier.weight(1f),
-            )
-            ProfileGrowthMetric(
-                stringResource(Res.string.profile_shared_growth_month_title),
-                profileSignedGrowth(month),
-                Modifier.weight(1f),
-            )
-            ProfileGrowthMetric(
-                stringResource(Res.string.profile_shared_growth_total_title),
-                total.ifBlank { "—" },
-                Modifier.weight(1f),
-            )
-        }
     }
 }
-
-private fun profileSignedGrowth(value: String): String =
-    if (value.isBlank() || value == "—") value.ifBlank { "—" } else "+" + value
 
 @Composable
 private fun ProfileGrowthMetric(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier = modifier, insideMargin = PaddingValues(0.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                label,
-                style = COUITheme.textStyles.bodyXS,
-                color = COUITheme.colorScheme.labelSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            RollingMetric(value, style = COUITheme.textStyles.headlineS, color = LocalContentColor.current,
-                overflow = TextOverflow.Clip)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            label,
+            style = COUITheme.textStyles.bodyXS,
+            color = COUITheme.colorScheme.labelSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        RollingMetric(value, style = COUITheme.textStyles.headlineS, color = LocalContentColor.current,
+            overflow = TextOverflow.Clip)
+    }
+}
+
+@Composable
+private fun ProfileGrowthList(rows: List<JsonObject>?, itemContent: @Composable (JsonObject) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        if (rows.isNullOrEmpty()) {
+            val message = if (rows == null) Res.string.profile_shared_growth_unavailable else Res.string.profile_shared_growth_no_data
+            ProfilePanelNoData(stringResource(message))
+            return@Column
+        }
+        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+            CardListGroup {
+                rows.forEach { row -> item { itemContent(row) } }
+            }
         }
     }
 }
 
 @Composable
-private fun ProfileGrowthTasks(state: AppState) {
-    val tasks = profilePayload(profilePanelReply(state, "user_growth_tasks"))
-    val detail = profilePayload(profilePanelReply(state, "user_growth_detail"))
-    val rows = profileJsonRows(tasks["rows"] ?: tasks["list"]).ifEmpty { profileJsonRows(detail["userGrowthTaskConfigList"]) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        if (rows.isEmpty()) {
-            ProfilePanelNoData(stringResource(Res.string.profile_shared_growth_no_data))
-        } else {
-            Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-                CardListGroup {
-                    rows.forEach { row ->
-                        item { ProfileGrowthTaskRow(row) }
-                    }
-                }
-            }
+private fun ProfileGrowthLedgerRow(name: String, date: String, amount: String) {
+    val primary = COUITheme.colorScheme.primary
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(primary.copy(alpha = 0.10f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(COUIIcons.Tasks, null, Modifier.size(22.dp), tint = primary)
         }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(name.ifBlank { stringResource(Res.string.profile_shared_growth_detail) }, style = COUITheme.textStyles.bodyM,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(date.ifBlank { "—" }, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+        }
+        Text(amount.ifBlank { "—" }, style = COUITheme.textStyles.bodyM, color = primary)
     }
 }
 
 @Composable
 private fun ProfileGrowthTaskRow(row: JsonObject) {
     val name = row.text("taskName").ifBlank { stringResource(Res.string.profile_shared_growth_task_fallback) }
-    val desc = row.text("taskDesc", "description", "remark").ifBlank { stringResource(Res.string.profile_shared_growth_task_complete) }
+    val desc = row.growthTaskDescription().ifBlank { stringResource(Res.string.profile_shared_growth_task_complete) }
     val reward = row.text("singleGrowthValue")
     val primary = COUITheme.colorScheme.primary
     Row(
@@ -561,46 +584,63 @@ private fun ProfileGrowthTaskRow(row: JsonObject) {
 }
 
 @Composable
-private fun ProfileGrowthEquities(state: AppState, growth: ProfileGrowthModel) {
+private fun ProfileGrowthEquities(state: AppState) {
     val equity = profilePayload(profilePanelReply(state, "user_growth_equity"))
     val detail = profilePayload(profilePanelReply(state, "user_growth_detail"))
     val rows = profileJsonRows(equity["userGrowthEquityConfigList"]).ifEmpty { profileJsonRows(detail["userGrowthEquityConfigList"]) }
-    val total = growth.totalEquityNumber
-    val unlocked = growth.unlockedEquityNumber
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (total != null && total > 0 && unlocked != null) {
-            Card(Modifier.padding(horizontal = 16.dp), insideMargin = PaddingValues(0.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        Modifier.size(40.dp).clip(CircleShape).background(COUITheme.colorScheme.primary.copy(alpha = 0.10f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(COUIIcons.Contacts, null, Modifier.size(22.dp), tint = COUITheme.colorScheme.primary)
+    val unlocked = rows.filter { it.text("ifUnlocked") == "1" }
+    val locked = rows.filterNot { it.text("ifUnlocked") == "1" }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (rows.isEmpty()) {
+            ProfilePanelNoData(stringResource(Res.string.profile_shared_growth_no_data))
+        } else {
+            if (unlocked.isNotEmpty()) {
+                ProfileGrowthEquitySectionTitle(
+                    stringResource(Res.string.profile_shared_growth_equity_unlocked_title),
+                    unlocked.size,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    unlocked.chunked(2).forEach { pair ->
+                        Row(
+                            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            pair.forEach { row ->
+                                Card(
+                                    Modifier.weight(1f).fillMaxHeight(),
+                                    insideMargin = PaddingValues(0.dp),
+                                ) {
+                                    ProfileGrowthEquityRow(row)
+                                }
+                            }
+                            repeat(2 - pair.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
-                    Text(
-                        stringResource(Res.string.profile_shared_growth_equity_count, unlocked, total),
-                        style = COUITheme.textStyles.bodyM,
-                    )
                 }
             }
-        }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            if (rows.isEmpty()) {
-                ProfilePanelNoData(stringResource(Res.string.profile_shared_growth_no_data))
-            } else {
-                Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
-                    CardListGroup {
-                        rows.forEach { row ->
-                            item { ProfileGrowthEquityRow(row) }
+            if (locked.isNotEmpty()) {
+                ProfileGrowthEquitySectionTitle(
+                    stringResource(Res.string.profile_shared_growth_equity_locked_title),
+                    locked.size,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    locked.forEach { row ->
+                        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+                            ProfileGrowthEquityRow(row)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProfileGrowthEquitySectionTitle(title: String, count: Int) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = COUITheme.textStyles.headlineXS, modifier = Modifier.weight(1f))
+        RollingMetric(count.toString(), style = COUITheme.textStyles.bodyS,
+            color = COUITheme.colorScheme.labelSecondary, overflow = TextOverflow.Clip)
     }
 }
 

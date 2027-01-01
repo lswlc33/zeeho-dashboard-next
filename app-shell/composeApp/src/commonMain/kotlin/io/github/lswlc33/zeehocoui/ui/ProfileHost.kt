@@ -140,6 +140,7 @@ public fun SharedProfileHost(
         if (growthSheetShown) {
             try { activeRepository.callFeature(identity, "user_growth_statistic") } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
             try { activeRepository.callFeature(identity, "user_growth_tasks") } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
+            try { activeRepository.callFeature(identity, "user_growth_task_catalog") } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
             try { activeRepository.callFeature(identity, "user_growth_detail") } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
         }
         val selectedBadge = badgeDetailId ?: return@LaunchedEffect

@@ -114,7 +114,7 @@ internal fun profilePayload(reply: AppReply?): JsonObject {
     val nested = root["data"] as? JsonObject
     val businessKeys = setOf(
         "userGrowthValue", "userGrowthLevel", "badgeList", "rows",
-        "currentBadge", "leftBadge", "rightBadge", "userGrowthEquityConfigList",
+        "currentBadge", "leftBadge", "rightBadge", "userGrowthEquityConfigList", "userGrowthTaskConfigList",
     )
     return if (nested != null && root.keys.none { it in businessKeys }) nested else root
 }
@@ -134,6 +134,41 @@ private fun profileGrowthFromResponses(levelReply: AppReply?, equityReply: AppRe
         monthValue = statistic.text("monthGrowthValue", fallback = "—"),
         dayValue = statistic.text("dayGrowthValue", fallback = "—"),
     )
+}
+
+internal fun JsonObject.growthTaskDescription(): String =
+    text("taskDescription", "taskDesc", "description", "remark").trim()
+
+private fun profileGrowthTaskKey(row: JsonObject): String {
+    val stableId = row.text("taskId", "taskCode", "id").trim()
+    if (stableId.isNotBlank()) return "id:" + stableId
+    val name = row.text("taskName").trim().lowercase()
+    val description = row.growthTaskDescription().trim().lowercase()
+    val reward = row.text("singleGrowthValue").trim()
+    return "fallback:$name|$description|$reward"
+}
+
+internal fun profileGrowthTasks(reply: AppReply?): List<JsonObject>? {
+    if (reply?.ok != true || reply.auth) return null
+    val configs = (reply.data as? JsonArray)
+        ?: (profilePayload(reply)["userGrowthTaskConfigList"] as? JsonArray)
+        ?: return null
+    return configs.filterIsInstance<JsonObject>()
+        .filterNot { it.text("ifEnable") == "0" }
+        .distinctBy(::profileGrowthTaskKey)
+}
+
+internal fun profileGrowthHistory(reply: AppReply?): List<JsonObject>? {
+    if (reply?.ok != true || reply.auth) return null
+    val page = profilePayload(reply)
+    val rows = reply.data as? JsonArray ?: page["rows"] as? JsonArray ?: page["list"] as? JsonArray ?: return null
+    return rows.filterIsInstance<JsonObject>()
+}
+
+internal fun profileSignedGrowth(value: String): String = when {
+    value.isBlank() || value == "—" -> "—"
+    value.startsWith("-") || value.startsWith("+") -> value
+    else -> "+$value"
 }
 
 private fun profileBadgeFlag(value: String): Boolean = value in setOf("1", "true", "TRUE")

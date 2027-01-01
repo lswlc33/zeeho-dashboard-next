@@ -54,6 +54,7 @@
     <string name="profile_shared_growth_day">今日 +%1$s</string>
     <string name="profile_shared_growth_month">本月 +%1$s</string>
     <string name="profile_shared_growth_equity_count">已解锁权益 %1$d / %2$d</string>
+    <string name="profile_shared_growth_unavailable">暂时无法获取成长数据</string>
     <string name="profile_shared_growth_no_data">暂无数据</string>
     <string name="profile_shared_badge_summary_hint">收集并佩戴专属徽章</string>
     <string name="profile_shared_badge_earned_count">已获得 %1$d / %2$d</string>
@@ -76,6 +77,8 @@
     <string name="profile_shared_badge_filter_riding">骑行徽章</string>
     <string name="profile_shared_badge_filter_limited">限定徽章</string>
     <string name="profile_shared_badge_no_level">无等级</string>
+    <string name="profile_shared_growth_equity_unlocked_title">已解锁</string>
+    <string name="profile_shared_growth_equity_locked_title">未解锁</string>
     <string name="profile_shared_growth_equity_locked">未解锁</string>
     <string name="profile_shared_growth_equity_remaining">还需 %1$s 成长值</string>
 </resources>

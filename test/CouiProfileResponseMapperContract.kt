@@ -156,6 +156,36 @@ fun main() {
     }
     expect(full.accounts.currentLabel == "Remote name" && vo.accounts.currentLabel == "Primary VO",
         "Account card uses verified user_info and supported social fallback names")
+    val configs = reply("""{"data":{"userGrowthTaskConfigList":[
+        {"taskName":"Fixture","taskDescription":"First","taskDesc":"Legacy","singleGrowthValue":8},
+        {"taskName":"Fixture","taskDescription":"First","singleGrowthValue":8},
+        {"taskName":"Fixture","taskDescription":"Second","singleGrowthValue":8},
+        {"taskName":"Hidden","ifEnable":0}
+    ]}}""")
+    val tasks = requireNotNull(profileGrowthTasks(configs))
+    expect(tasks.map { it.growthTaskDescription() } == listOf("First", "Second"), "Use task descriptions, deduplicate configurations, omit disabled tasks")
+    val history = reply("""{"rows":[
+        {"taskName":"Fixture","createDate":"2030-02-02","singleGrowthValue":8,"totalGrowthValue":16},
+        {"taskName":"Fixture","createDate":"2030-02-01","singleGrowthValue":8,"totalGrowthValue":8}
+    ]}""")
+    val entries = requireNotNull(profileGrowthHistory(history))
+    expect(entries.map { it.text("createDate") } == listOf("2030-02-02", "2030-02-01"), "Preserve repeated rewards in server order")
+    expect(profileSignedGrowth(entries.first().text("singleGrowthValue")) == "+8" && profileSignedGrowth("-2") == "-2", "Use signed growth per event")
+    val fullCatalog = AppReply(ok = true, data = buildJsonArray {
+        repeat(12) { index -> add(buildJsonObject {
+            put("taskName", "Task $index")
+            put("taskDescription", "Description $index")
+            put("taskType", (index % 4 + 1).toString())
+            put("singleGrowthValue", 1)
+            put("ifEnable", 1)
+        }) }
+    })
+    val allTasks = requireNotNull(profileGrowthTasks(fullCatalog))
+    expect(allTasks.size == 12 && allTasks.map { it.text("taskType") }.toSet() == setOf("1", "2", "3", "4"), "Read the full unpaged task catalog across task types")
+    expect(profileGrowthTasks(AppReply(ok = true, data = JsonArray(emptyList())))?.isEmpty() == true, "Keep empty catalog distinct from request failure")
+    expect(profileGrowthTasks(history) == null && profileGrowthHistory(configs) == null, "Do not substitute task configuration for history or vice versa")
+    expect(profileGrowthHistory(history.copy(auth = true)) == null && profileGrowthTasks(configs.copy(ok = false)) == null, "Ignore unavailable growth responses")
+    expect(profileGrowthHistory(reply("""{"rows":[]}"""))?.isEmpty() == true, "Keep empty growth history distinct from failure")
     expect(base.responses.isEmpty(), "Projection never mutates repository state")
     println("PASS production profile response mapper: $checks field/alias/identity/unknown/success-only assertions")
 }

@@ -35,13 +35,16 @@ assert.match(sheet, /ContentScale\.Crop, fitWidth = true\)/);
 assert.match(sheet, /Modifier\.aspectRatio\(ratio\)/);
 assert.doesNotMatch(sheet, /height\(300\.dp\)|ContentScale\.Fit\)/);
 
-// 签到页：连签/得分并入本月签到卡；日历格与四周同距。
-const signin = sheet.slice(sheet.indexOf('private fun ProfileSigninSection('), sheet.indexOf('private fun ProfileSigninStat('));
-assert.match(signin, /profile_social_signin_streak\)[\s\S]*profile_social_signin_month\)/);
-assert.equal((signin.match(/Card\(Modifier\.fillMaxWidth\(\)\.padding\(horizontal = 12\.dp\)\)/g) || []).length, 3, 'month, calendar and legend cards only');
+// 签到页：紧凑统计、按周色带和内嵌图例。
+const signin = sheet.slice(sheet.indexOf('private fun ProfileSigninSection('), sheet.indexOf('private fun ProfileGreenSection('));
+assert.match(signin, /profile_social_signin_streak[\s\S]*profile_social_signin_signed_days[\s\S]*profile_social_signin_month_points/);
+assert.equal((signin.match(/Card\(Modifier\.fillMaxWidth\(\)\.padding\(horizontal = 12\.dp\)\)/g) || []).length, 2, 'summary and calendar only');
+assert.match(signin, /profile_social_signin_weekdays[\s\S]*weeks\.forEach[\s\S]*FlowRow/);
+assert.match(signin, /cell\.joinsStart[\s\S]*cell\.joinsEnd[\s\S]*drawRoundRect[\s\S]*CornerRadius\(radius\)/);
+assert.match(signin, /drawCircle\(colors\.containerYellow, radius, center\)/);
+assert.match(signin, /drawCircle\(colors\.labelTheme, outer - stroke \/ 2, center/);
+assert.match(signin, /clearAndSetSemantics \{ contentDescription = description \}/);
 assert.doesNotMatch(sheet, /padding\(bottom = 16\.dp\)\) \{/);
-assert.match(sheet, /padding\(horizontal = 6\.dp\), horizontalArrangement = Arrangement\.spacedBy\(6\.dp\)/);
-assert.match(sheet, /private fun ProfileSigninStat\(label: String, value: String, unit: String/);
 
 // 积分商城：页面内不再有购物车入口，分类栏去掉左右留白。
 assert.doesNotMatch(mall, /ArrowPreference\(title = stringResource\(Res\.string\.media_cmall_cart\)/);

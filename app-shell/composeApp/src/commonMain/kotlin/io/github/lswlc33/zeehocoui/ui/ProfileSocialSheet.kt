@@ -1,6 +1,8 @@
 package io.github.lswlc33.zeehocoui.profile
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -14,12 +16,20 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppReply
 import io.github.lswlc33.zeehocoui.data.AppState
@@ -29,6 +39,11 @@ import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.data.profileSignDays
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
+import io.github.lswlc33.zeehocoui.ui.androidRideDate
+import io.github.lswlc33.zeehocoui.ui.androidRideMonthLength
+import io.github.lswlc33.zeehocoui.ui.androidRideShiftDay
+import io.github.lswlc33.zeehocoui.ui.androidRideToday
+import io.github.lswlc33.zeehocoui.ui.androidRideWeekday
 import io.github.lswlc33.zeehocoui.ui.CouiBottomSheet
 import io.github.lswlc33.zeehocoui.ui.DashboardCardVisibility
 import io.github.lswlc33.zeehocoui.ui.RollingMetric
@@ -46,7 +61,7 @@ import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.stringResource
 
 // Pure social projection. Keep requests, mutation and platform image loaders outside this file.
-internal data class ProfileSigninDay(val day: String, val date: String, val status: Int?)
+internal data class ProfileSigninDay(val day: String, val date: String, val status: Int?, val currentMonth: Boolean)
 internal data class ProfileSigninMonth(
     val signed: Int, val gift: Int, val supplement: Int, val missed: Int, val points: Int,
 )
@@ -264,10 +279,49 @@ internal fun profileSigninDays(root: JsonObject?): List<ProfileSigninDay> =
     listOf("beforeSignDetailVos", "nowSignDetailVos", "afterSignDetailVos").flatMap { key ->
         (root?.get(key) as? JsonArray).orEmpty().mapNotNull { item ->
             val row = item as? JsonObject ?: return@mapNotNull null
-            val date = row.text("createDate").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            ProfileSigninDay(date.takeLast(2), date, row["signStatue"].profileSocialInt())
+            val date = androidRideDate(row.text("createDate")) ?: return@mapNotNull null
+            ProfileSigninDay(date.takeLast(2), date, row["signStatue"].profileSocialInt(), key == "nowSignDetailVos")
         }
     }
+
+internal enum class SigninState {
+    Signed, Gift, Supplement, Missed, Unknown, Future, Outside;
+
+    val signed get() = this == Signed || this == Gift
+}
+
+private fun signinState(status: Int?) = when (status) {
+    3, 6 -> SigninState.Signed
+    0, 1 -> SigninState.Gift
+    4 -> SigninState.Supplement
+    2 -> SigninState.Missed
+    else -> SigninState.Unknown
+}
+
+internal data class SigninCell(val date: String, val state: SigninState, val joinsStart: Boolean, val joinsEnd: Boolean)
+
+internal fun signinWeeks(days: List<ProfileSigninDay>, today: String): List<List<SigninCell>> {
+    val byDate = days.filter { it.currentMonth }.associateBy { it.date }
+    val month = byDate.keys.firstOrNull()?.take(7) ?: return emptyList()
+    val first = "$month-01"
+    val offset = (androidRideWeekday(first) + 6) % 7
+    val length = androidRideMonthLength(month.take(4).toInt(), month.takeLast(2).toInt())
+    return List((offset + length + 6) / 7) { week ->
+        val dates = List(7) { androidRideShiftDay(first, week * 7 + it - offset) }
+        val states = dates.map { date ->
+            when {
+                !date.startsWith(month) -> SigninState.Outside
+                date > today -> SigninState.Future
+                else -> signinState(byDate[date]?.status)
+            }
+        }
+        dates.mapIndexed { i, date ->
+            val signed = states[i].signed
+            SigninCell(date, states[i], signed && states.getOrNull(i - 1)?.signed == true,
+                signed && states.getOrNull(i + 1)?.signed == true)
+        }
+    }
+}
 
 /** A missing month is unknown; an explicitly returned empty month is zero records. */
 internal fun profileSigninMonth(root: JsonObject?): ProfileSigninMonth? {
@@ -278,12 +332,11 @@ internal fun profileSigninMonth(root: JsonObject?): ProfileSigninMonth? {
     var missed = 0
     var points = 0
     rows.mapNotNull { it as? JsonObject }.forEach { row ->
-        when (row["signStatue"].profileSocialInt()) {
-            0, 1 -> { signed++; gift++ }
-            2 -> missed++
-            3, 6 -> signed++
-            4 -> supplement++
-        }
+        val state = signinState(row["signStatue"].profileSocialInt())
+        if (state.signed) signed++
+        if (state == SigninState.Gift) gift++
+        if (state == SigninState.Missed) missed++
+        if (state == SigninState.Supplement) supplement++
         row["integralScore"].profileSocialInt()?.takeIf { it > 0 }?.let { points += it }
     }
     return ProfileSigninMonth(signed, gift, supplement, missed, points)
@@ -423,6 +476,7 @@ public fun SharedProfileSocialSheet(
                 stringResource(Res.string.profile_social_loading)
             kind == "signin" && requestFailed -> stringResource(Res.string.profile_social_error)
             !snapshot.available -> stringResource(Res.string.profile_social_missing)
+            kind == "signin" -> null
             else -> stringResource(Res.string.profile_social_readonly)
         }
         val windowHeightPx = LocalWindowInfo.current.containerSize.height
@@ -443,7 +497,7 @@ public fun SharedProfileSocialSheet(
                 !snapshot.hasAccount -> Text(stringResource(Res.string.profile_social_no_account),
                     Modifier.fillMaxWidth().padding(20.dp), style = COUITheme.textStyles.bodyM)
                 kind == "signin" -> ProfileSigninSection(
-                    snapshot, loading, requestFailed, requestAuthRequired, onRetry,
+                    snapshot, loading, requestFailed, requestAuthRequired, onRetry, androidRideToday(state),
                 )
                 kind == "green" -> ProfileGreenSection(snapshot)
                 else -> ProfileSocialFeed(state, kind, snapshot, loading, loadingPage, onRetry, onLoadMore, shown)
@@ -459,6 +513,7 @@ private fun ProfileSigninSection(
     requestFailed: Boolean,
     requestAuthRequired: Boolean,
     onRetry: (() -> Unit)?,
+    today: String,
 ) {
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -479,127 +534,183 @@ private fun ProfileSigninSection(
                 if (onRetry != null) BasicComponent(title = stringResource(Res.string.profile_social_retry), onClick = onRetry)
             }
         }
+        val colors = COUITheme.colorScheme
+        val month = snapshot.month
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Streak and score share the month card: one glance answers "how is this month going".
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val unit = stringResource(Res.string.profile_social_unit_day)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     ProfileSigninStat(stringResource(Res.string.profile_social_signin_streak), snapshot.signCount,
-                        stringResource(Res.string.profile_social_unit_day), Modifier.weight(1f))
-                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_score), snapshot.signScore,
-                        stringResource(Res.string.profile_social_unit_point), Modifier.weight(1f))
-                    Spacer(Modifier.weight(1f))
+                        unit, Modifier.weight(1f), colors.labelTheme)
+                    Spacer(Modifier.width(1.dp).height(26.dp).background(colors.divider))
+                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_signed_days),
+                        month?.signed?.toString() ?: "—", unit, Modifier.weight(1f), colors.labelPrimary)
+                    Spacer(Modifier.width(1.dp).height(26.dp).background(colors.divider))
+                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_gift_days),
+                        month?.gift?.toString() ?: "—", unit, Modifier.weight(1f), colors.labelPrimary)
                 }
-                Text(stringResource(Res.string.profile_social_signin_month), style = COUITheme.textStyles.bodyS,
-                    color = COUITheme.colorScheme.labelSecondary)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_signed_days), snapshot.month?.signed?.toString() ?: "—",
-                        stringResource(Res.string.profile_social_unit_day), Modifier.weight(1f))
-                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_gift_days), snapshot.month?.gift?.toString() ?: "—",
-                        stringResource(Res.string.profile_social_unit_day), Modifier.weight(1f))
-                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_month_points), snapshot.month?.points?.toString() ?: "—",
-                        stringResource(Res.string.profile_social_unit_point), Modifier.weight(1f))
-                }
-                snapshot.month?.takeIf { it.supplement > 0 || it.missed > 0 }?.let { month ->
-                    Text(stringResource(Res.string.profile_social_signin_extra_days, month.supplement, month.missed),
-                        style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+                HorizontalDivider()
+                val point = stringResource(Res.string.profile_social_unit_point)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Text(stringResource(Res.string.profile_social_signin_score) + "  ${snapshot.signScore} $point",
+                        style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
+                    Text(stringResource(Res.string.profile_social_signin_month_points) + "  ${month?.points ?: "—"} $point",
+                        style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
                 }
             }
         }
-        if (snapshot.days.isEmpty()) {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                Text(stringResource(Res.string.profile_social_signin_empty), Modifier.fillMaxWidth().padding(16.dp),
-                    style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-            }
-        } else ProfileSigninCalendar(snapshot.days)
-        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(Res.string.profile_social_signin_legend), style = COUITheme.textStyles.bodyS,
-                    color = COUITheme.colorScheme.labelSecondary)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ProfileSigninLegend(3, stringResource(Res.string.profile_social_legend_signed))
-                    ProfileSigninLegend(0, stringResource(Res.string.profile_social_legend_gift))
-                    ProfileSigninLegend(4, stringResource(Res.string.profile_social_legend_supplement))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ProfileSigninLegend(2, stringResource(Res.string.profile_social_legend_missed))
-                    ProfileSigninLegend(null, stringResource(Res.string.profile_social_legend_unknown))
-                }
-            }
-        }
-        ProfileSocialHint(stringResource(Res.string.profile_social_signin_unavailable))
+        val weeks = remember(snapshot.days, today) { signinWeeks(snapshot.days, today) }
+        if (weeks.isNotEmpty()) ProfileSigninCalendar(weeks, today)
+        if (weeks.isEmpty() && month != null) ProfileSocialHint(stringResource(Res.string.profile_social_signin_empty))
+        Text(stringResource(Res.string.profile_social_signin_hint), Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
-private fun ProfileSigninStat(label: String, value: String, unit: String, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        RollingMetric(value + " " + unit, style = COUITheme.textStyles.headlineXS, color = LocalContentColor.current,
-            overflow = TextOverflow.Clip)
-        Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+private fun ProfileSigninStat(label: String, value: String, unit: String, modifier: Modifier, color: Color) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        RollingMetric("$value $unit", style = COUITheme.textStyles.headlineXS, color = color, overflow = TextOverflow.Clip)
+        Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
     }
 }
 
 @Composable
-private fun profileSigninTone(status: Int?): Color = when (status) {
-    3 -> COUITheme.colorScheme.containerThemeHalftone
-    0, 1 -> COUITheme.colorScheme.secondaryContainer
-    2, 4 -> COUITheme.colorScheme.container8
-    else -> COUITheme.colorScheme.surface
-}
-
-private fun profileSigninMark(status: Int?): String = when (status) {
-    3 -> "✓"
-    0, 1 -> "☆"
-    4 -> "+"
-    2 -> "−"
-    else -> "?"
-}
-
-@Composable
-private fun profileSigninLabel(status: Int?): String = stringResource(when (status) {
-    3 -> Res.string.profile_social_legend_signed
-    0, 1 -> Res.string.profile_social_legend_gift
-    4 -> Res.string.profile_social_legend_supplement
-    2 -> Res.string.profile_social_legend_missed
-    else -> Res.string.profile_social_legend_unknown
+private fun signinLabel(state: SigninState): String = stringResource(when (state) {
+    SigninState.Signed -> Res.string.profile_social_legend_signed
+    SigninState.Gift -> Res.string.profile_social_legend_gift
+    SigninState.Supplement -> Res.string.profile_social_legend_supplement
+    SigninState.Missed -> Res.string.profile_social_legend_missed
+    SigninState.Unknown -> Res.string.profile_social_legend_unknown
+    SigninState.Future -> Res.string.profile_social_signin_future
+    SigninState.Outside -> Res.string.profile_social_signin_outside
 })
 
 @Composable
-private fun ProfileSigninCalendar(days: List<ProfileSigninDay>) {
+private fun ProfileSigninCalendar(weeks: List<List<SigninCell>>, today: String) {
+    val colors = COUITheme.colorScheme
+    val month = weeks.first().last().date.take(7)
+    val todayLabel = stringResource(Res.string.profile_social_signin_today, today.takeLast(2).toInt())
     Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            days.chunked(7).forEach { week ->
-                // The same 6dp gap between cells and around the grid keeps the four margins even.
-                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    week.forEach { day ->
-                        val description = day.date + ": " + profileSigninLabel(day.status)
-                        Box(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(8.dp))
-                            .background(profileSigninTone(day.status)).semantics { contentDescription = description },
-                            contentAlignment = Alignment.Center) {
-                            Text(day.day, style = COUITheme.textStyles.bodyS,
-                                color = if (day.status != null && day.status in 0..4) COUITheme.colorScheme.labelPrimary
-                                    else COUITheme.colorScheme.labelSecondary)
-                            Text(profileSigninMark(day.status), Modifier.align(Alignment.TopEnd).padding(end = 2.dp),
-                                style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-                        }
-                    }
-                    repeat(7 - week.size) { Spacer(Modifier.weight(1f)) }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(Res.string.profile_social_signin_header, month.take(4), month.takeLast(2)),
+                    Modifier.weight(1f), style = COUITheme.textStyles.headlineXS)
+                if (today.startsWith(month)) {
+                    Spacer(Modifier.size(10.dp).border(1.5.dp, colors.labelTheme, CircleShape))
+                    Spacer(Modifier.width(6.dp))
+                    Text(todayLabel, style = COUITheme.textStyles.bodyS, color = colors.labelTheme)
                 }
             }
-            Text(stringResource(Res.string.profile_social_signin_hint), style = COUITheme.textStyles.bodyXS,
-                color = COUITheme.colorScheme.labelTertiary)
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                stringResource(Res.string.profile_social_signin_weekdays).split(" ").forEach { weekday ->
+                    Text(weekday, Modifier.weight(1f), style = COUITheme.textStyles.bodyXS,
+                        textAlign = TextAlign.Center, color = colors.labelSecondary)
+                }
+            }
+            weeks.forEach { week ->
+                Row(Modifier.fillMaxWidth()) {
+                    week.forEach { cell ->
+                        ProfileSigninCell(cell, todayLabel.takeIf { today == cell.date && cell.state != SigninState.Outside },
+                            Modifier.weight(1f))
+                    }
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(SigninState.Signed, SigninState.Gift, SigninState.Supplement, SigninState.Missed,
+                    SigninState.Unknown).forEach { state ->
+                    Row(Modifier.padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        SigninMark(state)
+                        Text(signinLabel(state), style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun ProfileSigninLegend(status: Int?, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(profileSigninTone(status)))
-        Text(profileSigninMark(status) + " " + label, style = COUITheme.textStyles.bodyXS,
-            color = COUITheme.colorScheme.labelSecondary)
+private fun ProfileSigninCell(cell: SigninCell, today: String?, modifier: Modifier) {
+    val colors = COUITheme.colorScheme
+    val state = cell.state
+    val description = listOfNotNull(cell.date, today, signinLabel(state)).joinToString(", ")
+    Box(modifier.height(44.dp).clearAndSetSemantics { contentDescription = description },
+        contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
+            // Use the measured cell center, including fractional pixels on uneven seven-column rows.
+            val radius = minOf(18.dp.toPx(), size.minDimension / 2)
+            val rtl = layoutDirection == LayoutDirection.Rtl
+            val left = if (rtl) cell.joinsEnd else cell.joinsStart
+            val right = if (rtl) cell.joinsStart else cell.joinsEnd
+            val band = colors.containerThemeHalftone
+            if (state == SigninState.Signed) {
+                val start = if (left) -radius else center.x - radius
+                val end = if (right) size.width + radius else center.x + radius
+                clipRect {
+                    drawRoundRect(band, Offset(start, center.y - radius), Size(end - start, 2 * radius),
+                        CornerRadius(radius))
+                }
+            }
+            if (state == SigninState.Gift) {
+                // The gift itself forms the end cap. Never paint a second arc behind its outer edge.
+                if (left || right) {
+                    val start = if (left) 0f else center.x
+                    val end = if (right) size.width else center.x
+                    drawRect(band, Offset(start, center.y - radius), Size(end - start, 2 * radius))
+                }
+                drawCircle(colors.containerYellow, radius, center)
+            }
+            if (state == SigninState.Supplement) drawCircle(colors.containerViolet, radius, center)
+            if (today != null) {
+                val stroke = 1.5.dp.toPx()
+                val outer = minOf(radius + 3.dp.toPx(), size.minDimension / 2)
+                drawCircle(colors.labelTheme, outer - stroke / 2, center, style = Stroke(stroke))
+            }
+        }
+        val foreground = when (state) {
+            SigninState.Signed -> colors.labelPrimary
+            SigninState.Gift -> if (colors.isDark) colors.yellow else colors.orangeVariant
+            SigninState.Supplement -> if (colors.isDark) colors.violet else colors.violetVariant
+            SigninState.Outside -> colors.labelTertiary
+            else -> colors.labelSecondary
+        }
+        Column(Modifier.size(36.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center) {
+            Text(cell.date.takeLast(2).toInt().toString(), style = COUITheme.textStyles.bodyM,
+                color = foreground, maxLines = 1)
+            if (state != SigninState.Signed) SigninMark(state, 10.dp)
+        }
+    }
+}
+
+@Composable
+private fun SigninMark(state: SigninState, iconSize: Dp = 12.dp) {
+    val colors = COUITheme.colorScheme
+    when (state) {
+        SigninState.Signed -> Spacer(Modifier.size(14.dp, 7.dp).background(colors.labelTheme, CircleShape))
+        SigninState.Gift -> Canvas(Modifier.size(iconSize)) {
+            val u = size.minDimension / 12f
+            val ink = if (colors.isDark) colors.yellow else colors.orangeVariant
+            drawCircle(ink, 1.6f * u, Offset(4.4f * u, 2.6f * u), style = Stroke(u))
+            drawCircle(ink, 1.6f * u, Offset(7.6f * u, 2.6f * u), style = Stroke(u))
+            drawRect(ink, Offset(0f, 4 * u), Size(12 * u, 2 * u))
+            drawRect(ink, Offset(u, 7 * u), Size(4.4f * u, 5 * u))
+            drawRect(ink, Offset(6.6f * u, 7 * u), Size(4.4f * u, 5 * u))
+        }
+        SigninState.Supplement, SigninState.Missed -> Canvas(Modifier.size(iconSize)) {
+            val plus = state == SigninState.Supplement
+            val ink = if (plus) colors.violet else colors.labelSecondary
+            val r = size.width * 0.4f
+            drawLine(ink, center - Offset(r, 0f), center + Offset(r, 0f), 1.5.dp.toPx())
+            if (plus) drawLine(ink, center - Offset(0f, r), center + Offset(0f, r), 1.5.dp.toPx())
+        }
+        SigninState.Unknown -> Text("?", style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
+        SigninState.Future, SigninState.Outside -> Unit
     }
 }
 

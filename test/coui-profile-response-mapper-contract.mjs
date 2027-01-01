@@ -14,6 +14,7 @@ const runner = compileKotlinOffline({
   sources: [source('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppModels.kt'),
     source('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProfileModels.kt'),
     source('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProfileSectionModels.kt'),
+    source(mapper.replace('ProfileResponseMapper.kt', 'ProfileBadgeCatalog.kt')),
     source(mapper), source('test/CouiProfileResponseMapperContract.kt')],
   extraClasspath: [cachedJar('org.jetbrains.kotlinx', 'kotlinx-serialization-core-jvm'),
     cachedJar('org.jetbrains.kotlinx', 'kotlinx-serialization-json-jvm')],

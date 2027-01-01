@@ -76,6 +76,7 @@ public object AppFeatureEndpoints {
         e("user_growth_equity", "/v1.0/mine/cfmotoservermine/app/userGrowth/userGrowthEquityInfo"),
         e("user_growth_statistic", "/v1.0/mine/cfmotoservermine/app/userGrowth/getUserGrowthStatistic", query = mapOf("userId" to "{uid}")),
         e("user_growth_tasks", "/v1.0/mine/cfmotoservermine/app/userGrowth/userGrowthTask/page", query = mapOf("page" to "1", "pageSize" to "20", "userId" to "{uid}")),
+        e("user_growth_task_catalog", "/v1.0/mine/cfmotoservermine/app/userGrowth/getUserGrowthConfigTaskList", query = mapOf("userId" to "{uid}")),
         e("user_growth_detail", "/v1.0/mine/cfmotoservermine/app/userGrowth/detail/{userId}"),
         e("user_growth_badge_list", "/v1.0/mine/cfmotoservermine/app/badge/myBadgeList", query = mapOf("userId" to "{uid}")),
         e("user_growth_badge_detail", "/v1.0/mine/cfmotoservermine/app/badge/badgeDetail", query = mapOf("badgeId" to "{badgeId}", "userId" to "{uid}")),

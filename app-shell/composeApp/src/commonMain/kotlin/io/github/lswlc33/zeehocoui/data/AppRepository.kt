@@ -1463,7 +1463,7 @@ public class AppRepository(
                 "settingFlag" to queryOverride["settingFlag"].orEmpty().ifEmpty { "1" },
                 "vehicleAction" to queryOverride["vehicleAction"].orEmpty())
             "charge_power_options" -> mapOf("flag" to "0", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
-            "user_growth_statistic", "user_growth_badge_list" ->
+            "user_growth_statistic", "user_growth_badge_list", "user_growth_task_catalog" ->
                 mapOf("userId" to (f.account?.userid ?: fail("NO_ACCOUNT")))
             "user_growth_tasks" -> mapOf(
                 "page" to queryOverride["page"].orEmpty().ifEmpty { "1" },
