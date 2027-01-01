@@ -69,6 +69,44 @@ class SystemSurfacesControllerTest {
         assertTrue(f.host.payloads.none { it["credential"]!=null })
         assertTrue(f.host.payloads.none { it["configuration"]!=null })
     }
+    @Test fun coldStartKeepsPublishedSnapshotUntilLiveMeasurementsArrive() = runTest {
+        val f = SyntheticSurfaceRepo()
+        f.ready()
+        val owner = f.host.owner
+        val restored = syntheticState().copy(history = listOf(AppHistorySample(
+            syntheticA.id, syntheticA.id, SYNTHETIC_VEHICLE, f.clock.now, soc = 62.0)))
+        val repo = AppRepository(SyntheticStore(AppSnapshotCodec.encode(restored)), f.clock, f.transport)
+        repo.load()
+        assertTrue(assertNotNull(repo.state.value.status).stale)
+        val controller = SystemSurfacesController(repo, f.host, f.appPlatform, syncWidgetsByDefault = true)
+        f.host.payloads.clear()
+        assertTrue(controller.synchronize().ok)
+        assertEquals(owner, f.host.owner)
+        assertTrue(f.host.payloads.all { "readOnly" in it })
+        f.clock.now += 1_000
+        assertTrue(controller.refresh().ok)
+        val sent = f.host.payloads.last()
+        assertEquals(JsonPrimitive(true), sent["forceWidgetReload"])
+        val snapshot = sent.getValue("snapshot").jsonObject
+        assertEquals(owner, snapshot["owner"])
+        assertEquals(62.0, snapshot.getValue("vehicle").jsonObject.getValue("socPercent").jsonPrimitive.double)
+        assertTrue(controller.synchronize().ok)
+        assertNull(f.host.payloads.last()["forceWidgetReload"])
+    }
+
+    @Test fun emptyLiveResponsesDoNotPublishOrClaimManualSuccess() = runTest {
+        val f = SyntheticSurfaceRepo()
+        val controller = f.ready()
+        f.host.payloads.clear()
+        f.clock.now += 1_000
+        f.transport.handler = { request ->
+            val reply = f.transport.reply(request)
+            if (request.endpointId in setOf("vehicle_home", "battery_info")) reply.copy(data = buildJsonObject {}) else reply
+        }
+        assertFalse(controller.refresh().ok)
+        assertTrue(f.host.payloads.none { "snapshot" in it })
+    }
+
     @Test fun defaultWidgetSyncRespectsHiddenStatsAndIndependentRefreshOptOut() = runTest {
         val f = SyntheticSurfaceRepo()
         f.repository.load()
@@ -393,6 +431,10 @@ class SystemSurfacesControllerTest {
                     reply.forEach { (key, value) -> put(key, value) }
                     put("runtime", buildJsonObject {
                         put("liveActivityGeneration", generation)
+                        put("widgetCredentialUnavailable", generation == 8L)
+                        put("widgetTimelineAt", f.clock.now)
+                        put("widgetTimelineOrigin", "cache")
+                        put("widgetTimelineReason", "network")
                         nativeSampleAt?.let { put("backgroundSampleAt", it) }
                         put("liveActivityOutcome", outcome)
                         put("liveActivityAuthorized", true); put("appGroupAvailable", true)
@@ -416,11 +458,16 @@ class SystemSurfacesControllerTest {
         generation = 8L; outcome = "request_failed"; controller.readRuntime()
         assertEquals("request_failed", controller.state.value.liveActivityOutcome)
         assertEquals("synthetic_location_error", controller.state.value.keepAliveError)
+        assertTrue(controller.state.value.widgetCredentialUnavailable)
+        assertEquals(f.clock.now, controller.state.value.widgetTimelineAt)
+        assertEquals("cache", controller.state.value.widgetTimelineOrigin)
+        assertEquals("network", controller.state.value.widgetTimelineReason)
         outcome = "queued"; controller.readRuntime()
         assertEquals("request_failed", controller.state.value.liveActivityOutcome)
         generation = 9L; nativeSampleAt = f.clock.now; outcome = "request_failed"
         controller.readRuntime()
         assertEquals(9L, controller.state.value.liveActivityGeneration)
+        assertFalse(controller.state.value.widgetCredentialUnavailable)
         assertEquals(nativeSampleAt, controller.state.value.lastBackgroundSampleAt)
         switchDuringRead = true; outcome = "updated"; controller.readRuntime()
         assertEquals("request_failed", controller.state.value.liveActivityOutcome)

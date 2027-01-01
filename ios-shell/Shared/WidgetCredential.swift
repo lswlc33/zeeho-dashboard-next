@@ -88,39 +88,42 @@ public enum WidgetCredentialStore {
 
     // Cross-process lock: a refresh cannot renew across logout/revocation.
     private static func coordinated<T>(_ body: () throws -> T) throws -> T {
-        lock.lock(); defer { lock.unlock() }
+        guard lock.lock(before: Date(timeIntervalSinceNow: 0.1)) else { throw SystemSnapshotError("credential_store_busy") }
+        defer { lock.unlock() }
         let root = try SystemSnapshotStore.containerURL()
         let fd = open(root.appendingPathComponent(".credential.lock").path,
                       O_CREAT | O_RDWR | O_NOFOLLOW, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw SystemSnapshotError("credential_lock_unavailable") }
         defer { close(fd) }
-        guard flock(fd, LOCK_EX) == 0 else { throw SystemSnapshotError("credential_lock_unavailable") }
+        for attempt in 0...20 {
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 { break }
+            guard errno == EWOULDBLOCK, attempt < 20 else { throw SystemSnapshotError("credential_store_busy") }
+            usleep(5_000)
+        }
         defer { _ = flock(fd, LOCK_UN) }
         return try body()
     }
 
     #if os(iOS)
-    private static func keyQuery(useSharedGroup: Bool = true) -> [String: Any] {
-        var base: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: "aes-gcm-key",
-            kSecAttrSynchronizable as String: false,
-        ]
-        if useSharedGroup,
-           let group = Bundle.main.object(forInfoDictionaryKey: "ZeehoWidgetKeychainAccessGroup") as? String,
-           !group.isEmpty, !group.contains("$("), group.hasSuffix("io.github.lswlc33.zeehocoui.widgets") {
-            base[kSecAttrAccessGroup as String] = group
-        }
-        return base
+    // Re-signers may replace the team prefix. The shared App Group is also an iOS
+    // Keychain access group. Never create a key in the host-only default group.
+    private static var sharedGroups: [String] {
+        let group = AppGroup.current()
+        guard let named = Bundle.main.object(forInfoDictionaryKey: "ZeehoWidgetKeychainAccessGroup") as? String,
+              !named.contains("$("), named.hasSuffix(".io.github.lswlc33.zeehocoui.widgets") else { return [group] }
+        return [named, group]
     }
+
+    private static func keyQuery(group: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+         kSecAttrAccount as String: "aes-gcm-key", kSecAttrSynchronizable as String: false,
+         kSecAttrAccessGroup as String: group]
+    }
+
     private static func key(create: Bool) throws -> SymmetricKey {
-        // Prefer the shared keychain access group (cross-process with Widget extension).
-        // If re-signing stripped the custom access group (errSecMissingEntitlement / -34018),
-        // fall back to the app's default keychain group instead of hard-failing.
-        let attempts: [Bool] = [true, false]
-        for useShared in attempts {
-            var query = keyQuery(useSharedGroup: useShared)
+        let groups = sharedGroups
+        for group in groups {
+            var query = keyQuery(group: group)
             query[kSecReturnData as String] = true
             query[kSecMatchLimit as String] = kSecMatchLimitOne
             var item: CFTypeRef?
@@ -128,15 +131,15 @@ public enum WidgetCredentialStore {
             if status == errSecSuccess, let data = item as? Data, data.count == 32 {
                 return SymmetricKey(data: data)
             }
-            if status == errSecMissingEntitlement && useShared { continue }
+            if status == errSecMissingEntitlement { continue }
             guard status == errSecItemNotFound else { throw SystemSnapshotError("widget_key_unavailable") }
-            guard create else { throw SystemSnapshotError("widget_key_unavailable") }
+            if !create { continue }
             let key = SymmetricKey(size: .bits256)
-            var add = keyQuery(useSharedGroup: useShared)
+            var add = keyQuery(group: group)
             add[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
             add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             let addStatus = SecItemAdd(add as CFDictionary, nil)
-            if addStatus == errSecMissingEntitlement && useShared { continue }
+            if addStatus == errSecMissingEntitlement { continue }
             guard addStatus == errSecSuccess else { throw SystemSnapshotError("widget_key_save_failed") }
             return key
         }
@@ -259,11 +262,13 @@ public enum WidgetCredentialStore {
             try coordinated {
                 let cacheCleared = WidgetFetchCache.clear()
                 #if os(iOS)
-                for useShared in [true, false] {
-                    let status = SecItemDelete(keyQuery(useSharedGroup: useShared) as CFDictionary)
-                    guard status == errSecSuccess || status == errSecItemNotFound || (useShared && status == errSecMissingEntitlement) else {
-                        throw SystemSnapshotError("widget_key_delete_failed")
-                    }
+                // Delete only this service/account across accessible groups, including
+                // legacy private keys. Reads and creation always specify a shared group.
+                var query = keyQuery(group: AppGroup.current())
+                query.removeValue(forKey: kSecAttrAccessGroup as String)
+                let status = SecItemDelete(query as CFDictionary)
+                guard status == errSecSuccess || status == errSecItemNotFound else {
+                    throw SystemSnapshotError("widget_key_delete_failed")
                 }
                 #endif
                 let directory = try directoryURL()

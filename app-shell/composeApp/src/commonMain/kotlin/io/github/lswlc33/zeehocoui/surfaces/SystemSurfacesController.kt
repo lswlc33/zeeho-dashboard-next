@@ -66,6 +66,10 @@ public data class SystemSurfacesState(
     val liveActivityGeneration: Long = -1,
     val lastSyncAt: Long? = null,
     val appGroupAvailable: Boolean = true,
+    val widgetCredentialUnavailable: Boolean = false,
+    val widgetTimelineAt: Long? = null,
+    val widgetTimelineOrigin: String = "",
+    val widgetTimelineReason: String = "",
 )
 
 /** All host transactions are serialized. An identity transition revokes before publishing its successor. */
@@ -190,6 +194,10 @@ public class SystemSurfacesController(
             liveActivityOutcome = if (generation == liveActivityGeneration && outcome == "queued" &&
                 liveActivityOutcome.isNotEmpty() && liveActivityOutcome != "queued") liveActivityOutcome else outcome,
             appGroupAvailable = runtime.flag("appGroupAvailable"),
+            widgetCredentialUnavailable = runtime.flag("widgetCredentialUnavailable"),
+            widgetTimelineAt = (runtime["widgetTimelineAt"] as? JsonPrimitive)?.longOrNull,
+            widgetTimelineOrigin = runtime.text("widgetTimelineOrigin"),
+            widgetTimelineReason = runtime.text("widgetTimelineReason"),
         )
     }
 
@@ -275,13 +283,25 @@ public class SystemSurfacesController(
             SystemSurfacesResult(false,code)
         }
     }
-    public suspend fun synchronize(): SystemSurfacesResult = transact { f ->
-        if (syncWidgetsByDefault && f != null && state.value.appGroupAvailable && repository.state.value.status != null) {
-            val background = !state.value.enabled || state.value.backgroundRefresh
-            publish(f, state.value.copy(enabled = true, backgroundRefresh = background), approved = background)
-        } else if (state.value.enabled) {
-            publish(f,state.value)
+    public suspend fun synchronize(): SystemSurfacesResult = synchronize(forceReload = false)
+
+    private suspend fun synchronize(forceReload: Boolean): SystemSurfacesResult = transact { f ->
+        // Restore ownership first, but never replace a good snapshot with history-only startup state.
+        if (repository.state.value.status?.stale != false || f == null) {
+            if (forceReload) failure("NO_SURFACE_DATA")
+            return@transact
         }
+        if (!state.value.appGroupAvailable) {
+            if (forceReload) failure("APP_GROUP_UNAVAILABLE")
+            return@transact
+        }
+        if (syncWidgetsByDefault) {
+            val background = !state.value.enabled || state.value.backgroundRefresh
+            publish(f, state.value.copy(enabled = true, backgroundRefresh = background),
+                approved = background, forceReload = forceReload)
+            return@transact
+        }
+        if (state.value.enabled) publish(f, state.value, forceReload = forceReload)
     }
     public suspend fun setKeepAliveMode(mode: String, expectedAccountEpoch: Long? = null,
         expectedVehicleEpoch: Long? = null): SystemSurfacesResult = transact(expectedAccountEpoch, expectedVehicleEpoch) { f ->
@@ -336,7 +356,7 @@ public class SystemSurfacesController(
     public suspend fun refresh(): SystemSurfacesResult {
         try { repository.refresh() } catch (c: CancellationException) { throw c }
         catch (e: Exception) { return SystemSurfacesResult(false,(e as? AppFailure)?.code ?: "REFRESH_FAILED") }
-        return synchronize()
+        return synchronize(forceReload = true)
     }
     private fun hash(value: String): String {
         val bytes=appPlatform.digest("SHA-256",value.encodeToByteArray())
@@ -349,9 +369,11 @@ public class SystemSurfacesController(
         put("accountVINHash",hash(f.account.id+"\u0000"+f.owner.id+"\u0000"+f.owner.userid+"\u0000"+f.vin))
     }
     private fun ownerID(f: Frame): String = owner(f).text("accountVINHash")+"."+scopeID
-    private suspend fun publish(f: Frame?, desired: SystemSurfacesState, approved: Boolean=false) {
+    private suspend fun publish(f: Frame?, desired: SystemSurfacesState, approved: Boolean=false,
+                                forceReload: Boolean = false) {
         val payload=buildJsonObject {
             put("configuration",configuration(desired))
+            if (forceReload) put("forceWidgetReload", true)
             val artUrl = SurfaceSnapshotSanitizer.artUrl(repository.state.value)
             if (artUrl != null) put("vehicleArtURL", artUrl)
             if (desired.enabled) {
@@ -384,13 +406,18 @@ public class SystemSurfacesController(
             put("design", designJson.encodeToJsonElement(s.design))
         })
     }
+    private val widgetMeasurements = setOf("socPercent", "rangeKm", "voltage", "current", "power",
+        "totalMileKm", "charging", "chargeProgressPercent")
+
     private fun snapshot(f: Frame): JsonObject {
         val s=repository.state.value; val status=s.status ?: failure("NO_SURFACE_DATA")
         val now=appPlatform.nowMillis(); val at=status.observedAt
         if (!current(f) || at<946_684_800_000L || at>now+30_000 || now-at>=900_000) failure("SURFACE_DATA_EXPIRED")
+        val vehicle = SurfaceSnapshotSanitizer.vehicle(s, at, now)
+        if (vehicle.keys.none { it in widgetMeasurements }) failure("NO_SURFACE_DATA")
         return buildJsonObject {
             put("version",1); put("owner",owner(f)); put("capturedAt",at); put("expiresAt",at+900_000)
-            put("vehicle",SurfaceSnapshotSanitizer.vehicle(s,at,now))
+            put("vehicle", vehicle)
         }
     }
     /** Display-only samples: never publish coordinates, renew the vehicle snapshot or write credentials. */

@@ -7,13 +7,13 @@ enum WidgetRefreshPolicy {
     /// Fallback only when the host has not yet persisted an owner-bound policy.
     static let timelineIntervalSeconds: TimeInterval = TimeInterval(SystemWidgetRefreshConfiguration.defaultIntervalSeconds)
     /// 展示窗口必须比刷新间隔略长：正好等于间隔时，刚刷到就会卡在「可能已过期」。
-    static let displayMaxAgeSeconds: Double = 45 * 60
+    static let displayMaxAgeSeconds = WidgetDataSource.cacheMaxAgeSeconds
     /// 宿主快照还算新鲜时直接渲染，省掉一次网络等待；
     /// 超过这个年龄就说明它已经不代表当前车况，应让扩展自取先试。
     /// 5 分钟只用于决定是否先等网络，不是桌面字段的过期时间。
-    static let freshSnapshotSeconds: Double = 5 * 60
+    static let freshSnapshotSeconds = WidgetDataSource.fetchCacheSeconds
     /// 快照不新鲜时的自取宽限：到点仍没取到就回落到旧快照，不能变成空提示。
-    static let staleSnapshotGraceSeconds: Double = 2.5
+    static let staleSnapshotGraceSeconds: Double = 8
 }
 
 enum WidgetPalette {

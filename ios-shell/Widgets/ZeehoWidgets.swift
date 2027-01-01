@@ -81,8 +81,7 @@ struct ZeehoVehicleEntry: TimelineEntry {
 private final class WidgetCompletionGate<Value> {
     private let lock = NSLock()
     private var completion: ((Value) -> Void)?
-    private var fallback: DispatchWorkItem?
-    private var fallbackDeadline: DispatchTime?
+    private var timers: [DispatchWorkItem] = []
 
     init(completion: @escaping (Value) -> Void) {
         self.completion = completion
@@ -93,33 +92,22 @@ private final class WidgetCompletionGate<Value> {
         lock.lock()
         let callback = completion
         completion = nil
-        let fallback = self.fallback
-        self.fallback = nil
-        fallbackDeadline = nil
+        let pending = timers
+        timers.removeAll()
         lock.unlock()
-        fallback?.cancel()
+        pending.forEach { $0.cancel() }
         callback?(value)
         return callback != nil
     }
 
-    func scheduleFallback(seconds: Double, value: Value) {
-        // item 强持有 gate，独立于可能卡住的网络/读盘任务，交付后取消并释放。
-        let item = DispatchWorkItem { _ = self.finish(value) }
-        let requestedDeadline = DispatchTime.now() + seconds
+    // 旧快照复核与纯内存硬期限各自计时；读盘或钥匙串卡住也不能撤掉硬期限。
+    func scheduleFallback(seconds: Double, makeValue: @escaping () -> Value) {
+        let item = DispatchWorkItem { _ = self.finish(makeValue()) }
         lock.lock()
-        let armed = completion != nil
-        // 读盘结束后可更新兜底值、收紧期限，但不能把首次武装的绝对期限往后推。
-        let deadline = min(fallbackDeadline ?? requestedDeadline, requestedDeadline)
-        let previous = fallback
-        if armed {
-            fallback = item
-            fallbackDeadline = deadline
-        }
+        guard completion != nil else { lock.unlock(); return }
+        timers.append(item)
         lock.unlock()
-        // 重新武装（例如旧快照宽限）时必须撤掉上一个计时器，避免它晚到后仍持有 gate。
-        previous?.cancel()
-        guard armed else { return }
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: deadline, execute: item)
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds, execute: item)
     }
 }
 
@@ -134,8 +122,7 @@ struct ZeehoVehicleProvider: TimelineProvider {
         let start = ProcessInfo.processInfo.systemUptime
         let requestID = UUID().uuidString
         let family = String(describing: context.family)
-        let gate = WidgetCompletionGate<ZeehoVehicleEntry> { candidate in
-            let entry = ZeehoWidgetReader.validatedForDelivery(candidate)
+        let gate = WidgetCompletionGate<ZeehoVehicleEntry> { entry in
             completion(entry)
             if entry.diagnosticReason == "snapshot_deadline" {
                 WidgetDiagnostics.record(.fallback, reason: entry.diagnosticReason, requestID: requestID,
@@ -147,7 +134,7 @@ struct ZeehoVehicleProvider: TimelineProvider {
         var empty = ZeehoVehicleEntry(date: Date(), snapshot: nil, requiresRefresh: false)
         empty.requestID = requestID
         empty.diagnosticReason = "snapshot_deadline"
-        gate.scheduleFallback(seconds: 1, value: empty)
+        gate.scheduleFallback(seconds: 1) { [empty] in empty }
         WidgetDiagnostics.record(.snapshotStarted, reason: context.isPreview ? "gallery" : "system",
                                  requestID: requestID, family: family)
         DispatchQueue.global(qos: .userInitiated).async {
@@ -156,7 +143,7 @@ struct ZeehoVehicleProvider: TimelineProvider {
             entry.requestID = requestID
             WidgetDiagnostics.record(.localReadFinished, snapshot: entry.snapshot, origin: entry.origin.rawValue,
                 reason: entry.diagnosticReason, requestID: requestID, family: family, elapsedMs: Self.elapsed(start))
-            gate.finish(entry)
+            gate.finish(ZeehoWidgetReader.validatedForDelivery(entry))
         }
     }
 
@@ -168,15 +155,10 @@ struct ZeehoVehicleProvider: TimelineProvider {
         var empty = ZeehoVehicleEntry(date: now, snapshot: nil, requiresRefresh: false)
         empty.requestID = requestID
         empty.diagnosticReason = "timeline_deadline"
-        let gate = WidgetCompletionGate<Timeline<ZeehoVehicleEntry>> { candidate in
-            let checked = candidate.entries.map { ZeehoWidgetReader.validatedForDelivery($0) }
-            let timeline: Timeline<ZeehoVehicleEntry>
-            if checked.contains(where: { $0.diagnosticReason == "stale_authorization" }) {
-                timeline = Timeline(entries: checked, policy: .after(Date().addingTimeInterval(60)))
-            } else { timeline = candidate }
+        let gate = WidgetCompletionGate<Timeline<ZeehoVehicleEntry>> { timeline in
             completion(timeline)
             if let entry = timeline.entries.first {
-                if entry.diagnosticReason == "timeline_deadline" {
+                if entry.diagnosticReason == "timeline_deadline" || entry.diagnosticReason == "stale_fallback" {
                     WidgetDiagnostics.record(.fallback, reason: entry.diagnosticReason, requestID: requestID,
                                              family: family, elapsedMs: Self.elapsed(start))
                 }
@@ -184,10 +166,10 @@ struct ZeehoVehicleProvider: TimelineProvider {
                     reason: entry.diagnosticReason, requestID: requestID, family: family, elapsedMs: Self.elapsed(start))
             }
         }
-        // 先武装纯内存兜底，再开始诊断、共享容器和网络操作；无数据也交付可读提示。
-        // 兜底窗口对齐扩展自取的超时（WidgetVehicleClient 请求 10s）留 2s 余量：
-        // 旧值 3.5s 会把还在路上的 live 结果整轮丢掉，等于没等网络。
-        gate.scheduleFallback(seconds: 12, value: Self.timeline(entry: empty, now: now))
+        // 先武装不依赖共享容器或授权的硬期限。即使配置读取失败也能交付，并申请重试。
+        gate.scheduleFallback(seconds: 12) { [empty] in
+            Timeline(entries: [empty], policy: .after(Date().addingTimeInterval(60)))
+        }
         WidgetDiagnostics.record(.timelineStarted, requestID: requestID, family: family)
         DispatchQueue.global(qos: .userInitiated).async {
             WidgetDiagnostics.record(.localReadStarted, requestID: requestID, family: family)
@@ -196,17 +178,16 @@ struct ZeehoVehicleProvider: TimelineProvider {
             WidgetDiagnostics.record(.localReadFinished, snapshot: local.snapshot, origin: local.origin.rawValue,
                 reason: local.diagnosticReason, requestID: requestID, family: family, elapsedMs: Self.elapsed(start))
             // 先读本地，再决定是否联网。手动刷新与后台探测直接走 force，不经过这个分支。
-            guard ZeehoWidgetReader.refreshConfiguration().enabled else {
-                gate.finish(Self.timeline(entry: local, now: Date()))
+            let refresh = ZeehoWidgetReader.refreshConfiguration()
+            if !refresh.enabled || local.snapshot.map({ Self.isFreshLocalSnapshot($0, at: Date()) }) == true {
+                gate.finish(Self.timeline(entry: local, now: Date(), refresh: refresh))
                 return
             }
-            if let snapshot = local.snapshot, snapshot.vehicle != nil {
-                if Self.isFreshLocalSnapshot(snapshot, at: Date()) {
-                    gate.finish(Self.timeline(entry: local, now: Date()))
-                    return
+            if local.snapshot?.vehicle != nil {
+                local.diagnosticReason = "stale_fallback"
+                gate.scheduleFallback(seconds: WidgetRefreshPolicy.staleSnapshotGraceSeconds) { [local] in
+                    Self.timeline(entry: local, now: Date(), refresh: refresh)
                 }
-                gate.scheduleFallback(seconds: WidgetRefreshPolicy.staleSnapshotGraceSeconds,
-                                      value: Self.timeline(entry: local, now: Date()))
             }
             Task {
                 WidgetDiagnostics.record(.fetchStarted, requestID: requestID, family: family)
@@ -215,7 +196,7 @@ struct ZeehoVehicleProvider: TimelineProvider {
                     reason: result.reason, requestID: requestID, family: family, elapsedMs: Self.elapsed(start))
                 var entry = ZeehoWidgetReader.entry(result, at: Date())
                 entry.requestID = requestID
-                let delivered = gate.finish(Self.timeline(entry: entry, now: Date()))
+                let delivered = gate.finish(Self.timeline(entry: entry, now: Date(), refresh: refresh))
                 // 只有兜底已经交付、随后拿到新数据时，才需再读一次刚写入的缓存。
                 if !delivered && result.origin == .live { Self.requestPostFetchReload() }
             }
@@ -251,11 +232,16 @@ struct ZeehoVehicleProvider: TimelineProvider {
     static func isFreshLocalSnapshot(_ snapshot: SystemSnapshot, at date: Date) -> Bool {
         guard let source = WidgetVehiclePresentation(snapshot: snapshot, date: date).updatedAt else { return false }
         let age = date.timeIntervalSince1970 - Double(source) / 1000
-        return age <= WidgetRefreshPolicy.freshSnapshotSeconds
+        return age < WidgetRefreshPolicy.freshSnapshotSeconds
     }
 
-    static func timeline(entry: ZeehoVehicleEntry, now: Date) -> Timeline<ZeehoVehicleEntry> {
-        let refresh = ZeehoWidgetReader.refreshConfiguration()
+    private static func timeline(entry candidate: ZeehoVehicleEntry, now: Date,
+                                 refresh: SystemWidgetRefreshConfiguration) -> Timeline<ZeehoVehicleEntry> {
+        // 后续帧只改变时间和过期提示，整条时间线共用一次最终身份与授权复核。
+        let entry = ZeehoWidgetReader.validatedForDelivery(candidate)
+        if entry.diagnosticReason == "stale_authorization" {
+            return Timeline(entries: [entry], policy: .after(now.addingTimeInterval(60)))
+        }
         let interval = refresh.isValid ? TimeInterval(refresh.intervalSeconds) : refreshInterval
         let refreshAfter = now.addingTimeInterval(interval + Self.jitter(entry.snapshot?.owner.accountVINHash))
         var entries = [entry]
@@ -293,7 +279,7 @@ struct ZeehoVehicleProvider: TimelineProvider {
 
 /// 共享层的读取入口：StaticConfiguration 与 AppIntentConfiguration 共用。
 enum ZeehoWidgetReader {
-    /// Every completion path, including an already captured fallback, passes this final guard.
+    /// Every data-bearing candidate, including the grace fallback, must pass before claiming the gate.
     static func validatedForDelivery(_ entry: ZeehoVehicleEntry) -> ZeehoVehicleEntry {
         guard let snapshot = entry.snapshot else { return entry }
         let owner = try? SystemSnapshotStore.currentOwner()
@@ -419,44 +405,6 @@ private struct SOCProgress: View {
     }
 }
 
-/// 刷新按钮（Android w_refresh：accent 文字、widget_btn 底、14dp 圆角）。
-///
-/// **iOS 17+ 才是真按钮**：`Button(intent:)` 让点击在扩展进程里真的发请求，
-/// 系统随后重建时间线。之前这里只是个 `Text` —— 长得像按钮但点不动
-/// （`ZeehoWidgetRefreshIntent` 全仓零引用，属于死控件）。
-///
-/// **iOS 15.4~16.x 降级为纯装饰**：那两代没有 `Button(intent:)`，壳也没有注册
-/// 自定义 URL scheme（`Link` 无处可跳）。这里刻意不画假按钮、也不假装能点：
-/// 低系统的刷新只能靠系统自己排时间线，用户长按进 App 同步。
-private struct RefreshPill: View {
-    let text: String
-    let width: CGFloat
-    let fontSize: CGFloat
-    let colors: WidgetPalette.Colors
-
-    var body: some View {
-        if #available(iOS 17.0, *) {
-            Button(intent: ZeehoWidgetRefreshIntent()) {
-                label
-            }
-            .buttonStyle(.plain)
-        } else {
-            label
-        }
-    }
-
-    private var label: some View {
-        Text(text)
-            .font(.system(size: fontSize))
-            .foregroundColor(colors.accent)
-            .lineLimit(1)
-            .frame(width: width)
-            .frame(maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: WidgetMetrics.refreshCorner, style: .continuous)
-                .fill(colors.btnSoftBg))
-    }
-}
-
 // MARK: - 主视图
 
 struct ZeehoVehicleWidgetView: View {
@@ -489,53 +437,78 @@ struct ZeehoVehicleWidgetView: View {
         }
     }
 
+    @ViewBuilder
+    private var refreshButton: some View {
+        if #available(iOS 17.0, *) {
+            Button(intent: ZeehoWidgetRefreshIntent()) {
+                Group {
+                    if family == .systemSmall {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(width: 26, height: 24)
+                    } else {
+                        Text(WidgetStrings.refreshAction)
+                            .font(.system(size: family == .systemLarge ? WidgetFont.lRefresh : WidgetFont.mRefresh, weight: .semibold))
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                            .frame(width: family == .systemLarge ? WidgetMetrics.refreshWidthLarge : WidgetMetrics.refreshWidthMedium, height: 26)
+                    }
+                }
+                .foregroundColor(colors.accent)
+                .background(Capsule().fill(colors.btnSoftBg))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(WidgetStrings.refreshAction))
+        }
+    }
+
     var body: some View {
         Group {
-            if entry.design.lockPrivacy {
-                privacy
-            } else if presentation.vehicle == nil {
-                unavailable
-            } else {
-                familyContent
+            switch family {
+            case .systemSmall, .systemMedium, .systemLarge:
+                desktopContent.modifier(WidgetSurface(colors: colors))
+            default:
+                if #available(iOS 17.0, *) {
+                    accessoryContent.containerBackground(for: .widget) { Color.clear }
+                } else if #available(iOS 16.0, *) {
+                    accessoryContent
+                }
             }
         }
         .privacySensitive()
-        .modifier(WidgetSurface(colors: colors))
     }
 
     @ViewBuilder
-    private var familyContent: some View {
-        switch family {
-        case .systemMedium: medium
-        case .systemLarge: large
-        default:
-            if #available(iOS 16.0, *) { accessoryContent } else { small }
+    private var desktopContent: some View {
+        if presentation.vehicle == nil {
+            unavailable
+        } else {
+            switch family {
+            case .systemMedium: medium
+            case .systemLarge: large
+            default: small
+            }
         }
-    }
-
-    @ViewBuilder
-    private var privacy: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(WidgetStrings.title, systemImage: "lock.shield.fill")
-                .font(.caption).foregroundColor(colors.muted)
-            Text(WidgetStrings.privacy)
-                .font(.headline).foregroundColor(colors.text)
-            Text(WidgetStrings.localized("解锁后在应用中查看车况。", "Unlock in the app to view vehicle readings."))
-                .font(.caption).foregroundColor(colors.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     @available(iOS 16.0, *)
     @ViewBuilder
     private var accessoryContent: some View {
-        switch family {
-        case .accessoryCircular: accessoryCircular
-        case .accessoryInline: accessoryInline
-        case .accessoryRectangular: accessoryRectangular
-        default: small
+        if entry.design.lockPrivacy || presentation.vehicle == nil {
+            let symbol = entry.design.lockPrivacy ? "lock.shield.fill" : "car.fill"
+            let message = entry.design.lockPrivacy ? WidgetStrings.privacy : WidgetStrings.unavailableShort
+            if family == .accessoryCircular {
+                Image(systemName: symbol).accessibilityLabel(Text(message))
+            } else {
+                Label(message, systemImage: symbol).lineLimit(1).minimumScaleFactor(0.7)
+            }
+        } else {
+            switch family {
+            case .accessoryCircular: accessoryCircular
+            case .accessoryInline: accessoryInline
+            case .accessoryRectangular: accessoryRectangular
+            default: EmptyView()
+            }
         }
     }
 
@@ -616,17 +589,19 @@ struct ZeehoVehicleWidgetView: View {
     }
 
     private var unavailable: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(WidgetStrings.title, systemImage: "car.fill")
-                .font(.caption)
-                .foregroundColor(colors.muted)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 3) {
+                Label(WidgetStrings.title, systemImage: "car.fill")
+                    .font(.caption).foregroundColor(colors.muted).lineLimit(1)
+                Spacer(minLength: 0)
+                refreshButton
+            }
             Text(WidgetStrings.unavailable)
-                .font(.headline)
-                .foregroundColor(colors.text)
+                .font(.headline).foregroundColor(colors.text)
+                .lineLimit(2).minimumScaleFactor(0.75)
             Text(family == .systemSmall ? WidgetStrings.unavailableShort : WidgetStrings.unavailableHint)
-                .font(.caption)
-                .foregroundColor(colors.muted)
-                .fixedSize(horizontal: false, vertical: true)
+                .font(.caption).foregroundColor(colors.muted)
+                .lineLimit(3).minimumScaleFactor(0.8)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -634,7 +609,7 @@ struct ZeehoVehicleWidgetView: View {
 
     // MARK: systemSmall ← Android 2×2（140×140，pad 14）
     //
-    // header 14 / hero 弹性 / charge 16 / controls 24 + marginTop 4
+    // header 自适应 / hero 弹性 / charge 16 / controls 24 + marginTop 4
 
     @ViewBuilder
     private var small: some View {
@@ -660,14 +635,14 @@ struct ZeehoVehicleWidgetView: View {
     }
 
     private var lineSmall: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 2) {
                 styleName(font: .caption.weight(.semibold))
-                Spacer(minLength: 4)
-                if entry.showTime { styleUpdated }
-                else { Text(WidgetStrings.localized("出发线", "Departure")).font(.caption2).foregroundColor(colors.muted) }
+                Spacer(minLength: 0)
+                styleUpdated
+                refreshButton
             }
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
                     .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundColor(colors.text)
@@ -675,6 +650,7 @@ struct ZeehoVehicleWidgetView: View {
                 Text(presentation.rangeLabel)
                     .font(.caption.monospacedDigit()).foregroundColor(colors.muted)
             }
+            .lineLimit(1).minimumScaleFactor(0.65)
             departureLine(compact: true)
             chargeLine(fontSize: 11)
             Spacer(minLength: 0)
@@ -682,12 +658,12 @@ struct ZeehoVehicleWidgetView: View {
     }
 
     private var digitalSmall: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 2) {
                 styleName(font: .caption.weight(.semibold))
-                Spacer(minLength: 4)
-                if entry.showTime { styleUpdated }
-                else { Label(WidgetStrings.localized("数字仪表", "DIGITAL"), systemImage: WidgetValueText.batterySymbol(soc: entry.visibleSOC, charging: presentation.charging)).font(.caption2).lineLimit(1) }
+                Spacer(minLength: 0)
+                styleUpdated
+                refreshButton
             }
             Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
                 .font(.system(size: 38, weight: .heavy, design: .monospaced)).foregroundColor(colors.accent)
@@ -704,19 +680,20 @@ struct ZeehoVehicleWidgetView: View {
     }
 
     private var controlsSmall: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 2) {
                 styleName(font: .caption.weight(.semibold))
-                Spacer(minLength: 3)
+                Spacer(minLength: 0)
                 styleUpdated
-                Image(systemName: WidgetValueText.batterySymbol(soc: entry.visibleSOC, charging: presentation.charging)).foregroundColor(colors.accent)
+                refreshButton
             }
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
                     .font(.title2.weight(.bold).monospacedDigit())
                 Spacer(minLength: 3)
                 Text(WidgetValueText.charging(presentation.charging)).font(.caption2).foregroundColor(colors.muted)
             }
+            .lineLimit(1).minimumScaleFactor(0.7)
             controlRow(height: 30, fontSize: 10)
             Text(WidgetStrings.localized("控件需确认", "Controls ask for confirmation")).font(.caption2).foregroundColor(colors.muted).lineLimit(1)
         }
@@ -728,6 +705,7 @@ struct ZeehoVehicleWidgetView: View {
                 styleName(font: .headline.weight(.semibold))
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 2) { chargeLine(fontSize: 11); styleUpdated }
+                refreshButton
             }
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -753,6 +731,7 @@ struct ZeehoVehicleWidgetView: View {
                     Text(WidgetStrings.localized("数字仪表", "DIGITAL")).font(.caption2.monospaced()).foregroundColor(colors.muted)
                     styleUpdated
                 }
+                refreshButton
             }
             HStack(alignment: .firstTextBaseline) {
                 Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
@@ -775,6 +754,7 @@ struct ZeehoVehicleWidgetView: View {
                 styleName(font: .headline.weight(.semibold))
                 Spacer(minLength: 4)
                 Text("\(WidgetStatusText.soc(entry.visibleSOC))% \(WidgetStrings.soc)").font(.headline.monospacedDigit())
+                refreshButton
             }
             HStack(spacing: 10) {
                 Text(presentation.rangeLabel)
@@ -793,6 +773,7 @@ struct ZeehoVehicleWidgetView: View {
                 styleName(font: .headline.weight(.semibold))
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 2) { chargeLine(fontSize: 12); styleUpdated }
+                refreshButton
             }
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -819,6 +800,7 @@ struct ZeehoVehicleWidgetView: View {
                     Text(WidgetStrings.localized("状态监视", "SYSTEM MONITOR")).font(.caption2.monospaced()).foregroundColor(colors.muted)
                     styleUpdated
                 }
+                refreshButton
             }
             HStack(alignment: .firstTextBaseline) {
                 Text("\(WidgetStatusText.soc(entry.visibleSOC))%")
@@ -843,6 +825,7 @@ struct ZeehoVehicleWidgetView: View {
                 styleName(font: .headline.weight(.semibold))
                 Spacer(minLength: 4)
                 Text("\(WidgetStatusText.soc(entry.visibleSOC))%").font(.title3.monospacedDigit())
+                refreshButton
             }
             HStack {
                 Text(presentation.rangeLabel).font(.headline.monospacedDigit())
@@ -878,8 +861,9 @@ struct ZeehoVehicleWidgetView: View {
                         .foregroundColor(colors.muted)
                         .lineLimit(1)
                 }
+                refreshButton.padding(.leading, 3)
             }
-            .frame(height: 14)
+            .frame(minHeight: 14, maxHeight: 24)
 
             // hero：电量 34sp + %/电压尾巴 + 进度条
             VStack(alignment: .leading, spacing: 0) {
@@ -936,7 +920,7 @@ struct ZeehoVehicleWidgetView: View {
 
     // MARK: systemMedium ← Android 4×2（280×175，pad 12）
     //
-    // header 18 / hero 弹性（三栏 1:1:1）/ controls 38 + marginTop 4
+    // header 自适应 / hero 弹性（三栏 1:1:1）/ controls 38 + marginTop 4
 
     @ViewBuilder
     private var medium: some View {
@@ -979,11 +963,9 @@ struct ZeehoVehicleWidgetView: View {
                         .lineLimit(1)
                         .padding(.leading, 4)
                 }
-                RefreshPill(text: WidgetStrings.refreshAction, width: WidgetMetrics.refreshWidthMedium,
-                            fontSize: WidgetFont.mRefresh, colors: colors)
-                    .padding(.leading, 6)
+                refreshButton.padding(.leading, 6)
             }
-            .frame(height: 18)
+            .frame(minHeight: 18, maxHeight: 26)
 
             // hero 三栏等分：能量 / 中间统计两格 / 车模
             HStack(spacing: 0) {
@@ -1046,7 +1028,7 @@ struct ZeehoVehicleWidgetView: View {
 
     // MARK: systemLarge ← Android 4×4（280×280，pad 14）
     //
-    // header 18 / status 18 / hero 弹性（40:60）/ stats wrap(min72) / controls 48
+    // header 自适应 / status 18 / hero 弹性（40:60）/ stats wrap(min72) / controls 48
 
     @ViewBuilder
     private var large: some View {
@@ -1080,11 +1062,9 @@ struct ZeehoVehicleWidgetView: View {
                         .lineLimit(1)
                         .padding(.leading, 6)
                 }
-                RefreshPill(text: WidgetStrings.refreshAction, width: WidgetMetrics.refreshWidthLarge,
-                            fontSize: WidgetFont.lRefresh, colors: colors)
-                    .padding(.leading, 6)
+                refreshButton.padding(.leading, 6)
             }
-            .frame(height: 18)
+            .frame(minHeight: 18, maxHeight: 26)
 
             // status 行：锁车 / 坐垫胶囊 + 弹簧 + 在线点 + 在线文案
             HStack(spacing: 0) {

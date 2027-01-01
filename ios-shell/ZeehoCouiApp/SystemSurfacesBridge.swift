@@ -26,6 +26,10 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
     private var backgroundSampleAt: Int64?
     private var lastWidgetReload: Date?
     private var widgetCharging: Bool?
+    private var widgetSOC: Int?
+    private var widgetRange: Int?
+    private var widgetCredentialUnavailable = false
+    private var timelineCache: (owner: String, checkedAt: TimeInterval, receipt: WidgetDiagnostics.Receipt?)?
 
     func registerChargeChecks() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: chargeTaskID, using: .main) { [weak self] task in
@@ -43,7 +47,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
 
     // A background refresh is opportunistic. Never postpone a pending request on every snapshot.
     private func scheduleChargeCheck() {
-        guard enabled, IosLocationKeepAliveManager.shared.mode == .charging,
+        guard enabled, !widgetCredentialUnavailable, IosLocationKeepAliveManager.shared.mode == .charging,
               configurationObject["independentRefreshEnabled"] as? Bool == true else {
             chargeCheck?.cancel()
             chargeCheck = nil
@@ -94,10 +98,15 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
 
     private func reloadWidget(_ snapshot: SystemSnapshot, force: Bool) {
         let charging = snapshot.vehicle?.visibleCharging()
-        let changed = charging != nil && charging != widgetCharging
+        let soc = snapshot.vehicle?.visibleSOCPercent().map { Int($0.rounded()) }
+        let range = snapshot.vehicle?.visibleRange().map { Int($0.rounded()) }
+        let changed = (charging != nil && charging != widgetCharging)
+            || (soc != nil && soc != widgetSOC) || (range != nil && range != widgetRange)
         guard force || changed || (lastWidgetReload?.timeIntervalSinceNow ?? -300) <= -300 else { return }
         lastWidgetReload = Date()
         if let charging { widgetCharging = charging }
+        widgetSOC = soc
+        widgetRange = range
         WidgetCenter.shared.reloadTimelines(ofKind: "ZeehoVehicleWidget")
     }
 
@@ -158,6 +167,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
 
     private struct Envelope: Decodable {
         let readOnly: Bool?
+        let forceWidgetReload: Bool?
         let snapshot: SystemSnapshot?
         let configuration: Configuration?
         let credential: WidgetCredential?
@@ -193,6 +203,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
                     }
                 }
                 var configuration = configurationObject
+                widgetCredentialUnavailable = false
                 configuration["independentRefreshEnabled"] = false
                 UserDefaults.standard.set(try JSONSerialization.data(withJSONObject: configuration), forKey: configurationKey)
                 enabled = configuration["enabled"] as? Bool ?? false
@@ -263,15 +274,16 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             }
             try SystemSnapshotStore.writeDualDisplay(configuration.dualDisplay ?? false, expectedOwner: snapshot.owner)
             try SystemSnapshotStore.writeWidgetRefreshConfiguration(SystemWidgetRefreshConfiguration(enabled: true), expectedOwner: snapshot.owner)
+            let wasUnavailable = widgetCredentialUnavailable
             if configuration.independentRefreshEnabled != true {
+                widgetCredentialUnavailable = false
                 guard WidgetCredentialStore.clear() else { throw SystemSnapshotError("credential_revocation_failed") }
             } else if let credential = envelope.credential {
-                guard envelope.credentialApproved == true,
-                      credential.ownerID == snapshot.owner.ownerIdentifierString else {
-                    return response(false, "credential_confirmation_required")
-                }
-                guard WidgetCredentialStore.save(credential) else {
-                    return response(false, "credential_storage_unavailable")
+                widgetCredentialUnavailable = !WidgetCredentialStore.save(credential)
+                // A failed grant must not leave a previous grant in use or hide the committed host snapshot.
+                if widgetCredentialUnavailable && !WidgetCredentialStore.clear() {
+                    reloadWidget(snapshot, force: true)
+                    throw SystemSnapshotError("credential_revocation_failed")
                 }
             }
             let encoder = JSONEncoder()
@@ -285,7 +297,8 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             IosLocationKeepAliveManager.shared.setMode(mode, charging: snapshot.vehicle?.visibleCharging(),
                 requestPermission: false, observedAt: snapshot.vehicle?.chargingUpdatedAt)
             if mode == .charging || changed || chargeCheckScheduled { scheduleChargeCheck() }
-            reloadWidget(snapshot, force: changed || previous != snapshot.owner)
+            reloadWidget(snapshot, force: envelope.forceWidgetReload == true || changed || previous != snapshot.owner
+                || wasUnavailable != widgetCredentialUnavailable)
             if #available(iOS 18.0, *), previous != snapshot.owner { ControlCenter.shared.reloadAllControls() }
             if boundSettings?.design.showArt != false, let url = envelope.vehicleArtURL {
                 VehicleArtDownloader.downloadIfNeeded(url, ownerID: snapshot.owner.ownerIdentifierString)
@@ -414,6 +427,9 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         lastSyncAt = nil
         backgroundSampleAt = nil
         widgetCharging = nil
+        widgetSOC = nil
+        widgetRange = nil
+        widgetCredentialUnavailable = false
         activeGauge = nil
         gaugeEnabled = false
         defer { if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() } }
@@ -452,10 +468,42 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             "keepAliveError": IosLocationKeepAliveManager.shared.runtimeError,
             "locationAuth": IosLocationKeepAliveManager.shared.locationAuthString,
             "appGroupAvailable": SystemSnapshotStore.isAvailable(),
+            "widgetCredentialUnavailable": widgetCredentialUnavailable,
         ]
         if enabled {
             runtime["lastSyncAt"] = lastSyncAt
             runtime["backgroundSampleAt"] = backgroundSampleAt
+        }
+        // synchronize 持锁调用；仅在只读查询时读一条回执，避免仪表采样和活动轮询频繁读盘。
+        if enabled, let owner {
+            let id = owner.ownerIdentifierString
+            let now = ProcessInfo.processInfo.systemUptime
+            if code == "configuration", timelineCache?.owner != id || now - (timelineCache?.checkedAt ?? 0) >= 4 {
+                timelineCache = (id, now, WidgetDiagnostics.read(.timelineReady))
+            }
+            if let latest = timelineCache, latest.owner == id, let receipt = latest.receipt,
+               let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, receipt.build == build,
+               receipt.ownerID == id || (receipt.ownerID == nil && receipt.hasVehicle == false) {
+                runtime["widgetTimelineAt"] = receipt.recordedAt
+                runtime["widgetTimelineOrigin"] = receipt.hasVehicle == true
+                    ? (WidgetDataSourceResult.Origin(rawValue: receipt.origin)?.rawValue ?? "none") : "none"
+                let reason: String
+                switch receipt.reason {
+                case "", "local_fallback": reason = ""
+                case "timeline_deadline", "stale_fallback": reason = "timeout"
+                case "no_credential": reason = "credential"
+                case "stale_authorization", "stale_credential": reason = "changed"
+                case "network": reason = "network"
+                case "http_401": reason = "login"
+                case "http_429": reason = "throttled"
+                case "no_data", "decode", "snapshot_invalid": reason = "invalid"
+                case "refresh_commit_rejected", "snapshot_store_busy", "snapshot_read_failed", "app_group_unavailable": reason = "storage"
+                default: reason = receipt.reason.hasPrefix("http_") ? "server" : "failed"
+                }
+                runtime["widgetTimelineReason"] = reason
+            }
+        } else {
+            timelineCache = nil
         }
         var object: [String: Any] = [
             "ok": ok,

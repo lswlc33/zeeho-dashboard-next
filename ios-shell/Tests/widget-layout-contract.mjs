@@ -37,7 +37,10 @@ assert.ok(layout.includes('charging && !chargingStats.isEmpty ? chargingStats : 
 assert.ok(layout.includes('charging && !mediumChargingStats.isEmpty ? mediumChargingStats : mediumStats'));
 
 // Desktop has one display window. Activity stats must not inherit it.
-assert.ok(style.includes('displayMaxAgeSeconds: Double = 45 * 60'));
+assert.ok(style.includes('displayMaxAgeSeconds = WidgetDataSource.cacheMaxAgeSeconds'));
+assert.ok(style.includes('freshSnapshotSeconds = WidgetDataSource.fetchCacheSeconds'));
+assert.ok(style.includes('staleSnapshotGraceSeconds: Double = 8'));
+assert.ok(layout.includes('age < WidgetRefreshPolicy.freshSnapshotSeconds'));
 const presentation = read('ios-shell/Widgets/WidgetPresentation.swift');
 const vehicleView = presentation.split('struct WidgetVehiclePresentation {')[1].split('struct WidgetSyncAge')[0];
 assert.ok(vehicleView.includes('private static let freshWindow = WidgetRefreshPolicy.displayMaxAgeSeconds'));
@@ -89,16 +92,32 @@ for (const size of ['small', 'medium', 'large']) {
 for (const family of ['.accessoryCircular', '.accessoryInline', '.accessoryRectangular']) {
     assert.ok(layout.includes(family), `missing ${family} accessory`);
 }
+// A home refresh must be a real intent, independent of the name/time visibility switches.
+const widgetView = layout.split('struct ZeehoVehicleWidgetView: View {')[1];
+const refresh = widgetView.split('private var refreshButton: some View {')[1].split('\n    }')[0];
+assert.match(refresh, /^\s*if #available\(iOS 17\.0, \*\) \{\s*Button\(intent: ZeehoWidgetRefreshIntent\(\)\)/);
+assert.doesNotMatch(refresh, /\n        \} else|entry\.show(Name|Time)/);
+assert.match(refresh, /if family == \.systemSmall \{\s*Image\(systemName: "arrow.clockwise"\)/);
+assert.ok(refresh.includes('.accessibilityLabel(Text(WidgetStrings.refreshAction))'));
+assert.doesNotMatch(layout, /RefreshPill/);
 for (const size of ['Small', 'Medium', 'Large']) {
-    for (const styleName of ['line', 'digital', 'controls']) {
+    for (const styleName of ['line', 'digital', 'controls', 'garage']) {
         const view = `${styleName}${size}`;
-        const start = layout.indexOf(`private var ${view}: some View {`);
-        const end = layout.indexOf('\n    private var ', start + 1);
-        const body = layout.slice(start, end < 0 ? undefined : end);
+        const body = widgetView.split(`private var ${view}: some View {`)[1].split('\n    }')[0];
+        assert.equal(body.match(/^                refreshButton\b/gm)?.length, 1, `${view} needs one header refresh button`);
+        if (styleName === 'garage') continue;
         assert.ok(body.includes('styleName(font:'), `${view} ignores showName`);
         assert.ok(body.includes('styleUpdated'), `${view} ignores showTime`);
     }
 }
+const desktop = widgetView.split('var body: some View {')[1].split('private var accessoryContent:')[0];
+assert.match(desktop, /case \.systemSmall, \.systemMedium, \.systemLarge:\s*desktopContent/);
+assert.doesNotMatch(desktop, /lockPrivacy/);
+assert.match(desktop, /if presentation\.vehicle == nil \{\s*unavailable/);
+assert.match(widgetView.split('private var unavailable: some View {')[1].split('\n    }')[0], /refreshButton/);
+const accessory = widgetView.split('private var accessoryContent: some View {')[1].split('private var unavailable:')[0];
+assert.match(accessory, /if entry\.design\.lockPrivacy \|\| presentation\.vehicle == nil \{.*?WidgetStrings\.privacy.*?switch family/s);
+assert.doesNotMatch(accessory, /refreshButton|ZeehoWidgetRefreshIntent|default: small/);
 assert.match(layout, /private func styleName\(font: Font\).*?if entry\.showName/s);
 assert.match(layout, /private var styleUpdated: some View \{.*?if entry\.showTime/s);
 const inlineAccessory = layout.split('private var accessoryInline: some View {')[1].split('@available(iOS 16.0, *)')[0];

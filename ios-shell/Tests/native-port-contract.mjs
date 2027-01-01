@@ -197,13 +197,24 @@ has(source,'WidgetCredentialStore.permitsDelivery(owner: snapshot.owner, matchin
 has(source,'WidgetCredentialStore.permitsDelivery(owner: owner, matching: credential)');
 const cache=read('Shared/WidgetFetchCache.swift');has(cache,'func write(_ snapshot: SystemSnapshot) -> Bool');
 not(cache,'try? data.write');has(cache,'catch { return false }');
-// Both provider completion gates must validate even captured grace/deadline candidates.
-const snapshotGate=layout.split('WidgetCompletionGate<ZeehoVehicleEntry> { candidate in')[1].split('gate.scheduleFallback')[0];
-has(snapshotGate,'ZeehoWidgetReader.validatedForDelivery(candidate)');
-has(snapshotGate,'completion(entry)');
-const timelineGate=layout.split('WidgetCompletionGate<Timeline<ZeehoVehicleEntry>> { candidate in')[1].split('gate.scheduleFallback')[0];
-has(timelineGate,'candidate.entries.map { ZeehoWidgetReader.validatedForDelivery($0) }');
-has(timelineGate,'stale_authorization');has(timelineGate,'Timeline(entries: checked');
+// Hard deadlines must not depend on a container read. Validate before claiming the one-shot gate.
+const snapshotGate=layout.split('func getSnapshot(in context:')[1].split('func getTimeline(in context:')[0];
+ordered(snapshotGate,'completion(entry)','gate.scheduleFallback(seconds: 1) { [empty] in empty }','ZeehoWidgetReader.read','gate.finish(ZeehoWidgetReader.validatedForDelivery(entry))');
+const timelineGate=layout.split('func getTimeline(in context:')[1].split('private static let reloadGate')[0];
+ordered(timelineGate,'completion(timeline)','gate.scheduleFallback(seconds: 12) { [empty] in','Timeline(entries: [empty]','ZeehoWidgetReader.read','ZeehoWidgetReader.refreshConfiguration()', 'gate.scheduleFallback(seconds: WidgetRefreshPolicy.staleSnapshotGraceSeconds)', 'Self.timeline(entry: local', 'await WidgetDataSource.load', 'gate.finish(Self.timeline(entry: entry');
+const buildTimeline=layout.split('private static func timeline(entry candidate:')[1].split('enum ZeehoWidgetReader')[0];
+ordered(buildTimeline,'ZeehoWidgetReader.validatedForDelivery(candidate)','stale_authorization','Timeline(entries: [entry]','var entries = [entry]','snapshot: snapshot','authorizationProof: entry.authorizationProof');
+not(buildTimeline,'ZeehoWidgetReader.refreshConfiguration()');
+ordered(layout,'timers.append(item)','asyncAfter(deadline:');
+ordered(layout,'completion = nil','timers.removeAll()', 'pending.forEach { $0.cancel() }','callback?(value)');
+ordered(credential,'lock.lock(before:', 'LOCK_EX | LOCK_NB', 'attempt < 20', 'usleep(5_000)');
+ordered(credential,'let group = AppGroup.current()', 'return [named, group]', 'kSecAttrAccessGroup as String: group','for group in groups','SecItemCopyMatching','SecItemAdd');
+not(credential,'useSharedGroup: false');
+ordered(bridge,'try SystemSnapshotStore.write(snapshot', 'widgetCredentialUnavailable = !WidgetCredentialStore.save(credential)','widgetCredentialUnavailable && !WidgetCredentialStore.clear()', 'enabled = true', 'reloadWidget(snapshot, force: envelope.forceWidgetReload == true');
+for(const marker of ['soc != widgetSOC','range != widgetRange','WidgetDiagnostics.read(.timelineReady)','receipt.ownerID == id','receipt.build == build']) has(bridge,marker);
+for(const key of ['widgetTimelineAt','widgetTimelineOrigin','widgetTimelineReason','widgetCredentialUnavailable']){
+  has(bridge,'"'+key+'"');has(controller,'"'+key+'"');has(surfacePage,'state.'+key);
+}
 const deliveryReader=layout.split('static func validatedForDelivery(')[1].split('static func read(')[0];
 for(const m of ['SystemSnapshotStore.currentOwner()','owner == snapshot.owner','entry.origin == .live || entry.origin == .cache','WidgetCredentialStore.read()','credential?.ownerID == owner.ownerIdentifierString','SystemSnapshotStore.currentOwner()) == owner','snapshot: nil','stale_authorization'])has(deliveryReader,m);
 // Credential-only restart transaction preserves presentation and snapshot sharing.

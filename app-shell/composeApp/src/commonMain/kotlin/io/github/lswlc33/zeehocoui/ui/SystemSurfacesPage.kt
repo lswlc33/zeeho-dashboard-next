@@ -300,6 +300,8 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                 item {
                     BasicComponent(
                         title = stringResource(Res.string.widget_status_sharing),
+                        summary = if (state.widgetCredentialUnavailable && state.appGroupAvailable)
+                            stringResource(Res.string.widget_studio_snapshot_only) else null,
                         endActions = { SurfaceTrailingText(sharingStatusText, error = !state.appGroupAvailable) },
                     )
                 }
@@ -339,6 +341,39 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                     BasicComponent(
                         title = stringResource(Res.string.widget_studio_source_sync),
                         endActions = { SurfaceTrailingText(sourceSyncText) },
+                    )
+                }
+                item {
+                    val reportedAt = state.widgetTimelineAt
+                    val source = when (state.widgetTimelineOrigin) {
+                        "live" -> Res.string.widget_studio_timeline_live
+                        "cache" -> Res.string.widget_studio_timeline_cache
+                        "snapshot" -> Res.string.widget_studio_source_sync
+                        else -> Res.string.widget_studio_timeline_empty
+                    }
+                    val reason = when (state.widgetTimelineReason) {
+                        "" -> null
+                        "timeout" -> Res.string.widget_studio_timeline_timeout
+                        "credential" -> Res.string.widget_studio_timeline_credential
+                        "changed" -> Res.string.widget_studio_timeline_changed
+                        "network" -> Res.string.widget_studio_timeline_network
+                        "login" -> Res.string.widget_studio_timeline_login
+                        "throttled" -> Res.string.widget_studio_timeline_throttled
+                        "invalid" -> Res.string.widget_studio_timeline_invalid
+                        "storage" -> Res.string.widget_studio_timeline_storage
+                        "server" -> Res.string.widget_studio_timeline_server
+                        else -> Res.string.widget_studio_timeline_failed
+                    }
+                    BasicComponent(
+                        title = stringResource(Res.string.widget_studio_timeline),
+                        summary = when {
+                            reportedAt == null -> stringResource(Res.string.widget_studio_timeline_missing)
+                            reason == null -> stringResource(source)
+                            else -> stringResource(Res.string.widget_studio_timeline_detail, stringResource(source), stringResource(reason))
+                        },
+                        endActions = {
+                            if (reportedAt != null) SurfaceTrailingText(formatHomeLocalDateTime(reportedAt, "MM-dd HH:mm:ss"))
+                        },
                     )
                 }
                 item {

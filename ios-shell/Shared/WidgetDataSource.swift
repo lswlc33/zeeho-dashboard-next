@@ -41,83 +41,118 @@ public enum WidgetDataSource {
     /// 否则 getTimeline 醒来时缓存还年轻，直接命中旧值、整轮都不联网，
     /// 刷新节奏调得再短也读不到新数据。
     public static let fetchCacheSeconds: TimeInterval = 5 * 60
-    /// 失败回退与图库预览（loadLocal）沿用 30 分钟口径：
-    /// 接口失败时宁可展示 30 分钟内的旧缓存，也不显示占位。
-    public static let cacheMaxAgeSeconds = SystemSnapshotFreshness.widgetStatsMaxAgeSeconds
+    /// 仅失败回退与图库预览沿用桌面 45 分钟窗口，不能据此跳过 5 分钟后的联网。
+    public static let cacheMaxAgeSeconds: TimeInterval = 45 * 60
+
+    // 进程内只共享实际联网及其一次提交。强刷不读热缓存；充电探测使用独立的取消链。
+    private static let refreshes = Refreshes()
+    private actor Refreshes {
+        private struct Key: Hashable, Sendable {
+            let owner: SystemSnapshotOwner
+            let proof: String
+        }
+        private struct Flight {
+            let task: Task<Void, Never>
+            var waiters: [UUID: CheckedContinuation<WidgetDataSourceResult?, Never>]
+        }
+        private var flights: [Key: Flight] = [:]
+
+        func join(owner: SystemSnapshotOwner, credential: WidgetCredential, proof: String,
+                  at date: Date) async -> WidgetDataSourceResult? {
+            let key = Key(owner: owner, proof: proof)
+            let id = UUID()
+            return await withTaskCancellationHandler(operation: {
+                await withCheckedContinuation { (continuation: CheckedContinuation<WidgetDataSourceResult?, Never>) in
+                    guard !Task.isCancelled else { continuation.resume(returning: nil); return }
+                    if self.flights[key] != nil {
+                        self.flights[key]?.waiters[id] = continuation
+                        return
+                    }
+                    let task = Task<Void, Never> {
+                        let result = await WidgetDataSource.refresh(owner, credential: credential, at: date, coreOnly: false)
+                        // 最后一位等待者离开后可能已有同 key 新请求，取消的旧任务不得摘走它。
+                        guard !Task.isCancelled, let flight = self.flights.removeValue(forKey: key) else { return }
+                        for waiter in flight.waiters.values { waiter.resume(returning: result) }
+                    }
+                    self.flights[key] = Flight(task: task, waiters: [id: continuation])
+                }
+            }, onCancel: { Task { await self.cancel(key, id: id) } })
+        }
+
+        private func cancel(_ key: Key, id: UUID) {
+            guard let waiter = self.flights[key]?.waiters.removeValue(forKey: id) else { return }
+            if self.flights[key]?.waiters.isEmpty == true { self.flights.removeValue(forKey: key)?.task.cancel() }
+            waiter.resume(returning: nil)
+        }
+    }
 
     /// 取一次数据。`force` 为 true 时（刷新按钮）跳过缓存直接打接口。
     public static func load(at date: Date = Date(), force: Bool = false,
                             coreOnly: Bool = false) async -> WidgetDataSourceResult {
-        // **必须核对 active owner**：凭据是「某账号某车」的，而 active-owner.json 才是
-        // 「主页当前车辆」。两者不一致（换了账号/换了车、宿主还没重写凭据）时
-        // 绝不能用旧凭据继续拉——那正是报告点名的「残留 vehicleID 显示别的车」。
-        let activeOwner = try? SystemSnapshotStore.currentOwner()
-        let activeOwnerID = activeOwner?.ownerIdentifierString
-        // 不用 `flatMap`：闭包里 `return nil` 与返回 `WidgetCredential` 混在一起时
-        // 泛型参数推不出来（CI 实测 "generic parameter 'U' could not be inferred"）。
-        let stored = WidgetCredentialStore.read(at: date)
-        let credential: WidgetCredential? = {
-            guard let stored = stored, let activeOwnerID = activeOwnerID,
-                  stored.ownerID == activeOwnerID else { return nil }
-            return stored
-        }()
-        var liveReason = "no_credential"
-        if let credential = credential {
-            if !force, let cached = WidgetFetchCache.read(ownerID: credential.ownerID, at: date,
-                                                          maxAgeSeconds: fetchCacheSeconds) {
-                // 车辆切换可能与文件读取并发；命中缓存后也必须复核完整身份，
-                // 与网络返回和 loadLocal 的分支保持同一条 fail-closed 规则。
-                guard let currentOwner = try? SystemSnapshotStore.currentOwner(),
-                      currentOwner == activeOwner,
-                      currentOwner.ownerIdentifierString == credential.ownerID,
-                      WidgetCredentialStore.read(at: date) == credential else {
-                    return currentSnapshot(at: date, reason: "stale_credential")
-                }
-                return preferredLocal(cached, owner: currentOwner, credential: credential,
-                                      at: date, reason: "")
-            }
-            guard !Task.isCancelled else { return currentSnapshot(at: date, reason: "cancelled") }
-            let result = await WidgetVehicleClient.fetch(credential, at: date, coreOnly: coreOnly)
-            let completedAt = Date()
-            // success / failure 都会继续读写数据，必须在分流前复核完整授权。
-            // 只比 owner 会漏掉同车换 token、换密钥和撤权；Equatable 也包含 updatedAt。
-            guard let currentOwner = try? SystemSnapshotStore.currentOwner(),
-                  currentOwner == activeOwner,
-                  currentOwner.ownerIdentifierString == credential.ownerID,
-                  WidgetCredentialStore.read(at: completedAt) == credential else {
-                return currentSnapshot(at: completedAt, reason: "stale_credential")
-            }
-            switch result {
-            case .success(let vehicle):
-                // 车名、充电态或账号统计不等于核心测量成功，空 live 不能盖掉好缓存。
-                if !vehicle.hasCoreMeasurements {
-                    liveReason = "no_data"
-                } else if let snapshot = makeSnapshot(vehicle, credential: credential, owner: currentOwner,
-                                                      at: completedAt) {
-                    guard !Task.isCancelled,
-                          WidgetCredentialStore.commitRefresh(snapshot, matching: credential, vehicle: vehicle) else {
-                        return currentSnapshot(at: completedAt, reason: "refresh_commit_rejected")
-                    }
-                    guard WidgetCredentialStore.permitsDelivery(owner: snapshot.owner, matching: credential) else {
-                        return currentSnapshot(at: Date(), reason: "stale_credential")
-                    }
-                    return WidgetDataSourceResult(snapshot: snapshot, origin: .live, reason: "",
-                                                  authorizationProof: credential.deliveryProof)
-                } else {
-                    liveReason = "snapshot_invalid"
-                }
-            case .failure(let error):
-                liveReason = error.code
-            }
-            // 只有 await 后授权仍完整匹配，才允许失败/空结果回退到该凭据的缓存。
-            if let cached = WidgetFetchCache.read(ownerID: credential.ownerID, at: completedAt,
-                                                  maxAgeSeconds: cacheMaxAgeSeconds) {
-                return preferredLocal(cached, owner: currentOwner, credential: credential,
-                                      at: completedAt, reason: liveReason)
-            }
-            return currentSnapshot(at: completedAt, reason: liveReason)
+        guard !Task.isCancelled else { return currentSnapshot(at: date, reason: "cancelled") }
+        guard let activeOwner = try? SystemSnapshotStore.currentOwner(),
+              let credential = WidgetCredentialStore.read(at: date),
+              credential.ownerID == activeOwner.ownerIdentifierString else {
+            return currentSnapshot(at: date, reason: "no_credential")
         }
-        return currentSnapshot(at: date, reason: liveReason)
+        if coreOnly { return await refresh(activeOwner, credential: credential, at: date, coreOnly: true) }
+        if !force, let cached = WidgetFetchCache.read(ownerID: credential.ownerID, at: date,
+                                                      maxAgeSeconds: fetchCacheSeconds) {
+            return preferredLocal(cached, owner: activeOwner, credential: credential, at: date, reason: "")
+        }
+        guard let proof = credential.deliveryProof else { return currentSnapshot(at: date, reason: "stale_credential") }
+        guard let result = await refreshes.join(owner: activeOwner, credential: credential, proof: proof, at: date),
+              !Task.isCancelled else { return currentSnapshot(at: Date(), reason: "cancelled") }
+        return result
+    }
+
+    private static func refresh(_ activeOwner: SystemSnapshotOwner, credential: WidgetCredential,
+                                at date: Date, coreOnly: Bool) async -> WidgetDataSourceResult {
+        let settings: SystemWidgetSettings? = coreOnly ? nil : (try? SystemSnapshotStore.widgetSettings(expectedOwner: activeOwner))
+        guard !Task.isCancelled, WidgetCredentialStore.permitsDelivery(owner: activeOwner, matching: credential) else {
+            return currentSnapshot(at: Date(), reason: "stale_credential")
+        }
+        let result = await WidgetVehicleClient.fetch(credential, at: date, coreOnly: coreOnly, settings: settings)
+        guard !Task.isCancelled else { return currentSnapshot(at: Date(), reason: "cancelled") }
+        let liveReason: String
+        let completedAt = Date()
+        // success / failure 都会继续读写数据，必须在分流前复核完整授权。
+        // 只比 owner 会漏掉同车换 token、换密钥和撤权；Equatable 也包含 updatedAt。
+        guard let currentOwner = try? SystemSnapshotStore.currentOwner(),
+              currentOwner == activeOwner,
+              currentOwner.ownerIdentifierString == credential.ownerID,
+              WidgetCredentialStore.read(at: completedAt) == credential else {
+            return currentSnapshot(at: completedAt, reason: "stale_credential")
+        }
+        switch result {
+        case .success(let vehicle):
+            // 车名、充电态或账号统计不等于核心测量成功，空 live 不能盖掉好缓存。
+            if !vehicle.hasCoreMeasurements {
+                liveReason = "no_data"
+            } else if let snapshot = makeSnapshot(vehicle, credential: credential, owner: currentOwner,
+                                                  at: completedAt) {
+                guard !Task.isCancelled,
+                      WidgetCredentialStore.commitRefresh(snapshot, matching: credential, vehicle: vehicle) else {
+                    return currentSnapshot(at: completedAt, reason: "refresh_commit_rejected")
+                }
+                guard WidgetCredentialStore.permitsDelivery(owner: snapshot.owner, matching: credential) else {
+                    return currentSnapshot(at: Date(), reason: "stale_credential")
+                }
+                return WidgetDataSourceResult(snapshot: snapshot, origin: .live, reason: "",
+                                              authorizationProof: credential.deliveryProof)
+            } else {
+                liveReason = "snapshot_invalid"
+            }
+        case .failure(let error):
+            liveReason = error.code
+        }
+        // 只有 await 后授权仍完整匹配，才允许失败/空结果回退到该凭据的缓存。
+        if let cached = WidgetFetchCache.read(ownerID: credential.ownerID, at: completedAt,
+                                              maxAgeSeconds: cacheMaxAgeSeconds) {
+            return preferredLocal(cached, owner: currentOwner, credential: credential,
+                                  at: completedAt, reason: liveReason)
+        }
+        return currentSnapshot(at: completedAt, reason: liveReason)
     }
 
     /// 图库预览和时间线超时只读本地；不能再次 await 联网而失去兜底意义。

@@ -64,11 +64,15 @@ python tools/ios-app-icons.py --generate                          # 需要 Pillo
 ```bash
 node test/coui-ios-source-contract.mjs
 node ios-shell/Tests/native-port-contract.mjs
+node ios-shell/Tests/widget-layout-contract.mjs
+node ios-shell/Tests/widget-fetch-contract.mjs
 node ios-shell/Tests/broadcast-upload-contract.mjs
 bash -n ios-shell/scripts/build-ios.sh ios-shell/scripts/embed-framework.sh tools/ci-build-ios.sh
 ```
 
 这些只检查源码、资源引用与合成并发模型，**不能证明 Kotlin/Native 或 Swift 编译成功**。framework 链接、Mach-O、扩展 metadata、Compose 资源要真机编译；签名、安装、Keychain、WidgetKit、CarPlay 与真实账号/车辆要分别验收。
+
+小组件真机验收：使用实际重签包，分别检查首次添加、同车冷启动、刷新并同步、切换车辆与撤权、弱网回退。iOS 17 起验证桌面各尺寸刷新按钮，锁屏隐私开启时桌面应仍有读数。对照工作室的「主应用快照」与「扩展时间线」来源、时间及失败提示，另看实际桌面；扩展回执不代表系统已经重绘。5 分钟是取数缓存窗口，45 分钟是桌面读数上限，并非系统定时保证。
 
 Apple 原生存储回归（Apple Silicon Mac + arm64 模拟器）：
 

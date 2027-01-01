@@ -167,20 +167,20 @@ public enum WidgetFetchError: Error, Equatable, Sendable {
 
 /// 扩展进程里的取数器。
 ///
-/// 充电探测只取车况和电池；常规组件另取骑行、胎压和账号统计。
+/// 主页和电池并发，附加统计只取当前布局需要的项目。
 public enum WidgetVehicleClient {
-    /// 单次请求超时。扩展被系统唤起的时间预算很紧，宁可失败退回快照。
-    private static let requestTimeout: TimeInterval = 10
-    private static let resourceTimeout: TimeInterval = 18
+    private typealias JSONReply = Result<[String: Any], WidgetFetchError>
+    private static let coreTimeout: TimeInterval = 5
+    private static let statisticsBudget: TimeInterval = 1.5
 
-    /// 取一次车况。任何一项失败都不影响已拿到的其它项：
-    /// 第一波失败才整体失败（没有车况快照就没有意义的「部分成功」）。
-    public static func fetch(_ credential: WidgetCredential, at date: Date = Date(), coreOnly: Bool = false) async -> Result<WidgetFetchedVehicle, WidgetFetchError> {
+    public static func fetch(_ credential: WidgetCredential, at date: Date = Date(), coreOnly: Bool = false,
+                             settings: SystemWidgetSettings? = nil) async -> Result<WidgetFetchedVehicle, WidgetFetchError> {
         guard credential.isUsable(at: date) else { return .failure(.noCredential) }
         let session = makeSession()
         defer { session.finishTasksAndInvalidate() }
 
-        // 第一波：车况主接口。
+        async let batteryTask = getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/batteryInfo/\(credential.vin)",
+                                        query: [], credential: credential)
         let homeResult = await getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/vehicleHomePageV2/\(credential.vin)",
                                        query: [], credential: credential)
         let home: [String: Any]
@@ -192,22 +192,9 @@ public enum WidgetVehicleClient {
         }
         let homeAt = nowMs()
 
-        // 第二波：电池 / 骑行 / 胎压并发。任何一个失败都只留空该组字段。
-        async let batteryTask = getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/batteryInfo/\(credential.vin)",
-                                        query: [], credential: credential)
-        async let rideTask = coreOnly ? nil : getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/homeRideInfo",
-                                     query: [("vinNo", credential.vin)], credential: credential)
-        async let tireTask = coreOnly ? nil : getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/app/vehicle/tire/monitoring",
-                                     query: [("sensorType", tireSensorType(home)), ("vinNo", credential.vin)],
-                                     credential: credential)
-        // 积分与未读要先用 token-only 的 myLikeInfo 拿内部 uid，拿不到就整组跳过。
-        async let accountTask = coreOnly ? nil : fetchAccountStats(session: session, credential: credential)
-        let (batteryResult, rideResult, tireResult, account) = await (batteryTask, rideTask, tireTask, accountTask)
-        let statsAt = nowMs()
-
+        let batteryResult = await batteryTask
         let battery = value(batteryResult).flatMap { $0["data"] as? [String: Any] }
-        let ride = rideResult.flatMap { value($0) }.flatMap { $0["data"] as? [String: Any] }
-        let tires = tireResult.flatMap { value($0) }.flatMap { $0["data"] as? [String: Any] }
+        guard !Task.isCancelled else { return .failure(.network) }
 
         var out = WidgetFetchedVehicle(sampledAt: homeAt, coreOnly: coreOnly)
         // ---- 车况（vehicleHomePageV2）----
@@ -226,8 +213,8 @@ public enum WidgetVehicleClient {
         // 坐垫三态：字段缺失是「未知」而不是「未锁」，与 model.js 的 seatLock 一致。
         out.seatState = home["seatLockState"] == nil ? nil : state(home["seatLockState"])
         out.online = state(home["onlineStatus"])
-        out.totalMileKm = nonNegative(number(home["totalRideMile"]))
-        out.rangeKm = nonNegative(number(home["hmiRidableMile"]))
+        out.totalMileKm = measurement(home["totalRideMile"], range: 0...2_000_000)
+        out.rangeKm = measurement(home["hmiRidableMile"], range: 0...2_000)
         // 充电进度需要厂商确认的会话时间语义；iOS 只做零散采样，未知时保持 nil。
         // ---- 电池（batteryInfo）----
         if let battery = battery {
@@ -239,21 +226,38 @@ public enum WidgetVehicleClient {
             out.current = measurement(value("current"), range: -500...500)
             out.power = measurement(value("power"), range: -30_000...30_000)
             // 电池接口的 bmssoc / chargeState 比车况更新，有就覆盖（网页侧同样优先）。
-            if let soc = percent(number(value("bmssoc")) ?? number(value("soc"))) { out.socPercent = soc }
+            if let soc = percent(number(value("bmssoc"))) ?? percent(number(value("soc"))) { out.socPercent = soc }
             if let code = chargeKeys.lazy.compactMap({ chargeCode(value($0)) }).first {
                 out.chargeStateCode = code
                 out.charging = code == 1
             }
         }
+        // 所有附加请求（含串行 uid 探测）共用一个截止点，不为下一项重新计时。
+        let fields: Set<WidgetStatField> = coreOnly ? [] : requestedFields(settings, charging: out.charging == true)
+        let deadline = ProcessInfo.processInfo.systemUptime + statisticsBudget
+        let rideNeeded = !fields.isDisjoint(with: [.today, .last, .duration])
+        let tiresNeeded = !fields.isDisjoint(with: [.tireFront, .tireRear, .tirePair, .tireTempFront, .tireTempRear])
+        async let rideTask: JSONReply? = rideNeeded ? getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/homeRideInfo",
+            query: [("vinNo", credential.vin)], credential: credential, deadline: deadline) : nil
+        async let tireTask: JSONReply? = tiresNeeded ? getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/app/vehicle/tire/monitoring",
+            query: [("sensorType", tireSensorType(home)), ("vinNo", credential.vin)],
+            credential: credential, deadline: deadline) : nil
+        async let accountTask: (integral: Double?, unread: Int?)? = coreOnly ? nil : fetchAccountStats(
+            session: session, credential: credential, fields: fields, deadline: deadline)
+        let (rideResult, tireResult, account) = await (rideTask, tireTask, accountTask)
+        let statsAt = nowMs()
+        let ride = rideResult.flatMap { value($0) }.flatMap { $0["data"] as? [String: Any] }
+        let tires = tireResult.flatMap { value($0) }.flatMap { $0["data"] as? [String: Any] }
+
         // ---- 骑行（homeRideInfo）----
         if let ride = ride {
             // 并发取数跨午夜时无法确认当日里程归属，不能用整批完成时间给昨日值续期。
             if SystemSnapshotFreshness.rideCalendar.isDate(Date(timeIntervalSince1970: Double(homeAt) / 1000),
                 inSameDayAs: Date(timeIntervalSince1970: Double(statsAt) / 1000)) {
-                out.todayMileKm = nonNegative(number(ride["rideMileageDay"]))
+                out.todayMileKm = measurement(ride["rideMileageDay"], range: 0...10_000)
             }
-            out.lastMileKm = nonNegative(number(ride["lastRideMileage"]))
-            out.lastRideMinutes = nonNegative(number(ride["lastRidingTimeUnitMinute"]))
+            out.lastMileKm = measurement(ride["lastRideMileage"], range: 0...10_000)
+            out.lastRideMinutes = measurement(ride["lastRidingTimeUnitMinute"], range: 0...10_000)
         }
         // ---- 胎压（tire/monitoring）----
         if let tires = tires, let rows = tires["realTimeData"] as? [[String: Any]] {
@@ -274,7 +278,7 @@ public enum WidgetVehicleClient {
         // ---- 账号统计（积分 / 未读）----
         // 只有 uid 拿到才可能成功；拿不到就是整组缺测（展示层显示「—」，不猜 0）。
         if let account = account {
-            out.integral = nonNegative(account.integral)
+            out.integral = account.integral
             out.unread = account.unread
         }
         // 统计时间只在真的拿到至少一个统计字段时才写；否则保持 nil（缺测合法）。
@@ -282,7 +286,25 @@ public enum WidgetVehicleClient {
         return .success(out)
     }
 
-    // MARK: - 内部
+    // 中、大号共用同一份缓存。与 ZeehoVehicleEntry.statFields 一致，短列表依次补齐默认槽。
+    private static func requestedFields(_ settings: SystemWidgetSettings?, charging: Bool) -> Set<WidgetStatField> {
+        guard let settings, !settings.statsHidden else { return [] }
+        var fields = Set<WidgetStatField>()
+        func include(_ daily: [WidgetStatField], _ plugged: [WidgetStatField], defaults: [WidgetStatField]) {
+            var selected = charging && !plugged.isEmpty ? plugged : daily
+            for field in defaults where selected.count < defaults.count && !selected.contains(field) {
+                selected.append(field)
+            }
+            fields.formUnion(selected)
+        }
+        if settings.design.mediumStyle == "garage" {
+            include(settings.mediumStats, settings.mediumChargingStats, defaults: WidgetStatField.defaultMedium)
+        }
+        if settings.design.largeStyle == "garage" {
+            include(settings.stats, settings.chargingStats, defaults: WidgetStatField.defaultLarge)
+        }
+        return fields
+    }
 
     /// 账号级统计：先用 token-only 的 myLikeInfo 探测内部 uid，再并发取积分与未读。
     ///
@@ -290,37 +312,40 @@ public enum WidgetVehicleClient {
     /// （网页侧同样走 `myLikeInfo → data.ps0004_01_004_VO.id`，见 endpoints.js）。
     /// 任何一步失败都返回 nil —— 小组件宁可少两格数据，也不能拿错的 uid 去查别人的账号。
     private static func fetchAccountStats(session: URLSession,
-                                          credential: WidgetCredential) async -> (integral: Double?, unread: Int?)? {
+                                          credential: WidgetCredential, fields: Set<WidgetStatField>,
+                                          deadline: TimeInterval) async -> (integral: Double?, unread: Int?)? {
+        guard fields.contains(.integral) || fields.contains(.unread) else { return nil }
         // 备用顺序与网页一致：myLikeInfo → myfavoriteInfo → myActivityInfo。
         let probes = ["/v1.0/mine/cfmotoservermine/mine/myLikeInfo",
                       "/v1.0/mine/cfmotoservermine/mine/myfavoriteInfo",
                       "/v1.0/mine/cfmotoservermine/mine/myActivityInfo"]
         var uid: String?
         for path in probes {
+            guard !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
             guard case .success(let object) = await getJSON(session: session, path: path, query: [],
-                                                            credential: credential),
+                                                            credential: credential, deadline: deadline),
                   let data = object["data"] as? [String: Any] else { continue }
             uid = accountID(in: data)
             if uid != nil { break }
         }
         guard let uid = uid else { return nil }
 
-        async let integralTask = getJSON(session: session,
+        async let integralTask: JSONReply? = fields.contains(.integral) ? getJSON(session: session,
                                          path: "/v1.0/mine/cfmotoservermine/integral/totalIntegral",
-                                         query: [("userId", uid)], credential: credential)
-        async let messageTask = getJSON(session: session,
+                                         query: [("userId", uid)], credential: credential, deadline: deadline) : nil
+        async let messageTask: JSONReply? = fields.contains(.unread) ? getJSON(session: session,
                                         path: "/v1.0/mine/cfmotoservermine/app/Message/list_v2",
                                         query: [("messageKind", "3"), ("page", "1"), ("pageSize", "1"),
-                                                ("userId", uid)], credential: credential)
+                                                ("userId", uid)], credential: credential, deadline: deadline) : nil
         let (integralResult, messageResult) = await (integralTask, messageTask)
-        let integral = value(integralResult).flatMap { $0["data"] as? [String: Any] }
-        let messages = value(messageResult).flatMap { $0["data"] as? [String: Any] }
+        let integral = integralResult.flatMap { value($0) }.flatMap { $0["data"] as? [String: Any] }
+        let messages = messageResult.flatMap { value($0) }.flatMap { $0["data"] as? [String: Any] }
         // 未读取的是**总数** `noRead`，不是列表项里的 `unread`（那个是「1=已读」的反义字段）。
         let unread = messages.flatMap { number($0["noRead"]) }.flatMap { value -> Int? in
-            guard value >= 0, value < Double(Int.max), value.rounded(.towardZero) == value else { return nil }
+            guard (0.0...100_000.0).contains(value), value.rounded(.towardZero) == value else { return nil }
             return Int(value)
         }
-        let total = integral.flatMap { number($0["integralTotal"]) }
+        let total = integral.flatMap { measurement($0["integralTotal"], range: 0...100_000_000) }
         if total == nil && unread == nil { return nil }
         return (total, unread)
     }
@@ -357,8 +382,8 @@ public enum WidgetVehicleClient {
 
     private static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = requestTimeout
-        config.timeoutIntervalForResource = resourceTimeout
+        config.timeoutIntervalForRequest = coreTimeout
+        config.timeoutIntervalForResource = coreTimeout
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.httpShouldSetCookies = false
@@ -368,7 +393,8 @@ public enum WidgetVehicleClient {
 
     /// 一次带签名的 GET。返回 `[String: Any]` 顶层对象（不解析 data，交给调用方）。
     private static func getJSON(session: URLSession, path: String, query: [(String, String)],
-                                credential: WidgetCredential) async -> Result<[String: Any], WidgetFetchError> {
+                                credential: WidgetCredential, deadline: TimeInterval? = nil) async -> JSONReply {
+        guard !Task.isCancelled else { return .failure(.network) }
         let timestamp = nowMs()
         let param = WidgetSigning.param(appID: credential.appID,
                                         nonce: WidgetSigning.nonce(), timestamp: timestamp)
@@ -386,21 +412,37 @@ public enum WidgetVehicleClient {
         request.setValue(param, forHTTPHeaderField: "cfmoto-x-param")
         request.setValue(sign, forHTTPHeaderField: "cfmoto-x-sign")
         request.setValue("0", forHTTPHeaderField: "cfmoto-x-sign-type")
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return .failure(.decode) }
-            switch http.statusCode {
-            case 200...299: break
-            case 401: return .failure(.unauthorized)
-            case 429: return .failure(.throttled)
-            default: return .failure(.server(http.statusCode))
+        let reply: Result<Data, WidgetFetchError> = await withTaskGroup(of: Result<Data, WidgetFetchError>.self) { group in
+            group.addTask { [request] in
+                guard !Task.isCancelled, deadline.map({ ProcessInfo.processInfo.systemUptime < $0 }) ?? true else {
+                    return .failure(.network)
+                }
+                do {
+                    let (data, response) = try await session.data(for: request)
+                    guard let http = response as? HTTPURLResponse else { return .failure(.decode) }
+                    switch http.statusCode {
+                    case 200...299: return .success(data)
+                    case 401: return .failure(.unauthorized)
+                    case 429: return .failure(.throttled)
+                    default: return .failure(.server(http.statusCode))
+                    }
+                } catch { return .failure(.network) }
             }
+            if let deadline {
+                group.addTask {
+                    let remaining = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+                    try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                    return .failure(.network)
+                }
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? .failure(.network)
+        }
+        return reply.flatMap { data in
             guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 return .failure(.decode)
             }
             return .success(object)
-        } catch {
-            return .failure(.network)
         }
     }
 
@@ -461,11 +503,6 @@ public enum WidgetVehicleClient {
               !clean.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
               !clean.contains("@"), !clean.contains("://") else { return nil }
         return clean
-    }
-
-    private static func nonNegative(_ value: Double?) -> Double? {
-        guard let value = value, value >= 0 else { return nil }
-        return value
     }
 
     /// 直接测量白名单：越界、非有限或缺失都保持未知。
