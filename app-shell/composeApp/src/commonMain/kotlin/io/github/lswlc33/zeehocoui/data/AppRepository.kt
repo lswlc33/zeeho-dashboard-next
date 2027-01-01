@@ -13,6 +13,26 @@ import kotlinx.serialization.json.*
 internal const val PROFILE_SOCIAL_PAGE_SIZE = 20
 private const val CORE_GARAGE_COALESCE_MS = 200L
 
+/** Vehicle feed codes: idle, charging, full. Never infer idle from an unrecognised label. */
+internal fun vehicleChargeState(obj: JsonObject?): Int? {
+    if (obj == null) return null
+    for (key in listOf("charging", "chargeState", "chargeStatus", "chargingStatus", "chargeCode",
+        "chargeStateStr", "chargeText", "chargeStatusText", "chargeStateDesc")) {
+        val value = (obj[key] as? JsonPrimitive)?.contentOrNull?.trim() ?: continue
+        when (value.lowercase()) {
+            "false", "not charging", "未充电", "未在充电" -> return 0
+            "true", "charging", "充电", "充电中", "正在充电" -> return 1
+            "full", "charged", "fully charged", "充满", "已充满", "充电完成" -> return 2
+        }
+        when (value.toDoubleOrNull()) {
+            0.0 -> return 0
+            1.0 -> return 1
+            2.0 -> return 2
+        }
+    }
+    return null
+}
+
 internal fun profileSocialResponseKey(state: AppState, kind: String, page: Int): String =
     "profile:social:${state.accountEpoch}:${state.vehicleEpoch}:$kind:$page"
 
@@ -70,6 +90,8 @@ public class AppRepository(
 ) {
     private val mutex = Mutex()
     private val authentication = Mutex()
+    private val backgroundPoll = Mutex()
+    private val foregroundPolls = MutableStateFlow(0)
     private val mutableState = MutableStateFlow(AppState())
     public val state: StateFlow<AppState> = mutableState.asStateFlow()
     private var initialized = false
@@ -984,12 +1006,76 @@ public class AppRepository(
         }
     }
 
+    /** iOS lock-screen sampling only publishes live observations. Its ledger and surfaces observe StateFlow. */
+    public suspend fun refreshBackground(): Long {
+        currentCoroutineContext().ensureActive()
+        val (frame, serial) = mutex.withLock {
+            val s = state.value
+            if (s.busy || s.vehicleListRefreshing || controlPending || authentication.isLocked || foregroundPolls.value > 0)
+                fail("BACKGROUND_BUSY")
+            val capture = frameLocked()
+            if (capture.account == null) fail("NO_ACCOUNT")
+            val vehicle = capture.vehicle ?: fail("NO_VEHICLE")
+            val owner = capture.owner ?: fail("VEHICLE_OWNER_MISSING")
+            if (vehicle.retained || vehicle.stale || owner.id !in verifiedRoutes) fail("VEHICLE_VERIFICATION_REQUIRED")
+            if (!backgroundPoll.tryLock()) fail("BACKGROUND_BUSY")
+            capture to refreshSequence
+        }
+        try {
+            val owner = frame.owner!!
+            fun guard() {
+                requireCurrent(frame)
+                if (serial != refreshSequence) fail("STALE_RESULT")
+                if (owner.id !in verifiedRoutes) fail("AUTH_EXPIRED")
+            }
+            val started = platform.nowMillis()
+            val replies = coroutineScope {
+                listOf("vehicle_home", "battery_info").map { id -> async {
+                    id to request(id, owner.token, frame, guard = ::guard)
+                } }.awaitAll().toMap()
+            }
+            return mutex.withLock {
+                currentCoroutineContext().ensureActive()
+                guard()
+                val before = state.value
+                if (before.busy || before.vehicleListRefreshing || controlPending || authentication.isLocked)
+                    fail("BACKGROUND_BUSY")
+                val latest = platform.nowMillis() + 30_000L
+                val accepted = replies.filter { (id, reply) ->
+                    if (!reply.live || reply.receivedAt !in started..latest || reply.requestAt > reply.receivedAt ||
+                        !freshObservation(reply, before.responses[id])) return@filter false
+                    val data = reply.data as? JsonObject ?: return@filter false
+                    val cell = (data["batteryInfoList"] as? JsonArray)?.firstOrNull() as? JsonObject
+                    listOfNotNull(data, cell).any { source ->
+                        vehicleChargeState(source) != null ||
+                            source.number("bmssoc", "soc", "SOC")?.let { it in 0.0..100.0 } == true ||
+                            source.number("voltage", "bmsVoltage", "batteryVoltage")?.let { it in 1.0..200.0 } == true ||
+                            source.number("current")?.let { it in -500.0..500.0 } == true ||
+                            source.number("power")?.let { it in -30_000.0..30_000.0 } == true ||
+                            source.number("totalRideMile", "totalMileage", "mileage")?.let { it >= 0 } == true
+                    }
+                }
+                val sampledAt = accepted.values.maxOfOrNull { it.receivedAt } ?: fail("READ_FAILED")
+                val responses = before.responses + accepted
+                val at = maxOf(before.updatedAt, sampledAt)
+                mutableState.value = before.copy(responses = responses, updatedAt = at, status = status(
+                    responses["vehicle_home"]?.takeIf { it.live }?.obj(),
+                    responses["battery_info"]?.takeIf { it.live }?.obj(), at))
+                sampledAt
+            }
+        } finally {
+            backgroundPoll.unlock()
+        }
+    }
+
     /** Foreground status polling never reloads the garage or replaces successful unrelated responses. */
     public suspend fun refreshForeground() {
         ensureLoaded()
         val (frame, serial) = mutex.withLock {
             val capture = frameLocked()
-            if (state.value.busy || state.value.vehicleListRefreshing || capture.vehicle == null || capture.owner?.id !in verifiedRoutes) return
+            if (backgroundPoll.isLocked || state.value.busy || state.value.vehicleListRefreshing ||
+                capture.vehicle == null || capture.owner?.id !in verifiedRoutes) return
+            foregroundPolls.update { it + 1 }
             capture to refreshSequence
         }
         fun guard() { requireCurrent(frame); if (serial != refreshSequence) fail("STALE_RESULT") }
@@ -1021,6 +1107,7 @@ public class AppRepository(
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Failed background reads retain the last accepted values without UI state changes. */ }
+        finally { foregroundPolls.update { it - 1 } }
     }
 
     /** Profile reads publish independently and never borrow another month or identity's responses. */

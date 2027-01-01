@@ -171,7 +171,6 @@ struct ZeehoVehicleProvider: TimelineProvider {
         let start = ProcessInfo.processInfo.systemUptime
         let requestID = UUID().uuidString
         let family = String(describing: context.family)
-        let refreshConfiguration = ZeehoWidgetReader.refreshConfiguration()
         var empty = ZeehoVehicleEntry(date: now, snapshot: nil, requiresRefresh: false)
         empty.requestID = requestID
         empty.diagnosticReason = "timeline_deadline"
@@ -202,33 +201,29 @@ struct ZeehoVehicleProvider: TimelineProvider {
             local.requestID = requestID
             WidgetDiagnostics.record(.localReadFinished, snapshot: local.snapshot, origin: local.origin.rawValue,
                 reason: local.diagnosticReason, requestID: requestID, family: family, elapsedMs: Self.elapsed(start))
+            // 先读本地，再决定是否联网。手动刷新与后台探测直接走 force，不经过这个分支。
+            guard ZeehoWidgetReader.refreshConfiguration().enabled else {
+                gate.finish(Self.timeline(entry: local, now: Date()))
+                return
+            }
             if let snapshot = local.snapshot, snapshot.vehicle != nil {
-                // 快照够新：立即交付，省掉一次网络等待。
-                // 快照偏旧：给自取留一个短窗口，取不到再回落这份旧值；
-                // 否则「扩展自己拉」会被旧快照永远抢在前面，等于没有生效。
                 if Self.isFreshLocalSnapshot(snapshot, at: Date()) {
                     gate.finish(Self.timeline(entry: local, now: Date()))
-                } else {
-                    gate.scheduleFallback(seconds: WidgetRefreshPolicy.staleSnapshotGraceSeconds,
-                                          value: Self.timeline(entry: local, now: Date()))
+                    return
                 }
+                gate.scheduleFallback(seconds: WidgetRefreshPolicy.staleSnapshotGraceSeconds,
+                                      value: Self.timeline(entry: local, now: Date()))
             }
-        }
-        if refreshConfiguration.enabled {
             Task {
                 WidgetDiagnostics.record(.fetchStarted, requestID: requestID, family: family)
-            let result = await WidgetDataSource.load(at: Date())
-            WidgetDiagnostics.record(.fetchFinished, snapshot: result.snapshot, origin: result.origin.rawValue,
-                reason: result.reason, requestID: requestID, family: family, elapsedMs: Self.elapsed(start))
-            var entry = ZeehoWidgetReader.entry(result, at: Date())
-            entry.requestID = requestID
-            gate.finish(Self.timeline(entry: entry, now: Date()))
-            // 参考实现（jihe-drive-ios）的「写回后催更」：扩展自取到新数据时，
-            // 若本地快照路径已先交付，新值只能等下一轮 timeline 才能显示；
-            // 主动请求一次 reload 让刚写盘的数据立刻被读出来。
-            // 只有 live 需要催：cache 命中就是刚写过的同一份数据，snapshot/none
-            // 没有新内容，都不催，避免 reload → getTimeline → load 的自我循环。
-                if result.origin == .live { Self.requestPostFetchReload() }
+                let result = await WidgetDataSource.load(at: Date())
+                WidgetDiagnostics.record(.fetchFinished, snapshot: result.snapshot, origin: result.origin.rawValue,
+                    reason: result.reason, requestID: requestID, family: family, elapsedMs: Self.elapsed(start))
+                var entry = ZeehoWidgetReader.entry(result, at: Date())
+                entry.requestID = requestID
+                let delivered = gate.finish(Self.timeline(entry: entry, now: Date()))
+                // 只有兜底已经交付、随后拿到新数据时，才需再读一次刚写入的缓存。
+                if !delivered && result.origin == .live { Self.requestPostFetchReload() }
             }
         }
     }
@@ -288,7 +283,7 @@ struct ZeehoVehicleProvider: TimelineProvider {
                     origin: entry.origin, authorizationProof: entry.authorizationProof))
             }
         }
-        // 这是刷新请求，不是系统保证；扩展自取到新数据时会另外请求一次 reload
+        // 这是刷新请求，不是系统保证；扩展自取比兜底交付更晚时会另外请求一次 reload
         // （见 getTimeline 的 requestPostFetchReload），这里不做周期性催更。
         return refresh.enabled ? Timeline(entries: entries, policy: .after(refreshAfter))
             : Timeline(entries: entries, policy: .never)

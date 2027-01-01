@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct ZeehoCouiApp: App {
     init() {
+        IosSystemSurfaces.shared.registerChargeChecks()
         UserDefaults.standard.set(["zh-Hans"], forKey: "AppleLanguages")
     }
 

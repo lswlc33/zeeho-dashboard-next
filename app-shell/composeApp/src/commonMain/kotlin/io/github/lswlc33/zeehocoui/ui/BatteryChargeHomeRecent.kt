@@ -1,7 +1,6 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -74,7 +73,6 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
     val dayText = range?.daysSinceCharge?.let { days ->
         if (days == 0) stringResource(Res.string.battery_recent_less_day) else stringResource(Res.string.battery_recent_days, days)
     }
-    val short = dayText.orEmpty()
     MediaHomeSurfaceCard(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), animateHeight = false) {
         Column {
             BasicComponent(onClick = { expanded = !expanded }, endActions = {
@@ -84,11 +82,10 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(stringResource(Res.string.battery_recent_title), style = COUITheme.textStyles.headlineXS)
                     Box(Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.CenterStart) {
-                        androidx.compose.animation.AnimatedVisibility(visible = short.isNotBlank(), enter = fadeIn(tween(180)), exit = fadeOut(tween(120))) {
-                            Text(stringResource(Res.string.battery_recent_since) + " · " + short,
-                                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        Text(dayText?.let { stringResource(Res.string.battery_recent_since) + " · " + it }
+                            ?: stringResource(Res.string.battery_recent_insufficient),
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             })

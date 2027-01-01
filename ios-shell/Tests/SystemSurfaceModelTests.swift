@@ -108,6 +108,38 @@ final class SystemSurfaceModelTests: XCTestCase {
         design.reserveKm = 101
         XCTAssertThrowsError(try SystemWidgetSettings(accountHash: owner.accountHash!, design: design).validated())
     }
+    func testOldStatisticsCannotExpireFreshSOCOrReviveOldSOC() throws {
+        let old = timestamp - 240_000
+        let fresh = try decode(vehicle: ["updatedAt": timestamp, "socPercent": 50, "socUpdatedAt": timestamp,
+            "rangeKm": 40, "statsUpdatedAt": old, "charging": true, "chargingUpdatedAt": old], lifetime: 900_000)
+        XCTAssertEqual(SystemActivityPolicy.staleDate(fresh, kind: .vehicle), now.addingTimeInterval(180))
+        XCTAssertNil(fresh.vehicle?.visibleCharging(at: now))
+        let stale = try decode(vehicle: ["updatedAt": timestamp, "socPercent": 50, "socUpdatedAt": old,
+            "rangeKm": 40, "statsUpdatedAt": timestamp])
+        XCTAssertLessThan(SystemActivityPolicy.staleDate(stale, kind: .vehicle), now)
+    }
+    func testVehicleActivityChangesDisplayWithoutSwitchingFamilies() {
+        XCTAssertTrue(SystemActivityPolicy.canReuse(.vehicle, for: .charging))
+        XCTAssertTrue(SystemActivityPolicy.canReuse(.charging, for: .vehicle))
+        XCTAssertFalse(SystemActivityPolicy.canReuse(.charging, for: .gauge))
+        XCTAssertFalse(SystemActivityPolicy.canReuse(.ride, for: .vehicle))
+        XCTAssertEqual(SystemActivityPolicy.effectiveKind(initial: .vehicle, displayKind: .charging), .charging)
+        XCTAssertEqual(SystemActivityPolicy.effectiveKind(initial: .charging, displayKind: .vehicle), .vehicle)
+        XCTAssertEqual(SystemActivityPolicy.effectiveKind(initial: .charging, displayKind: nil), .charging)
+        XCTAssertEqual(SystemActivityPolicy.effectiveKind(initial: .gauge, displayKind: .vehicle), .gauge)
+    }
+    #if os(iOS)
+    @available(iOS 16.1, *)
+    func testLegacyActivityDecodesWithoutDisplayKind() throws {
+        let snapshot = try decode(vehicle: ["updatedAt": timestamp])
+        let legacy = try JSONEncoder().encode(["snapshot": snapshot])
+        let decoded = try JSONDecoder().decode(ZeehoActivityAttributes.ContentState.self, from: legacy)
+        XCTAssertNil(decoded.displayKind)
+        let current = ZeehoActivityAttributes.ContentState(snapshot: snapshot, displayKind: .charging)
+        let data = try JSONEncoder().encode(current)
+        XCTAssertEqual(try JSONDecoder().decode(ZeehoActivityAttributes.ContentState.self, from: data), current)
+    }
+    #endif
     func testChargeReceiptRequiresFreshContinuousStop() throws {
         func sample(_ time: Int64, _ soc: Int, _ charging: Bool, online: Int = 1) throws -> SystemSnapshot {
             try decode(vehicle: ["updatedAt": time, "socPercent": soc, "socUpdatedAt": time,
@@ -125,6 +157,32 @@ final class SystemSurfaceModelTests: XCTestCase {
         }
         let gap = try sample(timestamp - 180_000, 55, true)
         XCTAssertFalse(SystemActivityPolicy.continuesCharge(previous: gap, next: stopped))
+    }
+    func testInPlaceReceiptDoesNotRestartOrCrossOwners() throws {
+        let start = timestamp - 60_000
+        let first = try decode(vehicle: ["updatedAt": start, "socPercent": 55, "socUpdatedAt": start,
+            "charging": true, "chargingUpdatedAt": start])
+        let baseline = try XCTUnwrap(SystemChargeObservation(first, charging: true, at: now))
+        let stopped = try decode(vehicle: ["updatedAt": timestamp, "socPercent": 58, "socUpdatedAt": timestamp,
+            "charging": false, "chargingUpdatedAt": timestamp])
+        let unknown = try decode(vehicle: ["updatedAt": timestamp, "socPercent": 58, "socUpdatedAt": timestamp])
+        XCTAssertNil(SystemActivityPolicy.chargeReceipt(previousKind: .charging, previous: first,
+            baseline: baseline, retained: nil, next: unknown, at: now))
+        let receipt = try XCTUnwrap(SystemActivityPolicy.chargeReceipt(previousKind: .charging, previous: first,
+            baseline: baseline, retained: nil, next: stopped, at: now))
+        XCTAssertEqual(receipt.expiresAt, now.addingTimeInterval(120))
+        func retained(_ next: SystemSnapshot, after seconds: TimeInterval) -> SystemChargeReceipt? {
+            SystemActivityPolicy.chargeReceipt(previousKind: .vehicle, previous: stopped, baseline: nil,
+                retained: receipt, next: next, at: now.addingTimeInterval(seconds))
+        }
+        XCTAssertEqual(retained(stopped, after: 119), receipt)
+        XCTAssertNil(retained(stopped, after: 120))
+        let resumed = try decode(vehicle: ["updatedAt": timestamp, "charging": true, "chargingUpdatedAt": timestamp])
+        XCTAssertNil(retained(resumed, after: 1))
+        let other = SystemSnapshotOwner(scopeID: "synthetic_epoch_2", accountVINHash: owner.accountVINHash,
+                                        accountHash: owner.accountHash)
+        XCTAssertNil(retained(SystemSnapshot(owner: other, capturedAt: timestamp, expiresAt: stopped.expiresAt,
+            vehicle: stopped.vehicle), after: 1))
     }
     func testGaugeDeadlineAndSegmentBounds() throws {
         func gauge(_ start: Int64) -> SystemSnapshot {

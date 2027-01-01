@@ -46,7 +46,8 @@ public enum WidgetDataSource {
     public static let cacheMaxAgeSeconds = SystemSnapshotFreshness.widgetStatsMaxAgeSeconds
 
     /// 取一次数据。`force` 为 true 时（刷新按钮）跳过缓存直接打接口。
-    public static func load(at date: Date = Date(), force: Bool = false) async -> WidgetDataSourceResult {
+    public static func load(at date: Date = Date(), force: Bool = false,
+                            coreOnly: Bool = false) async -> WidgetDataSourceResult {
         // **必须核对 active owner**：凭据是「某账号某车」的，而 active-owner.json 才是
         // 「主页当前车辆」。两者不一致（换了账号/换了车、宿主还没重写凭据）时
         // 绝不能用旧凭据继续拉——那正是报告点名的「残留 vehicleID 显示别的车」。
@@ -75,7 +76,8 @@ public enum WidgetDataSource {
                 return preferredLocal(cached, owner: currentOwner, credential: credential,
                                       at: date, reason: "")
             }
-            let result = await WidgetVehicleClient.fetch(credential, at: date)
+            guard !Task.isCancelled else { return currentSnapshot(at: date, reason: "cancelled") }
+            let result = await WidgetVehicleClient.fetch(credential, at: date, coreOnly: coreOnly)
             let completedAt = Date()
             // success / failure 都会继续读写数据，必须在分流前复核完整授权。
             // 只比 owner 会漏掉同车换 token、换密钥和撤权；Equatable 也包含 updatedAt。
@@ -92,10 +94,10 @@ public enum WidgetDataSource {
                     liveReason = "no_data"
                 } else if let snapshot = makeSnapshot(vehicle, credential: credential, owner: currentOwner,
                                                       at: completedAt) {
-                    guard WidgetCredentialStore.commitRefresh(snapshot, matching: credential) else {
+                    guard !Task.isCancelled,
+                          WidgetCredentialStore.commitRefresh(snapshot, matching: credential, vehicle: vehicle) else {
                         return currentSnapshot(at: completedAt, reason: "refresh_commit_rejected")
                     }
-                    WidgetHistoryStore.append(vehicle, ownerID: credential.ownerID, at: completedAt)
                     guard WidgetCredentialStore.permitsDelivery(owner: snapshot.owner, matching: credential) else {
                         return currentSnapshot(at: Date(), reason: "stale_credential")
                     }

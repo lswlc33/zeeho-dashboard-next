@@ -320,6 +320,21 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                         },
                     )
                 }
+                if (state.keepAliveMode != "off") {
+                    item {
+                        BasicComponent(
+                            title = stringResource(Res.string.widget_last_background_sample),
+                            summary = if (state.backgroundSampleFailed) stringResource(Res.string.widget_background_failed) else null,
+                            endActions = {
+                                SurfaceTrailingText(
+                                    state.lastBackgroundSampleAt?.let { formatHomeLocalDateTime(it, "MM-dd HH:mm:ss") }
+                                        ?: stringResource(Res.string.widget_studio_not_synced),
+                                    error = state.backgroundSampleFailed,
+                                )
+                            },
+                        )
+                    }
+                }
                 item {
                     BasicComponent(
                         title = stringResource(Res.string.widget_studio_source_sync),

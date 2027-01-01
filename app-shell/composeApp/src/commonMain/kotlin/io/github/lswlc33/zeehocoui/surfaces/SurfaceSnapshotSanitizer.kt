@@ -22,7 +22,7 @@ internal object SurfaceSnapshotSanitizer {
 
     fun vehicle(s: AppState, at: Long, now: Long = at): JsonObject = buildJsonObject {
         fun source(id: String): Source? = s.responses[id]?.takeIf {
-            it.ok && it.receivedAt in 946_684_800_000L..minOf(at,now+30_000) && now-it.receivedAt<900_000
+            it.live && it.receivedAt in 946_684_800_000L..minOf(at,now+30_000) && now-it.receivedAt<900_000
         }?.let { Source(it.obj(),it.receivedAt) }
         val home=source("vehicle_home"); val battery=source("battery_info")
         val cell=battery?.let { root -> Source((root.data["batteryInfoList"] as? JsonArray)?.firstOrNull() as? JsonObject ?: root.data,root.time) }
@@ -47,15 +47,14 @@ internal object SurfaceSnapshotSanitizer {
         put("updatedAt",at)
         val name=home?.data?.text("vehicleType")?.takeIf { it.isNotBlank() } ?: s.vehicle?.name
         name?.takeIf { it.isNotBlank() && it.length<=40 && it.encodeToByteArray().size<=160 && it.none { c -> c.code<32 || c.code==127 } }?.let { put("name",it) }
-        val batterySoc=bounded(cell,0.0,100.0,"bmssoc","soc","SOC")
-        val homeSoc=bounded(home,0.0,100.0,"bmssoc","soc","SOC")
-        val soc=batterySoc ?: homeSoc; val socSource=if (batterySoc!=null) cell else home
-        if (soc!=null && socSource!=null) { put("socPercent",soc);put("socUpdatedAt",socSource.time) }
-        fun charging(src: Source?): Boolean? = (src?.data?.get("charging") as? JsonPrimitive)?.booleanOrNull
-            ?: number(src,"chargeState","chargeStatus","chargingStatus")?.let { if (it==1.0) true else if (it==0.0) false else null }
-        val batteryCharging=charging(cell);val charging=batteryCharging ?: charging(home)
-        val chargeSource=if (batteryCharging!=null) cell else home
-        if (charging!=null && chargeSource!=null) { put("charging",charging);put("chargingUpdatedAt",chargeSource.time) }
+        // Prefer the latest source for each field; ties preserve battery cell, pack, home priority.
+        val measurements = listOfNotNull(cell, battery, home).sortedByDescending { it.time }
+        measurements.firstNotNullOfOrNull { src ->
+            bounded(src,0.0,100.0,"bmssoc","soc","SOC")?.let { it to src.time }
+        }?.let { (soc, time) -> put("socPercent",soc); put("socUpdatedAt",time) }
+        measurements.firstNotNullOfOrNull { src ->
+            vehicleChargeState(src.data)?.let { it to src.time }
+        }?.let { (code, time) -> put("charging",code == 1); put("chargingUpdatedAt",time) }
         bounded(home,0.0,100.0,"chargeProgressPercent","chargeProgress")?.let {
             put("chargeProgressPercent",it);put("chargeProgressUpdatedAt",home!!.time)
         }

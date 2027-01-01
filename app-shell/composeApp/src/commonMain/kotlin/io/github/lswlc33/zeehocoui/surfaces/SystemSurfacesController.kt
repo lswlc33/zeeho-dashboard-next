@@ -58,6 +58,8 @@ public data class SystemSurfacesState(
     val keepAliveActive: Boolean = false,
     val keepAliveStatus: String = "off",
     val keepAliveError: String = "",
+    val lastBackgroundSampleAt: Long? = null,
+    val backgroundSampleFailed: Boolean = false,
     val locationAuth: String = "notDetermined",
     val liveActivityAuthorized: Boolean = true,
     val liveActivityOutcome: String = "",
@@ -169,9 +171,14 @@ public class SystemSurfacesController(
             ?: failure("SURFACE_RUNTIME_INVALID")
         val outcome = runtime.text("liveActivityOutcome")
         val keepAliveActive = runtime.flag("keepAliveActive")
+        val probeAt = (runtime["backgroundSampleAt"] as? JsonPrimitive)?.longOrNull
         return copy(
             keepAliveMode = runtime.text("keepAliveMode").takeIf { it in keepAliveModes } ?: keepAliveMode,
             keepAliveActive=keepAliveActive,
+            lastBackgroundSampleAt = if (runtime.text("keepAliveMode") == "off") null else
+                listOfNotNull(lastBackgroundSampleAt, probeAt).maxOrNull(),
+            backgroundSampleFailed = backgroundSampleFailed && runtime.text("keepAliveMode") != "off" &&
+                (probeAt ?: 0L) <= (lastBackgroundSampleAt ?: 0L),
             keepAliveStatus = runtime.text("keepAliveStatus").takeIf { it in keepAliveStatuses } ?: "system_error",
             keepAliveError = runtime.text("keepAliveError"), locationAuth = runtime.text("locationAuth"),
             liveActivityAuthorized = runtime.flag("liveActivityAuthorized"),
@@ -196,7 +203,11 @@ public class SystemSurfacesController(
                 if (reply["owner"] != owner(f)) return
                 val runtime = reply["runtime"] as? JsonObject ?: failure("SURFACE_RUNTIME_INVALID")
                 val updated = state.value.withRuntime(runtime)
-                if (updated.liveActivityGeneration == generation) mutableState.value = updated
+                // A native charge check can advance the generation while Compose is suspended.
+                if (updated.liveActivityGeneration == generation ||
+                    (updated.liveActivityGeneration > generation && runtime["backgroundSampleAt"] != null)) {
+                    mutableState.value = updated
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -210,6 +221,7 @@ public class SystemSurfacesController(
         mutablePending.value = null
         chargeHistory.value = null
         consumed.clear()
+        mutableState.update { it.copy(lastBackgroundSampleAt = null, backgroundSampleFailed = false) }
         // Only adopt a cold-start receipt after checking both account/vehicle hashes and its scope.
         if (!attached && f != null) {
             val saved = call(buildJsonObject { put("readOnly", true) }, f)
@@ -433,8 +445,21 @@ public class SystemSurfacesController(
                     created<now-120_000 || expires<=now || expires>created+120_000) return null
                 if (consumed.size>=256) consumed.clear()
                 consumed+=id
-                val result=refresh()
-                if (identity != f || !current(f) || !result.ok) return null
+                if (!state.value.enabled || state.value.keepAliveMode == "off") return null
+                // The repository publishes one combined state; the collector above owns snapshot delivery.
+                val sampledAt = try {
+                    repository.refreshBackground()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: AppFailure) {
+                    if (identity == f && current(f) && state.value.keepAliveMode != "off" &&
+                        failure.code !in setOf("BACKGROUND_BUSY", "STALE_RESULT")) {
+                        mutableState.update { it.copy(backgroundSampleFailed = true) }
+                    }
+                    return null
+                }
+                if (identity != f || !current(f) || state.value.keepAliveMode == "off") return null
+                mutableState.update { it.copy(lastBackgroundSampleAt = sampledAt, backgroundSampleFailed = false) }
                 return PendingSurfaceAction(id,action,ownerID(f),created)
             }
             if (!state.value.enabled) return null

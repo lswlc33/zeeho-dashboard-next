@@ -16,7 +16,7 @@ private struct LiveActivityPresentation {
     init(_ context: ActivityViewContext<ZeehoActivityAttributes>, date: Date = Date()) {
         state = context.state
         design = context.state.design ?? SystemWidgetDesign()
-        kind = context.attributes.kind
+        kind = SystemActivityPolicy.effectiveKind(initial: context.attributes.kind, displayKind: context.state.displayKind)
         self.date = date
         snapshot = try? context.state.snapshot.validated(expectedOwner: context.attributes.owner, now: date)
         if #available(iOS 16.2, *) {
@@ -29,8 +29,9 @@ private struct LiveActivityPresentation {
     var vehicle: SystemVehicleSnapshot? { snapshot?.vehicle }
     var ride: SystemRideSnapshot? { kind == .ride ? snapshot?.ride : nil }
     var receipt: SystemChargeReceipt? {
-        guard kind == .charging, vehicle != nil, design.showReceipt else { return nil }
-        return state.chargeReceipt
+        guard kind == .vehicle || kind == .charging, vehicle != nil, design.showReceipt, !design.lockPrivacy,
+              let receipt = state.chargeReceipt, date < receipt.expiresAt else { return nil }
+        return receipt
     }
     var recordsURL: URL? {
         guard !design.lockPrivacy, let snapshot, receipt != nil || charging else { return nil }
@@ -51,7 +52,7 @@ private struct LiveActivityPresentation {
         !design.lockPrivacy && updatedAt != nil && !isStale && (!offline || receipt != nil)
     }
     var charging: Bool {
-        kind == .charging && receipt == nil && vehicle?.visibleCharging(at: date) == true
+        !design.lockPrivacy && kind == .charging && receipt == nil && vehicle?.visibleCharging(at: date) == true
     }
     var rangeKm: Double? {
         guard (kind == .vehicle || kind == .charging), receipt == nil, canShowReadings,

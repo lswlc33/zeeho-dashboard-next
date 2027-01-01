@@ -62,10 +62,8 @@ public struct WidgetCredential: Codable, Equatable, Sendable {
     /// 是否还在可用期内。
     ///
     /// 窗口给 30 天：用户完全可能连续几周不开 App，而小组件仍应该能自己刷新车况
-    /// （这正是「不依赖宿主存活」的意义）。后台每次成功采样都会续期（BackgroundRunner
-    /// 的 refreshWidgetSurface），窗口只兜「后台长期没跑成」的缺口——一旦过期，扩展
-    /// fail-closed 退化成读快照，卡片就只能停在旧值。真正失效由接口 401 立即反映，
-    /// 窗口只是防止一份很久以前的前台凭据被无限期使用。
+    /// （这正是「不依赖宿主存活」的意义）。同材料同步仅在最后一天续期；一旦过期，
+    /// 扩展只能读取宿主快照，不能靠独立采样自行延长授权。
     public func isUsable(at date: Date = Date(), maxAgeSeconds: Double = 30 * 24 * 3600) -> Bool {
         guard isValid else { return false }
         let age = date.timeIntervalSince1970 - Double(updatedAt) / 1000
@@ -172,11 +170,28 @@ public enum WidgetCredentialStore {
     }
 
     @discardableResult public static func save(_ value: WidgetCredential) -> Bool {
+        persist(value, renewingOnly: false)
+    }
+
+    @discardableResult public static func renew(matching value: WidgetCredential) -> Bool {
+        persist(value, renewingOnly: true)
+    }
+
+    private static func persist(_ value: WidgetCredential, renewingOnly: Bool) -> Bool {
         #if os(iOS)
         return (try? coordinated {
-            if readUnlocked(at: Date()) != value {
-                guard WidgetFetchCache.clear() else { return false }
+            let now = Date()
+            guard value.isUsable(at: now) else { return false }
+            if let current = readUnlocked(at: now), current.matchesMaterial(value) {
+                // updatedAt 也是在途请求和交付凭证的一部分。普通同步不改写它，续期不清缓存。
+                guard value.updatedAt >= current.updatedAt else { return false }
+                if value.updatedAt == current.updatedAt || current.isUsable(at: now.addingTimeInterval(24 * 3600)) {
+                    return true
+                }
+                return try saveUnlocked(value)
             }
+            guard !renewingOnly else { return false }
+            guard WidgetFetchCache.clear() else { return false }
             return try saveUnlocked(value)
         }) ?? false
         #else
@@ -185,7 +200,7 @@ public enum WidgetCredentialStore {
     }
     #if os(iOS)
     private static func saveUnlocked(_ value: WidgetCredential) throws -> Bool {
-        guard value.isUsable(), let active = try SystemSnapshotStore.currentOwner(),
+        guard let active = try SystemSnapshotStore.currentOwner(),
               active.ownerIdentifierString == value.ownerID else { return false }
         let data = try JSONEncoder().encode(value)
         guard data.count <= maxBytes - 64 else { return false }
@@ -203,32 +218,23 @@ public enum WidgetCredentialStore {
     }
     #endif
 
-    @discardableResult public static func renew(matching value: WidgetCredential) -> Bool {
-        #if os(iOS)
-        return (try? coordinated {
-            guard let current = readUnlocked(at: Date()), current.matchesMaterial(value),
-                  value.updatedAt >= current.updatedAt else { return false }
-            return try saveUnlocked(value)
-        }) ?? false
-        #else
-        return false
-        #endif
-    }
-
     /// Lock order: credential -> snapshot store. Host releases its owner lock before clear().
     /// No await or recursive coordinated call is allowed inside this cross-process lock.
-    public static func commitRefresh(_ snapshot: SystemSnapshot, matching credential: WidgetCredential) -> Bool {
+    public static func commitRefresh(_ snapshot: SystemSnapshot, matching credential: WidgetCredential,
+                                     vehicle: WidgetFetchedVehicle) -> Bool {
         #if os(iOS)
         return (try? coordinated {
             guard readUnlocked(at: Date()) == credential,
                   let owner = try SystemSnapshotStore.currentOwner(), owner == snapshot.owner,
                   owner.ownerIdentifierString == credential.ownerID else { return false }
-            guard WidgetFetchCache.write(snapshot) else { return false }
+            guard !Task.isCancelled, WidgetFetchCache.write(snapshot) else { return false }
             // Owner revocation can run independently of this lock; remove any late write.
             guard (try SystemSnapshotStore.currentOwner()) == owner else {
                 _ = WidgetFetchCache.clear()
                 return false
             }
+            // 撤权不能插入缓存提交与历史追加之间。
+            WidgetHistoryStore.append(vehicle, ownerID: credential.ownerID)
             return true
         }) ?? false
         #else

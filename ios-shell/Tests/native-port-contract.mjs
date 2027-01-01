@@ -55,7 +55,7 @@ has(bridge,'errorType: String(describing: type(of: error))');
 // Background location ticks are unique one-shot events with anonymous owner/epoch and no coordinates.
 for(const m of ['fileprivate struct IosKeepAliveTick','pendingRefreshTicks','"id": pending.id','"epoch": pending.epoch','UUID().uuidString','expiresAt: createdAt + 60_000','pendingRefreshTicks.removeAll','startUpdatingLocation','allowsBackgroundLocationUpdates = true','runtimeStatusValue = "system_error"'])has(bridge,m);
 const controller=read('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/surfaces/SystemSurfacesController.kt');
-for(const m of ['json.text("ownerID") != ownerID(f)','epoch != expectedOwner.text("scopeID")','expires<=now','val result=refresh()','identity != f || !current(f)'])has(controller,m);
+for(const m of ['json.text("ownerID") != ownerID(f)','epoch != expectedOwner.text("scopeID")','expires<=now','repository.refreshBackground()','identity != f || !current(f)'])has(controller,m);
 // Runtime reads must never requeue an activity, export a credential or request location access.
 const appSourcesRoot='../app-shell/composeApp/src/';
 const common=appSourcesRoot+'commonMain/kotlin/io/github/lswlc33/zeehocoui/';
@@ -71,7 +71,7 @@ function ordered(source,...steps){
 }
 ordered(bridge,'if envelope.readOnly == true {','SystemSnapshotStore.readCurrent()',
   'SystemActivityPolicy.widgetSourceAt($0)','return response(true, "configuration")','if let session = envelope.gaugeSession','if envelope.revokeCredential == true',
-  'if mode == .off','owner.ownerIdentifierString == envelope.ownerID','setMode(mode, charging: charging, requestPermission: mode != .off)',
+  'if mode == .off','owner.ownerIdentifierString == envelope.ownerID','setMode(mode, charging: vehicle?.visibleCharging()', 'requestPermission: mode != .off, observedAt: vehicle?.chargingUpdatedAt)',
   'guard envelope.clear != true','setMode(.off, charging: false, requestPermission: false)','try revoke()','queueActivity(nil, kind: nil)');
 const stopping=bridge.split('private func stopOnMain(')[1].split('func locationManagerDidChangeAuthorization')[0];
 ordered(stopping,'stopUpdatingLocation()','activeFlag = false','pendingRefreshTicks.removeAll','persistPendingLocked()','refreshTimer?.cancel()','refreshTimer = nil');
@@ -84,7 +84,7 @@ has(surfacePage,'controller.readRuntime()');
 const runtimeOutcome=bridge.split('func outcome(for ownerID:')[1].split('func isCurrent(')[0];
 ordered(runtimeOutcome,'latest.generation == generation, latest.ownerID == ownerID','latest.outcome == .started || latest.outcome == .updated',
   'Activity<ZeehoActivityAttributes>.activities','$0.id == latest.activityID','$0.attributes.owner.ownerIdentifierString == ownerID',
-  '$0.attributes.kind.rawValue == latest.kind','activity.activityState','state == .stale','sourceStale.rawValue','state == .active','ended.rawValue');
+  'SystemActivityPolicy.effectiveKind(initial: $0.attributes.kind, displayKind: $0.liveState.displayKind).rawValue == latest.kind','activity.activityState','state == .stale','sourceStale.rawValue','state == .active','ended.rawValue');
 for(const m of ['Activity.request','queueActivity(','activity.update('])not(runtimeOutcome,m);
 ordered(read('../app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/MainViewController.kt'),
   'val activeObserver =','UIApplicationDidBecomeActiveNotification','surfaces.readRuntime()','val unlockObserver =');
@@ -93,15 +93,17 @@ ordered(activityQueue,'generation &+= 1','let ticket = generation','let queued =
 for(const m of ['"liveActivityGeneration": generation','latest.generation == generation, latest.ownerID == ownerID','status.generation >= latest.generation',
   'latest.ownerID == status.ownerID, latest.kind == status.kind','status.outcome != .queued','latest.outcome == .queued'])has(bridge,m);
 const liveActor=bridge.split('private actor CouiLiveActivities')[1];
-ordered(liveActor,'await gate.acquire(activity.id)','guard status.isCurrent(ticket)','content(next, kind: kind, previous: previous)',
-  'await MainActor.run','guard status.isCurrent(ticket)','content(snapshot, kind: kind)','try Activity.request');
+ordered(liveActor,'await gate.acquire(activity.id)','guard status.isCurrent(ticket)','SystemActivityPolicy.canReuse(previousKind, for: kind)', 'content(next, kind: kind, previous: previous, previousKind: previousKind, allowReceipt: allowReceipt)', 'state.chargeReceipt?.expiresAt', 'await activity.update',
+  'await MainActor.run','guard status.isCurrent(ticket)','content(snapshot, kind: kind, allowReceipt: allowReceipt)','try Activity.request');
 has(bridge,'compactLeading: compactLeading ?? .soc, compactTrailing: compactTrailing ?? .range');
 has(settingsModel, 'design.isValid'); has(settingsReader, 'settingsObject(at: root, active: active)');
 const livePolicy=read('Shared/SystemActivityPolicy.swift');
+ordered(livePolicy, 'func staleDate(', 'case .vehicle, .charging:', 'latestSourceAt(snapshot, kind: kind, at: captured)', 'SystemSnapshotFreshness.vehicleMaxAgeSeconds');
 const attributes=read('Shared/ZeehoActivityAttributes.swift');
 ordered(livePolicy, 'func continuesCharge(', 'previous.owner == next.owner', 'previous.vehicle?.charging == true', 'after >= before', 'after - before <');
 ordered(attributes,'SystemActivityPolicy.continuesCharge(', 'SystemChargeObservation(stopped, charging: false', 'end.observedAt > prior', 'end.soc >= first.soc');
-ordered(liveActor,'activity.attributes.kind == .charging', 'activity.attributes.owner == snapshot.owner', 'SystemChargeReceipt(first:', 'await activity.end(ActivityContent(state: final', 'dismissalPolicy: .after(until)');
+ordered(livePolicy, 'func chargeReceipt(', 'previous.owner == next.owner', 'previousKind == .charging', 'SystemChargeReceipt(first:');
+ordered(liveActor,'activity.attributes.owner == snapshot.owner', 'let final = content(snapshot, kind: .vehicle', 'if let until = final.chargeReceipt?.expiresAt', 'await activity.end(ActivityContent(state: final', 'dismissalPolicy: .after(until)');
 for (const m of ['gaugeEnabled, sample.visibleSpeedKph() != nil', 'activeGauge?.session == session','!current.isStale()', 'owner.ownerIdentifierString == envelope.ownerID', 'sample.updatedAt + 10_000', 'boundSettings?.design.lockPrivacy == false']) has(bridge,m);
 const iosDevice=read(appSourcesRoot+'iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/IosDeviceHostPort.kt');
 has(iosDevice,'if (gpsSpeed != null) "gps" else "ble"');
@@ -180,7 +182,7 @@ const live=read('Widgets/LiveActivityWidget.swift');
 for(const m of ['ActivityConfiguration','DynamicIslandExpandedRegion(.leading)','DynamicIslandExpandedRegion(.trailing)','DynamicIslandExpandedRegion(.bottom)','compactLeading','compactTrailing','minimal:'])has(live,m);
 has(read('Widgets/WidgetPresentation.swift'),'hasPrefix("zh")');
 const client=read('Shared/WidgetVehicleClient.swift');
-for(const m of ['measurement(value(\"current\"), range: -500...500)','measurement(value(\"power\"), range: -30_000...30_000)','chargeCode(home[\"chargeState\"])'])has(client,m);
+for(const m of ['measurement(value(\"current\"), range: -500...500)','measurement(value(\"power\"), range: -30_000...30_000)','chargeCode(home[$0])','"fully charged"','"未充电"','coreOnly ? nil : fetchAccountStats'])has(client,m);
 for(const m of ['correctedCurrent','correctedPower','power / voltage','voltage * current'])not(client,m);
 const source=read('Shared/WidgetDataSource.swift');
 has(source,'currentOwner == activeOwner');has(source,'WidgetCredentialStore.read(at: completedAt) == credential');
@@ -190,7 +192,7 @@ const commit=credential.split('public static func commitRefresh(')[1].split('pub
 for(const m of ['coordinated {','readUnlocked(at: Date()) == credential','owner == snapshot.owner','WidgetFetchCache.write(snapshot)','SystemSnapshotStore.currentOwner()) == owner','WidgetFetchCache.clear()'])has(commit,m);
 const revoke=credential.split('public static func clear() -> Bool')[1];
 has(revoke,'coordinated {');has(revoke,'WidgetFetchCache.clear()');has(revoke,'SecItemDelete');
-not(source,'WidgetFetchCache.write(snapshot)');has(source,'WidgetCredentialStore.commitRefresh(snapshot, matching: credential)');
+not(source,'WidgetFetchCache.write(snapshot)');has(source,'WidgetCredentialStore.commitRefresh(snapshot, matching: credential, vehicle: vehicle)');
 has(source,'WidgetCredentialStore.permitsDelivery(owner: snapshot.owner, matching: credential)');
 has(source,'WidgetCredentialStore.permitsDelivery(owner: owner, matching: credential)');
 const cache=read('Shared/WidgetFetchCache.swift');has(cache,'func write(_ snapshot: SystemSnapshot) -> Bool');
@@ -238,8 +240,10 @@ for(const changed of [{...original,token:'rotated'},{...original,updatedAt:2}]){
 const proofSource=credential.split('public var deliveryProof: String?')[1].split('/// 是否还在可用期内。')[0];
 for(const m of ['encoder.outputFormatting = [.sortedKeys]','encoder.encode(self)','SHA256.hash(data: bytes)'])has(proofSource,m);
 const save=credential.split('public static func save(')[1].split('private static func saveUnlocked(')[0];
-for(const m of ['readUnlocked(at: Date()) != value','guard WidgetFetchCache.clear() else { return false }','return try saveUnlocked(value)'])has(save,m);
-assert.ok(save.indexOf('WidgetFetchCache.clear()')<save.indexOf('saveUnlocked(value)'));assertions++;
+for(const m of ['current.matchesMaterial(value)', 'current.isUsable(at: now.addingTimeInterval(24 * 3600))', 'guard !renewingOnly else { return false }','guard WidgetFetchCache.clear() else { return false }','return try saveUnlocked(value)'])has(save,m);
+assert.ok(save.indexOf('WidgetFetchCache.clear()')<save.lastIndexOf('saveUnlocked(value)'));assertions++;
+ordered(save, 'current.matchesMaterial(value)', 'current.isUsable(at: now.addingTimeInterval(24 * 3600))', 'return true', 'return try saveUnlocked(value)', 'guard !renewingOnly', 'WidgetFetchCache.clear()');
+ordered(commit, '!Task.isCancelled', 'WidgetFetchCache.write(snapshot)', 'WidgetHistoryStore.append(vehicle');
 has(source,'public let authorizationProof: String?');
 assert.equal((source.match(/authorizationProof: credential.deliveryProof/g)||[]).length,2);assertions++;
 for(const m of ['value.authorizationProof = result.authorizationProof','authorizationProof: entry.authorizationProof','entry.authorizationProof != nil','credential?.deliveryProof == entry.authorizationProof'])has(layout,m);

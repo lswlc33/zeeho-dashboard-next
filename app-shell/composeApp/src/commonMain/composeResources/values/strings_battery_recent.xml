@@ -2,6 +2,7 @@
 <resources>
     <string name="battery_recent_title">Battery info</string>
     <string name="battery_recent_since">Since last charge</string>
+    <string name="battery_recent_insufficient">Not enough data yet. Keep recording.</string>
     <string name="battery_recent_expand">Expand battery info</string>
     <string name="battery_recent_collapse">Collapse battery info</string>
     <string name="battery_recent_less_day">Less than 1 day</string>

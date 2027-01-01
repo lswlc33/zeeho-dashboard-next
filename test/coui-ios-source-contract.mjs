@@ -174,7 +174,9 @@ assert.ok(!info.NSAppTransportSecurity,'No broad ATS exemption');
 // `location` 是可选「后台定位保活」的必要声明，不是过宽权限：IosLocationKeepAliveManager 会设置
 // allowsBackgroundLocationUpdates = true（缺少该后台模式时 iOS 直接抛异常），能力默认 .off，由用户在
 // 系统能力页显式开启，并配套 WhenInUse/Always 两条用途说明。集合仍逐项精确比对，不允许无说明地追加模式。
-assert.deepEqual(info.UIBackgroundModes,['bluetooth-central','audio','location']);
+// fetch 仅用于由系统调度的充电状态探测。
+assert.deepEqual(info.UIBackgroundModes,['bluetooth-central','audio','location','fetch']);
+assert.deepEqual(info.BGTaskSchedulerPermittedIdentifiers,['io.github.lswlc33.zeehocoui.ios.charge-check']);
 assert.ok(info.NSLocationWhenInUseUsageDescription,'前台定位必须说明用途');
 assert.ok(info.NSLocationAlwaysAndWhenInUseUsageDescription,'声明 location 后台模式必须配套 Always 定位用途说明');
 const surfacesBridge=read(ios+'ZeehoCouiApp/SystemSurfacesBridge.swift');

@@ -29,6 +29,9 @@ public struct SystemChargeReceipt: Codable, Hashable, Sendable {
     public let initialRangeKm: Double?
     public let finalRangeKm: Double?
 
+    /// 后续同步或进程重启不能延长同一份回执的展示时间。
+    public var expiresAt: Date { Date(timeIntervalSince1970: Double(endedAt) / 1000 + 120) }
+
     public init?(first: SystemChargeObservation?, previous: SystemSnapshot, stopped: SystemSnapshot,
                  at date: Date = Date()) {
         guard let first, let prior = previous.vehicle?.chargingUpdatedAt, first.observedAt <= prior,
@@ -53,6 +56,8 @@ import ActivityKit
 public struct ZeehoActivityAttributes: ActivityAttributes, Sendable {
     public struct ContentState: Codable, Hashable, Sendable {
         public let snapshot: SystemSnapshot
+        /// ActivityKit 的静态 kind 只记录创建场景；旧活动缺此字段时仍按创建场景展示。
+        public let displayKind: ZeehoActivityKind?
         /// 首次连续确认充电的时间；时长截止于最后一次观测，不自动走表。
         /// optional 保证旧版本写入的活动内容 decode 时缺字段落 nil，向后兼容。
         public let chargeStartedAt: Double?
@@ -65,10 +70,11 @@ public struct ZeehoActivityAttributes: ActivityAttributes, Sendable {
         public let design: SystemWidgetDesign?
         public let chargeBaseline: SystemChargeObservation?
         public let chargeReceipt: SystemChargeReceipt?
-        public init(snapshot: SystemSnapshot, chargeStartedAt: Double? = nil,
+        public init(snapshot: SystemSnapshot, displayKind: ZeehoActivityKind? = nil, chargeStartedAt: Double? = nil,
                     compactLeading: WidgetStatField? = nil, compactTrailing: WidgetStatField? = nil,
                     stats: [WidgetStatField]? = nil, design: SystemWidgetDesign? = nil,
                     chargeBaseline: SystemChargeObservation? = nil, chargeReceipt: SystemChargeReceipt? = nil) {
+            self.displayKind = displayKind
             self.design = design
             self.chargeBaseline = chargeBaseline
             self.chargeReceipt = chargeReceipt

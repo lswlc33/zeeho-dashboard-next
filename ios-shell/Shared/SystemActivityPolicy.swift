@@ -30,6 +30,17 @@ public actor SystemActivityOperationGate {
 }
 
 public enum SystemActivityPolicy {
+    /// 车况和充电是同一车辆活动的两种展示；骑行和仪表仍有独立生命周期。
+    public static func canReuse(_ initial: ZeehoActivityKind, for requested: ZeehoActivityKind) -> Bool {
+        initial == requested || (initial == .vehicle && requested == .charging) ||
+            (initial == .charging && requested == .vehicle)
+    }
+
+    public static func effectiveKind(initial: ZeehoActivityKind, displayKind: ZeehoActivityKind?) -> ZeehoActivityKind {
+        guard let displayKind, canReuse(initial, for: displayKind) else { return initial }
+        return displayKind
+    }
+
     /// 活动真正收到的核心来源时间；统计、包装 capturedAt 和其他 kind 均不能续命。
     public static func latestSourceAt(_ snapshot: SystemSnapshot, kind: ZeehoActivityKind,
                                       at date: Date = Date()) -> Int64? {
@@ -116,6 +127,18 @@ public enum SystemActivityPolicy {
         return after >= before && after - before < Int64(SystemSnapshotFreshness.vehicleMaxAgeSeconds * 1000)
     }
 
+    public static func chargeReceipt(previousKind: ZeehoActivityKind, previous: SystemSnapshot,
+                                     baseline: SystemChargeObservation?, retained: SystemChargeReceipt?,
+                                     next: SystemSnapshot, at date: Date = Date()) -> SystemChargeReceipt? {
+        guard previous.owner == next.owner, let vehicle = next.vehicle, vehicle.charging != true else { return nil }
+        // 仅在充电 → 明确停充时生成；日常车况同步只能延续原回执，不能重新计时。
+        let receipt = previousKind == .charging
+            ? SystemChargeReceipt(first: baseline, previous: previous, stopped: next, at: date)
+            : (previousKind == .vehicle ? retained : nil)
+        guard let receipt, date < receipt.expiresAt else { return nil }
+        return receipt
+    }
+
     public static func chargeStartedAt(kind: ZeehoActivityKind, snapshot: SystemSnapshot,
                                        previous: Double?) -> Double? {
         guard kind == .charging, snapshot.vehicle?.charging == true,
@@ -133,7 +156,7 @@ public enum SystemActivityPolicy {
         return (Double(confirmed) - startedAt) / 1000
     }
 
-    /// 展示失鲜采用最早字段截止，与「多久没收到任何核心输入」的回收判据分开。
+    /// 车况整体看最新核心输入；电量、状态和统计仍按各自来源时间隐藏。
     public static func staleDate(_ snapshot: SystemSnapshot, kind: ZeehoActivityKind) -> Date {
         var deadlines = [snapshot.expiresAt]
         switch kind {
@@ -145,15 +168,9 @@ public enum SystemActivityPolicy {
                 if ride.speedKph != nil, let time = ride.speedUpdatedAt { deadlines.append(time + 10_000) }
             }
         case .vehicle, .charging:
-            if let vehicle = snapshot.vehicle {
-                if vehicle.socPercent != nil, let time = vehicle.socUpdatedAt { deadlines.append(time + 180_000) }
-                if let time = vehicle.statsUpdatedAt, vehicle.rangeKm != nil || vehicle.power != nil {
-                    deadlines.append(time + 180_000)
-                }
-                if vehicle.charging != nil, let time = vehicle.chargingUpdatedAt { deadlines.append(time + 180_000) }
-                if vehicle.charging == true, vehicle.chargeProgressPercent != nil,
-                   let time = vehicle.chargeProgressUpdatedAt { deadlines.append(time + 180_000) }
-            }
+            let captured = Date(timeIntervalSince1970: Double(snapshot.capturedAt) / 1000)
+            guard let source = latestSourceAt(snapshot, kind: kind, at: captured) else { return captured }
+            deadlines.append(source + Int64(SystemSnapshotFreshness.vehicleMaxAgeSeconds * 1000))
         }
         return Date(timeIntervalSince1970: Double(deadlines.min() ?? snapshot.expiresAt) / 1000)
     }

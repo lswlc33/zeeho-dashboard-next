@@ -24,7 +24,8 @@
     <key>NSBluetoothAlwaysUsageDescription</key><string>Connect to explicitly paired vehicle Bluetooth devices and handlebar controls.</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>用于在地图上定位当前位置、读取已连接的车机 Wi-Fi，以及在开启后台保活时持续更新车况与实时活动。</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>仅在您开启「后台定位保活」后使用低功耗定位保持后台运行，用于充电期间持续记录电池数据、计算健康度与更新实时活动。</string>
-    <key>UIBackgroundModes</key><array><string>bluetooth-central</string><string>audio</string><string>location</string></array>
+    <key>UIBackgroundModes</key><array><string>bluetooth-central</string><string>audio</string><string>location</string><string>fetch</string></array>
+    <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>io.github.lswlc33.zeehocoui.ios.charge-check</string></array>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>UIApplicationSceneManifest</key>

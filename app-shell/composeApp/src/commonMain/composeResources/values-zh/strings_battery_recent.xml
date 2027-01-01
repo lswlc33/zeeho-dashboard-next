@@ -2,6 +2,7 @@
 <resources>
     <string name="battery_recent_title">电池信息</string>
     <string name="battery_recent_since">距上次充电</string>
+    <string name="battery_recent_insufficient">数据不足，请继续记录</string>
     <string name="battery_recent_expand">展开电池信息</string>
     <string name="battery_recent_collapse">收起电池信息</string>
     <string name="battery_recent_less_day">不足 1 天</string>

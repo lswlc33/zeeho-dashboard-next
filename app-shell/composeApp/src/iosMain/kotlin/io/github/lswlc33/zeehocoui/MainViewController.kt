@@ -145,7 +145,17 @@ private fun createMainViewController(
                 queue = NSOperationQueue.mainQueue,
                 usingBlock = { notification ->
                     retryIfStorageBlocked(notification)
-                    if (surfaces != null) scope.launch { surfaces.readRuntime() }
+                    if (surfaces != null) scope.launch {
+                        surfaces.readRuntime()
+                        val runtime = surfaces.state.value
+                        if (runtime.enabled && runtime.liveActivityOutcome in setOf("requires_foreground", "request_failed", "source_stale")) {
+                            if (runtime.liveActivityOutcome == "source_stale") {
+                                try { repository.refreshForeground() }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: io.github.lswlc33.zeehocoui.data.AppFailure) { /* Next foreground poll will retry. */ }
+                            } else surfaces.synchronize()
+                        }
+                    }
                 },
             )
             val unlockObserver = center.addObserverForName(

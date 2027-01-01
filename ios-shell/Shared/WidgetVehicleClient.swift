@@ -135,7 +135,7 @@ public enum WidgetHistoryStore {
         let now = Int64(date.timeIntervalSince1970 * 1000)
         let sample = WidgetHistorySample(ownerID: ownerID, sampledAt: vehicle.sampledAt > 0 ? vehicle.sampledAt : now,
             socPercent: vehicle.socPercent, voltage: vehicle.voltage, current: vehicle.current, power: vehicle.power,
-            chargeState: vehicle.chargeStateCode ?? (vehicle.charging == true ? 1 : 0), totalMileKm: vehicle.totalMileKm)
+            chargeState: vehicle.chargeStateCode ?? vehicle.charging.map { $0 ? 1 : 0 } ?? -1, totalMileKm: vehicle.totalMileKm)
         let retained = (previous + [sample]).filter { $0.sampledAt >= now - retentionMs }.suffix(maxSamples)
         guard let data = try? encoder.encode(Array(retained)) else { return }
         defaults?.set(data, forKey: key)
@@ -165,10 +165,7 @@ public enum WidgetFetchError: Error, Equatable, Sendable {
 
 /// 扩展进程里的取数器。
 ///
-/// 只做两波请求：第一波 `vehicleHomePageV2`（车况/锁/坐垫/在线/总里程/车名/续航），
-/// 第二波并发 `batteryInfo` + `homeRideInfo` + `tire/monitoring`。积分与未读数需要
-/// 额外的 uid 探测接口，小组件**不拉**——那是账号页才关心的慢变量，用它换两次请求
-/// 不划算（Android 小组件走的是快照，不受影响）。
+/// 充电探测只取车况和电池；常规组件另取骑行、胎压和账号统计。
 public enum WidgetVehicleClient {
     /// 单次请求超时。扩展被系统唤起的时间预算很紧，宁可失败退回快照。
     private static let requestTimeout: TimeInterval = 10
@@ -176,7 +173,7 @@ public enum WidgetVehicleClient {
 
     /// 取一次车况。任何一项失败都不影响已拿到的其它项：
     /// 第一波失败才整体失败（没有车况快照就没有意义的「部分成功」）。
-    public static func fetch(_ credential: WidgetCredential, at date: Date = Date()) async -> Result<WidgetFetchedVehicle, WidgetFetchError> {
+    public static func fetch(_ credential: WidgetCredential, at date: Date = Date(), coreOnly: Bool = false) async -> Result<WidgetFetchedVehicle, WidgetFetchError> {
         guard credential.isUsable(at: date) else { return .failure(.noCredential) }
         let session = makeSession()
         defer { session.finishTasksAndInvalidate() }
@@ -196,26 +193,27 @@ public enum WidgetVehicleClient {
         // 第二波：电池 / 骑行 / 胎压并发。任何一个失败都只留空该组字段。
         async let batteryTask = getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/batteryInfo/\(credential.vin)",
                                         query: [], credential: credential)
-        async let rideTask = getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/homeRideInfo",
+        async let rideTask = coreOnly ? nil : getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/homeRideInfo",
                                      query: [("vinNo", credential.vin)], credential: credential)
-        async let tireTask = getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/app/vehicle/tire/monitoring",
+        async let tireTask = coreOnly ? nil : getJSON(session: session, path: "/v1.0/app/cfmotoserverapp/app/vehicle/tire/monitoring",
                                      query: [("sensorType", tireSensorType(home)), ("vinNo", credential.vin)],
                                      credential: credential)
         // 积分与未读要先用 token-only 的 myLikeInfo 拿内部 uid，拿不到就整组跳过。
-        async let accountTask = fetchAccountStats(session: session, credential: credential)
+        async let accountTask = coreOnly ? nil : fetchAccountStats(session: session, credential: credential)
         let (batteryResult, rideResult, tireResult, account) = await (batteryTask, rideTask, tireTask, accountTask)
         let statsAt = nowMs()
 
         let battery = value(batteryResult).flatMap { $0["data"] as? [String: Any] }
-        let ride = value(rideResult).flatMap { $0["data"] as? [String: Any] }
-        let tires = value(tireResult).flatMap { $0["data"] as? [String: Any] }
+        let ride = rideResult.flatMap { value($0) }.flatMap { $0["data"] as? [String: Any] }
+        let tires = tireResult.flatMap { value($0) }.flatMap { $0["data"] as? [String: Any] }
 
         var out = WidgetFetchedVehicle(sampledAt: homeAt)
         // ---- 车况（vehicleHomePageV2）----
         out.socPercent = percent(number(home["bmssoc"]))
         // 只接受服务端明确的充电枚举；未知值保持 nil，不能把“未识别”显示成未充电。
-        out.chargeStateCode = chargeCode(home["chargeState"]) ?? chargeCode(home["chargeStatus"])
-            ?? chargeCode(home["chargingStatus"]) ?? chargeCode(home["chargeStateStr"]) ?? chargeCode(home["chargeText"])
+        let chargeKeys = ["charging", "chargeState", "chargeStatus", "chargingStatus", "chargeCode",
+                          "chargeStateStr", "chargeText", "chargeStatusText", "chargeStateDesc"]
+        out.chargeStateCode = chargeKeys.lazy.compactMap { chargeCode(home[$0]) }.first
         out.charging = out.chargeStateCode.map { $0 == 1 }
         // vehicleType 才是 Android 小组件显示的车名（不是 vehicleName）。
         // 长度/字符必须在源头就按 `SystemVehicleSnapshot.validated()` 的判据裁掉：
@@ -240,9 +238,10 @@ public enum WidgetVehicleClient {
             out.power = measurement(value("power"), range: -30_000...30_000)
             // 电池接口的 bmssoc / chargeState 比车况更新，有就覆盖（网页侧同样优先）。
             if let soc = percent(number(value("bmssoc")) ?? number(value("soc"))) { out.socPercent = soc }
-            out.chargeStateCode = chargeCode(value("chargeState")) ?? chargeCode(value("chargeStatus"))
-                ?? chargeCode(value("chargeCode")) ?? chargeCode(value("chargeText"))
-            if out.chargeStateCode != nil { out.charging = out.chargeStateCode.map { $0 == 1 } }
+            if let code = chargeKeys.lazy.compactMap({ chargeCode(value($0)) }).first {
+                out.chargeStateCode = code
+                out.charging = code == 1
+            }
         }
         // ---- 骑行（homeRideInfo）----
         if let ride = ride {
@@ -474,15 +473,14 @@ public enum WidgetVehicleClient {
         if let bool = value as? Bool { return bool ? 1 : 0 }
         if let text = value as? String {
             switch text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-            case "1", "true", "charging", "充电": return 1
-            case "2", "full", "charged", "充满", "已充满": return 2
-            case "0", "false": return 0
+            case "1", "true", "charging", "充电", "充电中", "正在充电": return 1
+            case "2", "full", "charged", "fully charged", "充满", "已充满", "充电完成": return 2
+            case "0", "false", "未充电", "未在充电", "not charging": return 0
             default: return nil
             }
         }
         if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-            let code = number.intValue
-            return code == 0 || code == 1 || code == 2 ? code : nil
+            return [0.0, 1.0, 2.0].contains(number.doubleValue) ? number.intValue : nil
         }
         return nil
     }

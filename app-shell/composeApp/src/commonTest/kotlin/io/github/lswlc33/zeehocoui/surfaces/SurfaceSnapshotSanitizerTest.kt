@@ -71,9 +71,40 @@ class SurfaceSnapshotSanitizerTest {
         assertFalse(v.toString().contains("SYNTHETIC_PRIVATE"))
     }
     @Test fun outOfRangeUnknownAndFutureReadingsStayUnknown() {
-        val v=snapshot(mapOf("vehicle_home" to reply("""{"bmssoc":101,"chargeState":2,"hmiRidableMile":-1}"""),
+        val v=snapshot(mapOf("vehicle_home" to reply("""{"bmssoc":101,"chargeState":9,"hmiRidableMile":-1}"""),
             "battery_info" to reply("""{"bmssoc":40,"voltage":72}""",-31_000)))
         assertFalse(v.containsKey("socPercent"));assertFalse(v.containsKey("charging"));assertFalse(v.containsKey("rangeKm"));assertFalse(v.containsKey("voltage"))
+    }
+    @Test fun fullIsExplicitlyNotChargingAndUnknownLabelsStayUnknown() {
+        for (value in listOf("2", "已充满", "充电完成", "Fully Charged")) {
+            val v=snapshot(mapOf("vehicle_home" to reply("""{"chargeText":"$value"}""", 2_000)))
+            assertFalse(v.getValue("charging").jsonPrimitive.boolean)
+            assertEquals(now-2_000,v.getValue("chargingUpdatedAt").jsonPrimitive.long)
+        }
+        for (data in listOf("""{}""", """{"chargeState":1.5}""", """{"chargeStateDesc":"unknown"}""",
+            """{"chargeText":"充电状态未知"}""", """{"chargeStatusText":"discharging"}""")) {
+            val v=snapshot(mapOf("vehicle_home" to reply(data)))
+            assertFalse("charging" in v); assertFalse("chargingUpdatedAt" in v)
+        }
+    }
+    @Test fun newerHomeBeatsOlderChargingCellWithoutBorrowingItsTimestamp() {
+        val v=snapshot(mapOf(
+            "vehicle_home" to reply("""{"bmssoc":100,"chargeState":2}""", 1_000),
+            "battery_info" to reply("""{"batteryInfoList":[{"bmssoc":93,"chargeCode":1}]}""", 10_000)))
+        assertFalse(v.getValue("charging").jsonPrimitive.boolean)
+        assertEquals(now-1_000,v.getValue("chargingUpdatedAt").jsonPrimitive.long)
+        assertEquals(100.0,v.getValue("socPercent").jsonPrimitive.double)
+        assertEquals(now-1_000,v.getValue("socUpdatedAt").jsonPrimitive.long)
+    }
+    @Test fun missingCellAndHomeFieldsKeepThePackClockAndRetainedRepliesCannotOverrideIt() {
+        val battery=reply("""{"chargeCode":1,"batteryInfoList":[{"soc":60}]}""", 10_000)
+        for (home in listOf(reply("""{"online":1}"""), reply("""{"charging":false}""").copy(retained=true,stale=true))) {
+            val v=snapshot(mapOf("vehicle_home" to home, "battery_info" to battery))
+            assertTrue(v.getValue("charging").jsonPrimitive.boolean)
+            assertEquals(now-10_000,v.getValue("chargingUpdatedAt").jsonPrimitive.long)
+        }
+        val v=snapshot(mapOf("vehicle_home" to reply("""{"chargeStatusText":"未充电"}""")))
+        assertFalse(v.getValue("charging").jsonPrimitive.boolean)
     }
     @Test fun validZeroIsDataAndNotUnknown() {
         val v=snapshot(mapOf("battery_info" to reply("""{"bmssoc":0,"chargeState":0,"voltage":0,"current":0,"power":0}""")))

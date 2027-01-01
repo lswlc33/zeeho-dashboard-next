@@ -177,26 +177,7 @@ public class IosHistoryHostPort(
 
 
 /** Mirrors the shared charge-state contract at the iOS raw-response boundary. */
-internal fun iosHistoryChargeState(obj: JsonObject?): Int? {
-    if (obj == null) return null
-    (obj["charging"] as? JsonPrimitive)?.booleanOrNull?.let { return if (it) 1 else 0 }
-    for (key in listOf("chargeState", "chargeStatus", "chargingStatus", "chargeCode")) {
-        val value = (obj[key] as? JsonPrimitive)?.doubleOrNull ?: continue
-        when (value) {
-            1.0 -> return 1
-            2.0 -> return 2
-            0.0 -> return 0
-        }
-    }
-    val text = listOf("chargeStateStr", "chargeText", "chargeStatusText", "chargeStateDesc")
-        .firstNotNullOfOrNull { key -> (obj[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } }
-        ?: return null
-    return when {
-        text.contains("充满") || text.contains("full", ignoreCase = true) -> 2
-        text.contains("充电") || text.contains("charg", ignoreCase = true) -> 1
-        else -> 0
-    }
-}
+internal fun iosHistoryChargeState(obj: JsonObject?): Int? = vehicleChargeState(obj)
 
 internal fun iosHistoryCorrectedCurrent(voltage: Double?, current: Double?, declaredPower: Double?): Double? {
     val v = voltage?.takeIf { it.isFinite() && it > 0.0 }
@@ -216,7 +197,7 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
     return (hours * 60 + minutes).takeIf { it in 1..65534 }
 }
 
-    private fun observation(state: AppState): IosObservation? {
+    private fun observation(state: AppState, sampleAt: Long? = null): IosObservation? {
         val status = state.status ?: return null
         val now = nowMillis()
         val homeReply = state.responses["vehicle_home"]?.takeIf { it.live }
@@ -224,7 +205,7 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         if (homeReply == null && batteryReply == null) return null
         val homeAt = homeReply?.receivedAt ?: 0L
         val batteryAt = batteryReply?.receivedAt ?: 0L
-        val observedAt = maxOf(homeAt, batteryAt).takeIf { it > 0 } ?: status.observedAt
+        val observedAt = sampleAt ?: maxOf(homeAt, batteryAt).takeIf { it > 0 } ?: status.observedAt
         if (observedAt !in 1..(now + 60_000L) || observedAt < now - LEDGER_RETENTION_MS) return null
         // A state update may contain one fresh endpoint and one retained live reply. Read the
         // fields from the endpoint that supplied this sample's timestamp, avoiding mixed clocks.
@@ -318,6 +299,8 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         }
     }
 
+    private var lastRecordedSample: Pair<IosLedgerScope, Long>? = null
+
     /** Record a fresh vehicle observation into the local iOS ledger (foreground and background refreshes). */
     public fun recordObservation(state: AppState) {
         val pair = scopeOf(state) ?: return
@@ -326,7 +309,19 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
         if (!repository.featureIdentityCurrent(identity)) return
         val now = nowMillis()
         importWidgetHistory(scope, now)
-        val value = observation(state) ?: return
+        // A coalesced background batch can finish home last. Never lose the earlier battery sample.
+        val batteryAt = state.responses["battery_info"]?.takeIf { it.live }?.receivedAt
+        val homeAt = state.responses["vehicle_home"]?.takeIf { it.live }?.receivedAt
+        if (batteryAt != null && homeAt != null && batteryAt < homeAt) {
+            observation(state, batteryAt)?.let { recordSample(scope, it, now) }
+        }
+        observation(state)?.let { recordSample(scope, it, now) }
+    }
+
+    private fun recordSample(scope: IosLedgerScope, value: IosObservation, now: Long) {
+        val previousSample = lastRecordedSample
+        if (previousSample?.first == scope && value.timeMs <= previousSample.second) return
+        lastRecordedSample = scope to value.timeMs
         saveTelemetry(scope, value, now)
         val record = BatteryRecord(
             t = value.timeMs, v = value.voltage ?: Double.NaN, a = value.currentA ?: Double.NaN,
@@ -442,7 +437,18 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
             "custom" -> if (soc != null && pref.fullKm != null) (soc / 100.0) * pref.fullKm else reportedRemaining
             else -> reportedRemaining
         }
-        return BatteryRangeReadout(identity = identity, preferences = pref, basis = pref.mode, remainingKm = remaining)
+        val range = BatteryRangeReadout(identity = identity, preferences = pref, basis = pref.mode, remainingKm = remaining)
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val ledger = loadChargeLedger(scope)
+            if (ledger["current"] is JsonObject || ledger.text("state") == "1") return@withContext range
+            val segment = (ledger["segments"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return@withContext range
+            val from = segment.text("from").toLongOrNull() ?: return@withContext range
+            val end = segment.text("to").toLongOrNull() ?: return@withContext range
+            val now = nowMillis()
+            if (end < now - LEDGER_RETENTION_MS) return@withContext range
+            // The subtitle needs only the end time, not the full battery sample series.
+            range.withLatestChargeUsage(st, from, end, last = null, now = now)
+        }.takeIf { repository.featureIdentityCurrent(identity) }
     }
 
     private fun JsonObject.num(vararg keys: String): Double? {

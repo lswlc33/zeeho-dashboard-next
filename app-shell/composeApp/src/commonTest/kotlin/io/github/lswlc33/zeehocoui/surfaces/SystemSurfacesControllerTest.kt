@@ -8,6 +8,53 @@ import kotlin.test.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SystemSurfacesControllerTest {
+    @Test fun lockedStorageDoesNotPreventLiveSamplingOrWriteTheGarage() = runTest {
+        val clock = SyntheticPlatform()
+        val store = SyntheticStore(AppSnapshotCodec.encode(syntheticState()))
+        val transport = SyntheticTransport(clock)
+        val repository = AppRepository(store, clock, transport)
+        repository.load(); repository.refresh()
+        val writes = store.writes
+        store.failRead = true; store.failWrite = true
+        transport.requests.clear(); clock.now += 60_000
+        assertEquals(clock.now, repository.refreshBackground())
+        assertEquals(listOf("battery_info", "vehicle_home"), transport.requests.map { it.endpointId }.sorted())
+        assertEquals(writes, store.writes)
+        assertEquals(clock.now, repository.state.value.status?.observedAt)
+        val sample = clock.now
+        clock.now += 60_000
+        transport.handler = { transport.reply(it).copy(data = buildJsonObject { put("chargeState", "unknown") }) }
+        assertEquals("READ_FAILED", assertFailsWith<AppFailure> { repository.refreshBackground() }.code)
+        assertEquals(sample, repository.state.value.status?.observedAt)
+    }
+
+    @Test fun backgroundTickUpdatesHeartbeatOnlyOnceAndOnlyOnSuccess() = runTest {
+        val f = SyntheticSurfaceRepo(); val controller = f.ready()
+        f.host.configuration = JsonObject(f.host.configuration + ("keepAliveMode" to JsonPrimitive("always")))
+        assertTrue(controller.setKeepAliveMode("always").ok)
+        fun tick(id: String) = JsonObject(Json.parseToJsonElement(f.command("background_refresh", id, false)).jsonObject +
+            ("epoch" to f.host.owner!!.getValue("scopeID"))).toString()
+        f.clock.now += 60_000
+        val first = tick("one")
+        f.host.action = first
+        assertNotNull(controller.consumePendingAction())
+        val last = f.clock.now
+        assertEquals(last, controller.state.value.lastBackgroundSampleAt)
+        f.host.action = first
+        assertNull(controller.consumePendingAction())
+        f.clock.now += 60_000
+        f.transport.handler = { f.transport.reply(it).copy(ok = false) }
+        f.host.action = tick("two")
+        assertNull(controller.consumePendingAction())
+        assertTrue(controller.state.value.backgroundSampleFailed)
+        assertEquals(last, controller.state.value.lastBackgroundSampleAt)
+        f.transport.handler = null
+        f.host.action = tick("three")
+        assertNotNull(controller.consumePendingAction())
+        assertFalse(controller.state.value.backgroundSampleFailed)
+        assertEquals(f.clock.now, controller.state.value.lastBackgroundSampleAt)
+    }
+
     @Test fun unloadedAccountsNeverRevokeOrPublish() = runTest {
         val f=SyntheticSurfaceRepo();val c=f.controller()
         assertFalse(c.synchronize().ok);assertTrue(f.host.payloads.isEmpty());assertFalse(c.state.value.loaded)
@@ -234,6 +281,7 @@ class SystemSurfacesControllerTest {
     @Test fun runtimeReadbackAcceptsOnlyTheCurrentOwnerAndGenerationWithoutPublishing() = runTest {
         val f = SyntheticSurfaceRepo(); f.repository.load(); f.repository.refresh()
         var generation = 8L
+        var nativeSampleAt: Long? = null
         var outcome = "queued"
         var switchDuringRead = false
         val host = object : PlatformSystemSurfaces by f.host {
@@ -244,6 +292,7 @@ class SystemSurfacesControllerTest {
                     reply.forEach { (key, value) -> put(key, value) }
                     put("runtime", buildJsonObject {
                         put("liveActivityGeneration", generation)
+                        nativeSampleAt?.let { put("backgroundSampleAt", it) }
                         put("liveActivityOutcome", outcome)
                         put("liveActivityAuthorized", true); put("appGroupAvailable", true)
                         put("keepAliveMode", "always"); put("keepAliveStatus", "system_error")
@@ -268,12 +317,16 @@ class SystemSurfacesControllerTest {
         assertEquals("synthetic_location_error", controller.state.value.keepAliveError)
         outcome = "queued"; controller.readRuntime()
         assertEquals("request_failed", controller.state.value.liveActivityOutcome)
+        generation = 9L; nativeSampleAt = f.clock.now; outcome = "request_failed"
+        controller.readRuntime()
+        assertEquals(9L, controller.state.value.liveActivityGeneration)
+        assertEquals(nativeSampleAt, controller.state.value.lastBackgroundSampleAt)
         switchDuringRead = true; outcome = "updated"; controller.readRuntime()
         assertEquals("request_failed", controller.state.value.liveActivityOutcome)
         assertEquals("", controller.state.value.errorCode)
-        assertEquals(List(5) { buildJsonObject { put("readOnly", true) } }, f.host.payloads)
+        assertEquals(List(6) { buildJsonObject { put("readOnly", true) } }, f.host.payloads)
         controller.readRuntime()
-        assertEquals(5, f.host.payloads.size)
+        assertEquals(6, f.host.payloads.size)
     }
 
     @Test fun dailyAndChargingStatsRemainFourIndependentGroups() = runTest {

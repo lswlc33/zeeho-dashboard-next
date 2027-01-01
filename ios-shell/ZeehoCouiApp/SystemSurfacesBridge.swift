@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import CoreLocation
+import BackgroundTasks
 import WidgetKit
 import ActivityKit
 import ZeehoSystemShared
@@ -18,6 +19,87 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
     private var lastSyncAt: Int64?
     private lazy var enabled = configurationObject["enabled"] as? Bool ?? false
     private let configurationKey = "zeehocoui.system-surfaces.configuration.v1"
+
+    private let chargeTaskID = "io.github.lswlc33.zeehocoui.ios.charge-check"
+    private var chargeCheckScheduled = false
+    private var chargeCheck: Task<Void, Never>?
+    private var backgroundSampleAt: Int64?
+    private var lastWidgetReload: Date?
+    private var widgetCharging: Bool?
+
+    func registerChargeChecks() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: chargeTaskID, using: .main) { [weak self] task in
+            guard let self else { task.setTaskCompleted(success: false); return }
+            self.chargeCheckScheduled = false
+            self.scheduleChargeCheck()
+            let work = Task { @MainActor in
+                let success = await self.detectCharge()
+                task.setTaskCompleted(success: success && !Task.isCancelled)
+            }
+            self.chargeCheck = work
+            task.expirationHandler = { work.cancel() }
+        }
+    }
+
+    // A background refresh is opportunistic. Never postpone a pending request on every snapshot.
+    private func scheduleChargeCheck() {
+        guard enabled, IosLocationKeepAliveManager.shared.mode == .charging,
+              configurationObject["independentRefreshEnabled"] as? Bool == true else {
+            chargeCheck?.cancel()
+            chargeCheck = nil
+            if chargeCheckScheduled || IosLocationKeepAliveManager.shared.mode == .off {
+                BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: chargeTaskID)
+            }
+            chargeCheckScheduled = false
+            return
+        }
+        guard !chargeCheckScheduled else { return }
+        let request = BGAppRefreshTaskRequest(identifier: chargeTaskID)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            chargeCheckScheduled = true
+        } catch {
+            chargeCheckScheduled = false
+        }
+    }
+
+    @MainActor private func detectCharge() async -> Bool {
+        let location = IosLocationKeepAliveManager.shared
+        guard enabled, location.mode == .charging, location.locationAuthString == "always",
+              configurationObject["independentRefreshEnabled"] as? Bool == true,
+              let owner = try? SystemSnapshotStore.currentOwner(),
+              let grant = WidgetCredentialStore.read(), grant.ownerID == owner.ownerIdentifierString else { return false }
+        guard !location.isActive, UIApplication.shared.applicationState == .background else { return true }
+        let result = await WidgetDataSource.load(force: true, coreOnly: true)
+        guard !Task.isCancelled, enabled, location.mode == .charging, location.locationAuthString == "always",
+              configurationObject["independentRefreshEnabled"] as? Bool == true,
+              result.origin == .live, let snapshot = result.snapshot, snapshot.owner == owner,
+              result.authorizationProof == grant.deliveryProof,
+              WidgetCredentialStore.permitsDelivery(owner: owner, matching: grant),
+              let charging = snapshot.vehicle?.visibleCharging(), let sampledAt = snapshot.vehicle?.chargingUpdatedAt,
+              let data = UserDefaults.standard.data(forKey: configurationKey),
+              let configuration = try? JSONDecoder().decode(Configuration.self, from: data) else { return false }
+        if let newer = try? SystemSnapshotStore.read(expectedOwner: owner),
+           (newer.vehicle?.chargingUpdatedAt ?? 0) >= sampledAt { return true }
+        backgroundSampleAt = sampledAt
+        location.setMode(.charging, charging: charging, requestPermission: false, observedAt: sampledAt)
+        reloadWidget(snapshot, force: false)
+        if activeGauge?.snapshot.isStale() != false {
+            queueActivity(snapshot, kind: vehicleKind(snapshot, configuration: configuration),
+                allowReceipt: configuration.allowsReceipt)
+        }
+        return true
+    }
+
+    private func reloadWidget(_ snapshot: SystemSnapshot, force: Bool) {
+        let charging = snapshot.vehicle?.visibleCharging()
+        let changed = charging != nil && charging != widgetCharging
+        guard force || changed || (lastWidgetReload?.timeIntervalSinceNow ?? -300) <= -300 else { return }
+        lastWidgetReload = Date()
+        if let charging { widgetCharging = charging }
+        WidgetCenter.shared.reloadTimelines(ofKind: "ZeehoVehicleWidget")
+    }
 
     private var configurationObject: [String: Any] {
         var base: [String: Any]
@@ -46,6 +128,9 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         let liveActivityKind: ZeehoActivityKind?
         let independentRefreshEnabled: Bool?
         let keepAliveMode: String?
+        var allowsReceipt: Bool {
+            liveCharging == true && settings?.design?.showReceipt == true && settings?.design?.lockPrivacy == false
+        }
     }
 
     private struct Appearance: Codable {
@@ -111,6 +196,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
                 configuration["independentRefreshEnabled"] = false
                 UserDefaults.standard.set(try JSONSerialization.data(withJSONObject: configuration), forKey: configurationKey)
                 enabled = configuration["enabled"] as? Bool ?? false
+                scheduleChargeCheck()
                 return response(true, "credential_revoked")
             }
 
@@ -120,16 +206,19 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             }
             if let requestedMode = envelope.keepAliveMode, envelope.clear != true {
                 guard let mode = IosKeepAliveMode(rawValue: requestedMode) else { return response(false, "invalid_mode") }
-                let charging: Bool
+                let vehicle: SystemVehicleSnapshot?
                 if mode == .off {
-                    charging = false
+                    vehicle = nil
                 } else {
                     guard enabled, let owner = try? SystemSnapshotStore.currentOwner(),
                           owner.ownerIdentifierString == envelope.ownerID else { return response(false, "owner_mismatch") }
                     let snapshot = try? SystemSnapshotStore.read(expectedOwner: owner)
-                    charging = snapshot?.vehicle?.visibleCharging() == true
+                    vehicle = snapshot?.vehicle
                 }
-                IosLocationKeepAliveManager.shared.setMode(mode, charging: charging, requestPermission: mode != .off)
+                IosLocationKeepAliveManager.shared.setMode(mode, charging: vehicle?.visibleCharging(),
+                    requestPermission: mode != .off, observedAt: vehicle?.chargingUpdatedAt)
+                if mode == .off { backgroundSampleAt = nil }
+                scheduleChargeCheck()
                 return response(true, "keep_alive_updated")
             }
 
@@ -139,6 +228,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
                 enabled = false
                 // Stop even when revoking the former owner or its credential subsequently fails.
                 IosLocationKeepAliveManager.shared.setMode(.off, charging: false, requestPermission: false)
+                scheduleChargeCheck()
                 try revoke()
                 queueActivity(nil, kind: nil)
                 return response(true, "cleared")
@@ -157,6 +247,8 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             let previous = try SystemSnapshotStore.currentOwner()
             if previous != snapshot.owner {
                 lastSyncAt = nil
+                backgroundSampleAt = nil
+                widgetCharging = nil
                 pendingChargeHistory = nil
                 guard WidgetCredentialStore.clear() else { throw SystemSnapshotError("credential_revocation_failed") }
                 WidgetFetchCache.clear()
@@ -182,12 +274,18 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
                     return response(false, "credential_storage_unavailable")
                 }
             }
-            UserDefaults.standard.set(try JSONEncoder().encode(configuration), forKey: configurationKey)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let encoded = try encoder.encode(configuration)
+            let changed = UserDefaults.standard.data(forKey: configurationKey) != encoded
+            if changed { UserDefaults.standard.set(encoded, forKey: configurationKey) }
             enabled = true
             lastSyncAt = SystemActivityPolicy.widgetSourceAt(snapshot)
             let mode = configuration.keepAliveMode.flatMap(IosKeepAliveMode.init(rawValue:)) ?? .off
-            IosLocationKeepAliveManager.shared.setMode(mode, charging: snapshot.vehicle?.visibleCharging() == true, requestPermission: false)
-            WidgetCenter.shared.reloadTimelines(ofKind: "ZeehoVehicleWidget")
+            IosLocationKeepAliveManager.shared.setMode(mode, charging: snapshot.vehicle?.visibleCharging(),
+                requestPermission: false, observedAt: snapshot.vehicle?.chargingUpdatedAt)
+            if mode == .charging || changed || chargeCheckScheduled { scheduleChargeCheck() }
+            reloadWidget(snapshot, force: changed || previous != snapshot.owner)
             if #available(iOS 18.0, *), previous != snapshot.owner { ControlCenter.shared.reloadAllControls() }
             if boundSettings?.design.showArt != false, let url = envelope.vehicleArtURL {
                 VehicleArtDownloader.downloadIfNeeded(url, ownerID: snapshot.owner.ownerIdentifierString)
@@ -219,6 +317,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
     private func vehicleKind(_ snapshot: SystemSnapshot, configuration: Configuration) -> ZeehoActivityKind? {
         if configuration.liveCharging == true && snapshot.vehicle?.visibleCharging() == true { return .charging }
         if configuration.liveVehicle == true { return .vehicle }
+        if configuration.liveCharging == true && snapshot.vehicle?.visibleCharging() == nil { return .charging }
         if configuration.liveVehicle != nil || configuration.liveCharging != nil { return nil }
         return configuration.liveActivityKind
     }
@@ -249,7 +348,8 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             return response(true, queueActivity(nil, kind: nil))
         }
         let configuration = try JSONDecoder().decode(Configuration.self, from: data)
-        return response(true, queueActivity(snapshot, kind: vehicleKind(snapshot, configuration: configuration)))
+        return response(true, queueActivity(snapshot, kind: vehicleKind(snapshot, configuration: configuration),
+            allowReceipt: configuration.allowsReceipt))
     }
 
     /// One-shot mailbox consumption never executes a vehicle command. The COUI caller
@@ -312,6 +412,8 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
     private func revoke() throws {
         pendingChargeHistory = nil
         lastSyncAt = nil
+        backgroundSampleAt = nil
+        widgetCharging = nil
         activeGauge = nil
         gaugeEnabled = false
         defer { if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() } }
@@ -351,7 +453,10 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             "locationAuth": IosLocationKeepAliveManager.shared.locationAuthString,
             "appGroupAvailable": SystemSnapshotStore.isAvailable(),
         ]
-        if enabled { runtime["lastSyncAt"] = lastSyncAt }
+        if enabled {
+            runtime["lastSyncAt"] = lastSyncAt
+            runtime["backgroundSampleAt"] = backgroundSampleAt
+        }
         var object: [String: Any] = [
             "ok": ok,
             "code": code,
@@ -410,9 +515,7 @@ fileprivate struct IosKeepAliveTick {
 }
 
 /// Low-power CoreLocation background keep-alive for iOS.
-/// Uses 3km coarse accuracy + CLLocationDistanceMax so GPS radio stays off while keeping
-/// the process eligible to poll charging state, record battery ledger samples, and update
-/// Live Activities & Widgets. Automatically stops when charging finishes in `.charging` mode.
+/// Coarse updates are only a scheduling opportunity; iOS may still suspend the process.
 fileprivate final class IosLocationKeepAliveManager: NSObject, CLLocationManagerDelegate {
     static let shared = IosLocationKeepAliveManager()
 
@@ -423,9 +526,11 @@ fileprivate final class IosLocationKeepAliveManager: NSObject, CLLocationManager
     private var refreshTimer: DispatchSourceTimer?
     private var currentMode: IosKeepAliveMode
     private var lastCharging = false
+    private var lastChargeObservation: Int64 = 0
+    private var lastEnqueuedAt: Int64 = 0
     private var activeFlag = false
     private var pendingRefreshTicks: [IosKeepAliveTick] = []
-    private let maxPendingRefreshTicks = 8
+    private let maxPendingRefreshTicks = 1
     private var refreshIntervalSeconds: Int?
     private var permissionUpgradeRequested = false
     private var runtimeStatusValue = "off"
@@ -475,10 +580,21 @@ fileprivate final class IosLocationKeepAliveManager: NSObject, CLLocationManager
         }
     }
 
-    func setMode(_ newMode: IosKeepAliveMode, charging: Bool, requestPermission: Bool) {
+    func setMode(_ newMode: IosKeepAliveMode, charging: Bool?, requestPermission: Bool, observedAt: Int64? = nil) {
         lock.lock()
+        let changed = currentMode != newMode
         currentMode = newMode
-        lastCharging = charging
+        if newMode == .off {
+            lastCharging = false
+            lastChargeObservation = 0
+            lastEnqueuedAt = 0
+        } else if let charging {
+            let sample = observedAt ?? Int64(Date().timeIntervalSince1970 * 1000)
+            if sample >= lastChargeObservation {
+                lastCharging = charging
+                lastChargeObservation = sample
+            }
+        }
         if newMode == .off {
             permissionUpgradeRequested = false
             pendingRefreshTicks.removeAll(keepingCapacity: true)
@@ -486,7 +602,7 @@ fileprivate final class IosLocationKeepAliveManager: NSObject, CLLocationManager
             runtimeStatusValue = "off"
             runtimeErrorValue = ""
         }
-        UserDefaults.standard.set(newMode.rawValue, forKey: modeKey)
+        if changed { UserDefaults.standard.set(newMode.rawValue, forKey: modeKey) }
         lock.unlock()
         if Thread.isMainThread {
             reconcileOnMain(requestPermission: requestPermission)
@@ -519,10 +635,20 @@ fileprivate final class IosLocationKeepAliveManager: NSObject, CLLocationManager
 
     private func enqueueRefreshTick() {
         lock.lock()
-        let eligible = activeFlag
-        lock.unlock()
-        guard eligible, let owner = try? SystemSnapshotStore.currentOwner() else { return }
+        defer { lock.unlock() }
+        guard activeFlag, currentMode != .off, let interval = refreshIntervalSeconds else { return }
         let createdAt = Int64(Date().timeIntervalSince1970 * 1000.0)
+        // Missing fields and failed requests do not mean “unplugged”. Bound the grace period
+        // here as well as on publication: a complete outage produces no snapshot at all.
+        if lastCharging && createdAt - lastChargeObservation >= 15 * 60_000 {
+            lastCharging = false
+            reconcileOnMain(requestPermission: false)
+            if !activeFlag { return }
+        }
+        guard UIApplication.shared.applicationState == .background,
+              createdAt - lastEnqueuedAt >= Int64(interval * 1000) - 500,
+              let owner = try? SystemSnapshotStore.currentOwner() else { return }
+        lastEnqueuedAt = createdAt
         let tick = IosKeepAliveTick(
             id: "keepalive-\(UUID().uuidString)",
             ownerID: owner.ownerIdentifierString,
@@ -530,28 +656,18 @@ fileprivate final class IosLocationKeepAliveManager: NSObject, CLLocationManager
             createdAt: createdAt,
             expiresAt: createdAt + 60_000
         )
-        lock.lock()
-        defer { lock.unlock() }
-        guard activeFlag else { return }
-        if pendingRefreshTicks.count >= maxPendingRefreshTicks {
-            pendingRefreshTicks.removeFirst()
-        }
-        pendingRefreshTicks.append(tick)
+        pendingRefreshTicks = [tick]
         persistPendingLocked()
     }
 
     fileprivate func consumePendingRefreshTick() -> IosKeepAliveTick? {
         lock.lock(); defer { lock.unlock() }
         let now = Int64(Date().timeIntervalSince1970 * 1000.0)
-        while let first = pendingRefreshTicks.first, first.expiresAt <= now {
-            pendingRefreshTicks.removeFirst()
-        }
-        guard !pendingRefreshTicks.isEmpty else {
-            persistPendingLocked()
-            return nil
-        }
+        guard !pendingRefreshTicks.isEmpty else { return nil }
         let tick = pendingRefreshTicks.removeFirst()
         persistPendingLocked()
+        guard activeFlag, currentMode != .off, tick.expiresAt > now,
+              UIApplication.shared.applicationState == .background else { return nil }
         return tick
     }
 
@@ -559,7 +675,7 @@ fileprivate final class IosLocationKeepAliveManager: NSObject, CLLocationManager
         if let existing = manager { return existing }
         let mgr = CLLocationManager()
         mgr.delegate = self
-        // Lowest-power location configuration: prevents suspension without draining GPS.
+        // Ask for coarse updates; the system chooses the actual provider and execution budget.
         mgr.desiredAccuracy = kCLLocationAccuracyThreeKilometers
         mgr.distanceFilter = CLLocationDistanceMax
         mgr.pausesLocationUpdatesAutomatically = false
@@ -600,14 +716,14 @@ fileprivate final class IosLocationKeepAliveManager: NSObject, CLLocationManager
             mgr.requestAlwaysAuthorization()
         }
 
-        guard shouldRun else {
-            stopOnMain(status: "waiting_for_charge")
-            return
-        }
-
         // While-Using authorization cannot keep the app eligible in the background.
         guard status == .authorizedAlways else {
             stopOnMain(status: "permission_required")
+            return
+        }
+
+        guard shouldRun else {
+            stopOnMain(status: "waiting_for_charge")
             return
         }
 
@@ -628,7 +744,7 @@ fileprivate final class IosLocationKeepAliveManager: NSObject, CLLocationManager
         runtimeStatusValue = "running"
         runtimeErrorValue = ""
         refreshTimer?.cancel()
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + .seconds(intervalSeconds), repeating: .seconds(intervalSeconds))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
@@ -667,20 +783,37 @@ fileprivate final class IosLocationKeepAliveManager: NSObject, CLLocationManager
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        // Location callback keeps the background runtime alive; coordinates are intentionally discarded.
+        // Discard coordinates. A wake-up may catch up one missed tick, never a backlog.
+        lock.lock()
+        if activeFlag { runtimeStatusValue = "running"; runtimeErrorValue = "" }
+        lock.unlock()
+        enqueueRefreshTick()
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        guard mode != .off else { return }
-        stopOnMain()
+        guard mode != .off, isActive else { return }
+        let code = (error as? CLError)?.code
+        if code == .denied {
+            stopOnMain(status: "permission_required")
+            return
+        }
+        // CoreLocation retries transient errors itself. Do not cancel the sampling timer.
         lock.lock()
         runtimeStatusValue = "system_error"
-        runtimeErrorValue = String(describing: type(of: error))
+        runtimeErrorValue = code.map { String($0.rawValue) } ?? "location_error"
         lock.unlock()
     }
 }
 
 // MARK: - Live Activities
+
+@available(iOS 16.1, *)
+private extension Activity where Attributes == ZeehoActivityAttributes {
+    var liveState: ZeehoActivityAttributes.ContentState {
+        if #available(iOS 16.2, *) { return content.state }
+        return contentState
+    }
+}
 
 private enum CouiLiveActivityOutcome: String, Sendable {
     case idle
@@ -719,7 +852,7 @@ private final class CouiLiveActivityStatusStore: @unchecked Sendable {
         guard latest.outcome == .started || latest.outcome == .updated else { return latest.outcome.rawValue }
         guard #available(iOS 16.1, *), let activity = Activity<ZeehoActivityAttributes>.activities.first(where: {
             $0.id == latest.activityID && $0.attributes.owner.ownerIdentifierString == ownerID &&
-                $0.attributes.kind.rawValue == latest.kind
+                SystemActivityPolicy.effectiveKind(initial: $0.attributes.kind, displayKind: $0.liveState.displayKind).rawValue == latest.kind
         }) else { return CouiLiveActivityOutcome.ended.rawValue }
         let state = activity.activityState
         if #available(iOS 16.2, *), state == .stale { return CouiLiveActivityOutcome.sourceStale.rawValue }
@@ -760,62 +893,70 @@ private actor CouiLiveActivities {
     }
 
     private func content(_ snapshot: SystemSnapshot, kind: ZeehoActivityKind,
-                         previous: ZeehoActivityAttributes.ContentState? = nil,
-                         receipt: SystemChargeReceipt? = nil) -> ZeehoActivityAttributes.ContentState {
+                         previous: ZeehoActivityAttributes.ContentState? = nil, previousKind: ZeehoActivityKind? = nil,
+                         allowReceipt: Bool) -> ZeehoActivityAttributes.ContentState {
         let settings = try? SystemSnapshotStore.widgetSettings(expectedOwner: snapshot.owner)
         let stats = kind == .charging && settings?.chargingStats.isEmpty == false ? settings?.chargingStats : settings?.stats
-        let continuous = previous.flatMap { SystemActivityPolicy.continuesCharge(previous: $0.snapshot, next: snapshot) ? $0 : nil }
-        let baseline = kind == .charging && receipt == nil && settings?.design.showReceipt == true
-            ? continuous?.chargeBaseline ?? SystemChargeObservation(snapshot, charging: true) : nil
         var design = settings?.design ?? SystemWidgetDesign()
         if settings == nil { design.lockPrivacy = true }
-        return ZeehoActivityAttributes.ContentState(snapshot: snapshot,
+        let permitsReceipt = allowReceipt && design.showReceipt && !design.lockPrivacy
+        let continuous = previous.flatMap { SystemActivityPolicy.continuesCharge(previous: $0.snapshot, next: snapshot) ? $0 : nil }
+        let previousPermitted = previous?.design?.showReceipt == true && previous?.design?.lockPrivacy == false
+        let priorBaseline = previousPermitted ? continuous?.chargeBaseline : nil
+        let baseline = kind == .charging && permitsReceipt
+            ? priorBaseline ?? SystemChargeObservation(snapshot, charging: true) : nil
+        var receipt: SystemChargeReceipt?
+        if kind == .vehicle, permitsReceipt, previousPermitted, let previous, let previousKind {
+            receipt = SystemActivityPolicy.chargeReceipt(previousKind: previousKind, previous: previous.snapshot,
+                baseline: previous.chargeBaseline, retained: previous.chargeReceipt, next: snapshot)
+        }
+        return ZeehoActivityAttributes.ContentState(snapshot: snapshot, displayKind: kind,
             chargeStartedAt: SystemActivityPolicy.chargeStartedAt(kind: kind, snapshot: snapshot, previous: continuous?.chargeStartedAt),
             compactLeading: settings?.compactLeading, compactTrailing: settings?.compactTrailing,
             stats: stats?.isEmpty == false ? stats : nil, design: design, chargeBaseline: baseline, chargeReceipt: receipt)
     }
 
-    private var recentReceipt: (owner: SystemSnapshotOwner, until: Date)?
-
     private func finish(_ activity: Activity<ZeehoActivityAttributes>, previous: ZeehoActivityAttributes.ContentState,
-                        snapshot: SystemSnapshot?, allowReceipt: Bool) async {
-        guard allowReceipt, activity.attributes.kind == .charging, let snapshot,
-              activity.attributes.owner == snapshot.owner,
-              let receipt = SystemChargeReceipt(first: previous.chargeBaseline, previous: previous.snapshot, stopped: snapshot) else {
-            if #available(iOS 16.2, *) { await activity.end(nil, dismissalPolicy: .immediate) }
-            else { await activity.end(dismissalPolicy: .immediate) }
-            return
+                        previousKind: ZeehoActivityKind, snapshot: SystemSnapshot?, allowReceipt: Bool) async {
+        // 仅启用充电活动时才需要结束并延迟移除；日常车况继续在原实例内更新。
+        if allowReceipt, let snapshot, activity.attributes.owner == snapshot.owner,
+           SystemActivityPolicy.canReuse(previousKind, for: .vehicle) {
+            let final = content(snapshot, kind: .vehicle, previous: previous, previousKind: previousKind, allowReceipt: true)
+            if let until = final.chargeReceipt?.expiresAt {
+                if #available(iOS 16.2, *) {
+                    await activity.end(ActivityContent(state: final, staleDate: nil), dismissalPolicy: .after(until))
+                } else {
+                    await activity.end(using: final, dismissalPolicy: .after(until))
+                }
+                return
+            }
         }
-        let final = content(snapshot, kind: .charging, receipt: receipt)
-        let until = Date().addingTimeInterval(120)
-        recentReceipt = (snapshot.owner, until)
-        if #available(iOS 16.2, *) {
-            await activity.end(ActivityContent(state: final, staleDate: nil), dismissalPolicy: .after(until))
-        } else {
-            await activity.end(using: final, dismissalPolicy: .after(until))
-        }
+        if #available(iOS 16.2, *) { await activity.end(nil, dismissalPolicy: .immediate) }
+        else { await activity.end(dismissalPolicy: .immediate) }
     }
 
     func synchronize(_ snapshot: SystemSnapshot?, kind: ZeehoActivityKind?, generation ticket: UInt64, allowReceipt: Bool) async {
         guard status.isCurrent(ticket) else { return }
-        if snapshot?.owner != recentReceipt?.owner || kind == .charging { recentReceipt = nil }
         var updatedID: String?
         for activity in Activity<ZeehoActivityAttributes>.activities {
             await gate.acquire(activity.id)
             guard status.isCurrent(ticket) else { await gate.release(activity.id); return }
-            let previous: ZeehoActivityAttributes.ContentState
-            if #available(iOS 16.2, *) { previous = activity.content.state }
-            else { previous = activity.contentState }
-            if let snapshot, let kind, activity.attributes.owner == snapshot.owner, activity.attributes.kind == kind,
-               updatedID == nil, activity.activityState != .dismissed, activity.activityState != .ended {
+            let previous = activity.liveState
+            let previousKind = SystemActivityPolicy.effectiveKind(initial: activity.attributes.kind, displayKind: previous.displayKind)
+            if let snapshot, let kind, activity.attributes.owner == snapshot.owner,
+               SystemActivityPolicy.canReuse(previousKind, for: kind), updatedID == nil,
+               activity.activityState != .dismissed, activity.activityState != .ended {
                 let next = SystemActivityPolicy.presentation(snapshot, previous: previous.snapshot, kind: kind)
-                let state = content(next, kind: kind, previous: previous)
+                let state = content(next, kind: kind, previous: previous, previousKind: previousKind, allowReceipt: allowReceipt)
+                guard status.isCurrent(ticket) else { await gate.release(activity.id); return }
                 if #available(iOS 16.2, *) {
-                    await activity.update(ActivityContent(state: state, staleDate: SystemActivityPolicy.staleDate(next, kind: kind)))
+                    let deadline = state.chargeReceipt?.expiresAt ?? SystemActivityPolicy.staleDate(next, kind: kind)
+                    await activity.update(ActivityContent(state: state, staleDate: deadline))
                 } else { await activity.update(using: state) }
                 updatedID = activity.id
             } else {
-                await finish(activity, previous: previous, snapshot: snapshot, allowReceipt: allowReceipt)
+                await finish(activity, previous: previous, previousKind: previousKind, snapshot: snapshot,
+                             allowReceipt: kind == nil && allowReceipt)
                 if kind == nil {
                     record(.ended, owner: snapshot?.owner, kind: nil, ticket: ticket, activityID: activity.id)
                 }
@@ -823,10 +964,6 @@ private actor CouiLiveActivities {
             await gate.release(activity.id)
         }
         guard status.isCurrent(ticket), let snapshot, let kind else { return }
-        if kind == .vehicle, let recentReceipt, recentReceipt.until > Date() {
-            record(.ended, owner: snapshot.owner, kind: kind, ticket: ticket)
-            return
-        }
         guard !snapshot.isStale() else {
             record(.sourceStale, owner: snapshot.owner, kind: kind, ticket: ticket)
             return
@@ -859,7 +996,8 @@ private actor CouiLiveActivities {
             record(.requiresForeground, owner: snapshot.owner, kind: kind, ticket: ticket)
             return
         }
-        let state = content(snapshot, kind: kind)
+        let state = content(snapshot, kind: kind, allowReceipt: allowReceipt)
+        guard status.isCurrent(ticket) else { return }
         let attributes = ZeehoActivityAttributes(owner: snapshot.owner, kind: kind)
         do {
             let activity: Activity<ZeehoActivityAttributes>

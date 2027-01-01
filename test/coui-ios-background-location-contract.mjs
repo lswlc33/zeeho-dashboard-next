@@ -24,6 +24,8 @@ const reconcile = block(bridge, 'private func reconcileOnMain(', 'private func s
 assert.match(reconcile, /requestPermission/, 'only an explicit mode selection can request location permission');
 assert.match(reconcile, /status == \.authorizedAlways/, 'background location requires Always authorization');
 assert.doesNotMatch(reconcile, /status == \.authorizedWhenInUse \|\|/, 'While Using authorization cannot start background updates');
+assert.ok(reconcile.indexOf('permission_required') < reconcile.indexOf('waiting_for_charge'), 'permission denial takes priority over waiting');
+assert.match(bridge, /requestPermission: mode != \.off, observedAt: vehicle\?\.chargingUpdatedAt/);
 const authorization = block(bridge, 'func locationManagerDidChangeAuthorization(', 'func locationManager(_ manager: CLLocationManager, didUpdateLocations', 'authorization callback');
 assert.match(authorization, /permissionUpgradeRequested/, 'Always escalation is tied to the explicit permission flow');
 const locationCallback = block(bridge, 'func locationManager(_ manager: CLLocationManager, didUpdateLocations', 'func locationManager(_ manager: CLLocationManager, didFailWithError', 'location callback');
@@ -52,7 +54,23 @@ const refreshBranch = block(consume, 'if (action=="background_refresh")', 'if (!
 assert.match(refreshBranch, /ownerID\(f\)/, 'tick owner must match the active account/vehicle identity');
 assert.match(refreshBranch, /identity!=f|identity != f/, 'tick identity epoch is checked');
 assert.match(refreshBranch, /expiresAt/);
-assert.match(refreshBranch, /refresh\(\)/, 'validated pending tick triggers the repository refresh');
+assert.match(refreshBranch, /repository\.refreshBackground\(\)/);
+assert.doesNotMatch(refreshBranch, /(?:refresh|synchronize)\(\)/, 'no full refresh or duplicate publish');
+assert.match(refreshBranch, /lastBackgroundSampleAt = sampledAt/);
+assert.match(page, /state\.lastBackgroundSampleAt/);
+const repo = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppRepository.kt');
+const sampling = block(repo, 'public suspend fun refreshBackground()', 'public suspend fun refreshForeground()', 'lock screen poll');
+assert.match(sampling, /listOf\("vehicle_home", "battery_info"\)/);
+assert.doesNotMatch(sampling, /ensureLoaded\(|commit\(|appendHistory\(|store\./);
+assert.match(sampling, /guard\(\)[\s\S]*freshObservation[\s\S]*mutableState.value = before.copy/);
+assert.match(bridge, /BGAppRefreshTaskRequest[\s\S]*WidgetDataSource.load\(force: true, coreOnly: true\)/);
+assert.match(bridge, /register\(forTaskWithIdentifier:[\s\S]*task.expirationHandler = \{ work.cancel\(\) \}/);
+assert.match(bridge, /guard !Task.isCancelled[\s\S]*WidgetCredentialStore.permitsDelivery/);
+assert.match(bridge, /createdAt - lastChargeObservation >= 15 \* 60_000/);
+assert.match(bridge, /guard UIApplication.shared.applicationState == \.background/);
+assert.match(bridge, /guard !pendingRefreshTicks.isEmpty else \{ return nil \}/);
+assert.match(bridge, /if code == \.denied [\s\S]*?stopOnMain\(status: "permission_required"\)/);
+assert.match(bridge, /guard force \|\| changed \|\| .*lastWidgetReload/);
 assert.match(refreshBranch, /current\(f\)/, 'identity is checked again after asynchronous refresh');
 
 // The runtime model has an off default and distinguishes denied, waiting, running and errors.
