@@ -38,23 +38,63 @@ public enum ZeehoWidgetCommandMailbox {
     // Only actions backed by the shared confirmation and repository path are accepted.
     private static let actions: Set<String> = ["horn", "seat", "loud"]
 
-    @discardableResult
-    public static func post(_ action: String, ownerID: String) -> Bool {
-        guard actions.contains(action), SystemSnapshotStore.ownerIdentifier(ownerID) != nil,
-              let active = try? SystemSnapshotStore.currentOwner(), active.ownerIdentifierString == ownerID,
-              let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.current()) else { return false }
+    public enum PostResult: Sendable { case posted, busy, unavailable }
+
+    public static func authorizedOwner(for action: String) -> String? {
+        guard actions.contains(action), let snapshot = WidgetDataSource.loadLocal().snapshot,
+              snapshot.vehicle != nil, let settings = try? SystemSnapshotStore.widgetSettings(expectedOwner: snapshot.owner),
+              settings.design.projectedOwner == snapshot.owner.ownerIdentifierString,
+              settings.design.controlActions.contains(action), !snapshot.isStale() else { return nil }
+        return snapshot.owner.ownerIdentifierString
+    }
+
+    // 调用方持有邮箱锁。读取失败不等于空邮箱；只有明确缺失或已失效才允许写入。
+    private static func pending(at url: URL, now: Int64) throws -> Command? {
+        let metadata: URLResourceValues
+        do {
+            metadata = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return nil
+        }
+        guard metadata.isRegularFile == true, metadata.isSymbolicLink != true, let size = metadata.fileSize else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        if (1...1024).contains(size) {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            guard let data = try handle.read(upToCount: 1025), data.count == size else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            if let value = try? JSONDecoder().decode(Command.self, from: data),
+               UUID(uuidString: value.id) != nil, actions.contains(value.action),
+               SystemSnapshotStore.ownerIdentifier(value.ownerID) != nil, value.createdAt > 0,
+               now >= value.createdAt, now - value.createdAt < maxAgeMs { return value }
+        }
+        try FileManager.default.removeItem(at: url)
+        return nil
+    }
+
+    public static func post(_ action: String, ownerID: String) -> PostResult {
+        guard SystemSnapshotStore.ownerIdentifier(ownerID) != nil,
+              let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.current()) else { return .unavailable }
         let directory = root.appendingPathComponent(directoryName, isDirectory: true)
+        let url = directory.appendingPathComponent(fileName)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try withLock(root) {
-                let payload = Command(id: UUID().uuidString, action: action, ownerID: ownerID,
-                                      createdAt: Int64(Date().timeIntervalSince1970 * 1000))
+            let result = try withLock(root) { () -> PostResult in
+                guard authorizedOwner(for: action) == ownerID else { return .unavailable }
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                guard try pending(at: url, now: now) == nil else { return .busy }
+                let payload = Command(id: UUID().uuidString, action: action, ownerID: ownerID, createdAt: now)
                 let data = try JSONEncoder().encode(payload)
-                try data.write(to: directory.appendingPathComponent(fileName), options: [.atomic])
+                try data.write(to: url, options: [.atomic, .completeFileProtection])
+                return .posted
             }
-            NotificationCenter.default.post(name: Notification.Name("io.github.lswlc33.zeehocoui.vehicle-command-posted"), object: nil)
-            return true
-        } catch { return false }
+            if case .posted = result {
+                NotificationCenter.default.post(name: Notification.Name("io.github.lswlc33.zeehocoui.vehicle-command-posted"), object: nil)
+            }
+            return result
+        } catch { return .unavailable }
     }
 
     /// Explicit logout/disable revokes a queued confirmation request.
@@ -67,29 +107,19 @@ public enum ZeehoWidgetCommandMailbox {
     }
 
     /// 旧小组件命令永不重绑定到当前选中的 owner。
-    public static func consume(ownerID: String, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Command? {
+    public static func consume(ownerID: String, now: Int64? = nil) -> Command? {
         guard SystemSnapshotStore.ownerIdentifier(ownerID) != nil,
               let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.current()) else { return nil }
         let url = root.appendingPathComponent(directoryName, isDirectory: true).appendingPathComponent(fileName)
-        return (try? withLock(root) { () -> Command? in
-            guard let metadata = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                  metadata.isRegularFile == true, metadata.isSymbolicLink != true,
-                  let size = metadata.fileSize, size > 0, size <= 1024,
-                  let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-            defer { try? handle.close() }
-            guard let data = try? handle.read(upToCount: 1025), data.count <= 1024,
-                  let value = try? JSONDecoder().decode(Command.self, from: data) else {
-                try? FileManager.default.removeItem(at: url); return nil
-            }
-            guard UUID(uuidString: value.id) != nil, actions.contains(value.action), value.ownerID == ownerID,
-                  value.createdAt > 0, now >= value.createdAt, now - value.createdAt <= maxAgeMs else {
-                try? FileManager.default.removeItem(at: url)
-                return nil
-            }
-            // If the one-shot file cannot be removed, do not return an executable action.
-            // Replaying a vehicle command is worse than dropping this click.
-            guard (try? FileManager.default.removeItem(at: url)) != nil else { return nil }
+        return try? withLock(root) { () -> Command? in
+            guard let value = try pending(at: url, now: now ?? Int64(Date().timeIntervalSince1970 * 1000)),
+                  value.ownerID == ownerID else { return nil }
+            // 在交给确认页之前删除；撤权、删除失败或等锁期间过期都不得执行。
+            try FileManager.default.removeItem(at: url)
+            guard authorizedOwner(for: value.action) == ownerID else { return nil }
+            let deliveredAt = now ?? Int64(Date().timeIntervalSince1970 * 1000)
+            guard deliveredAt >= value.createdAt, deliveredAt - value.createdAt < maxAgeMs else { return nil }
             return value
-        }) ?? nil
+        }
     }
 }

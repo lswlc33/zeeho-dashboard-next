@@ -11,6 +11,9 @@ import android.os.Bundle;
 import android.view.View;
 import android.widget.RemoteViews;
 
+import io.github.lswlc33.zeehocoui.surfaces.WidgetStudioLayout;
+import io.github.lswlc33.zeehocoui.surfaces.WidgetStudioPolicy;
+
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
@@ -149,7 +152,7 @@ abstract class BaseWidget extends AppWidgetProvider {
         if (s == null) s = new NativeStore.Status();
         WidgetTheme.Size size = WidgetTheme.sizeOf(c, m, id, nominal);
         // -1 沿用调用者捕获的系统深浅；2/3 只扩充外观，布尔深浅链仍供布局与点击复用。
-        Config config = configFor(c, id);
+        Config config = configFor(c, id, size);
         if (estimatedFullMin > 0 && s.chargeKnown && s.charge == 1
             && (s.fullMin <= 0 || s.fullMin > 12 * 60) && !validEtaClock(s.eta)) {
             // Keep the estimate local to this render. The next accepted battery
@@ -160,7 +163,7 @@ abstract class BaseWidget extends AppWidgetProvider {
             s.eta = "";
         }
         if (config.darkPref >= 0) dark = config.darkPref == 1 || config.darkPref == 3;
-        Bitmap car = hasCar(size) ? WidgetCar.load(c, myVin) : null;
+        Bitmap car = config.layout(size).getArt() ? WidgetCar.load(c, myVin) : null;
         RemoteViews rv = WidgetTheme.forHost(c, m, id, size, config, dark, myVin, s, car, session);
         AppLog.Scope scope = NativeStore.vehicleScope(c, myVin, "widget");
         String detail = "widgetId=" + id + "；size=" + size + "；dark=" + dark
@@ -206,30 +209,39 @@ abstract class BaseWidget extends AppWidgetProvider {
         final int darkPref, timeMode, tap;
         /** 透明主题按壁纸明暗自动反色的结果；实心主题恒为 false。 */
         final boolean lightText;
-        final String name;
+        final String name, accent;
+        final boolean showArt, showControls, statsHidden;
+        final int tripKm, reserveKm;
         final long now;
 
         // 旧调用者只有一个开关，沿用同时隐藏状态与入口的语义。
         Config(boolean showName, boolean showTime, boolean authFailed, boolean hideSeatStatus,
                int darkPref, int timeMode, int tap, String name, long now) {
             this(showName, showTime, authFailed, hideSeatStatus, hideSeatStatus,
-                darkPref, timeMode, tap, name, now);
+                darkPref, timeMode, tap, false, name, now, true, true, false, "auto", 0, 10);
         }
 
-        Config(boolean showName, boolean showTime, boolean authFailed, boolean hideSeatStatus,
-               boolean hideSeatCushion, int darkPref, int timeMode, int tap, String name, long now) {
-            this(showName, showTime, authFailed, hideSeatStatus, hideSeatCushion,
-                darkPref, timeMode, tap, false, name, now);
-        }
-
-        Config(boolean showName, boolean showTime, boolean authFailed, boolean hideSeatStatus,
-               boolean hideSeatCushion, int darkPref, int timeMode, int tap, boolean lightText,
-               String name, long now) {
+        private Config(boolean showName, boolean showTime, boolean authFailed, boolean hideSeatStatus,
+                       boolean hideSeatCushion, int darkPref, int timeMode, int tap, boolean lightText,
+                       String name, long now, boolean showArt, boolean showControls, boolean statsHidden,
+                       String accent, int tripKm, int reserveKm) {
             this.showName = showName; this.showTime = showTime; this.authFailed = authFailed;
             this.hideSeatStatus = hideSeatStatus; this.hideSeatCushion = hideSeatCushion;
             this.darkPref = darkPref; this.timeMode = timeMode; this.tap = tap;
             this.lightText = lightText;
             this.name = name; this.now = now;
+            this.showArt = showArt; this.showControls = showControls; this.statsHidden = statsHidden;
+            this.accent = accent; this.tripKm = tripKm; this.reserveKm = reserveKm;
+        }
+
+        WidgetStudioLayout layout(WidgetTheme.Size size) {
+            return WidgetStudioPolicy.INSTANCE.layout(size.key, showArt, showControls, statsHidden);
+        }
+
+        Config withNameAndTime(String name, long now) {
+            return new Config(showName, showTime, authFailed, hideSeatStatus, hideSeatCushion,
+                darkPref, timeMode, tap, lightText, name, now, showArt, showControls, statsHidden,
+                accent, tripKm, reserveKm);
         }
 
         boolean sameSettings(Config other) {
@@ -237,6 +249,8 @@ abstract class BaseWidget extends AppWidgetProvider {
                 && authFailed == other.authFailed && hideSeatStatus == other.hideSeatStatus
                 && hideSeatCushion == other.hideSeatCushion
                 && darkPref == other.darkPref && timeMode == other.timeMode
+                && showArt == other.showArt && showControls == other.showControls && statsHidden == other.statsHidden
+                && accent.equals(other.accent) && tripKm == other.tripKm && reserveKm == other.reserveKm
                 && tap == other.tap && lightText == other.lightText && name.equals(other.name);
         }
     }
@@ -250,18 +264,17 @@ abstract class BaseWidget extends AppWidgetProvider {
         return WidgetWallpaper.prefersLightText(c, darkPref == 2);
     }
 
-    static Config configFor(Context c, int id) {
+    static Config configFor(Context c, int id, WidgetTheme.Size size) {
         final String myVin = NativeStore.widgetEffectiveVin(c, id);
         final int darkPref = NativeStore.widgetDark(c, id);
+        String family = size == WidgetTheme.Size.W4x2 ? "medium" : size == WidgetTheme.Size.W4x4 ? "large" : "";
         return new Config(NativeStore.widgetShowName(c, id), NativeStore.widgetShowTime(c, id),
             NativeStore.authFailed(c), NativeStore.hideSeatStatusFor(c, myVin),
             NativeStore.hideSeatCushionFor(c, myVin), darkPref, NativeStore.widgetTimeMode(c, id),
             NativeStore.widgetTap(c, id), lightTextFor(c, darkPref), NativeStore.vehicleName(c, myVin),
-            System.currentTimeMillis());
-    }
-
-    private static boolean hasCar(WidgetTheme.Size size) {
-        return size == WidgetTheme.Size.W4x2 || size == WidgetTheme.Size.W4x4;
+            System.currentTimeMillis(), !family.isEmpty() && NativeStore.widgetToggle(c, id, family + "Art"),
+            !family.isEmpty() && NativeStore.widgetToggle(c, id, family + "Controls"), NativeStore.widgetStatsHidden(c, id),
+            NativeStore.widgetAccent(c, id), NativeStore.widgetTripKm(c, id), NativeStore.widgetReserveKm(c, id));
     }
 
     static RemoteViews draw(Context c, Config config, boolean dark, int id, String vin,
@@ -270,13 +283,14 @@ abstract class BaseWidget extends AppWidgetProvider {
     }
 
     /**
-     * @param tight 4×4 在扁宿主上的紧凑版：收起电压行与统计第二行（stat3/4/5）。
+     * @param tight 4×4 在扁宿主上的紧凑版：收起统计第二行（stat3/4/5）。
      *              这是"按尺寸换布局"（官方 WL-4），不是把字缩小。
      */
     static RemoteViews draw(Context c, Config config, boolean dark, int id, String vin,
                             NativeStore.Status s, WidgetTheme.Size size, Bitmap car, boolean tight) {
         RemoteViews rv = new RemoteViews(c.getPackageName(), WidgetTheme.layoutFor(size, dark));
-        T t = new T(c, dark, config.darkPref);
+        WidgetStudioLayout layout = config.layout(size);
+        T t = new T(c, dark, config, layout.getHeader(), s.chargeKnown && s.charge == 1);
         boolean hasData = s.soc >= 0 || s.chargeKnown || s.lock >= 0 || s.seat >= 0 || s.online >= 0;
 
         // 底色与控件底全部按主题重涂：布局 XML 里的 @color 引用只是预览兜底，
@@ -319,7 +333,6 @@ abstract class BaseWidget extends AppWidgetProvider {
             rv.setColorStateList(R.id.w_progress, "setBackgroundTintList",
                 android.content.res.ColorStateList.valueOf(t.line));
         }
-        // 1×1 没有 w_unit（它把 % 直接省了），同样要跳过。
         if (has(size, R.id.w_unit)) text(rv, size, R.id.w_unit, "%", t.muted);
 
         // ---- 电压 ----
@@ -375,48 +388,23 @@ abstract class BaseWidget extends AppWidgetProvider {
             }
         }
 
-        // ---- 4×2 中间列：两格，内容由用户配置决定（默认今日骑行 + 胎压）----
-        if (size == WidgetTheme.Size.W4x2) {
-            bind4x2Stats(c, rv, t, s, hasData, size, id, config.now, config.hideSeatStatus);
-        }
-
-        // ---- 4×4 扩展区：六个可自定义的统计槽位 ----
-        if (size == WidgetTheme.Size.W4x4) {
-            bind4x4Stats(c, rv, t, s, hasData, size, id, config.now, config.hideSeatStatus);
-            if (tight) {
-                // 紧凑版：扁宿主（< 258dp）装不下"电压行 + 统计第二行"。
-                // 按官方 WL-4 换布局而不是缩字号：收掉辅助信息，保留主数据。
-                rv.setViewVisibility(R.id.w_voltage, View.GONE);
-                for (int slot = 3; slot < WidgetStats.SLOTS; slot++) {
-                    rv.setViewVisibility(STAT_LABEL_IDS[slot], View.GONE);
-                    rv.setViewVisibility(STAT_VALUE_IDS[slot], View.GONE);
-                    rv.setViewVisibility(STAT_UNIT_IDS[slot], View.GONE);
-                }
-                // 只藏内容不够：stats 的高度也得跟着收，否则空出一大块。
-                // **不写死 36dp**（2026-11-15）：剩下的那一行自然高取决于字体行高
-                // （Roboto 约 33dp、中文字体约 37dp），写死会把中文字体的下半截裁掉。
-                // 改成 WRAP_CONTENT，让内容自己定高。
-                // API 26~30 保留 XML 高度，新系统才支持 RemoteViews 动态布局高度。
-                if (android.os.Build.VERSION.SDK_INT >= 31) {
-                    rv.setViewLayoutHeight(R.id.w_stats, -2, android.util.TypedValue.COMPLEX_UNIT_PX);
-                }
-            }
+        if (layout.getHeader()) {
+            bindFocus(c, rv, t, size, config, layout, s, hasData);
+            bindStats(c, rv, t, size, config, layout, s, hasData, id, tight);
         }
         if (has(size, R.id.w_car_box)) {
-            if (hasCar(size) && car != null) {
-                rv.setImageViewBitmap(R.id.w_car, car);
-                rv.setViewVisibility(R.id.w_car_box, View.VISIBLE);
-            } else {
-                // 用户要求「无论如何都要有图片显示」：投影图与官方缓存都拿不到时退回包内示意图，
-                // 不再整块隐藏（隐藏会在左侧留出一大片空白）。示意图只是占位，不冒充真实车辆。
-                rv.setImageViewResource(R.id.w_car, R.drawable.widget_car_preview);
-                rv.setViewVisibility(R.id.w_car_box, View.VISIBLE);
-            }
+            rv.setViewVisibility(R.id.w_car_box, layout.getArt() ? View.VISIBLE : View.GONE);
+            if (layout.getArt() && car != null) rv.setImageViewBitmap(R.id.w_car, car);
+            // 主动清除桌面复用的旧车图，只有已开启车图时才展示占位图。
+            if (car == null) rv.setImageViewResource(R.id.w_car, layout.getArt() ? R.drawable.widget_car_preview : 0);
         }
-        if (hasCar(size)) {
+        if (has(size, R.id.w_btn_unlock)) {
+            rv.setViewVisibility(R.id.w_controls, layout.getControls() ? View.VISIBLE : View.GONE);
+        }
+        if (layout.getControls() && has(size, R.id.w_btn_unlock)) {
             // 解锁是主按钮：浅色主题深底白字，深色主题浅底深字。其余三个是柔和底 + 正文色。
             text(rv, size, R.id.w_btn_unlock, c.getString(R.string.widget_action_unlock),
-                t.dark ? 0xFF222C34 : 0xFFFFFFFF);
+                t.translucent ? t.text : t.dark ? 0xFF222C34 : 0xFFFFFFFF);
             text(rv, size, R.id.w_btn_horn, c.getString(R.string.widget_action_horn), t.text);
             text(rv, size, R.id.w_btn_lock, c.getString(R.string.widget_action_lock), t.text);
             text(rv, size, R.id.w_btn_seat, config.hideSeatCushion ? ""
@@ -451,80 +439,85 @@ abstract class BaseWidget extends AppWidgetProvider {
     static void bindClicks(Context c, RemoteViews rv, int id, String myVin,
                                    NativeStore.Session session, WidgetTheme.Size size, Config config) {
         if (has(size, R.id.w_refresh)) rv.setOnClickPendingIntent(R.id.w_refresh, refresh(c, id));
-        if (hasCar(size)) {
-            rv.setOnClickPendingIntent(R.id.w_btn_unlock, action(c, "unlock", id, myVin, session));
-            rv.setOnClickPendingIntent(R.id.w_btn_lock, action(c, "lock", id, myVin, session));
-            rv.setOnClickPendingIntent(R.id.w_btn_horn, action(c, "horn", id, myVin, session));
-            rv.setOnClickPendingIntent(R.id.w_btn_seat, config.hideSeatCushion ? null
+        if (has(size, R.id.w_btn_unlock)) {
+            boolean enabled = config.layout(size).getControls();
+            rv.setOnClickPendingIntent(R.id.w_btn_unlock, enabled ? action(c, "unlock", id, myVin, session) : null);
+            rv.setOnClickPendingIntent(R.id.w_btn_lock, enabled ? action(c, "lock", id, myVin, session) : null);
+            rv.setOnClickPendingIntent(R.id.w_btn_horn, enabled ? action(c, "horn", id, myVin, session) : null);
+            rv.setOnClickPendingIntent(R.id.w_btn_seat, !enabled || config.hideSeatCushion ? null
                 : action(c, "seat", id, myVin, session));
         }
         rv.setOnClickPendingIntent(R.id.w_root, config.tap == 1 ? refresh(c, id) : openApp(c));
     }
 
-    /**
-     * 4×4 统计格：**六个槽位的内容与顺序由用户配置决定**（{@link WidgetStats}）。
-     *
-     * 每个槽位有三个通用 id：w_stat0..w_stat5（label）/ 同名 value / 后缀 _unit。
-     * 布局不再为每个指标写死一套 id，所以加指标只需要改 WidgetStats，binder 与布局都不用动。
-     *
-     * 网格是**三列两行**，槽位顺序按"列优先"落位：0/3 在第一列，1/4 第二列，2/5 第三列
-     * （见 res/layout/widget_4x4.xml）。用户拖动排序改的是这个数组，视觉上就是从上到下、
-     * 从左到右依次填。
-     */
-    private static void bind4x4Stats(Context c, RemoteViews rv, T t, NativeStore.Status s,
-                                     boolean hasData, WidgetTheme.Size size, int widgetId, long now,
-                                     boolean hideSeatStatus) {
-        boolean charging = s.chargeKnown && s.charge == 1;
-        java.util.List<WidgetStats.Field> fields =
-            WidgetStats.resolve(NativeStore.widgetStats(c, widgetId, "4x4", charging), WidgetStats.SLOTS, charging);
-        for (int slot = 0; slot < WidgetStats.SLOTS; slot++) {
-            int labelId = STAT_LABEL_IDS[slot], valueId = STAT_VALUE_IDS[slot], unitId = STAT_UNIT_IDS[slot];
-            if (!has(size, labelId)) continue;
-            WidgetStats.Field field = slot < fields.size() ? fields.get(slot) : null;
-            // 自选统计格也服从状态开关，连标签一起留空，不能从另一处泄露坐垫状态。
-            if (field == null || (hideSeatStatus && field == WidgetStats.SEAT)) {
-                text(rv, size, labelId, "", t.muted);
-                text(rv, size, valueId, "", t.text);
-                text(rv, size, unitId, "", t.muted);
-                continue;
+    /** 车图和续航共用一个位置；出发线只由用户的行程目标决定。 */
+    private static void bindFocus(Context c, RemoteViews rv, T t, WidgetTheme.Size size, Config config,
+                                  WidgetStudioLayout layout, NativeStore.Status s, boolean hasData) {
+        boolean small = size == WidgetTheme.Size.S2;
+        // 与 REMAINING 统计格同源。目标只用未舍入的实际值，不能拿一位小数的显示文本比较。
+        boolean canonical = Double.isFinite(s.remaining) && s.remaining >= 0;
+        double remaining = canonical ? s.remaining : s.rangeMile / 1000.0;
+        boolean known = hasData && remaining >= 0;
+        String range = known ? (canonical ? trim1(remaining) : km(s.rangeMile)) + " km" : "—";
+        if (!layout.getArt()) {
+            text(rv, size, R.id.w_range, small ? range : c.getString(R.string.widget_studio_range, range), t.accent);
+        }
+        rv.setViewVisibility(R.id.w_range, layout.getArt() ? View.GONE : View.VISIBLE);
+        Integer target = WidgetStudioPolicy.INSTANCE.targetKm(config.tripKm, config.reserveKm);
+        // 2×2 底部只读状态胶囊与出发线等高互换，保留单格统计。
+        if (small) rv.setViewVisibility(R.id.w_controls, target == null ? View.VISIBLE : View.GONE);
+        rv.setViewVisibility(R.id.w_goal, target == null ? View.GONE : View.VISIBLE);
+        rv.setViewVisibility(R.id.w_goal_progress, target != null && known ? View.VISIBLE : View.GONE);
+        if (target == null) return;
+
+        // 向下取整再与往返 + 预留比较；不足 1 km 不得四舍五入成已达线。
+        int delta = known ? (int) Math.floor(remaining) - target : 0;
+        String difference = !known ? "—" : delta == 0 ? c.getString(R.string.widget_studio_reached)
+            : (delta > 0 ? "+" : "−") + Math.abs(delta) + " km";
+        String label = layout.getArt() ? c.getString(R.string.widget_studio_goal_range, range, target, difference)
+            : c.getString(R.string.widget_studio_goal, target, difference);
+        text(rv, size, R.id.w_goal, label, !known ? t.muted : delta < 0 ? t.warn : t.accent);
+        if (known) {
+            int meters = canonical ? (int) (remaining * 1000) : s.rangeMile;
+            rv.setProgressBar(R.id.w_goal_progress, target * 1000, meters, false);
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                rv.setColorStateList(R.id.w_goal_progress, "setProgressTintList",
+                    android.content.res.ColorStateList.valueOf(delta < 0 ? t.warn : t.accent));
+                rv.setColorStateList(R.id.w_goal_progress, "setProgressBackgroundTintList",
+                    android.content.res.ColorStateList.valueOf(t.line));
             }
-            StatCell cell = statCell(c, field, s, hasData, now);
-            text(rv, size, labelId, cell.label.isEmpty() ? field.title(c) : cell.label, t.muted);
-            text(rv, size, valueId, cell.value, t.text);
-            text(rv, size, unitId, cell.unit, t.muted);
         }
     }
 
-    /**
-     * 4×2 中间列的两格（2026-10-29 用户："4×2 也需要这个自定义界面"）。
-     *
-     * 沿用原来的两个槽位 id（w_mid_today / w_mid_tire）而不是新建 w_stat6/7：
-     * 布局、字号表、IDS 集合、预览布局都不用动，风险最小；语义从"今日/胎压"变成"第 1/2 格"。
-     * 内容与 4×4 共用 {@link #statCell}，所有判空/单位口径天然一致。
-     */
-    private static void bind4x2Stats(Context c, RemoteViews rv, T t, NativeStore.Status s,
-                                     boolean hasData, WidgetTheme.Size size, int widgetId, long now,
-                                     boolean hideSeatStatus) {
+    /** 小号单格、中号两列、大号两行三列共用同一份充电分流和指标投影。 */
+    private static void bindStats(Context c, RemoteViews rv, T t, WidgetTheme.Size size, Config config,
+                                  WidgetStudioLayout layout, NativeStore.Status s, boolean hasData, int id,
+                                  boolean tight) {
+        int slots = layout.getSlots();
+        boolean large = size == WidgetTheme.Size.W4x4;
+        rv.setViewVisibility(large ? R.id.w_stats : R.id.w_mid, slots > 0 ? View.VISIBLE : View.GONE);
+        if (large) {
+            // 扁宿主收起整行；重用 RemoteViews 切回完整版时也必须显式恢复。
+            int secondRow = !tight && slots > layout.getColumns() ? View.VISIBLE : View.GONE;
+            rv.setViewVisibility(R.id.w_stats_row2, secondRow);
+            rv.setViewVisibility(R.id.w_stats_gap, secondRow);
+            rv.setViewVisibility(R.id.w_after_stats_gap, slots > 0 ? View.VISIBLE : View.GONE);
+        }
+        if (slots == 0) return;
         boolean charging = s.chargeKnown && s.charge == 1;
-        java.util.List<WidgetStats.Field> fields =
-            WidgetStats.resolve(NativeStore.widgetStats(c, widgetId, "4x2", charging), WidgetStats.SLOTS_4X2, charging);
-        for (int slot = 0; slot < WidgetStats.SLOTS_4X2; slot++) {
-            int labelId = slot == 0 ? R.id.w_mid_today_label : R.id.w_mid_tire_label;
-            int valueId = slot == 0 ? R.id.w_mid_today : R.id.w_mid_tire;
-            WidgetStats.Field field = slot < fields.size() ? fields.get(slot) : null;
-            // 自选统计格也服从状态开关，连标签一起留空，不能从另一处泄露坐垫状态。
-            if (field == null || (hideSeatStatus && field == WidgetStats.SEAT)) {
-                text(rv, size, labelId, "", t.muted);
-                text(rv, size, valueId, "", t.text);
-                continue;
-            }
-            StatCell cell = statCell(c, field, s, hasData, now);
-            // 4×2 的中间列没有独立单位 TextView（原来单位是拼进数值串的），
-            // 所以这里把单位并进数值，保持「18.3 km」「2.4 / 1.9 bar」这种原有观感。
-            String value = cell.value;
-            if (!cell.unit.isEmpty() && !"—".equals(value)) value = value + " " + cell.unit;
-            text(rv, size, labelId, cell.label.isEmpty() ? field.title(c) : cell.label, t.muted);
+        java.util.List<String> fields = NativeStore.widgetStats(c, id, size.key, charging);
+        int visible = tight ? Math.min(slots, layout.getColumns()) : slots;
+        for (int slot = 0; slot < visible; slot++) {
+            int labelId = large ? STAT_LABEL_IDS[slot] : slot == 0 ? R.id.w_mid_today_label : R.id.w_mid_tire_label;
+            int valueId = large ? STAT_VALUE_IDS[slot] : slot == 0 ? R.id.w_mid_today : R.id.w_mid_tire;
+            WidgetStats.Field field = WidgetStats.byId(fields.get(slot));
+            boolean hidden = config.hideSeatStatus && field == WidgetStats.SEAT;
+            StatCell cell = hidden ? new StatCell("", "", "") : statCell(c, field, s, hasData, config.now);
+            String label = hidden ? "" : cell.label.isEmpty() ? field.title(c) : cell.label;
+            String value = large || cell.unit.isEmpty() ? cell.value : cell.value + " " + cell.unit;
+            text(rv, size, labelId, label, t.muted);
             text(rv, size, valueId, value, t.text);
+            if (large) text(rv, size, STAT_UNIT_IDS[slot], cell.unit, t.muted);
         }
     }
 
@@ -618,7 +611,7 @@ abstract class BaseWidget extends AppWidgetProvider {
         }
         if (f == WidgetStats.CHARGE_DAYS) {
             boolean ok = s.chargeDays >= 0;
-            return new StatCell("", ok ? String.valueOf(s.chargeDays) : "—", ok ? "天" : "");
+            return new StatCell("", ok ? String.valueOf(s.chargeDays) : "—", ok ? c.getString(R.string.widget_studio_days) : "");
         }
         if (f == WidgetStats.CHARGE_KM) {
             boolean ok = Double.isFinite(s.chargeKm) && s.chargeKm >= 0;
@@ -651,7 +644,7 @@ abstract class BaseWidget extends AppWidgetProvider {
         }
         if (f == WidgetStats.MONTH_DAYS) {
             boolean ok = hasData && s.monthDays >= 0;
-            return new StatCell("", ok ? String.valueOf(s.monthDays) : "—", ok ? "天" : "");
+            return new StatCell("", ok ? String.valueOf(s.monthDays) : "—", ok ? c.getString(R.string.widget_studio_days) : "");
         }
         if (f == WidgetStats.MONTH_DURATION) {
             boolean ok = hasData && s.monthMin >= 0;
@@ -808,10 +801,9 @@ abstract class BaseWidget extends AppWidgetProvider {
         }
         // 进度条底：浅色芯片在深色卡片上是一条刺眼的纯白粗条（加粗到 6dp 后尤其明显），
         // 这是 4×4 "深色模式看起来没生效"的直接原因之一。widget_chip_dark 一直存在但没人用。
-        if (has(size, R.id.w_progress)) {
-            rv.setInt(R.id.w_progress, "setBackgroundResource",
-                t.translucent ? t.surface : t.dark ? R.drawable.widget_chip_dark : R.drawable.widget_chip);
-        }
+        int track = t.translucent ? t.surface : t.dark ? R.drawable.widget_chip_dark : R.drawable.widget_chip;
+        rv.setInt(R.id.w_progress, "setBackgroundResource", track);
+        if (has(size, R.id.w_goal_progress)) rv.setInt(R.id.w_goal_progress, "setBackgroundResource", track);
         if (has(size, R.id.w_online_dot)) {
             // 圆点也要分深浅：旧的单个深绿色圆点在深色卡片上几乎看不见。
             rv.setInt(R.id.w_online_dot, "setBackgroundResource",
@@ -833,19 +825,21 @@ abstract class BaseWidget extends AppWidgetProvider {
         /** 系统字体缩放系数（1.0 = 默认）。见 {@link #fontScaleOf} 与 text() 的用法。 */
         final float fontScale;
 
-        T(Context c, boolean dark, int darkPref) {
+        T(Context c, boolean dark, Config config, boolean studio, boolean charging) {
+            int darkPref = config.darkPref;
             // 预览只消费捕获的 darkPref；即使调用方布尔值不同也不能把透明黑画成浅色控件。
-            this.translucent = darkPref == 2 || darkPref == 3;
+            this.translucent = !WidgetStudioPolicy.INSTANCE.customAccent(darkPref);
             this.dark = translucent ? darkPref == 3 : dark;
             card = translucent ? (this.dark ? R.drawable.widget_card_translucent_dark
                 : R.drawable.widget_card_translucent) : this.dark ? R.drawable.widget_card_dark : R.drawable.widget_card;
             surface = this.dark ? R.drawable.widget_surface_translucent_dark : R.drawable.widget_surface_translucent;
             // 25% 不透明时卡面几乎等于壁纸色，文字必须按壁纸明暗自动换深浅；
             // 实心主题不走这里（lightText 只影响 darkPref==2/3 的取色分支）。
-            boolean lightText = WidgetWallpaper.prefersLightText(c, !this.dark);
+            boolean lightText = config.lightText;
             text = WidgetTheme.color(this.dark, darkPref, "text", lightText);
             muted = WidgetTheme.color(this.dark, darkPref, "muted", lightText);
-            accent = WidgetTheme.color(this.dark, darkPref, "accent", lightText);
+            accent = studio && !translucent ? WidgetStudioPolicy.INSTANCE.accentArgb(this.dark, config.accent, charging)
+                : WidgetTheme.color(this.dark, darkPref, "accent", lightText);
             good = WidgetTheme.color(this.dark, darkPref, "good", lightText);
             warn = WidgetTheme.color(this.dark, darkPref, "warn", lightText);
             line = WidgetTheme.color(this.dark, darkPref, "line", lightText);
@@ -903,9 +897,11 @@ abstract class BaseWidget extends AppWidgetProvider {
             return size == WidgetTheme.Size.W4x2 ? 9 : 10;
         }
         if (id == R.id.w_online) return 10;
-        // 4×2 中间列两行：标签小、数值大。
+        if (id == R.id.w_range) return size == WidgetTheme.Size.S2 ? 11 : size == WidgetTheme.Size.W4x2 ? 13 : 21;
+        if (id == R.id.w_goal) return size == WidgetTheme.Size.S2 ? 10 : 12;
+        // 2×2 单格和 4×2 双列：标签小、数值大。
         if (id == R.id.w_mid_today_label || id == R.id.w_mid_tire_label) return 9;
-        if (id == R.id.w_mid_today || id == R.id.w_mid_tire) return 13;
+        if (id == R.id.w_mid_today || id == R.id.w_mid_tire) return size == WidgetTheme.Size.S2 ? 11 : 13;
         // 4×4 六个通用统计槽位：数值 16sp、标签与单位 10sp（内容由用户配置决定，字号统一）。
         for (int v : STAT_VALUE_IDS) if (id == v) return 15;
         for (int l : STAT_LABEL_IDS) if (id == l) return 10;
@@ -960,7 +956,7 @@ abstract class BaseWidget extends AppWidgetProvider {
                 R.id.w_host, R.id.w_root, R.id.w_header, R.id.w_header_content, R.id.w_title,
                 R.id.w_updated, R.id.w_hero, R.id.w_soc, R.id.w_unit, R.id.w_voltage,
                 R.id.w_progress, R.id.w_charge_row, R.id.w_charge, R.id.w_controls,
-                R.id.w_lock, R.id.w_seat));
+                R.id.w_mid, R.id.w_mid_today_label, R.id.w_mid_today, R.id.w_lock, R.id.w_seat));
         Set<Integer> w42 = new HashSet<>(Arrays.asList(
                 R.id.w_host, R.id.w_root, R.id.w_header, R.id.w_header_spacer, R.id.w_title,
                 R.id.w_lock, R.id.w_seat, R.id.w_updated, R.id.w_refresh,
@@ -974,11 +970,10 @@ abstract class BaseWidget extends AppWidgetProvider {
                 R.id.w_host, R.id.w_root, R.id.w_header, R.id.w_status_row, R.id.w_title,
                 R.id.w_updated, R.id.w_refresh,
                 R.id.w_hero, R.id.w_energy, R.id.w_soc, R.id.w_unit, R.id.w_voltage,
-                R.id.w_charge, R.id.w_progress, R.id.w_car_box, R.id.w_car,
-                // w_status_row 已删（4×4 的坐垫进头部、在线并入电量列）；保留其余三个 id。
+                R.id.w_charge_row, R.id.w_charge, R.id.w_progress, R.id.w_car_box, R.id.w_car,
                 R.id.w_lock, R.id.w_seat, R.id.w_online_dot, R.id.w_online,
                 // 六格是通用槽位：加指标只改 WidgetStats，不再动这里。
-                R.id.w_stats,
+                R.id.w_stats, R.id.w_stats_gap, R.id.w_stats_row2, R.id.w_after_stats_gap,
                 R.id.w_stat0_label, R.id.w_stat0, R.id.w_stat0_unit,
                 R.id.w_stat1_label, R.id.w_stat1, R.id.w_stat1_unit,
                 R.id.w_stat2_label, R.id.w_stat2, R.id.w_stat2_unit,
@@ -986,6 +981,9 @@ abstract class BaseWidget extends AppWidgetProvider {
                 R.id.w_stat4_label, R.id.w_stat4, R.id.w_stat4_unit,
                 R.id.w_stat5_label, R.id.w_stat5, R.id.w_stat5_unit,
                 R.id.w_controls, R.id.w_btn_unlock, R.id.w_btn_lock, R.id.w_btn_horn, R.id.w_btn_seat));
+        for (Set<Integer> ids : Arrays.asList(s2, w42, w44)) {
+            ids.addAll(Arrays.asList(R.id.w_goal, R.id.w_goal_progress, R.id.w_range));
+        }
         IDS.put(WidgetTheme.Size.S1, s1);
         IDS.put(WidgetTheme.Size.S2, s2);
         IDS.put(WidgetTheme.Size.W4x2, w42);
@@ -1113,8 +1111,7 @@ abstract class BaseWidget extends AppWidgetProvider {
             return c.getString(R.string.widget_charged, s.charged);
         }
         if (s.chargedMin > 0) {
-            return c.getString(R.string.widget_charged,
-                (s.chargedMin / 60 > 0 ? s.chargedMin / 60 + " 小时 " : "") + (s.chargedMin % 60) + " 分");
+            return c.getString(R.string.widget_charged, minutes(c, s.chargedMin));
         }
         return "";
     }

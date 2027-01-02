@@ -26,8 +26,6 @@ enum WidgetPalette {
         let dot: Color
         var line: Color { text.opacity(0.14) }
         var btnSoftBg: Color { text.opacity(0.09) }
-        var btnPrimaryBg: Color { accent }
-        var btnPrimaryText: Color { bg }
     }
 
     static func colors(dark: Bool, accent: String, charging: Bool, systemInk: Bool) -> Colors {
@@ -61,46 +59,6 @@ enum WidgetPalette {
 enum WidgetMetrics {
     static let buttonCorner: CGFloat = 22
     static let pillPadH: CGFloat = 6
-    static let refreshCorner: CGFloat = 14
-    static let progressHeightSmall: CGFloat = 6
-    static let refreshWidthMedium: CGFloat = 40
-    static let buttonHeightMedium: CGFloat = 38
-    static let refreshWidthLarge: CGFloat = 38
-    static let progressHeightLarge: CGFloat = 4
-    static let buttonHeightLarge: CGFloat = 48
-    static let buttonGap: CGFloat = 4
-}
-
-enum WidgetFont {
-    static let s2Title: CGFloat = 9
-    static let s2Updated: CGFloat = 8
-    static let s2Soc: CGFloat = 34
-    static let s2Unit: CGFloat = 12
-    static let s2Voltage: CGFloat = 10
-    static let s2Charge: CGFloat = 11
-    static let s2Pill: CGFloat = 10
-    static let mTitle: CGFloat = 10
-    static let mPill: CGFloat = 9
-    static let mUpdated: CGFloat = 8
-    static let mRefresh: CGFloat = 8
-    static let mSoc: CGFloat = 30
-    static let mUnit: CGFloat = 10
-    static let mCharge: CGFloat = 9
-    static let mMidValue: CGFloat = 13
-    static let mMidLabel: CGFloat = 9
-    static let mButton: CGFloat = 10
-    static let lTitle: CGFloat = 11
-    static let lUpdated: CGFloat = 9
-    static let lRefresh: CGFloat = 10
-    static let lPill: CGFloat = 10
-    static let lSoc: CGFloat = 40
-    static let lUnit: CGFloat = 12
-    static let lCharge: CGFloat = 10
-    static let lVoltage: CGFloat = 10
-    static let lStatValue: CGFloat = 15
-    static let lStatLabel: CGFloat = 10
-    static let lStatUnit: CGFloat = 10
-    static let lButton: CGFloat = 11
 }
 
 /// 圆点是表显续航，竖线是用户设定的往返 + 预留里程。两者共用一把刻度尺。
@@ -269,31 +227,11 @@ enum WidgetStatusText {
         percent.map { String(format: "%.0f", $0) } ?? WidgetStrings.missing
     }
 
-    static func voltageTail(_ vehicle: SystemVehicleSnapshot?, date: Date) -> String? {
-        guard SystemSnapshotFreshness.isFresh(vehicle?.statsUpdatedAt, at: date, maxAgeSeconds: freshWindow),
-              let voltage = vehicle?.voltage, voltage > 0 else { return nil }
-        return String(format: "%.1f V", voltage)
-    }
-
-    enum LineTone { case normal, warn, accent }
-
-    static func chargeLine(vehicle: SystemVehicleSnapshot?, date: Date) -> (text: String, tone: LineTone) {
-        guard let vehicle = vehicle else { return (WidgetStrings.unavailableShort, .normal) }
-        if vehicle.visibleOnlineState(at: date, maxAgeSeconds: freshWindow) == 0 {
-            return (WidgetStrings.localized("离线", "Offline"), .warn)
-        }
-        if let charging = vehicle.visibleCharging(at: date, maxAgeSeconds: freshWindow) {
-            return (WidgetValueText.charging(charging), charging ? .accent : .normal)
-        }
-        return (lockPill(vehicle: vehicle, date: date) ?? WidgetStrings.unknown, .normal)
-    }
-
     static func updated(_ timestamp: Int64?, stale: Bool, now: Date) -> String {
         guard let timestamp = timestamp else { return WidgetStrings.missing }
         let date = Date(timeIntervalSince1970: Double(timestamp) / 1000)
-        let formatter = DateFormatter()
-        formatter.dateFormat = Calendar.current.isDate(date, inSameDayAs: now) ? "HH:mm" : "MM-dd HH:mm"
-        let stamp = formatter.string(from: date)
+        let sameDay = Calendar.current.isDate(date, inSameDayAs: now)
+        let stamp = date.formatted(date: sameDay ? .omitted : .numeric, time: .shortened)
         return stale ? "\(stamp) · \(WidgetStrings.mayBeStale)" : stamp
     }
 }

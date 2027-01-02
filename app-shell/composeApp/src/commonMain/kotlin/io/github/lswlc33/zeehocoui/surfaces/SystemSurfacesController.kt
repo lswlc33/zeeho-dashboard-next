@@ -12,6 +12,9 @@ public interface PlatformSystemSurfaces {
     public val supported: Boolean
     public suspend fun synchronize(payload: String): String
     public fun pollAction(): String?
+    public suspend fun presentation(payload: String): String? = null
+    public fun allowsSeat(vin: String): Boolean = true
+    public fun uptimeMs(): Long = 0
 }
 
 public data class SystemSurfacesResult(val ok: Boolean, val code: String)
@@ -20,22 +23,31 @@ public data class PendingSurfaceAction(val id: String, val action: String, val o
 }
 @kotlinx.serialization.Serializable
 public data class SystemSurfaceDesign(
+    // Legacy style keys only supply defaults when reading older preferences.
     val smallStyle: String = "garage",
     val mediumStyle: String = "garage",
     val largeStyle: String = "digital",
     val tripKm: Int = 0,
     val reserveKm: Int = 10,
     val showArt: Boolean = true,
-    val lockPrivacy: Boolean = false,
+    val lockPrivacy: Boolean = true,
     val autoCompact: Boolean = true,
     val showReceipt: Boolean = true,
     val liveGauge: Boolean = false,
     val accent: String = "auto",
+    val smallStat: String = "total",
+    val smallChargingStat: String = "",
+    val smallAction: String = "",
+    val mediumArt: Boolean = showArt && mediumStyle == "garage",
+    val largeArt: Boolean = showArt && (largeStyle == "garage" || largeStyle == "line"),
+    val smallControls: Boolean = smallStyle == "controls",
+    val mediumControls: Boolean = mediumStyle == "garage" || mediumStyle == "controls",
+    val largeControls: Boolean = largeStyle == "garage" || largeStyle == "controls",
 ) {
-    val targetKm: Int? get() = if (tripKm == 0) null else tripKm + reserveKm
+    val targetKm: Int? get() = WidgetStudioPolicy.targetKm(tripKm, reserveKm)
 }
 
-private val designJson = Json { encodeDefaults = true }
+private val designJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
 public data class SystemSurfacesState(
     val supported: Boolean = false, val loaded: Boolean = false,
@@ -70,6 +82,12 @@ public data class SystemSurfacesState(
     val widgetTimelineAt: Long? = null,
     val widgetTimelineOrigin: String = "",
     val widgetTimelineReason: String = "",
+    val canEditPresentation: Boolean = false,
+    val presentationStatus: String = "",
+    val generatedFamilies: Set<String> = emptySet(),
+    val iosMajor: Int = 0, val iosMinor: Int = 0,
+    val controlActions: Set<String> = emptySet(),
+    val androidWidget: Boolean = false,
 )
 
 /** All host transactions are serialized. An identity transition revokes before publishing its successor. */
@@ -90,6 +108,17 @@ public class SystemSurfacesController(
     private val chargeHistory = MutableStateFlow<PendingSurfaceAction?>(null)
     public val pendingChargeHistory: StateFlow<PendingSurfaceAction?> = chargeHistory.asStateFlow()
     private var job: Job? = null
+    private var controllerScope: CoroutineScope? = null
+    private var receiptJob: Job? = null
+    private var studioVisible = false
+    private var committed = state.value
+    private var revision = 0L
+    private var operation = ""
+    private var autoDisabled = false
+    private var refreshDeclined = false
+    private var writeJob: Job? = null
+    private var lastEditAt = 0L
+    private val edits = mutableListOf<(SystemSurfacesState) -> SystemSurfacesState>()
     private var identity: Frame? = null
     private var scopeID = ""
     private var actionsSince = 0L
@@ -110,21 +139,33 @@ public class SystemSurfacesController(
         if (job?.isActive==true) return
         job=scope.launch {
             coroutineScope {
+                controllerScope = this
                 launch {
-                    // Match the inputs of SurfaceSnapshotSanitizer. Transient flags, dialogs,
-                    // map visibility and unrelated feature replies must not rewrite the App Group.
-                    repository.state.filter { it.accountsLoaded }.distinctUntilChanged { old, new ->
-                        frame(old) == frame(new) && old.vehicle?.name == new.vehicle?.name &&
-                            old.status?.observedAt == new.status?.observedAt &&
-                            surfaceSources.all { old.responses[it] == new.responses[it] } &&
-                            state.value.errorCode.isEmpty()
-                    }.collect { synchronize() }
+                    var previous: AppState? = null
+                    repository.controlRouteUpdates.filter { it.accountsLoaded }.collect { new ->
+                        val old = previous
+                        previous = new
+                        val sameSnapshot = old != null && frame(old) == frame(new) &&
+                            old.vehicle?.name == new.vehicle?.name && old.status?.observedAt == new.status?.observedAt &&
+                            surfaceSources.all { old.responses[it] == new.responses[it] } && state.value.errorCode.isEmpty()
+                        // A list refresh alone is transient. Once settled, compare the live gate with
+                        // actions actually sent, not two reads of the same mutable verification state.
+                        if (!sameSnapshot) {
+                            synchronize()
+                            return@collect
+                        }
+                        if (new.vehicleListRefreshing || !state.value.enabled) return@collect
+                        val verified = new.vehicle?.let(repository::verifiedControlRoute) == true
+                        if (state.value.controlActions.isNotEmpty() != verified) {
+                            synchronize(forceReload = false, controlsOnlyFor = frame(new) ?: return@collect)
+                        }
+                    }
                 }
                 launch { while (isActive) { consumePendingAction(); delay(900) } }
             }
         }
     }
-    public fun stop() { job?.cancel(); job=null; dismissPendingControl() }
+    public fun stop() { job?.cancel(); job=null; controllerScope=null; dismissPendingControl() }
     public fun dismissPendingControl() { mutablePending.value=null }
 
     private fun failure(code: String): Nothing = throw AppFailure(code)
@@ -141,9 +182,7 @@ public class SystemSurfacesController(
         return reply
     }
     private fun JsonObject.flag(key: String, default: Boolean=false)=(this[key] as? JsonPrimitive)?.booleanOrNull ?: default
-    private fun apply(reply: JsonObject) {
-        val c=reply["configuration"] as? JsonObject ?: failure("SURFACE_CONFIGURATION_MISSING")
-        val settings=c["settings"] as? JsonObject ?: buildJsonObject {}
+    private fun SystemSurfacesState.withSettings(settings: JsonObject): SystemSurfacesState {
         fun JsonObject.fields(key: String): List<String> =
             (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
         val stats=settings.fields("stats")
@@ -162,12 +201,19 @@ public class SystemSurfacesController(
             chargingStats.size>6 || chargingStats.distinct().size!=chargingStats.size || chargingStats.any { it !in statFields } ||
             mediumChargingStats.size>2 || mediumChargingStats.distinct().size!=mediumChargingStats.size ||
             mediumChargingStats.any { it !in statFields }) failure("SURFACE_CONFIGURATION_INVALID")
-        val updated = state.value.copy(loaded=true,enabled=c.flag("enabled"),
-            backgroundRefresh=c.flag("independentRefreshEnabled"),liveVehicle=c.flag("liveVehicle"),liveCharging=c.flag("liveCharging"),
+        return copy(
             showName=settings.flag("showName",true),showTime=settings.flag("showTime",true),darkMode=dark,
             stats=stats,statsHidden=settings.flag("statsHidden"),mediumStats=mediumStats,chargingStats=chargingStats,
             mediumChargingStats=mediumChargingStats,
-            compactLeading=compactLeading,compactTrailing=compactTrailing,design=design,
+            compactLeading=compactLeading,compactTrailing=compactTrailing,design=design)
+    }
+
+    private fun apply(reply: JsonObject) {
+        val c=reply["configuration"] as? JsonObject ?: failure("SURFACE_CONFIGURATION_MISSING")
+        val settings=c["settings"] as? JsonObject ?: buildJsonObject {}
+        val base = if (operation.isEmpty()) state.value.withSettings(settings) else state.value
+        val updated = base.copy(loaded=true,enabled=c.flag("enabled"),
+            backgroundRefresh=c.flag("independentRefreshEnabled"),liveVehicle=c.flag("liveVehicle"),liveCharging=c.flag("liveCharging"),
             keepAliveMode=c.text("keepAliveMode").takeIf { it in keepAliveModes } ?: "off")
         val runtime = reply["runtime"] as? JsonObject
         mutableState.value = if (runtime != null) updated.withRuntime(runtime) else updated
@@ -193,6 +239,8 @@ public class SystemSurfacesController(
             liveActivityGeneration = generation,
             liveActivityOutcome = if (generation == liveActivityGeneration && outcome == "queued" &&
                 liveActivityOutcome.isNotEmpty() && liveActivityOutcome != "queued") liveActivityOutcome else outcome,
+            iosMajor = (runtime["iosMajor"] as? JsonPrimitive)?.intOrNull ?: iosMajor,
+            iosMinor = (runtime["iosMinor"] as? JsonPrimitive)?.intOrNull ?: iosMinor,
             appGroupAvailable = runtime.flag("appGroupAvailable"),
             widgetCredentialUnavailable = runtime.flag("widgetCredentialUnavailable"),
             widgetTimelineAt = (runtime["widgetTimelineAt"] as? JsonPrimitive)?.longOrNull,
@@ -227,30 +275,212 @@ public class SystemSurfacesController(
         }
     }
 
+    private fun controls(f: Frame): Set<String> {
+        val vehicle = repository.state.value.vehicle ?: return emptySet()
+        if (!current(f) || !repository.verifiedControlRoute(vehicle)) return emptySet()
+        return if (platform.allowsSeat(f.vin)) setOf("horn", "seat", "loud") else setOf("horn", "loud")
+    }
+
+    // All presentation messages are serialized with ownership changes, but never carry vehicle data or grants.
+    private suspend fun studio(f: Frame?, action: String, desired: SystemSurfacesState? = null,
+        id: String = "", startedAt: Long = 0): JsonObject? {
+        if (!current(f)) failure("STALE_RESULT")
+        val payload = buildJsonObject {
+            put("action", action)
+            if (action == "restore" || action == "prune") {
+                put("members", JsonArray(repository.state.value.accounts.map { JsonPrimitive(hash(it.id)) }))
+            }
+            if (f != null) {
+                put("owner", owner(f))
+                put("viewer", hash(f.account.id)); put("holder", hash(f.owner.id))
+                put("active", state.value.enabled)
+                put("independentRefreshEnabled", state.value.backgroundRefresh)
+                put("accountStatsAllowed", f.account.id == f.owner.id)
+                put("controlActions", JsonArray(controls(f).map(::JsonPrimitive)))
+                put("baseRevision", revision); put("operationID", id)
+                if (startedAt > 0) put("startedAt", startedAt)
+                if (desired != null) put("settings", configuration(desired).getValue("settings"))
+            }
+        }
+        val reply = try {
+            val raw = platform.presentation(payload.toString()) ?: return null
+            if (raw.length > 32_768) failure("SURFACE_RESPONSE_SIZE")
+            Json.parseToJsonElement(raw).jsonObject
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            buildJsonObject { put("status", "unknown") }
+        }
+        if (!current(f)) {
+            if (action == "receipts") return null
+            failure("STALE_RESULT")
+        }
+        return reply
+    }
+
+    private fun acceptStudio(reply: JsonObject) {
+        val status = reply.text("status")
+        val settings = reply["settings"] as? JsonObject
+        if (settings != null) {
+            autoDisabled = reply.flag("disabled", autoDisabled)
+            refreshDeclined = reply.flag("refreshDeclined", refreshDeclined)
+            revision = reply.getValue("revision").jsonPrimitive.long
+            operation = reply.text("operationID")
+            committed = committed.withSettings(settings)
+        }
+        val ready = status !in setOf("unknown", "conflict", "stale") && operation.isNotEmpty()
+        val next = state.value.withSettings(configuration(committed).getValue("settings").jsonObject).copy(
+            presentationStatus = if (status == "stale") "conflict" else status,
+            canEditPresentation = ready, generatedFamilies = emptySet())
+        mutableState.value = if (edits.isEmpty()) next else edits.fold(next) { s, patch -> patch(s) }
+            .copy(presentationStatus = "saving")
+        if (status == "requested" && edits.isEmpty()) watchReceipts()
+    }
+
+    private suspend fun restoreStudio(f: Frame) {
+        committed = state.value.copy(controlActions = controls(f))
+        mutableState.value = committed
+        val reply = studio(f, "restore", committed) ?: return
+        acceptStudio(reply)
+    }
+
+    public fun editPresentation(expectedAccountEpoch: Long, expectedVehicleEpoch: Long,
+        change: (SystemSurfacesState) -> SystemSurfacesState) {
+        val scope = controllerScope ?: return
+        val f = identity ?: return
+        if (!state.value.canEditPresentation || !current(f) || f.accountEpoch != expectedAccountEpoch ||
+            f.vehicleEpoch != expectedVehicleEpoch) return
+        val next = change(state.value)
+        if (next == state.value) return
+        receiptJob?.cancel()
+        lastEditAt = platform.uptimeMs()
+        edits += change
+        mutableState.value = next.copy(presentationStatus = "saving", generatedFamilies = emptySet())
+        if (writeJob?.isActive == true) return
+        writeJob = scope.launch {
+            while (edits.isNotEmpty() && current(f) && identity == f) {
+                // Let a burst of sliders / adjacent selectors converge without cancelling submitted work.
+                if (committed.design.lockPrivacy || !state.value.design.lockPrivacy) delay(100)
+                mutex.withLock {
+                    if (!current(f) || identity != f || edits.isEmpty()) return@withLock
+                    val batch = edits.toList()
+                    val startedAt = lastEditAt
+                    val id = appPlatform.randomId()
+                    var draft = batch.fold(committed) { s, patch -> patch(s) }
+                    try {
+                        var reply = studio(f, "commit", draft, id, startedAt) ?: failure("SURFACE_HOST_ERROR")
+                        if (reply.text("status") == "stale") {
+                            acceptStudio(reply)
+                            draft = batch.fold(committed) { s, patch -> patch(s) }
+                            reply = studio(f, "commit", draft, id, startedAt) ?: failure("SURFACE_HOST_ERROR")
+                        }
+                        if (reply.text("status") == "unknown") {
+                            reply = studio(f, "recover", id = id) ?: failure("SURFACE_HOST_ERROR")
+                        }
+                        edits.subList(0, batch.size).clear()
+                        acceptStudio(reply)
+                        if (!state.value.canEditPresentation) edits.clear()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        edits.clear()
+                        if (current(f)) mutableState.update { it.copy(presentationStatus = "unknown", canEditPresentation = false) }
+                    }
+                }
+            }
+        }
+    }
+
+    public fun setStudioVisible(visible: Boolean) {
+        studioVisible = visible
+        if (!visible) { receiptJob?.cancel(); return }
+        if (state.value.presentationStatus in setOf("unknown", "privacyPending", "local")) {
+            controllerScope?.launch {
+                try { readStudioStatus() }
+                catch (e: CancellationException) { throw e }
+                catch (_: AppFailure) { /* A vehicle switch retires this read. */ }
+            }
+            return
+        }
+        watchReceipts()
+    }
+
+    public suspend fun readStudioStatus() {
+        val expected = frame() ?: return
+        mutex.withLock {
+            if (expected != identity || !current(expected) || edits.isNotEmpty()) return
+            if (state.value.presentationStatus in setOf("unknown", "privacyPending", "local")) restoreStudio(expected)
+            watchReceipts()
+        }
+        readRuntime()
+    }
+
+    private fun watchReceipts() {
+        receiptJob?.cancel()
+        val f = identity ?: return
+        if (!studioVisible || state.value.presentationStatus !in setOf("requested", "generated")) return
+        val expected = operation
+        receiptJob = controllerScope?.launch {
+            for (gap in listOf(1_000L, 4_000L, 5_000L)) {
+                delay(gap)
+                mutex.withLock {
+                    if (!studioVisible || !current(f) || identity != f || expected != operation || edits.isNotEmpty()) return@launch
+                    val result = studio(f, "receipts", id = expected) ?: return@launch
+                    if (result.text("operationID") != expected) return@launch
+                    val families = (result["families"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                        ?.filter { it in setOf("small", "medium", "large") }?.toSet().orEmpty()
+                    if (families.isNotEmpty()) mutableState.update { it.copy(presentationStatus = "generated", generatedFamilies = families) }
+                    if (families.size == 3) return@launch
+                }
+            }
+        }
+    }
+
     private suspend fun transition(f: Frame?) {
         val previous = identity
-        if (attached && previous == f) return
+        if (attached && previous == f && (state.value.appGroupAvailable || edits.isNotEmpty())) {
+            if (f != null && edits.isEmpty() && state.value.presentationStatus in setOf("privacyPending", "unknown")) restoreStudio(f)
+            return
+        }
+        writeJob?.cancel(); receiptJob?.cancel(); edits.clear()
+        revision = 0L; operation = ""; autoDisabled = false; refreshDeclined = false
+        mutableState.update { it.copy(canEditPresentation = false, presentationStatus = "", generatedFamilies = emptySet(), controlActions = emptySet()) }
         mutablePending.value = null
         chargeHistory.value = null
         // Removing an unrelated account advances both epochs. Retire old work, not this grant.
-        if (previous != null && f != null && previous.account == f.account &&
+        if (state.value.appGroupAvailable && previous != null && f != null && previous.account == f.account &&
             previous.owner == f.owner && previous.vin == f.vin) {
             actionsSince = appPlatform.nowMillis()
             identity = f
+            restoreStudio(f)
             return
         }
         actionsSince = 0L
         mutableState.update { it.copy(lastBackgroundSampleAt = null, backgroundSampleFailed = false) }
         // Only adopt a cold-start receipt after checking both account/vehicle hashes and its scope.
-        if (!attached && f != null) {
+        if ((!attached || !state.value.appGroupAvailable) && f != null) {
             val saved = call(buildJsonObject { put("readOnly", true) }, f)
+            val runtime = saved["runtime"] as? JsonObject
+            if (runtime != null && !runtime.flag("appGroupAvailable", true)) {
+                scopeID = appPlatform.randomId().replace("-", "")
+                identity = f
+                mutableState.value = SystemSurfacesState(supported = true, loaded = true).withRuntime(runtime)
+                restoreStudio(f)
+                attached = true
+                return
+            }
             val savedOwner = saved["owner"] as? JsonObject
             val candidate = savedOwner?.text("scopeID").orEmpty()
             if (candidate.length in 16..96 && candidate.all { it.isLetterOrDigit() || it == '_' || it == '-' } &&
                 savedOwner == JsonObject(owner(f) + ("scopeID" to JsonPrimitive(candidate)))) {
-                apply(saved)
+                // The legacy defaults mirror can contain retired slots. Migrate through the native typed reader.
+                val old = saved.getValue("configuration").jsonObject
+                val seed = if (runtime?.flag("privatePresentation") == true)
+                    JsonObject(saved + ("configuration" to JsonObject(old - "settings"))) else saved
+                apply(seed)
                 scopeID = candidate
                 identity = f
+                restoreStudio(f)
                 attached = true
                 return
             }
@@ -261,6 +491,7 @@ public class SystemSurfacesController(
             .takeIf { it.length in 16..96 && it.all { c -> c.isLetterOrDigit() || c == '_' } }
             ?: failure("SURFACE_RANDOM_ID")
         identity = f
+        if (f != null) restoreStudio(f) else studio(null, "prune")
         attached = true
     }
     private suspend fun transact(expectedAccountEpoch: Long? = null, expectedVehicleEpoch: Long? = null,
@@ -285,7 +516,7 @@ public class SystemSurfacesController(
     }
     public suspend fun synchronize(): SystemSurfacesResult = synchronize(forceReload = false)
 
-    private suspend fun synchronize(forceReload: Boolean): SystemSurfacesResult = transact { f ->
+    private suspend fun synchronize(forceReload: Boolean, controlsOnlyFor: Frame? = null): SystemSurfacesResult = transact { f ->
         // Restore ownership first, but never replace a good snapshot with history-only startup state.
         if (repository.state.value.status?.stale != false || f == null) {
             if (forceReload) failure("NO_SURFACE_DATA")
@@ -295,8 +526,19 @@ public class SystemSurfacesController(
             if (forceReload) failure("APP_GROUP_UNAVAILABLE")
             return@transact
         }
+        if (controlsOnlyFor != null) {
+            // Another transaction may have published the actions while this collector waited.
+            if (f == controlsOnlyFor && state.value.enabled && !autoDisabled && controls(f) != state.value.controlActions) {
+                publish(f, state.value)
+            }
+            return@transact
+        }
         if (syncWidgetsByDefault) {
-            val background = !state.value.enabled || state.value.backgroundRefresh
+            if (autoDisabled) {
+                if (forceReload) failure("SURFACE_DISABLED")
+                return@transact
+            }
+            val background = !refreshDeclined && (!state.value.enabled || state.value.backgroundRefresh)
             publish(f, state.value.copy(enabled = true, backgroundRefresh = background),
                 approved = background, forceReload = forceReload)
             return@transact
@@ -318,8 +560,25 @@ public class SystemSurfacesController(
         expectedVehicleEpoch: Long? = null): SystemSurfacesResult = transact(expectedAccountEpoch,expectedVehicleEpoch) { f ->
         if (!enabled) {
             apply(call(buildJsonObject { put("clear",true) },f))
-        } else publish(f,state.value.copy(enabled=true))
+            autoDisabled = true
+            if (f != null) saveConsent(f, "disable")
+            return@transact
+        }
+        publish(f,state.value.copy(enabled=true))
+        if (f != null) saveConsent(f, "enable")
+        autoDisabled = false
     }
+
+    private suspend fun saveConsent(f: Frame, action: String) {
+        val result = studio(f, action) ?: return
+        if (result.text("status") != "recorded") failure("SURFACE_CONSENT_NOT_SAVED")
+    }
+    public suspend fun setLiveActivities(liveVehicle: Boolean, liveCharging: Boolean,
+        expectedAccountEpoch: Long, expectedVehicleEpoch: Long): SystemSurfacesResult =
+        transact(expectedAccountEpoch, expectedVehicleEpoch) { f ->
+            publish(f, state.value.copy(liveVehicle = liveVehicle, liveCharging = liveCharging))
+        }
+
     public suspend fun setPresentation(liveVehicle: Boolean, liveCharging: Boolean, showName: Boolean,
         showTime: Boolean, darkMode: Int, stats: List<String>, statsHidden: Boolean,
         compactLeading: String? = null, compactTrailing: String? = null,
@@ -338,20 +597,38 @@ public class SystemSurfacesController(
             mediumCharging.size>2 || mediumCharging.distinct().size!=mediumCharging.size ||
             mediumCharging.any { it !in statFields } ||
             compactLead !in compactFields || compactTrail !in compactFields) failure("INVALID_SETTINGS")
-        publish(f,state.value.copy(liveVehicle=liveVehicle,liveCharging=liveCharging,showName=showName,
+        val next = state.value.copy(liveVehicle=liveVehicle,liveCharging=liveCharging,showName=showName,
             showTime=showTime,darkMode=darkMode,stats=stats.toList(),statsHidden=statsHidden,
             compactLeading=compactLead,compactTrailing=compactTrail,design=design ?: state.value.design,
-            mediumStats=medium,chargingStats=charging,mediumChargingStats=mediumCharging))
+            mediumStats=medium,chargingStats=charging,mediumChargingStats=mediumCharging)
+        if (operation.isNotEmpty() && f != null) {
+            if (edits.isNotEmpty()) failure("SURFACE_EDIT_PENDING")
+            val reply = studio(f, "commit", next, appPlatform.randomId()) ?: failure("SURFACE_HOST_ERROR")
+            acceptStudio(reply)
+            if (reply.text("status") !in setOf("requested", "local", "privacyPending")) failure("SURFACE_HOST_ERROR")
+            if (liveVehicle == state.value.liveVehicle && liveCharging == state.value.liveCharging) return@transact
+        }
+        publish(f, next)
     }
     public suspend fun setBackgroundRefresh(enabled: Boolean, credentialApproved: Boolean = false,
         expectedAccountEpoch: Long? = null, expectedVehicleEpoch: Long? = null): SystemSurfacesResult = transact(expectedAccountEpoch,expectedVehicleEpoch) { f ->
         if (enabled && !credentialApproved) failure("CREDENTIAL_CONFIRMATION_REQUIRED")
         if (enabled && !state.value.enabled) failure("SURFACE_DISABLED")
-        publish(f,state.value.copy(backgroundRefresh=enabled),enabled && credentialApproved)
+        if (!enabled) {
+            apply(call(buildJsonObject { put("revokeCredential", true) }, f))
+            refreshDeclined = true
+            if (f != null) saveConsent(f, "decline")
+            return@transact
+        }
+        publish(f,state.value.copy(backgroundRefresh=true),credentialApproved)
+        if (f != null) saveConsent(f, "approve")
+        refreshDeclined = false
     }
     public suspend fun clear(): SystemSurfacesResult = transact { f ->
         mutablePending.value=null
         apply(call(buildJsonObject { put("clear",true) },f))
+        autoDisabled = true
+        if (f != null) saveConsent(f, "disable")
     }
     public suspend fun refresh(): SystemSurfacesResult {
         try { repository.refresh() } catch (c: CancellationException) { throw c }
@@ -371,9 +648,15 @@ public class SystemSurfacesController(
     private fun ownerID(f: Frame): String = owner(f).text("accountVINHash")+"."+scopeID
     private suspend fun publish(f: Frame?, desired: SystemSurfacesState, approved: Boolean=false,
                                 forceReload: Boolean = false) {
+        if (state.value.presentationStatus in setOf("conflict", "unknown")) failure("SURFACE_SETTINGS_UNAVAILABLE")
+        val actions = f?.let { controls(it) }.orEmpty()
+        val value = if (operation.isEmpty()) desired else desired.withSettings(configuration(committed).getValue("settings").jsonObject)
         val payload=buildJsonObject {
-            put("configuration",configuration(desired))
-            if (forceReload) put("forceWidgetReload", true)
+            put("configuration",configuration(value))
+            put("editRevision", revision); put("operationID", operation)
+            put("accountStatsAllowed", f != null && f.account.id == f.owner.id)
+            put("controlActions", JsonArray(actions.map(::JsonPrimitive)))
+            if (forceReload || state.value.presentationStatus == "local") put("forceWidgetReload", true)
             val artUrl = SurfaceSnapshotSanitizer.artUrl(repository.state.value)
             if (artUrl != null) put("vehicleArtURL", artUrl)
             if (desired.enabled) {
@@ -390,6 +673,11 @@ public class SystemSurfacesController(
             }
         }
         apply(call(payload,f))
+        mutableState.update { it.copy(controlActions = actions) }
+        if (operation.isNotEmpty() && state.value.presentationStatus in setOf("local", "privacyPending")) {
+            mutableState.update { it.copy(presentationStatus = "requested") }
+            watchReceipts()
+        }
     }
     private fun configuration(s: SystemSurfacesState): JsonObject = buildJsonObject {
         put("enabled",s.enabled); put("independentRefreshEnabled",s.backgroundRefresh && s.enabled)
@@ -416,7 +704,8 @@ public class SystemSurfacesController(
         val vehicle = SurfaceSnapshotSanitizer.vehicle(s, at, now)
         if (vehicle.keys.none { it in widgetMeasurements }) failure("NO_SURFACE_DATA")
         return buildJsonObject {
-            put("version",1); put("owner",owner(f)); put("capturedAt",at); put("expiresAt",at+900_000)
+            val captured = maxOf(at, (vehicle["statsUpdatedAt"] as? JsonPrimitive)?.longOrNull ?: at)
+            put("version",1); put("owner",owner(f)); put("capturedAt",captured); put("expiresAt",at+900_000)
             put("vehicle", vehicle)
         }
     }
@@ -525,7 +814,9 @@ public class SystemSurfacesController(
             }
             if (action=="refresh") { refresh(); return result }
             if (action !in setOf("horn","seat","loud")) failure("SURFACE_ACTION_UNSUPPORTED")
-            val ticket=repository.prepareControl(action)
+            if (created > now || now - created >= 60_000 || action !in controls(f)) return null
+            if ((mutablePending.value?.expiresAt ?: 0) > now) failure("CONTROL_PENDING")
+            val ticket=repository.prepareControl(action, fromWidget = true)
             if (!current(f) || identity!=f || !state.value.enabled) return null
             mutablePending.value=ticket
             result
@@ -533,7 +824,7 @@ public class SystemSurfacesController(
         catch (e: Exception) { mutableState.value=state.value.copy(errorCode=(e as? AppFailure)?.code ?: "SURFACE_ACTION_INVALID"); null }
     }
     public companion object {
-        private val surfaceSources = listOf("vehicle_home", "battery_info", "ride_home", "vehicle_set_info", "integral_total", "user_info")
+        private val surfaceSources = listOf("vehicle_home", "battery_info", "ride_home", "vehicle_set_info", "integral_total", "user_info", "tire_monitor", "msg_unread")
         public val keepAliveModes: Set<String> = setOf("off", "charging", "always")
         public val keepAliveStatuses: Set<String> = setOf("off", "permission_required", "waiting_for_charge", "running", "system_error")
         public val statFields: Set<String> = setOf("today","last","duration","total","soc","range","voltage","current","power","chargeState","fullAt","charged","tireFront","tireRear","tirePair","tireTempFront","tireTempRear","integral","unread")

@@ -104,6 +104,23 @@ fun main(args: Array<String>) {
     eq(CouiRangeStore.save(context, session, custom), true, "保存自定义")
     eq(CouiRangeStore.read(context, session), custom, "重读自定义满电值")
 
+    val oldPinned = NativeStore.Status("VIN-B", now, now, 38.0, homeRangeInputs = JSONObject().put("hmiRidableMile", 40).toString(),
+        soc = 80, rangeMile = 40000)
+    fun pinned(packet: JSONObject, target: NativeStore.Session = other): JSONObject {
+        CouiRangeStore.attachDerivedRangeMetrics(context, target, packet, oldPinned)
+        return packet
+    }
+    eq(num(pinned(JSONObject().put("soc", 56).put("rangeMile", 21000)), "remaining"), 21.0, "固定车使用本轮仪表")
+    val missingRange = pinned(JSONObject().put("soc", 56).put("rangeMile", JSONObject.NULL))
+    eq(missingRange.has("remaining") && missingRange.isNull("remaining"), true, "显式缺测不回填旧仪表或旧首页")
+    eq(pinned(JSONObject().put("soc", 56)).has("remaining"), false, "未请求仪表不清空默认续航")
+    NativeStore.active = other
+    eq(num(pinned(JSONObject().put("soc", 56).put("rangeMile", 21000), session), "remaining"), 51.0,
+        "非当前车按自己保存的自定义满电续航计算")
+    eq(num(pinned(JSONObject().put("soc", 56).put("rangeMile", 21000), session.copy(vehicleUid = "other-uid")),
+        "remaining"), 21.0, "同 VIN 不复用其他属主的续航配置和缓存")
+    NativeStore.active = session
+
     val nominalKey = "zeeho.cap.v1.nominal"
     val seriesKey = "zeeho.cap.v1.series"
     val dualKey = "zeeho.cap.v1.dual"
@@ -169,6 +186,11 @@ fun main(args: Array<String>) {
     CouiRangeStore.syncSaved(context, state, session)
     eq(NativeStore.stored?.remaining, 66.0, "迟到设置投影不覆盖新样本")
     eq(NativeStore.vehicleStored?.remaining, 66.0, "迟到设置投影不覆盖每VIN新样本")
+    NativeStore.stored = NativeStore.Status("VIN-A", now + 1, now + 1)
+    NativeStore.vehicleStored = NativeStore.Status("VIN-A", now + 1, now + 1)
+    CouiRangeStore.syncSaved(context, state, session)
+    eq(NativeStore.stored?.remaining?.isNaN(), true, "旧设置不回填更新样本的未知续航")
+    eq(NativeStore.vehicleStored?.remaining?.isNaN(), true, "旧设置不复活已清空的桌面续航")
     NativeStore.projection = NativeStore.Status("VIN-A", now, now, 123.0)
     NativeStore.stored = null
     NativeStore.vehicleStored = null

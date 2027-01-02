@@ -4,7 +4,7 @@ import Foundation
 //
 // 顺序（每一步失败都往下退，绝不因为上层失败就把卡片清空）：
 //   1. 有可用凭据 → 扩展自己调接口（官方 `ZHWidgetExtension` 同款做法）；
-//   2. 命中缓存或接口失败 → 合法同完整 owner 的缓存/宿主快照按核心车况采样时间择新；
+//   2. 命中缓存或接口失败 → 同一完整 owner 的合法缓存与宿主快照按组件来源时间择新；
 //   3. 没凭据/缓存不可用 → 读主 App 写的前台快照。
 //
 // 这样既拿到「自己拉」的三个好处（无 180 秒 TTL、无残留 vehicleID、不依赖宿主存活），
@@ -27,6 +27,8 @@ public struct WidgetDataSourceResult: Sendable, Equatable {
     public let reason: String
     /// Exact grant proof for independent data, only retained in memory until WidgetKit delivery.
     public let authorizationProof: String?
+    fileprivate var supplementDeadline: TimeInterval?
+    fileprivate var supplemented = false
 
     public init(snapshot: SystemSnapshot?, origin: Origin, reason: String, authorizationProof: String? = nil) {
         self.snapshot = snapshot
@@ -58,7 +60,7 @@ public enum WidgetDataSource {
         private var flights: [Key: Flight] = [:]
 
         func join(owner: SystemSnapshotOwner, credential: WidgetCredential, proof: String,
-                  at date: Date) async -> WidgetDataSourceResult? {
+                  at date: Date, force: Bool, deadline: TimeInterval? = nil) async -> WidgetDataSourceResult? {
             let key = Key(owner: owner, proof: proof)
             let id = UUID()
             return await withTaskCancellationHandler(operation: {
@@ -69,7 +71,7 @@ public enum WidgetDataSource {
                         return
                     }
                     let task = Task<Void, Never> {
-                        let result = await WidgetDataSource.refresh(owner, credential: credential, at: date, coreOnly: false)
+                        let result = await WidgetDataSource.refresh(owner, credential: credential, at: date, coreOnly: false, force: force, deadline: deadline)
                         // 最后一位等待者离开后可能已有同 key 新请求，取消的旧任务不得摘走它。
                         guard !Task.isCancelled, let flight = self.flights.removeValue(forKey: key) else { return }
                         for waiter in flight.waiters.values { waiter.resume(returning: result) }
@@ -86,7 +88,41 @@ public enum WidgetDataSource {
         }
     }
 
-    /// 取一次数据。`force` 为 true 时（刷新按钮）跳过缓存直接打接口。
+    public static func removingAccountStats(_ snapshot: SystemSnapshot) -> SystemSnapshot {
+        guard let vehicle = snapshot.vehicle, vehicle.integral != nil || vehicle.unread != nil else { return snapshot }
+        let projected = SystemVehicleSnapshot(name: vehicle.name, vinDisplaySuffix: vehicle.vinDisplaySuffix,
+            socPercent: vehicle.socPercent, socUpdatedAt: vehicle.socUpdatedAt,
+            charging: vehicle.charging, chargingUpdatedAt: vehicle.chargingUpdatedAt,
+            chargeProgressPercent: vehicle.chargeProgressPercent,
+            chargeProgressUpdatedAt: vehicle.chargeProgressUpdatedAt, updatedAt: vehicle.updatedAt,
+            voltage: vehicle.voltage, current: vehicle.current, power: vehicle.power,
+            lockState: vehicle.lockState, seatState: vehicle.seatState, online: vehicle.online,
+            todayMileKm: vehicle.todayMileKm, lastMileKm: vehicle.lastMileKm,
+            lastRideMinutes: vehicle.lastRideMinutes, totalMileKm: vehicle.totalMileKm,
+            rangeKm: vehicle.rangeKm, integral: nil, unread: nil,
+            tireFrontBar: vehicle.tireFrontBar, tireRearBar: vehicle.tireRearBar,
+            tireFrontTemp: vehicle.tireFrontTemp, tireRearTemp: vehicle.tireRearTemp,
+            statsUpdatedAt: vehicle.statsUpdatedAt, dualDisplay: vehicle.dualDisplay)
+        return SystemSnapshot(owner: snapshot.owner, capturedAt: snapshot.capturedAt,
+            expiresAt: snapshot.expiresAt, vehicle: projected, ride: snapshot.ride, gauge: snapshot.gauge)
+    }
+
+    private static func safeCache(_ snapshot: SystemSnapshot) -> SystemSnapshot {
+        guard snapshot.vehicle?.integral != nil || snapshot.vehicle?.unread != nil else { return snapshot }
+        let settings = try? SystemSnapshotStore.widgetSettings(expectedOwner: snapshot.owner)
+        return WidgetVehicleClient.allowsAccount(settings, owner: snapshot.owner) ? snapshot : removingAccountStats(snapshot)
+    }
+
+    public static func needsSupplement(_ snapshot: SystemSnapshot, at date: Date) -> Bool {
+        guard let vehicle = snapshot.vehicle, let credential = WidgetCredentialStore.read(at: date),
+              credential.ownerID == snapshot.owner.ownerIdentifierString,
+              let settings = try? SystemSnapshotStore.widgetSettings(expectedOwner: snapshot.owner) else { return false }
+        let attempts = WidgetFetchCache.read(owner: snapshot.owner, grantAt: credential.updatedAt)?.attempts ?? [:]
+        return !WidgetVehicleClient.missingFields(settings, owner: snapshot.owner, vehicle: vehicle,
+                                                  at: date, attempts: attempts).isEmpty
+    }
+
+    /// 手动刷新绕过普通热缓存；仍须服从归属、授权与服务端限流。
     public static func load(at date: Date = Date(), force: Bool = false,
                             coreOnly: Bool = false) async -> WidgetDataSourceResult {
         guard !Task.isCancelled else { return currentSnapshot(at: date, reason: "cancelled") }
@@ -95,24 +131,68 @@ public enum WidgetDataSource {
               credential.ownerID == activeOwner.ownerIdentifierString else {
             return currentSnapshot(at: date, reason: "no_credential")
         }
-        if coreOnly { return await refresh(activeOwner, credential: credential, at: date, coreOnly: true) }
-        if !force, let cached = WidgetFetchCache.read(ownerID: credential.ownerID, at: date,
-                                                      maxAgeSeconds: fetchCacheSeconds) {
-            return preferredLocal(cached, owner: activeOwner, credential: credential, at: date, reason: "")
+        if coreOnly { return await refresh(activeOwner, credential: credential, at: date, coreOnly: true, force: true) }
+        if !force {
+            let local = loadLocal(at: date)
+            if let snapshot = local.snapshot, snapshot.owner == activeOwner,
+               SystemSnapshotFreshness.isFresh(SystemActivityPolicy.widgetSourceAt(snapshot, at: date),
+                                                at: date, maxAgeSeconds: fetchCacheSeconds),
+               !needsSupplement(snapshot, at: date) { return local }
         }
         guard let proof = credential.deliveryProof else { return currentSnapshot(at: date, reason: "stale_credential") }
-        guard let result = await refreshes.join(owner: activeOwner, credential: credential, proof: proof, at: date),
+        guard let result = await refreshes.join(owner: activeOwner, credential: credential, proof: proof,
+                                                at: date, force: force),
               !Task.isCancelled else { return currentSnapshot(at: Date(), reason: "cancelled") }
+        // 强刷若恰好加入仅补项的请求，仍需取一次核心；后来的尺寸只为新缺项再汇合一次。
+        let now = Date()
+        let manualCore = force && result.supplemented
+        let remaining = (result.supplementDeadline ?? 0) - ProcessInfo.processInfo.systemUptime
+        if let snapshot = result.snapshot, snapshot.owner == activeOwner,
+           manualCore || (remaining > 0 && needsSupplement(snapshot, at: now)) {
+            guard let next = await refreshes.join(owner: activeOwner, credential: credential, proof: proof,
+                    at: now, force: manualCore, deadline: manualCore ? nil : result.supplementDeadline),
+                  !Task.isCancelled else { return currentSnapshot(at: now, reason: "cancelled") }
+            if !manualCore, result.origin == .live, next.origin == .cache, next.snapshot == result.snapshot,
+               next.authorizationProof == result.authorizationProof { return result }
+            return next
+        }
         return result
     }
 
     private static func refresh(_ activeOwner: SystemSnapshotOwner, credential: WidgetCredential,
-                                at date: Date, coreOnly: Bool) async -> WidgetDataSourceResult {
-        let settings: SystemWidgetSettings? = coreOnly ? nil : (try? SystemSnapshotStore.widgetSettings(expectedOwner: activeOwner))
-        guard !Task.isCancelled, WidgetCredentialStore.permitsDelivery(owner: activeOwner, matching: credential) else {
+                                at date: Date, coreOnly: Bool, force: Bool, deadline: TimeInterval? = nil) async -> WidgetDataSourceResult {
+        let settings = coreOnly ? nil : (try? SystemSnapshotStore.widgetSettings(expectedOwner: activeOwner))
+        guard !Task.isCancelled, let batch = WidgetCredentialStore.beginRefresh(owner: activeOwner,
+                matching: credential, coreOnly: coreOnly) else {
             return currentSnapshot(at: Date(), reason: "stale_credential")
         }
-        let result = await WidgetVehicleClient.fetch(credential, at: date, coreOnly: coreOnly, settings: settings)
+        var seed: SystemVehicleSnapshot?
+        if !force {
+            let local = loadLocal(at: date)
+            if let hot = local.snapshot, hot.owner == activeOwner, let vehicle = hot.vehicle,
+               SystemSnapshotFreshness.isFresh(SystemActivityPolicy.widgetSourceAt(hot, at: date),
+                                                at: date, maxAgeSeconds: fetchCacheSeconds) {
+                let missing = WidgetVehicleClient.missingFields(settings, owner: activeOwner, vehicle: vehicle,
+                                                               at: date, attempts: batch.attempts)
+                guard !missing.isEmpty else { return local }
+                // 旧统计时钟已失效或跨日时，不能用补项给旧值续期。
+                let reusable = vehicle.statsUpdatedAt.map { time in
+                    SystemSnapshotFreshness.isFresh(time, at: date, maxAgeSeconds: fetchCacheSeconds)
+                        && SystemSnapshotFreshness.rideCalendar.isDate(Date(timeIntervalSince1970: Double(time) / 1000),
+                                                                       inSameDayAs: date)
+                } ?? true
+                if reusable && !missing.contains(where: { WidgetVehicleClient.group($0) == .core }) {
+                    seed = safeCache(hot).vehicle
+                }
+            }
+        }
+        if let deadline, seed == nil || ProcessInfo.processInfo.systemUptime >= deadline { return loadLocal() }
+        if let attempt = batch.attempts[.core], attempt.blocks(at: date, force: force),
+           attempt.outcome == .limited || attempt.outcome == .denied || (seed == nil && attempt.outcome == .failed) {
+            return fallback(batch, credential: credential, at: date, reason: "core_" + attempt.outcome.rawValue)
+        }
+        let result = await WidgetVehicleClient.fetch(credential, at: date, coreOnly: coreOnly, settings: settings,
+                                                     batch: batch, seed: seed, force: force, until: deadline)
         guard !Task.isCancelled else { return currentSnapshot(at: Date(), reason: "cancelled") }
         let liveReason: String
         let completedAt = Date()
@@ -126,46 +206,47 @@ public enum WidgetDataSource {
         }
         switch result {
         case .success(let vehicle):
-            // 车名、充电态或账号统计不等于核心测量成功，空 live 不能盖掉好缓存。
-            if !vehicle.hasCoreMeasurements {
-                liveReason = "no_data"
-            } else if let snapshot = makeSnapshot(vehicle, credential: credential, owner: currentOwner,
-                                                  at: completedAt) {
+            if let snapshot = makeSnapshot(vehicle, credential: credential, owner: currentOwner, at: completedAt) {
                 guard !Task.isCancelled,
                       WidgetCredentialStore.commitRefresh(snapshot, matching: credential, vehicle: vehicle) else {
-                    return currentSnapshot(at: completedAt, reason: "refresh_commit_rejected")
+                    let latest = WidgetFetchCache.read(owner: currentOwner, grantAt: credential.updatedAt)
+                    return fallback(latest ?? batch, credential: credential, at: completedAt, reason: "refresh_commit_rejected")
                 }
                 guard WidgetCredentialStore.permitsDelivery(owner: snapshot.owner, matching: credential) else {
                     return currentSnapshot(at: Date(), reason: "stale_credential")
                 }
-                return WidgetDataSourceResult(snapshot: snapshot, origin: .live, reason: "",
-                                              authorizationProof: credential.deliveryProof)
-            } else {
-                liveReason = "snapshot_invalid"
+                let outcomes = vehicle.attempts.values.map { $0.outcome }
+                let reason = [WidgetFetchAttempt.Outcome.limited, .denied, .failed, .empty, .partial].first { outcomes.contains($0) }
+                var delivery = WidgetDataSourceResult(snapshot: safeCache(snapshot),
+                    origin: vehicle.seed == nil || vehicle.hasStatistics ? .live : .cache,
+                    reason: reason.map { "fields_" + $0.rawValue } ?? "", authorizationProof: credential.deliveryProof)
+                delivery.supplemented = vehicle.seed != nil
+                delivery.supplementDeadline = vehicle.supplementDeadline
+                return delivery
             }
+            liveReason = "snapshot_invalid"
         case .failure(let error):
+            WidgetCredentialStore.recordFailure(batch, matching: credential, error: error, coreOnly: coreOnly)
             liveReason = error.code
         }
-        // 只有 await 后授权仍完整匹配，才允许失败/空结果回退到该凭据的缓存。
-        if let cached = WidgetFetchCache.read(ownerID: credential.ownerID, at: completedAt,
-                                              maxAgeSeconds: cacheMaxAgeSeconds) {
-            return preferredLocal(cached, owner: currentOwner, credential: credential,
-                                  at: completedAt, reason: liveReason)
-        }
-        return currentSnapshot(at: completedAt, reason: liveReason)
+        let latest = WidgetFetchCache.read(owner: currentOwner, grantAt: credential.updatedAt)
+        return fallback(latest ?? batch, credential: credential, at: completedAt, reason: liveReason)
     }
 
-    /// 图库预览和时间线超时只读本地；不能再次 await 联网而失去兜底意义。
+    private static func fallback(_ batch: WidgetFetchCache.Record, credential: WidgetCredential,
+                                 at date: Date, reason: String) -> WidgetDataSourceResult {
+        if let cached = batch.cached(at: date, maxAgeSeconds: cacheMaxAgeSeconds) {
+            return preferredLocal(cached, owner: batch.owner, credential: credential, at: date, reason: reason)
+        }
+        return currentSnapshot(at: date, reason: reason)
+    }
+
+    /// 图库预览和时间线超时只读本地。
     public static func loadLocal(at date: Date = Date()) -> WidgetDataSourceResult {
-        let active = try? SystemSnapshotStore.currentOwner()
-        let credential = WidgetCredentialStore.read(at: date)
-        if let active = active, let credential = credential,
+        if let active = try? SystemSnapshotStore.currentOwner(), let credential = WidgetCredentialStore.read(at: date),
            credential.ownerID == active.ownerIdentifierString,
-           let cached = WidgetFetchCache.read(ownerID: credential.ownerID, at: date,
-                                               maxAgeSeconds: cacheMaxAgeSeconds),
-           (try? SystemSnapshotStore.currentOwner()) == active,
-           WidgetCredentialStore.read(at: date) == credential {
-            return preferredLocal(cached, owner: active, credential: credential, at: date, reason: "")
+           let batch = WidgetFetchCache.read(owner: active, grantAt: credential.updatedAt) {
+            return fallback(batch, credential: credential, at: date, reason: "")
         }
         return currentSnapshot(at: date, reason: "local_fallback")
     }
@@ -182,14 +263,13 @@ public enum WidgetDataSource {
               WidgetCredentialStore.read(at: date) == credential else {
             return currentSnapshot(at: date, reason: "stale_credential")
         }
-        // cache store 只按短 id/年龄过滤；此处补齐 schema 与 accountHash 的完整归属校验。
         guard (try? cached.validated(expectedOwner: owner, now: date)) != nil else { return host }
         if let snapshot = host.snapshot, snapshot.owner == owner,
-           let hostTime = coreSampleTime(snapshot),
-           hostTime > (coreSampleTime(cached) ?? 0) {
+           prefersHost(snapshot, over: cached, at: date,
+                       settings: try? SystemSnapshotStore.widgetSettings(expectedOwner: owner)) {
             return host
         }
-        let presented = SystemSnapshotStore.applyingDualDisplay(cached)
+        let presented = SystemSnapshotStore.applyingDualDisplay(safeCache(cached))
         guard WidgetCredentialStore.permitsDelivery(owner: owner, matching: credential) else {
             return currentSnapshot(at: Date(), reason: "stale_credential")
         }
@@ -197,14 +277,22 @@ public enum WidgetDataSource {
                                       authorizationProof: credential.deliveryProof)
     }
 
-    private static func coreSampleTime(_ snapshot: SystemSnapshot) -> Int64? {
-        guard let vehicle = snapshot.vehicle else { return nil }
-        // capturedAt / updatedAt 会随骑行、gauge 或统计推进；只能比较有值字段自己的车况时间。
-        // 统计字段没有独立的核心采样时间，不能用 statsUpdatedAt 给旧电量续鲜。
-        return [vehicle.socPercent == nil ? nil : vehicle.socUpdatedAt,
-                vehicle.charging == nil ? nil : vehicle.chargingUpdatedAt,
-                vehicle.chargeProgressPercent == nil ? nil : vehicle.chargeProgressUpdatedAt]
-            .compactMap { $0 }.max()
+    // 两份均已验证。仅纯统计快照允许用统计时钟作来源，不能借补项给旧电量续鲜。
+    static func prefersHost(_ host: SystemSnapshot, over cached: SystemSnapshot, at date: Date,
+                            settings: @autoclosure () -> SystemWidgetSettings?) -> Bool {
+        guard let hostTime = SystemActivityPolicy.widgetSourceAt(host, at: date) else { return false }
+        let cacheTime = SystemActivityPolicy.widgetSourceAt(cached, at: date) ?? 0
+        if hostTime != cacheTime { return hostTime > cacheTime }
+        // 同一采样的补项可能保留原统计时钟。优先实际补齐展示字段的一份，平手再比统计时钟。
+        guard let current = host.vehicle, let prior = cached.vehicle else { return false }
+        let projection = settings()
+        func missing(_ vehicle: SystemVehicleSnapshot) -> Int {
+            WidgetVehicleClient.missingFields(projection, owner: host.owner, vehicle: vehicle, at: date,
+                                              attempts: [:], maxAgeSeconds: cacheMaxAgeSeconds).count
+        }
+        let hostMissing = missing(current), cacheMissing = missing(prior)
+        if hostMissing != cacheMissing { return hostMissing < cacheMissing }
+        return (current.statsUpdatedAt ?? 0) > (prior.statsUpdatedAt ?? 0)
     }
 
     private static func currentSnapshot(at date: Date, reason: String) -> WidgetDataSourceResult {
@@ -235,27 +323,39 @@ public enum WidgetDataSource {
         guard owner.isValid, owner.ownerIdentifierString == credential.ownerID else { return nil }
         let suffix = credential.vin.utf8.count > 6 ? String(credential.vin.suffix(4)) : nil
         let statsAt = vehicle.statsUpdatedAt
+        let prior = vehicle.seed
         let value = SystemVehicleSnapshot(
-            name: vehicle.name, vinDisplaySuffix: suffix,
-            socPercent: vehicle.socPercent, socUpdatedAt: vehicle.socPercent == nil ? nil : vehicle.sampledAt,
-            charging: vehicle.charging, chargingUpdatedAt: vehicle.charging == nil ? nil : vehicle.sampledAt,
-            chargeProgressPercent: vehicle.chargeProgressPercent,
-            chargeProgressUpdatedAt: vehicle.chargeProgressPercent == nil ? nil : vehicle.sampledAt,
-            updatedAt: max(vehicle.sampledAt, statsAt ?? 0),
-            voltage: vehicle.voltage, current: vehicle.current, power: vehicle.power,
-            lockState: vehicle.lockState, seatState: vehicle.seatState, online: vehicle.online,
-            todayMileKm: vehicle.todayMileKm, lastMileKm: vehicle.lastMileKm,
-            lastRideMinutes: vehicle.lastRideMinutes, totalMileKm: vehicle.totalMileKm,
-            rangeKm: vehicle.rangeKm, integral: vehicle.integral, unread: vehicle.unread,
-            tireFrontBar: vehicle.tireFrontBar, tireRearBar: vehicle.tireRearBar,
-            tireFrontTemp: vehicle.tireFrontTemp, tireRearTemp: vehicle.tireRearTemp,
+            name: prior?.name ?? vehicle.name, vinDisplaySuffix: suffix,
+            socPercent: prior?.socPercent ?? vehicle.socPercent,
+            socUpdatedAt: prior?.socUpdatedAt ?? (vehicle.socPercent == nil ? nil : vehicle.sampledAt),
+            charging: prior?.charging ?? vehicle.charging,
+            chargingUpdatedAt: prior?.chargingUpdatedAt ?? (vehicle.charging == nil ? nil : vehicle.sampledAt),
+            chargeProgressPercent: prior?.chargeProgressPercent ?? vehicle.chargeProgressPercent,
+            chargeProgressUpdatedAt: prior?.chargeProgressUpdatedAt ?? (vehicle.chargeProgressPercent == nil ? nil : vehicle.sampledAt),
+            updatedAt: prior?.updatedAt ?? vehicle.sampledAt,
+            voltage: vehicle.voltage ?? prior?.voltage,
+            current: vehicle.current ?? prior?.current,
+            power: vehicle.power ?? prior?.power,
+            lockState: vehicle.lockState ?? prior?.lockState,
+            seatState: vehicle.seatState ?? prior?.seatState,
+            online: vehicle.online ?? prior?.online,
+            todayMileKm: vehicle.todayMileKm ?? prior?.todayMileKm,
+            lastMileKm: vehicle.lastMileKm ?? prior?.lastMileKm,
+            lastRideMinutes: vehicle.lastRideMinutes ?? prior?.lastRideMinutes,
+            totalMileKm: vehicle.totalMileKm ?? prior?.totalMileKm,
+            rangeKm: vehicle.rangeKm ?? prior?.rangeKm,
+            integral: vehicle.integral ?? prior?.integral,
+            unread: vehicle.unread ?? prior?.unread,
+            tireFrontBar: vehicle.tireFrontBar ?? prior?.tireFrontBar,
+            tireRearBar: vehicle.tireRearBar ?? prior?.tireRearBar,
+            tireFrontTemp: vehicle.tireFrontTemp ?? prior?.tireFrontTemp,
+            tireRearTemp: vehicle.tireRearTemp ?? prior?.tireRearTemp,
             statsUpdatedAt: statsAt,
             dualDisplay: SystemSnapshotStore.dualDisplay(expectedOwner: owner))
-        // 有效期给足 15 分钟（schema 上限）：扩展自己拉的条目靠 capturedAt 判新旧，
-        // expiresAt 只是让 `isStale` 在绘制时有个一致的参考。
+        // A supplement changes the wrapper time only, never the core or control lifetime.
         let captured = max(vehicle.sampledAt, statsAt ?? 0)
         let snapshot = SystemSnapshot(owner: owner, capturedAt: captured,
-                                      expiresAt: captured + SystemSnapshot.maxLifetimeMs,
+                                      expiresAt: vehicle.sampledAt + SystemSnapshot.maxLifetimeMs,
                                       vehicle: value)
         return (try? snapshot.validated(expectedOwner: owner, now: date)) == nil ? nil : snapshot
     }

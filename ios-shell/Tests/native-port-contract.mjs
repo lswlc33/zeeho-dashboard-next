@@ -46,7 +46,7 @@ has(command,'openAppWhenRun: Bool = true');has(command,'ZeehoWidgetCommandMailbo
 for(const m of ['URLSession','WidgetVehicleClient','sendCommand','executeCommand'])not(command,m);
 has(intents,'await WidgetDataSource.load(at: Date(), force: true)');
 const mailbox=read('Shared/WidgetCommandMailbox.swift');
-for(const m of ['flock','value.ownerID == ownerID','now - value.createdAt <= maxAgeMs','removeItem(at: url)','public static func clear'])has(mailbox,m);
+for(const m of ['flock','value.ownerID == ownerID','now - value.createdAt < maxAgeMs','removeItem(at: url)','public static func clear'])has(mailbox,m);
 has(mailbox,'[\"horn\", \"seat\", \"loud\"]');has(read('Widgets/WidgetPresentation.swift'),'controlLoud');
 const bridge=read('ZeehoCouiApp/SystemSurfacesBridge.swift');
 for(const m of ['IosSystemSurfacesDelegate','envelope.readOnly == true','credentialApproved == true','requiresConfirmation','expiresAt','snapshot_written_activity_unavailable','snapshot_written_activity_disabled','snapshot_written_activity_queued','case requiresForeground = "requires_foreground"','case sourceStale = "source_stale"','case requestFailed = "request_failed"','case started','case updated','case ended','CouiLiveActivityStatusStore.shared.record','SystemActivityOperationGate.shared'])has(bridge,m);
@@ -72,7 +72,7 @@ function ordered(source,...steps){
 ordered(bridge,'if envelope.readOnly == true {','SystemSnapshotStore.readCurrent()',
   'SystemActivityPolicy.widgetSourceAt($0)','return response(true, "configuration")','if let session = envelope.gaugeSession','if envelope.revokeCredential == true',
   'if mode == .off','owner.ownerIdentifierString == envelope.ownerID','setMode(mode, charging: vehicle?.visibleCharging()', 'requestPermission: mode != .off, observedAt: vehicle?.chargingUpdatedAt)',
-  'guard envelope.clear != true','setMode(.off, charging: false, requestPermission: false)','try revoke()','queueActivity(nil, kind: nil)');
+  'guard envelope.clear != true','setMode(.off, charging: false, requestPermission: false)','defer { queueActivity(nil, kind: nil) }','try revoke()');
 const stopping=bridge.split('private func stopOnMain(')[1].split('func locationManagerDidChangeAuthorization')[0];
 ordered(stopping,'stopUpdatingLocation()','activeFlag = false','pendingRefreshTicks.removeAll','persistPendingLocked()','refreshTimer?.cancel()','refreshTimer = nil');
 has(bridge,'guard mode != .off, (try? SystemSnapshotStore.currentOwner()) != nil');
@@ -103,7 +103,11 @@ const attributes=read('Shared/ZeehoActivityAttributes.swift');
 ordered(livePolicy, 'func continuesCharge(', 'previous.owner == next.owner', 'previous.vehicle?.charging == true', 'after >= before', 'after - before <');
 ordered(attributes,'SystemActivityPolicy.continuesCharge(', 'SystemChargeObservation(stopped, charging: false', 'end.observedAt > prior', 'end.soc >= first.soc');
 ordered(livePolicy, 'func chargeReceipt(', 'previous.owner == next.owner', 'previousKind == .charging', 'SystemChargeReceipt(first:');
-ordered(liveActor,'activity.attributes.owner == snapshot.owner', 'let final = content(snapshot, kind: .vehicle', 'if let until = final.chargeReceipt?.expiresAt', 'await activity.end(ActivityContent(state: final', 'dismissalPolicy: .after(until)');
+ordered(liveActor, 'func finish(', 'await activity.end(nil, dismissalPolicy: .immediate)', 'await activity.end(dismissalPolicy: .immediate)');
+not(liveActor, 'dismissalPolicy: .after(');
+const reproject=liveActor.split('func reprojectSettings(owner:')[1].split('func synchronize(')[0];
+ordered(reproject,'gate.acquire(activity.id)','previous.snapshot.owner == owner','activitySettings(for: owner)','snapshot: previous.snapshot','staleDate: current.staleDate','activity.update(using: state)');
+not(reproject,'Activity.request');
 for (const m of ['gaugeEnabled, sample.visibleSpeedKph() != nil', 'activeGauge?.session == session','!current.isStale()', 'owner.ownerIdentifierString == envelope.ownerID', 'sample.updatedAt + 10_000', 'boundSettings?.design.lockPrivacy == false']) has(bridge,m);
 const iosDevice=read(appSourcesRoot+'iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/IosDeviceHostPort.kt');
 has(iosDevice,'if (gpsSpeed != null) "gps" else "ble"');
@@ -112,14 +116,14 @@ has(iosDevice,'loc.timestamp.timeIntervalSince1970');
 has(iosDevice,'if ("speedKph" in telemetry) gaugeBleUpdatedAtMs = nowMs');
 has(iosDevice,'surfaces?.stopGauge(identity, gaugeSurfaceSession)');
 has(bridge,'url.path == "/" + owner.scopeID');
-has(bridge,'(try? SystemSnapshotStore.currentOwner()) == pending.owner');
+has(bridge,'permitsPrivateDisplay(owner: pending.owner)');
 ordered(controller,'chargeHistory.compareAndSet(request, null)','identity == f && request.ownerID == ownerID(f)','request.createdAt in 0L..<120_000L');
 ordered(read(common+'ui/ZeehoCouiApp.kt'),'surfaces.takeChargeHistory(request)','open(AppRoute.Charge)');
 const gauge=controller.split('private suspend fun gaugeEvent(')[1].split('/** Mailbox')[0];
 ordered(gauge,'mutex.withLock','currentFrame != identity','repository.featureIdentityCurrent(expected)','state.value.design.liveGauge','put("ownerID", ownerID(currentFrame))','put("gaugeSession", session)');
 for(const m of ['publish(', 'credentialApproved', 'coordinates', 'latitude','longitude']) not(gauge,m);
-ordered(liveActor,'let settings = try? SystemSnapshotStore.widgetSettings(expectedOwner: snapshot.owner)','settings?.chargingStats : settings?.stats',
-  'compactLeading: settings?.compactLeading, compactTrailing: settings?.compactTrailing','stats: stats?.isEmpty == false ? stats : nil');
+ordered(liveActor,'SystemSnapshotStore.widgetSettings(expectedOwner: owner)','permitsPrivateDisplay(owner: owner)', 'compactLeading: settings?.compactLeading, compactTrailing: settings?.compactTrailing');
+not(liveActor,'settings?.chargingStats');not(liveActor,'settings?.stats');
 for(const [outcome,key] of Object.entries({queued:'queued',request_failed:'failed',source_stale:'stale',requires_foreground:'foreground',unavailable:'unavailable',ended:'ended'})){
   has(surfacePage,'"'+outcome+'"');has(surfacePage,'Res.string.widget_status_live_'+key);
   for(const locale of ['values','values-zh']){
@@ -189,13 +193,13 @@ has(source,'currentOwner == activeOwner');has(source,'WidgetCredentialStore.read
 for(const m of ['URLSession','WidgetCredentialStore.save','containerURL('])not(read('Tests/SystemSurfaceModelTests.swift'),m);
 // Source-contract linkage for the real Swift lock boundary.
 const commit=credential.split('public static func commitRefresh(')[1].split('public static func permitsDelivery(')[0];
-for(const m of ['coordinated {','readUnlocked(at: Date()) == credential','owner == snapshot.owner','WidgetFetchCache.write(snapshot)','SystemSnapshotStore.currentOwner()) == owner','WidgetFetchCache.clear()'])has(commit,m);
+for(const m of ['coordinated {','readUnlocked(at: Date()) == credential','owner == snapshot.owner','WidgetFetchCache.write(snapshot, vehicle: vehicle)','SystemSnapshotStore.currentOwner()) == owner','WidgetFetchCache.clear()'])has(commit,m);
 const revoke=credential.split('public static func clear() -> Bool')[1];
 has(revoke,'coordinated {');has(revoke,'WidgetFetchCache.clear()');has(revoke,'SecItemDelete');
-not(source,'WidgetFetchCache.write(snapshot)');has(source,'WidgetCredentialStore.commitRefresh(snapshot, matching: credential, vehicle: vehicle)');
+not(source,'WidgetFetchCache.write(');has(source,'WidgetCredentialStore.commitRefresh(snapshot, matching: credential, vehicle: vehicle)');
 has(source,'WidgetCredentialStore.permitsDelivery(owner: snapshot.owner, matching: credential)');
 has(source,'WidgetCredentialStore.permitsDelivery(owner: owner, matching: credential)');
-const cache=read('Shared/WidgetFetchCache.swift');has(cache,'func write(_ snapshot: SystemSnapshot) -> Bool');
+const cache=read('Shared/WidgetFetchCache.swift');has(cache,'func write(_ snapshot: SystemSnapshot, vehicle: WidgetFetchedVehicle) -> Bool');
 not(cache,'try? data.write');has(cache,'catch { return false }');
 // Hard deadlines must not depend on a container read. Validate before claiming the one-shot gate.
 const snapshotGate=layout.split('func getSnapshot(in context:')[1].split('func getTimeline(in context:')[0];
@@ -211,12 +215,26 @@ ordered(credential,'lock.lock(before:', 'LOCK_EX | LOCK_NB', 'attempt < 20', 'us
 ordered(credential,'let group = AppGroup.current()', 'return [named, group]', 'kSecAttrAccessGroup as String: group','for group in groups','SecItemCopyMatching','SecItemAdd');
 not(credential,'useSharedGroup: false');
 ordered(bridge,'try SystemSnapshotStore.write(snapshot', 'widgetCredentialUnavailable = !WidgetCredentialStore.save(credential)','widgetCredentialUnavailable && !WidgetCredentialStore.clear()', 'enabled = true', 'reloadWidget(snapshot, force: envelope.forceWidgetReload == true');
-for(const marker of ['soc != widgetSOC','range != widgetRange','WidgetDiagnostics.read(.timelineReady)','receipt.ownerID == id','receipt.build == build']) has(bridge,marker);
+ordered(bridge,'lastWidgetVehicle.map { snapshot.vehicle?.hasSameWidgetContent(as: $0, at: now)', 'guard force || changed ||', 'lastWidgetVehicle = snapshot.vehicle', 'WidgetCenter.shared.reloadTimelines');
+const sameContent=settingsModel.split('func hasSameWidgetContent(')[1].split('public struct SystemWidgetLayout')[0];
+for(const key of ['visibleSOCPercent','visibleCharging','rangeKm','tireFrontBar','tireRearBar','lastMileKm','visibleTodayMile','integral','unread','lockState','online']) has(sameContent,'previous.'+key);
+for(const marker of ['WidgetDiagnostics.read(.timelineReady)','receipt.ownerID == id','receipt.build == build']) has(bridge,marker);
 for(const key of ['widgetTimelineAt','widgetTimelineOrigin','widgetTimelineReason','widgetCredentialUnavailable']){
   has(bridge,'"'+key+'"');has(controller,'"'+key+'"');has(surfacePage,'state.'+key);
 }
 const deliveryReader=layout.split('static func validatedForDelivery(')[1].split('static func read(')[0];
 for(const m of ['SystemSnapshotStore.currentOwner()','owner == snapshot.owner','entry.origin == .live || entry.origin == .cache','WidgetCredentialStore.read()','credential?.ownerID == owner.ownerIdentifierString','SystemSnapshotStore.currentOwner()) == owner','snapshot: nil','stale_authorization'])has(deliveryReader,m);
+// Real presentation path: changing a label never activates a scope, starts location, or renews credentials.
+const presentation=bridge.split('func presentation(payload: String)')[1].split('private struct Envelope:')[0];
+ordered(presentation, 'let key = owner.accountVINHash', 'existing.settings.design.editRevision == edit.baseRevision', 'try persist(records)', 'guard active else', 'SystemSnapshotStore.writeWidgetSettings(projection', 'WidgetCenter.shared.reloadTimelines', 'CouiLiveActivities.shared.reprojectSettings');
+for(const m of ['SystemSnapshotStore.activate(', 'WidgetCredentialStore.save(', 'setMode(', 'queueActivity(snapshot', 'SystemSnapshotStore.write(snapshot'])not(presentation,m);
+for(const m of ['snapshot_owner_unreadable','preferencesURL()', 'Data(contentsOf: url) == data', 'generatedFamilies(owner:', 'recordTiming("local"', 'recordTiming("requested"'])has(bridge,m);
+const receipts=read('Shared/WidgetDiagnostics.swift');
+for(const m of ['receipt.operationID == design.operationID','receipt.editRevision == design.editRevision','receipt.family == family','receipt.build == build','receipt.ownerID == owner.ownerIdentifierString','receipt.hasVehicle == true'])has(receipts,m);
+for (const m of ['draft = batch.fold(committed)', 'studio(f, "recover"', 'val expected = operation','!studioVisible || !current(f)', 'listOf(1_000L, 4_000L, 5_000L)', 'f.account.id == f.owner.id','fromWidget = true','now - created >= 60_000'])has(controller,m);
+ordered(store, 'let old = try decodeSettings(existing)', 'old.design.editRevision < value.design.editRevision', 'data.count <= 2048', 'try protectedWrite(data, to: target)', 'guard try settings(at: root, active: active) == value');
+has(settingsModel, 'public var lockPrivacy: Bool = true');
+ordered(deliveryReader, 'WidgetDataSource.loadLocal(at: now)', 'credential?.deliveryProof == entry.authorizationProof', 'SystemSnapshotStore.widgetSettings(expectedOwner: owner)', 'WidgetDataSource.removingAccountStats(snapshot)');
 // Credential-only restart transaction preserves presentation and snapshot sharing.
 const credentialOnly=bridge.split('if envelope.revokeCredential == true {')[1].split('if envelope.clear != true')[0];
 for(const m of ['guard WidgetCredentialStore.clear() else','credential_revocation_failed','var configuration = configurationObject','configuration["independentRefreshEnabled"] = false','JSONSerialization.data(withJSONObject: configuration)','enabled = configuration["enabled"] as? Bool ?? false','response(true, "credential_revoked")'])has(credentialOnly,m);
@@ -254,7 +272,7 @@ const save=credential.split('public static func save(')[1].split('private static
 for(const m of ['current.matchesMaterial(value)', 'current.isUsable(at: now.addingTimeInterval(24 * 3600))', 'guard !renewingOnly else { return false }','guard WidgetFetchCache.clear() else { return false }','return try saveUnlocked(value)'])has(save,m);
 assert.ok(save.indexOf('WidgetFetchCache.clear()')<save.lastIndexOf('saveUnlocked(value)'));assertions++;
 ordered(save, 'current.matchesMaterial(value)', 'current.isUsable(at: now.addingTimeInterval(24 * 3600))', 'return true', 'return try saveUnlocked(value)', 'guard !renewingOnly', 'WidgetFetchCache.clear()');
-ordered(commit, '!Task.isCancelled', 'WidgetFetchCache.write(snapshot)', 'WidgetHistoryStore.append(vehicle');
+ordered(commit, '!Task.isCancelled', 'WidgetFetchCache.write(snapshot, vehicle: vehicle)', 'if vehicle.seed == nil', 'WidgetHistoryStore.append(vehicle');
 has(source,'public let authorizationProof: String?');
 assert.equal((source.match(/authorizationProof: credential.deliveryProof/g)||[]).length,2);assertions++;
 for(const m of ['value.authorizationProof = result.authorizationProof','authorizationProof: entry.authorizationProof','entry.authorizationProof != nil','credential?.deliveryProof == entry.authorizationProof'])has(layout,m);

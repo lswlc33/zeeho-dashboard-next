@@ -430,7 +430,7 @@ final class Poller {
             putNumber(j, "voltage", v);
             putNumber(j, "current", amp);
             putNumber(j, "power", Double.isFinite(watt) ? Math.abs(watt) : Double.NaN);
-            if (Double.isFinite(v)) j.put("voltageText", String.valueOf(v));
+            j.put("voltageText", Double.isFinite(v) ? String.valueOf(v) : JSONObject.NULL);
             // 仪表续航（hmiRidableMile）：官方未校准、数值仅供参考，小组件里只作可选展示项。
             // battery partial 缺了要明确清 unknown，不能沿用上一轮的旧续航。
             double range = parseKm(ApiClient.text(b, "hmiRidableMile"));

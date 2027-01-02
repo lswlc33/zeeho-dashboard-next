@@ -2,23 +2,14 @@ package io.github.lswlc33.zeehowebnext;
 
 import android.content.Context;
 
+import io.github.lswlc33.zeehocoui.surfaces.WidgetStudioPolicy;
+
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 4×4 小组件底部六个统计格的**指标常量表**。
- *
- * 为什么要这张表：六个格子原来在布局里是硬编码的（w_today / w_last / w_duration /
- * w_front / w_rear / w_integral），每格三个 TextView（标签、数值、单位）写死各自的 id
- * 和文案。想换一格显示什么就得改布局 + 改 binder + 改测试三处，而且没法让用户自己排。
- *
- * 现在把"格子里能显示什么"抽象成数据：每个指标有稳定 id、标题、单位、取值方式、可用性判据。
- * binder 按用户配置的顺序逐格取指标填进去，布局里只剩六个通用槽位（slot0..slot5，
- * 每槽 label/value/unit 三个 id）。加一个新指标 = 往 ALL 里加一条，三处都不用改。
- *
- * **id 是持久化契约**：用户配置里存的是这些字符串，不能改名（改名等于用户的配置失效，
- * 会静默回落成默认顺序）。要下线某个指标就保留 id、把它从 ALL 里标记为 retired，
- * 让配置里出现它时被跳过。
+ * Android 指标 id → 原生标签与渲染字段。持久化 id 不改名；已退役项保留用于识别旧配置。
+ * 跨端工作室统一决定 Android 默认顺序、兼容映射、过滤与补位。
  */
 final class WidgetStats {
 
@@ -27,6 +18,7 @@ final class WidgetStats {
 
     /** 4×2 中间列只有两行，所以能配两个位置（2026-10-29 用户要求 4×2 也能自定义）。 */
     static final int SLOTS_4X2 = 2;
+    static final int SLOTS_2X2 = 1;
 
     /** 一个可放进统计格的指标。 */
     static final class Field {
@@ -53,7 +45,7 @@ final class WidgetStats {
     }
 
     /**
-     * 全部可选指标（顺序就是设置面板里的默认展示顺序，也是 DEFAULT 的来源）。
+     * Android 原生指标表（含已退役项）。
      *
      * 取舍标准：只用 Status 里**已经算好**的字段，不新增网络请求——小组件每轮都可能重绘，
      * 为了一格新指标去多打一个接口不划算。想加需要新接口的指标，先在 Poller 里补字段。
@@ -128,51 +120,19 @@ final class WidgetStats {
     private WidgetStats() {
     }
 
-    /** 默认顺序 = 六个默认格，与 0.9x 时代的硬编码排版逐格一致。 */
+    /** 默认读取 4×4 的六格。 */
     static List<String> defaults() {
         return defaults(SLOTS);
     }
 
-    /**
-     * 某容量的默认顺序。
-     *
-     * 4×4（6 格）默认就是最初那六项，老用户升级后排版不变。
-     * 4×2（2 格）默认沿用 2026-10 之前硬编码的两行：今日骑行 + 胎压（无胎压车型自动让位总里程），
-     * 所以升级到我这一版，桌面上的 4×2 看起来还是原来那两块数据。
-     */
+    /** 某容量的日常指标。 */
     static List<String> defaults(int slots) {
         return defaults(slots, false);
     }
 
     /** 按尺寸与状态（日常 / 充电）返回默认指标顺序。 */
     static List<String> defaults(int slots, boolean charging) {
-        List<String> out = new ArrayList<>();
-        if (charging) {
-            if (slots == SLOTS_4X2) {
-                out.add(POWER.id);
-                out.add(FULL_MIN.id);
-                return out;
-            }
-            out.add(POWER.id);
-            out.add(CURRENT.id);
-            out.add(BATTERY_TEMP.id);
-            out.add(CHARGED.id);
-            out.add(FULL_AT.id);
-            out.add(FULL_MIN.id);
-            return out;
-        }
-        if (slots == SLOTS_4X2) {
-            out.add(MONTH_MILE.id);
-            out.add(MONTH_DURATION.id);
-            return out;
-        }
-        out.add(INTEGRAL.id);
-        out.add(TOTAL.id);
-        out.add(LAST.id);
-        out.add(MONTH_MILE.id);
-        out.add(MONTH_DAYS.id);
-        out.add(MONTH_DURATION.id);
-        return out;
+        return WidgetStudioPolicy.INSTANCE.androidDefaults(slots, charging);
     }
 
     static Field byId(String id) {
@@ -199,20 +159,9 @@ final class WidgetStats {
 
     static List<Field> resolve(List<String> configured, int slots, boolean charging) {
         int want = slots > 0 ? slots : SLOTS;
-        List<Field> out = new ArrayList<>();
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        if (configured != null) for (String rawId : configured) {
-            String id = "range".equals(rawId) ? REMAINING.id : rawId;
-            Field f = byId(id);
-            if (f == null || f.retired || !seen.add(f.id)) continue;
-            out.add(f);
-            if (out.size() == want) return out;
-        }
-        for (String id : defaults(want, charging)) {
-            if (out.size() == want) break;
-            Field f = byId(id);
-            if (f == null || f.retired || !seen.add(f.id)) continue;
-            out.add(f);
+        List<Field> out = new ArrayList<>(want);
+        for (String id : WidgetStudioPolicy.INSTANCE.androidFields(configured, want, charging)) {
+            out.add(byId(id));
         }
         return out;
     }

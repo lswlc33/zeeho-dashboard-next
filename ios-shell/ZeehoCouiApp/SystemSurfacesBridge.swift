@@ -3,6 +3,7 @@ import UIKit
 import CoreLocation
 import BackgroundTasks
 import WidgetKit
+import os
 import ActivityKit
 import ZeehoSystemShared
 import ZeehoCoui
@@ -25,9 +26,9 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
     private var chargeCheck: Task<Void, Never>?
     private var backgroundSampleAt: Int64?
     private var lastWidgetReload: Date?
-    private var widgetCharging: Bool?
-    private var widgetSOC: Int?
-    private var widgetRange: Int?
+    private var lastWidgetVehicle: SystemVehicleSnapshot?
+    // Keep only the current session’s source in memory so enabling art need not wait for a new snapshot.
+    private var widgetArtSource: (owner: SystemSnapshotOwner, url: String)?
     private var widgetCredentialUnavailable = false
     private var timelineCache: (owner: String, checkedAt: TimeInterval, receipt: WidgetDiagnostics.Receipt?)?
 
@@ -97,16 +98,11 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
     }
 
     private func reloadWidget(_ snapshot: SystemSnapshot, force: Bool) {
-        let charging = snapshot.vehicle?.visibleCharging()
-        let soc = snapshot.vehicle?.visibleSOCPercent().map { Int($0.rounded()) }
-        let range = snapshot.vehicle?.visibleRange().map { Int($0.rounded()) }
-        let changed = (charging != nil && charging != widgetCharging)
-            || (soc != nil && soc != widgetSOC) || (range != nil && range != widgetRange)
-        guard force || changed || (lastWidgetReload?.timeIntervalSinceNow ?? -300) <= -300 else { return }
-        lastWidgetReload = Date()
-        if let charging { widgetCharging = charging }
-        widgetSOC = soc
-        widgetRange = range
+        let now = Date()
+        let changed = lastWidgetVehicle.map { snapshot.vehicle?.hasSameWidgetContent(as: $0, at: now) != true } ?? true
+        guard force || changed || (lastWidgetReload?.timeIntervalSince(now) ?? -300) <= -300 else { return }
+        lastWidgetReload = now
+        lastWidgetVehicle = snapshot.vehicle
         WidgetCenter.shared.reloadTimelines(ofKind: "ZeehoVehicleWidget")
     }
 
@@ -165,7 +161,261 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         }
     }
 
+    // Separate from the App Group: the latter is only the active vehicle projection.
+    private struct Preference: Codable {
+        let viewer: String
+        let holder: String
+        var settings: SystemWidgetSettings
+        var pending: Bool
+        var disabled: Bool?
+        var refreshDeclined: Bool?
+    }
+
+    private struct Edit: Decodable {
+        let action: String
+        let owner: SystemSnapshotOwner?
+        let members: Set<String>?
+        let viewer: String?
+        let holder: String?
+        let active: Bool?
+        let independentRefreshEnabled: Bool?
+        let settings: Appearance?
+        let operationID: String?
+        let baseRevision: Int64?
+        let startedAt: Int64?
+        let accountStatsAllowed: Bool?
+        let controlActions: [String]?
+    }
+
+    private func recordTiming(_ phase: String, _ startedAt: Int64?, _ id: String?) {
+        guard let startedAt, let id else { return }
+        let elapsed = Int64(ProcessInfo.processInfo.systemUptime * 1000) - startedAt
+        os_log("widget edit %{public}@ %{public}@ %lldms", log: .default, type: .info, id, phase, elapsed)
+    }
+
+    private let preferenceLock = NSLock()
+    private var privacyBarrier = Set<String>()
+
+    private func preferencesURL() throws -> URL {
+        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+            appropriateFor: nil, create: true).appendingPathComponent("widget-appearance-v2.json")
+    }
+
+    private func preferences() throws -> [String: Preference] {
+        let url = try preferencesURL()
+        do {
+            return try JSONDecoder().decode([String: Preference].self, from: Data(contentsOf: url))
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        }
+    }
+
+    private func persist(_ records: [String: Preference]) throws {
+        let url = try preferencesURL()
+        let data = try JSONEncoder().encode(records)
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        guard try Data(contentsOf: url) == data else { throw SystemSnapshotError("widget_local_unverified") }
+    }
+
+    func permitsPrivateDisplay(owner: SystemSnapshotOwner) -> Bool {
+        preferenceLock.lock(); defer { preferenceLock.unlock() }
+        guard !privacyBarrier.contains(owner.accountVINHash),
+              let record = try? preferences()[owner.accountVINHash], !record.settings.design.lockPrivacy,
+              let current = try? SystemSnapshotStore.widgetSettings(expectedOwner: owner),
+              current.design.projectedOwner == owner.ownerIdentifierString,
+              current.design.operationID == record.settings.design.operationID else { return false }
+        return !current.design.lockPrivacy
+    }
+
+    private func hideUnconfirmed(_ owner: SystemSnapshotOwner) {
+        privacyBarrier.insert(owner.accountVINHash)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.enabled else { return }
+            if let active = try? SystemSnapshotStore.currentOwner(), active != owner { return }
+            if !self.permitsPrivateDisplay(owner: owner) { self.queueActivity(nil, kind: nil) }
+        }
+    }
+
+    // Called on Dispatchers.Default. No CoreLocation, Keychain, session activation or vehicle writes.
+    func presentation(payload: String) -> String {
+        preferenceLock.lock(); defer { preferenceLock.unlock() }
+        let unknown = "{\"status\":\"unknown\"}"
+        func result(_ status: String, _ record: Preference? = nil, families: [String] = []) -> String {
+            var fields: [String: Any] = ["status": status, "families": families]
+            if let record {
+                fields["revision"] = record.settings.design.editRevision
+                fields["disabled"] = record.disabled == true
+                fields["refreshDeclined"] = record.refreshDeclined == true
+                fields["operationID"] = record.settings.design.operationID
+                if status != "receipts", let data = try? JSONEncoder().encode(record.settings) {
+                    fields["settings"] = try? JSONSerialization.jsonObject(with: data)
+                }
+            }
+            guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return unknown }
+            return String(data: data, encoding: .utf8) ?? unknown
+        }
+        guard payload.utf8.count <= 32_768, let edit = try? JSONDecoder().decode(Edit.self, from: Data(payload.utf8)) else { return unknown }
+        do {
+            var records = try preferences()
+            guard records.values.allSatisfy({ $0.settings.design.schemaVersion == 1 }) else { return result("conflict") }
+            if let members = edit.members {
+                let retained = records.filter { members.contains($0.value.viewer) && members.contains($0.value.holder) }
+                if retained.count != records.count {
+                    try persist(retained)
+                    records = retained
+                }
+            }
+            if edit.action == "prune" { return result("pruned") }
+            guard let owner = edit.owner, owner.isValid, let viewer = edit.viewer, let holder = edit.holder else { return unknown }
+            let key = owner.accountVINHash
+            let existing = records[key]
+            if let existing, existing.viewer != viewer || existing.holder != holder || existing.settings.accountHash != owner.accountHash {
+                return result("conflict")
+            }
+            if ["enable", "disable", "decline", "approve"].contains(edit.action) {
+                guard var updated = existing else { return result("failed") }
+                if edit.action == "disable" || edit.action == "enable" { updated.disabled = edit.action == "disable" }
+                if edit.action == "decline" || edit.action == "approve" { updated.refreshDeclined = edit.action == "decline" }
+                records[key] = updated
+                try persist(records)
+                return result("recorded")
+            }
+            if edit.action == "receipts" {
+                guard let existing, existing.settings.design.operationID == edit.operationID,
+                      let shared = try? SystemSnapshotStore.widgetSettings(expectedOwner: owner),
+                      shared.design.operationID == edit.operationID else { return result("receipts") }
+                return result("receipts", existing, families: WidgetDiagnostics.generatedFamilies(owner: owner, design: shared.design))
+            }
+            if edit.action == "recover", existing?.settings.design.operationID != edit.operationID {
+                return result("failed", existing)
+            }
+            let active = edit.active == true
+            var record: Preference
+            if edit.action == "commit" {
+                guard let existing, existing.settings.design.editRevision == edit.baseRevision else { return result("stale", existing) }
+                guard var next = try edit.settings?.bind(to: owner), let id = edit.operationID, !id.isEmpty,
+                      next.design.schemaVersion == 1, existing.settings.design.editRevision < Int64.max else { return result("failed", existing) }
+                next.design.operationID = id
+                next.design.editRevision = existing.settings.design.editRevision + 1
+                record = existing
+                record.settings = next
+                record.pending = true
+            } else if let existing {
+                record = existing
+            } else {
+                guard edit.action == "restore", var initial = try edit.settings?.bind(to: owner) else { return unknown }
+                if active {
+                    // Migration trusts only settings validated against the exact active owner.
+                    initial = try SystemSnapshotStore.widgetSettings(expectedOwner: owner)
+                }
+                initial.vehicleID = nil
+                initial.design.projectedOwner = ""
+                initial.design.controlActions = []
+                initial.design.accountStatsAllowed = false
+                initial.design.operationID = UUID().uuidString
+                guard initial.design.editRevision < Int64.max else { return result("conflict") }
+                initial.design.editRevision += 1
+                record = Preference(viewer: viewer, holder: holder, settings: initial, pending: true,
+                    refreshDeclined: active && edit.independentRefreshEnabled != true)
+            }
+            if existing == nil || edit.action == "commit" {
+                records[key] = record
+                try persist(records)
+                recordTiming("local", edit.startedAt, edit.operationID)
+            }
+            guard active else { return result("local", record) }
+            var projection = record.settings
+            projection.design.projectedOwner = owner.ownerIdentifierString
+            projection.design.accountStatsAllowed = edit.accountStatsAllowed == true && viewer == holder
+            projection.design.controlActions = edit.controlActions ?? []
+            do {
+                let saved = try SystemSnapshotStore.widgetSettings(expectedOwner: owner)
+                if saved != projection {
+                    // Compare only fields understood by the legacy writer, preserving the private V2 choices.
+                    if existing != nil, !record.pending, saved.design.operationID.isEmpty {
+                        var legacy = projection
+                        legacy.design.mediumArt = nil
+                        legacy.design.largeArt = nil
+                        legacy.design.smallControls = nil
+                        legacy.design.mediumControls = nil
+                        legacy.design.largeControls = nil
+                        legacy.design.smallStat = "total"
+                        legacy.design.smallChargingStat = ""
+                        legacy.design.smallAction = ""
+                        legacy.design.projectedOwner = ""
+                        legacy.design.editRevision = 0
+                        legacy.design.operationID = ""
+                        legacy.design.accountStatsAllowed = false
+                        legacy.design.controlActions = []
+                        if saved != legacy {
+                            hideUnconfirmed(owner)
+                            if !saved.design.lockPrivacy {
+                                var strict = saved
+                                strict.design.lockPrivacy = true
+                                try SystemSnapshotStore.writeWidgetSettings(strict, expectedOwner: owner)
+                                WidgetCenter.shared.reloadTimelines(ofKind: "ZeehoVehicleWidget")
+                            }
+                            return result("conflict", record)
+                        }
+                    }
+                    try SystemSnapshotStore.writeWidgetSettings(projection, expectedOwner: owner)
+                }
+                privacyBarrier.remove(key)
+                if saved != projection || record.pending {
+                    // Keep the legacy host mirror current for charge checks, never use it as the source of edits.
+                    if let data = UserDefaults.standard.data(forKey: configurationKey),
+                       var mirror = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let settings = try? JSONEncoder().encode(record.settings),
+                       let object = try? JSONSerialization.jsonObject(with: settings) {
+                        mirror["settings"] = object
+                        if let encoded = try? JSONSerialization.data(withJSONObject: mirror, options: [.sortedKeys]) {
+                            UserDefaults.standard.set(encoded, forKey: configurationKey)
+                        }
+                    }
+                    WidgetCenter.shared.reloadTimelines(ofKind: "ZeehoVehicleWidget")
+                    recordTiming("requested", edit.startedAt, edit.operationID)
+                    if #available(iOS 18.0, *), saved.design.controlActions != projection.design.controlActions {
+                        ControlCenter.shared.reloadAllControls()
+                    }
+                    if #available(iOS 16.1, *) { Task { await CouiLiveActivities.shared.reprojectSettings(owner: owner) } }
+                    let artWasOff = !saved.design.layout(for: "medium").art && !saved.design.layout(for: "large").art
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.enabled, let latest = try? SystemSnapshotStore.widgetSettings(expectedOwner: owner) else { return }
+                        if artWasOff { self.requestWidgetArt(owner: owner, design: latest.design) }
+                        self.gaugeEnabled = latest.design.liveGauge
+                        if !self.gaugeEnabled { self.activeGauge = nil }
+                    }
+                }
+            } catch {
+                if projection.design.lockPrivacy { hideUnconfirmed(owner) }
+                if (error as? SystemSnapshotError)?.code == "widget_projection_conflict" { return result("conflict", record) }
+                return result(projection.design.lockPrivacy ? "privacyPending" : "local", record)
+            }
+            if record.pending {
+                record.pending = false
+                records[key] = record
+                try persist(records)
+            }
+            return result("requested", record)
+        } catch {
+            if let owner = edit.owner, edit.settings?.design?.lockPrivacy == true { hideUnconfirmed(owner) }
+            if (error as? SystemSnapshotError)?.code == "widget_projection_conflict" { return result("conflict") }
+            return unknown
+        }
+    }
+
+    private func requestWidgetArt(owner: SystemSnapshotOwner, design: SystemWidgetDesign) {
+        guard design.layout(for: "medium").art || design.layout(for: "large").art else { return }
+        lock.lock(); defer { lock.unlock() }
+        guard let source = widgetArtSource, source.owner == owner else { return }
+        VehicleArtDownloader.downloadIfNeeded(source.url, ownerID: owner.ownerIdentifierString)
+    }
+
     private struct Envelope: Decodable {
+        let editRevision: Int64?
+        let operationID: String?
+        let accountStatsAllowed: Bool?
+        let controlActions: [String]?
         let readOnly: Bool?
         let forceWidgetReload: Bool?
         let snapshot: SystemSnapshot?
@@ -240,14 +490,19 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
                 // Stop even when revoking the former owner or its credential subsequently fails.
                 IosLocationKeepAliveManager.shared.setMode(.off, charging: false, requestPermission: false)
                 scheduleChargeCheck()
+                defer { queueActivity(nil, kind: nil) }
                 try revoke()
-                queueActivity(nil, kind: nil)
                 return response(true, "cleared")
             }
 
             guard let value = envelope.snapshot else { return response(false, "snapshot_required") }
             let snapshot = try value.validated(expectedOwner: value.owner)
-            let boundSettings = try configuration.settings?.bind(to: snapshot.owner)
+            var boundSettings = try configuration.settings?.bind(to: snapshot.owner)
+            boundSettings?.design.projectedOwner = snapshot.owner.ownerIdentifierString
+            boundSettings?.design.editRevision = envelope.editRevision ?? 0
+            boundSettings?.design.operationID = envelope.operationID ?? ""
+            boundSettings?.design.accountStatsAllowed = envelope.accountStatsAllowed == true
+            boundSettings?.design.controlActions = envelope.controlActions ?? []
             if let credential = envelope.credential {
                 guard configuration.independentRefreshEnabled == true, envelope.credentialApproved == true,
                       credential.ownerID == snapshot.owner.ownerIdentifierString, credential.isUsable() else {
@@ -257,9 +512,10 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             // A late result must never inherit another account's credential or pending action.
             let previous = try SystemSnapshotStore.currentOwner()
             if previous != snapshot.owner {
+                widgetArtSource = nil
                 lastSyncAt = nil
                 backgroundSampleAt = nil
-                widgetCharging = nil
+                lastWidgetVehicle = nil
                 pendingChargeHistory = nil
                 guard WidgetCredentialStore.clear() else { throw SystemSnapshotError("credential_revocation_failed") }
                 WidgetFetchCache.clear()
@@ -269,11 +525,14 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             WidgetHistoryStore.setActiveOwner(snapshot.owner.ownerIdentifierString)
             UserDefaults.standard.set(AppGroup.current(), forKey: "zeehocoui.ios.app-group.identifier.v1")
             try SystemSnapshotStore.write(snapshot, expectedOwner: snapshot.owner)
-            if let settings = boundSettings {
+            let priorSettings = try? SystemSnapshotStore.widgetSettings(expectedOwner: snapshot.owner)
+            if let settings = boundSettings, settings != priorSettings {
                 try SystemSnapshotStore.writeWidgetSettings(settings, expectedOwner: snapshot.owner)
             }
             try SystemSnapshotStore.writeDualDisplay(configuration.dualDisplay ?? false, expectedOwner: snapshot.owner)
-            try SystemSnapshotStore.writeWidgetRefreshConfiguration(SystemWidgetRefreshConfiguration(enabled: true), expectedOwner: snapshot.owner)
+            if previous != snapshot.owner || priorSettings != boundSettings {
+                try SystemSnapshotStore.writeWidgetRefreshConfiguration(SystemWidgetRefreshConfiguration(enabled: true), expectedOwner: snapshot.owner)
+            }
             let wasUnavailable = widgetCredentialUnavailable
             if configuration.independentRefreshEnabled != true {
                 widgetCredentialUnavailable = false
@@ -297,11 +556,14 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             IosLocationKeepAliveManager.shared.setMode(mode, charging: snapshot.vehicle?.visibleCharging(),
                 requestPermission: false, observedAt: snapshot.vehicle?.chargingUpdatedAt)
             if mode == .charging || changed || chargeCheckScheduled { scheduleChargeCheck() }
-            reloadWidget(snapshot, force: envelope.forceWidgetReload == true || changed || previous != snapshot.owner
+            reloadWidget(snapshot, force: envelope.forceWidgetReload == true || changed || previous != snapshot.owner || priorSettings != boundSettings
                 || wasUnavailable != widgetCredentialUnavailable)
-            if #available(iOS 18.0, *), previous != snapshot.owner { ControlCenter.shared.reloadAllControls() }
-            if boundSettings?.design.showArt != false, let url = envelope.vehicleArtURL {
-                VehicleArtDownloader.downloadIfNeeded(url, ownerID: snapshot.owner.ownerIdentifierString)
+            if #available(iOS 18.0, *), previous != snapshot.owner || priorSettings?.design.controlActions != boundSettings?.design.controlActions {
+                ControlCenter.shared.reloadAllControls()
+            }
+            if let url = envelope.vehicleArtURL {
+                widgetArtSource = (snapshot.owner, url)
+                requestWidgetArt(owner: snapshot.owner, design: boundSettings?.design ?? SystemWidgetDesign())
             }
 
             gaugeEnabled = boundSettings?.design.liveGauge == true
@@ -314,14 +576,8 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
                     boundSettings?.design.lockPrivacy == false)
             return response(true, activityCode)
         } catch let error as SystemSnapshotError {
-            enabled = false
-            if SystemSnapshotStore.isAvailable() { WidgetCredentialStore.clear() }
-            queueActivity(nil, kind: nil)
             return response(false, error.code)
         } catch {
-            enabled = false
-            if SystemSnapshotStore.isAvailable() { WidgetCredentialStore.clear() }
-            queueActivity(nil, kind: nil)
             // Do not return exception text: decoder/storage errors can contain sensitive values.
             return response(false, "system_surface_sync_failed")
         }
@@ -372,7 +628,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         lock.lock(); defer { lock.unlock() }
         if let pending = pendingChargeHistory {
             pendingChargeHistory = nil
-            if enabled, (try? SystemSnapshotStore.currentOwner()) == pending.owner {
+            if enabled, permitsPrivateDisplay(owner: pending.owner) {
                 let route: [String: Any] = [
                     "id": UUID().uuidString, "action": "charge_history",
                     "ownerID": pending.owner.ownerIdentifierString, "createdAt": pending.createdAt,
@@ -414,7 +670,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         if url.host == "charge-history" {
             lock.lock(); defer { lock.unlock() }
             guard enabled, let owner = try? SystemSnapshotStore.currentOwner(),
-                  url.path == "/" + owner.scopeID, url.query == nil, url.fragment == nil else { return }
+                  permitsPrivateDisplay(owner: owner), url.path == "/" + owner.scopeID, url.query == nil, url.fragment == nil else { return }
             pendingChargeHistory = (owner, Int64(Date().timeIntervalSince1970 * 1000))
             return
         }
@@ -423,12 +679,11 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
     }
 
     private func revoke() throws {
+        widgetArtSource = nil
         pendingChargeHistory = nil
         lastSyncAt = nil
         backgroundSampleAt = nil
-        widgetCharging = nil
-        widgetSOC = nil
-        widgetRange = nil
+        lastWidgetVehicle = nil
         widgetCredentialUnavailable = false
         activeGauge = nil
         gaugeEnabled = false
@@ -457,8 +712,18 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         if #available(iOS 16.1, *) {
             liveAuthorized = ActivityAuthorizationInfo().areActivitiesEnabled
         }
-        let owner = try? SystemSnapshotStore.currentOwner()
+        let owner: SystemSnapshotOwner?
+        do {
+            owner = SystemSnapshotStore.isAvailable() ? try SystemSnapshotStore.currentOwner() : nil
+        } catch {
+            // A busy lock is not proof that there is no active owner. Never trigger a cold-start clear.
+            if code == "configuration" { return "{\"ok\":false,\"code\":\"snapshot_owner_unreadable\"}" }
+            owner = nil
+        }
         var runtime: [String: Any] = [
+            "privatePresentation": true,
+            "iosMajor": ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+            "iosMinor": ProcessInfo.processInfo.operatingSystemVersion.minorVersion,
             "liveActivityAuthorized": liveAuthorized,
             "liveActivityGeneration": generation,
             "liveActivityOutcome": CouiLiveActivityStatusStore.shared.outcome(for: owner?.ownerIdentifierString, generation: generation),
@@ -483,7 +748,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             }
             if let latest = timelineCache, latest.owner == id, let receipt = latest.receipt,
                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String, receipt.build == build,
-               receipt.ownerID == id || (receipt.ownerID == nil && receipt.hasVehicle == false) {
+               receipt.ownerID == id {
                 runtime["widgetTimelineAt"] = receipt.recordedAt
                 runtime["widgetTimelineOrigin"] = receipt.hasVehicle == true
                     ? (WidgetDataSourceResult.Origin(rawValue: receipt.origin)?.rawValue ?? "none") : "none"
@@ -940,13 +1205,20 @@ private actor CouiLiveActivities {
             generation: ticket, activityID: activityID, errorType: errorType))
     }
 
+    private func activitySettings(for owner: SystemSnapshotOwner) -> SystemWidgetSettings? {
+        guard var settings = try? SystemSnapshotStore.widgetSettings(expectedOwner: owner),
+              settings.design.projectedOwner == owner.ownerIdentifierString else { return nil }
+        if !settings.design.lockPrivacy, !IosSystemSurfaces.shared.permitsPrivateDisplay(owner: owner) {
+            settings.design.lockPrivacy = true
+        }
+        return settings
+    }
+
     private func content(_ snapshot: SystemSnapshot, kind: ZeehoActivityKind,
                          previous: ZeehoActivityAttributes.ContentState? = nil, previousKind: ZeehoActivityKind? = nil,
                          allowReceipt: Bool) -> ZeehoActivityAttributes.ContentState {
-        let settings = try? SystemSnapshotStore.widgetSettings(expectedOwner: snapshot.owner)
-        let stats = kind == .charging && settings?.chargingStats.isEmpty == false ? settings?.chargingStats : settings?.stats
-        var design = settings?.design ?? SystemWidgetDesign()
-        if settings == nil { design.lockPrivacy = true }
+        let settings = activitySettings(for: snapshot.owner)
+        let design = settings?.design ?? SystemWidgetDesign()
         let permitsReceipt = allowReceipt && design.showReceipt && !design.lockPrivacy
         let continuous = previous.flatMap { SystemActivityPolicy.continuesCharge(previous: $0.snapshot, next: snapshot) ? $0 : nil }
         let previousPermitted = previous?.design?.showReceipt == true && previous?.design?.lockPrivacy == false
@@ -961,26 +1233,46 @@ private actor CouiLiveActivities {
         return ZeehoActivityAttributes.ContentState(snapshot: snapshot, displayKind: kind,
             chargeStartedAt: SystemActivityPolicy.chargeStartedAt(kind: kind, snapshot: snapshot, previous: continuous?.chargeStartedAt),
             compactLeading: settings?.compactLeading, compactTrailing: settings?.compactTrailing,
-            stats: stats?.isEmpty == false ? stats : nil, design: design, chargeBaseline: baseline, chargeReceipt: receipt)
+            design: design, chargeBaseline: baseline, chargeReceipt: receipt)
     }
 
-    private func finish(_ activity: Activity<ZeehoActivityAttributes>, previous: ZeehoActivityAttributes.ContentState,
-                        previousKind: ZeehoActivityKind, snapshot: SystemSnapshot?, allowReceipt: Bool) async {
-        // 仅启用充电活动时才需要结束并延迟移除；日常车况继续在原实例内更新。
-        if allowReceipt, let snapshot, activity.attributes.owner == snapshot.owner,
-           SystemActivityPolicy.canReuse(previousKind, for: .vehicle) {
-            let final = content(snapshot, kind: .vehicle, previous: previous, previousKind: previousKind, allowReceipt: true)
-            if let until = final.chargeReceipt?.expiresAt {
-                if #available(iOS 16.2, *) {
-                    await activity.end(ActivityContent(state: final, staleDate: nil), dismissalPolicy: .after(until))
-                } else {
-                    await activity.end(using: final, dismissalPolicy: .after(until))
-                }
-                return
-            }
-        }
+    // 结束后不能再撤销系统保留的末帧。收据仅在可更新的日常活动内显示。
+    private func finish(_ activity: Activity<ZeehoActivityAttributes>) async {
         if #available(iOS 16.2, *) { await activity.end(nil, dismissalPolicy: .immediate) }
         else { await activity.end(dismissalPolicy: .immediate) }
+    }
+
+    // 只替换现有实例的展示配置，不进入车况同步队列，不创建活动或延长观测窗口。
+    func reprojectSettings(owner: SystemSnapshotOwner) async {
+        for activity in Activity<ZeehoActivityAttributes>.activities where activity.attributes.owner == owner {
+            await gate.acquire(activity.id)
+            await reproject(activity, owner: owner)
+            await gate.release(activity.id)
+        }
+    }
+
+    private func reproject(_ activity: Activity<ZeehoActivityAttributes>, owner: SystemSnapshotOwner) async {
+        guard activity.activityState != .dismissed, activity.activityState != .ended else { return }
+        let previous = activity.liveState
+        guard previous.snapshot.owner == owner else { await finish(activity); return }
+        let settings = activitySettings(for: owner)
+        if activity.attributes.kind == .gauge, settings?.design.liveGauge == false {
+            await finish(activity)
+            return
+        }
+        let design = settings?.design ?? SystemWidgetDesign()
+        let keepReceipt = !design.lockPrivacy && design.showReceipt &&
+            previous.design?.lockPrivacy == false && previous.design?.showReceipt == true
+        let state = ZeehoActivityAttributes.ContentState(snapshot: previous.snapshot, displayKind: previous.displayKind,
+            chargeStartedAt: previous.chargeStartedAt, compactLeading: settings?.compactLeading,
+            compactTrailing: settings?.compactTrailing, design: design,
+            chargeBaseline: keepReceipt ? previous.chargeBaseline : nil,
+            chargeReceipt: keepReceipt ? previous.chargeReceipt : nil)
+        guard state != previous else { return }
+        if #available(iOS 16.2, *) {
+            let current = activity.content
+            await activity.update(ActivityContent(state: state, staleDate: current.staleDate, relevanceScore: current.relevanceScore))
+        } else { await activity.update(using: state) }
     }
 
     func synchronize(_ snapshot: SystemSnapshot?, kind: ZeehoActivityKind?, generation ticket: UInt64, allowReceipt: Bool) async {
@@ -1003,8 +1295,7 @@ private actor CouiLiveActivities {
                 } else { await activity.update(using: state) }
                 updatedID = activity.id
             } else {
-                await finish(activity, previous: previous, previousKind: previousKind, snapshot: snapshot,
-                             allowReceipt: kind == nil && allowReceipt)
+                await finish(activity)
                 if kind == nil {
                     record(.ended, owner: snapshot?.owner, kind: nil, ticket: ticket, activityID: activity.id)
                 }

@@ -107,7 +107,13 @@ public class AppRepository(
     private data class MapDisplayIntent(val version: Long = 0L, val hidden: Boolean = false)
     private val mapDisplayIntent = MutableStateFlow(MapDisplayIntent())
     // Readers include transport guards outside mutex. Publish immutable sets across dispatchers.
-    @kotlin.concurrent.Volatile private var verifiedRoutes: Set<String> = emptySet()
+    private val verifiedRouteState = MutableStateFlow<Set<String>>(emptySet())
+    private var verifiedRoutes: Set<String>
+        get() = verifiedRouteState.value
+        set(value) { verifiedRouteState.value = value }
+    // A live preview can precede durable verification. Either change invalidates the projection;
+    // read the latest state rather than pairing a queued vehicle with another session’s proof.
+    internal val controlRouteUpdates: Flow<AppState> = combine(state, verifiedRouteState) { _, _ -> state.value }
     private val imports = mutableMapOf<String, PendingImport>()
     private val controls = mutableMapOf<String, Pair<AppControlTicket, Frame>>()
     // Proof is in-memory only. A restored empty vehicle cache is not a successful live empty list.
@@ -1467,7 +1473,10 @@ public class AppRepository(
     /** Only known command bodies below are supported; no general arbitrary write API exists.
      * Preparation is local and user-visible; a denied click must not clear another operation's
      * loading/busy flags the way a failed network operation may. */
-    public suspend fun prepareControl(action: String): AppControlTicket {
+    internal fun verifiedControlRoute(vehicle: AppVehicle): Boolean =
+        vehicle.ownerAccountId in verifiedRoutes && !vehicle.retained && !vehicle.stale && !state.value.vehicleListRefreshing
+
+    public suspend fun prepareControl(action: String, fromWidget: Boolean = false): AppControlTicket {
         ensureLoaded()
         if (action !in setOf("horn","seat","loud","lock","unlock")) fail("UNSUPPORTED_ACTION")
         return mutex.withLock {
@@ -1475,11 +1484,17 @@ public class AppRepository(
             val owner=f.owner ?: fail("VEHICLE_OWNER_MISSING")
             if (owner.id !in verifiedRoutes) fail("VEHICLE_VERIFICATION_REQUIRED")
             if (controlPending) fail("CONTROL_PENDING")
+            if (fromWidget && (!verifiedControlRoute(vehicle) || controls.values.any { it.first.expiresAt > platform.nowMillis() }))
+                fail("CONTROL_PENDING")
             val ticket=AppControlTicket(newId(),action,owner.id,vehicle.vin,f.accountEpoch,f.vehicleEpoch,platform.nowMillis()+30_000)
             controls.clear(); controls[ticket.id]=ticket to f
             mutableState.value=state.value.copy(control=AppControlResult(action,"PREPARED"),error="")
             ticket
         }
+    }
+
+    internal suspend fun cancelControlReview(ticketId: String) {
+        mutex.withLock { controls.remove(ticketId) }
     }
 
     public suspend fun confirmControl(ticketId: String): AppControlResult {

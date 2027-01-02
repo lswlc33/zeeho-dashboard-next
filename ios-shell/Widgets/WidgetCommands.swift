@@ -69,7 +69,14 @@ extension ZeehoWidgetCommand {
 
     // 邮箱核对原始 owner；失效的按钮绝不能改投到新车。排队不等于执行。
     func requestConfirmation(ownerID: String) -> IntentDialog {
-        guard ZeehoWidgetCommandMailbox.post(rawValue, ownerID: ownerID) else { return Self.unavailable }
+        switch ZeehoWidgetCommandMailbox.post(rawValue, ownerID: ownerID) {
+        case .unavailable: return Self.unavailable
+        case .busy:
+            return Locale.preferredLanguages.first?.hasPrefix("zh") == true
+                ? "已有待确认车控，请先在面板中处理。本次未排队。"
+                : "A vehicle action is pending. Review it in the app. This request was not queued."
+        case .posted: break
+        }
         for kind in ZeehoWidgetKind.all {
             WidgetCenter.shared.reloadTimelines(ofKind: kind)
         }
@@ -141,13 +148,13 @@ struct ZeehoWidgetCommandButton: View {
     var body: some View {
         Button(intent: ZeehoWidgetCommandIntent(command: command, ownerID: ownerID)) {
             HStack(spacing: 4) {
-                Image(systemName: command.symbol)
-                if !compact { Text(command.title) }
+                if !compact { Image(systemName: command.symbol).accessibilityHidden(true) }
+                Text(command.title)
             }
             .font(.system(size: fontSize, weight: .medium))
             .foregroundColor(colors.text)
             .lineLimit(1)
-            .minimumScaleFactor(0.75)
+            .minimumScaleFactor(0.65)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: WidgetMetrics.buttonCorner, style: .continuous)
                 .fill(colors.btnSoftBg))
@@ -173,20 +180,22 @@ struct ZeehoRefreshControl: ControlWidget {
 
 @available(iOS 18.0, *)
 private struct ControlOwnerProvider: ControlValueProvider {
+    let command: ZeehoWidgetCommand
     var previewValue: String { "" }
 
     func currentValue() async -> String {
-        (try? SystemSnapshotStore.currentOwner())?.ownerIdentifierString ?? ""
+        ZeehoWidgetCommandMailbox.authorizedOwner(for: command.rawValue) ?? ""
     }
 }
 
 @available(iOS 18.0, *)
 @MainActor
 private func confirmationControl(kind: String, command: ZeehoWidgetCommand, title: String) -> some ControlWidgetConfiguration {
-    StaticControlConfiguration(kind: kind, provider: ControlOwnerProvider()) { ownerID in
+    StaticControlConfiguration(kind: kind, provider: ControlOwnerProvider(command: command)) { ownerID in
         ControlWidgetButton(action: ZeehoOpenControlIntent(command, ownerID: ownerID)) {
             Label(title, systemImage: command.symbol)
         }
+        .disabled(ownerID.isEmpty)
     }
     .displayName("\(title)")
     .description("\(WidgetStrings.localized("打开面板，确认后才发送车控。", "Open the app to review and confirm before sending."))")

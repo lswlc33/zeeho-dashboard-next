@@ -40,6 +40,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import kotlin.time.Clock
 
@@ -147,6 +148,13 @@ internal fun HomePage(
     val currentTicket = (if (readOnlyPreview) null else control ?: pendingControl)?.takeIf { ticket ->
         ticket.accountEpoch == state.accountEpoch && ticket.vehicleEpoch == state.vehicleEpoch &&
             ticket.ownerAccountId == state.selectedVehicleAccountId && ticket.vin == state.selectedVin
+    }
+    val reviewScope = rememberCoroutineScope()
+    fun cancelReview() {
+        val ticket = currentTicket ?: return
+        control = null
+        onDismissPending()
+        reviewScope.launch { repository.cancelControlReview(ticket.id) }
     }
     val (pulling, pull) = rememberCouiPullRefresh(busy) {
         if (!readOnlyPreview) task.run { repository.refreshForUi() }
@@ -630,9 +638,9 @@ internal fun HomePage(
             }
             CouiOverlayDialog(show = currentTicket != null, title = stringResource(Res.string.ios_control_review),
                 summary = stringResource(Res.string.ios_control_review_body, stringResource(controlResource(currentTicket?.action.orEmpty()))),
-                onDismissRequest = { control = null; onDismissPending() }) {
+                onDismissRequest = ::cancelReview) {
                 DialogButtonBar(
-                    negative = DialogButtonBarAction(stringResource(Res.string.ios_cancel)) { control = null; onDismissPending() },
+                    negative = DialogButtonBarAction(stringResource(Res.string.ios_cancel)) { cancelReview() },
                     positive = DialogButtonBarAction(stringResource(Res.string.ios_confirm), recommended = true) {
                         val ticket = currentTicket ?: return@DialogButtonBarAction
                         control = null; onDismissPending()

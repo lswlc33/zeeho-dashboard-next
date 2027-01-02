@@ -26,6 +26,9 @@ internal object MonitorIdentity {
         @JvmField val vehicleKey: String, @JvmField val membershipVersion: String,
         @JvmField val name: String,
         @JvmField val selectionVersion: String = "",
+        // Only the two stored sample stamps can cross a restart. Live tickets always rotate.
+        @JvmField val sampleSelection: String = selectionVersion,
+        @JvmField val sampleMembership: String = membershipVersion,
     )
     fun interface RevocationListener { fun revoked(context: Context, accountKeys: Set<String>, vehicleKeys: Set<String>) }
     enum class RevocationReason { LEASE_EXPIRED, CLOCK_INVALID, ACCOUNT_REMOVED, CREDENTIAL_CHANGED, MEMBERSHIP_REMOVED, BACKGROUND_DISABLED }
@@ -51,6 +54,7 @@ internal object MonitorIdentity {
         val selections = linkedMapOf<String, Pair<String, VehicleTicket>>()
         val notificationCohorts = hashMapOf<String, Pair<Set<String>, String>>()
         val restoredNotificationCohorts = hashMapOf<String, Pair<Set<String>, String>>()
+        val restoredSamples = hashMapOf<String, JSONObject>()
         var notificationRestorationPending = true
         var enabled = NativeStore.backgroundEnabled(context)
         var background = 0L
@@ -80,6 +84,8 @@ internal object MonitorIdentity {
                     val version = row.getString("version")
                     if (key.matches(Regex("vin:[a-f0-9]{64}")) && sources.isNotEmpty() && version.isNotBlank())
                         restoredNotificationCohorts[key] = sources to version
+                    if (key in restoredNotificationCohorts && row.optString("sampleSelection").isNotBlank() &&
+                        row.optString("sampleMembership").isNotBlank()) restoredSamples[key] = row
                 }
             }
             clock = now
@@ -253,37 +259,53 @@ internal object MonitorIdentity {
                 ?: restored?.second ?: UUID.randomUUID().toString()
             s.notificationCohorts[vin] = sources to version
         }
-        if (s.notificationRestorationPending || priorCohorts != s.notificationCohorts) {
-            val rows = JSONObject()
-            cohorts.forEach { (vin, tickets) ->
-                rows.put(physicalVehicleKey(vin), JSONObject().put("sources", JSONArray(durableNotificationSources(s, tickets)))
-                    .put("version", s.notificationCohorts.getValue(vin).second))
-            }
-            s.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString("notification_cohorts", rows.toString()).putLong("notification_at", now()).apply()
-            s.notificationRestorationPending = false
-            s.restoredNotificationCohorts.clear()
-        }
         val candidates = allCandidates.sortedWith(compareBy<VehicleTicket> { if (it.accountTicket.origin == "monitor") 0 else 1 }
             .thenBy { t -> if (snapshot.vehicles?.firstOrNull { it.ownerAccountId == t.ownerId && it.vin == t.vin }?.isSharedVehicle() == false) 0 else 1 }
             .thenBy { if (it.ownerId == snapshot.activeId) 0 else 1 })
             .distinctBy { it.vin }
         val previous = s.selections.toMap()
         s.selections.clear()
-        return candidates.map { t ->
+        val elected = candidates.map { t ->
             val a = t.accountTicket
             val signature = listOf(t.vehicleKey, a.credentialVersion, a.grantVersion, t.membershipVersion,
                 a.backgroundVersion.toString(), a.origin).joinToString(":")
             val existing = previous[t.vin]?.takeIf { it.first == signature }?.second
+            val restored = if (a.origin == "monitor" && s.notificationRestorationPending) {
+                s.restoredSamples[physicalVehicleKey(t.vin)]?.takeIf {
+                    it.optString("sampleSource") == durableSource(s, t)
+                }
+            } else null
+            val version = existing?.selectionVersion ?: UUID.randomUUID().toString()
             val selected = VehicleTicket(a, t.ownerId, t.ownerUidDigest, t.vin, t.vehicleKey, t.membershipVersion,
-                t.name, existing?.selectionVersion ?: UUID.randomUUID().toString())
+                t.name, version, existing?.sampleSelection ?: restored?.getString("sampleSelection") ?: version,
+                existing?.sampleMembership ?: restored?.getString("sampleMembership") ?: t.membershipVersion)
             s.selections[t.vin] = signature to selected
             selected
         }
+        // Unlike deduplicated notifications, a sample belongs to exactly one elected source.
+        val changed = cohorts.keys.any { previous[it]?.first != s.selections[it]?.first }
+        if (s.notificationRestorationPending || changed || priorCohorts != s.notificationCohorts) {
+            val rows = JSONObject()
+            cohorts.forEach { (vin, tickets) ->
+                val selected = s.selections.getValue(vin).second
+                rows.put(physicalVehicleKey(vin), JSONObject().put("sources", JSONArray(durableNotificationSources(s, tickets)))
+                    .put("version", s.notificationCohorts.getValue(vin).second)
+                    .put("sampleSource", durableSource(s, selected))
+                    .put("sampleSelection", selected.sampleSelection).put("sampleMembership", selected.sampleMembership))
+            }
+            s.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("notification_cohorts", rows.toString()).putLong("notification_at", now()).apply()
+            s.notificationRestorationPending = false
+            s.restoredNotificationCohorts.clear()
+            s.restoredSamples.clear()
+        }
+        return elected
     }
+    private fun durableSource(s: State, t: VehicleTicket): String =
+        t.vehicleKey + ":" + s.credentials.getValue(t.ownerId).first
     /** Only credential-bound hashes survive restart; in-process membership/grant generations stay strict. */
     private fun durableNotificationSources(s: State, tickets: List<VehicleTicket>): Set<String> =
-        tickets.map { it.vehicleKey + ":" + s.credentials.getValue(it.ownerId).first }.toSet()
+        tickets.map { durableSource(s, it) }.toSet()
     @JvmStatic fun currentVehicle(c: Context, t: VehicleTicket): Boolean = synchronized(GATE) {
         valid(c, t) && selectVehicles(states[root(c)] ?: return false).any {
             it.vin == t.vin && it.vehicleKey == t.vehicleKey && it.selectionVersion == t.selectionVersion

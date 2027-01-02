@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
 const common = 'app-shell/composeApp/src/commonMain';
 const page = read(common + '/kotlin/io/github/lswlc33/zeehocoui/ui/SystemSurfacesPage.kt');
+const policy = read(common + '/kotlin/io/github/lswlc33/zeehocoui/surfaces/WidgetStudioPolicy.kt');
 const layout = read('ios-shell/Widgets/ZeehoWidgets.swift');
 const style = read('ios-shell/Widgets/WidgetStyle.swift');
 const live = read('ios-shell/Widgets/LiveActivityWidget.swift');
@@ -14,28 +15,60 @@ assert.deepEqual(options.map(([, field]) => field), [...nativeFields.matchAll(/\
 for (const locale of ['values-zh', 'values']) {
     const resources = read(common + '/composeResources/' + locale + '/strings_widgets.xml');
     for (const [, , key] of options) assert.ok(resources.includes(`name="${key}"`), `${locale} missing ${key}`);
-    for (const size of ['4×2', '4×4']) {
-        // matchAll yields [full, key, text]; filtering on the key would never find a size label.
-        const labels = [...resources.matchAll(/<string name="(widget_\w+)">([^<]+)<\/string>/g)]
-            .filter(([, , text]) => text.includes(size) && !text.includes(size === '4×2' ? '4×4' : '4×2'));
-        assert.ok(labels.some(([, key]) => page.includes('Res.string.' + key)),
-            locale + ' has no separate ' + size + ' editor label on the widget settings page');
+    for (const [size, label] of [['2×2','small'],['4×2','medium'],['4×4','large']]) {
+        const key = `widget_stats_${label}_title`;
+        const title = resources.split(`name="${key}">`)[1]?.split("</string>")[0];
+        assert.ok(title?.includes(size) && !['2×2','4×2','4×4'].some(other => other !== size && title.includes(other)));
+        assert.ok(page.includes(`Res.string.${key}`), `${locale} missing editor label for ${size}`);
     }
 }
 
 // A row that only writes editingSlot is not an editor. It must reach a selectable sheet and save one group.
 assert.match(page, /overlays = \{.*?val slot = editingSlot.*?CouiBottomSheet\(\s*show = slot != null/s);
 assert.match(page, /widgetStatOptions\.forEach.*?RadioButtonPreference\(.*?selectStat\(slot, field\)/s);
-assert.match(page, /widgetStatOptions\.forEach.*?if \(field == "fullAt" \|\| field == "charged"\) return@forEach\s+item\(key = field\)/s,
+assert.match(page, /widgetStatOptions[.]forEach.*?if [(]!WidgetStudioPolicy[.]selectable[(]field, state[.]androidWidget[)][)] return@forEach\s+item[(]key = field[)]/s);
+assert.match(policy, /fun selectable[(]field: String, android: Boolean[)].*?android -> nativeField[(]field[)] in androidIds\s+field == "fullAt" [|][|] field == "charged" -> false\s+else -> field in appleIds/s,
     'Preserve legacy IDs in stored lists without offering permanently empty slots');
 for (const group of ['stats', 'mediumStats', 'chargingStats', 'mediumChargingStats']) {
-    assert.ok(page.includes(`presentation(key, ${group} = next)`), `no save path for ${group}`);
+    assert.ok(page.includes(`current.copy(${group} = next)`), `no save path for ${group}`);
     assert.ok(layout.includes(`${group}: settings?.${group} ?? []`), `widget ignores ${group}`);
     assert.ok(layout.includes(`${group}: entry.${group}`), `timeline drops ${group}`);
 }
-assert.ok(layout.includes('charging && !chargingStats.isEmpty ? chargingStats : stats'));
-assert.ok(layout.includes('charging && !mediumChargingStats.isEmpty ? mediumChargingStats : mediumStats'));
+const settings = read('ios-shell/Shared/SystemWidgetSettings.swift');
+const catalog = JSON.parse(settings.match(/layoutCatalogJSON = #"(.+)"#/)?.[1]);
+assert.deepEqual(catalog, {
+    small: { slots: 1, columns: 1, art: false, controls: true, header: true },
+    medium: { slots: 2, columns: 2, art: true, controls: true, header: true },
+    large: { slots: 6, columns: 3, art: true, controls: true, header: true },
+});
+for (const family of Object.keys(catalog)) {
+    assert.ok(layout.includes(`design.statFields(for: "${family}", statsHidden: statsHidden, charging: charging`));
+}
+assert.ok(settings.includes('[String: SystemWidgetLayout].self, from: Data(layoutCatalogJSON.utf8)'));
+assert.ok(settings.includes('Self.layoutCatalog[family]'));
+assert.ok(settings.includes('if statsHidden { layout.slots = 0 }'));
+assert.ok(settings.includes('tripKm > 0 ? tripKm + reserveKm : nil'));
+const bridge = read('ios-shell/ZeehoCouiApp/SystemSurfacesBridge.swift');
+for (const key of ['mediumArt', 'largeArt', 'smallControls', 'mediumControls', 'largeControls']) {
+    assert.ok(settings.includes(`var ${key}: Bool?`));
+    assert.ok(settings.includes(`${key} = try box.decodeIfPresent(Bool.self, forKey: .${key})`));
+    assert.ok(settings.includes(`${key} ??`));
+    assert.ok(bridge.includes(`legacy.design.${key} = nil`));
+}
+assert.ok(bridge.includes('design.layout(for: "medium").art || design.layout(for: "large").art'));
+assert.doesNotMatch(bridge, /design[.]showArt/);
+assert.ok(bridge.includes('if artWasOff { self.requestWidgetArt(owner: owner, design: latest.design) }'));
+assert.match(bridge, /guard let source = widgetArtSource, source[.]owner == owner else .*?VehicleArtDownloader[.]downloadIfNeeded/s);
+assert.match(bridge, /private func revoke[(][)] throws [{]\s*widgetArtSource = nil/);
+assert.match(settings, /let slots = layout[(]for: family, statsHidden: statsHidden[)][.]slots.*?guard slots > 0.*?charging && !smallChargingStat[.]isEmpty.*?charging && !plugged[.]isEmpty.*?result[.]count == slots/s);
+assert.ok(layout.includes('daily: stats, plugged: chargingStats'));
+assert.ok(layout.includes('daily: mediumStats, plugged: mediumChargingStats'));
 
+assert.ok(page.includes('controller.editPresentation(app.accountEpoch, app.vehicleEpoch, change)'));
+for (const key of ['smallStat','smallChargingStat']) {
+    assert.ok(page.includes(`current.design.copy(${key} = field)`));
+    assert.ok(settings.includes('var ' + key + ' ='));
+}
 // Desktop has one display window. Activity stats must not inherit it.
 assert.ok(style.includes('displayMaxAgeSeconds = WidgetDataSource.cacheMaxAgeSeconds'));
 assert.ok(style.includes('freshSnapshotSeconds = WidgetDataSource.fetchCacheSeconds'));
@@ -61,13 +94,9 @@ const client = read('ios-shell/Shared/WidgetVehicleClient.swift');
 const commit = read('ios-shell/Shared/WidgetCredential.swift').split('public static func commitRefresh(')[1]
     .split('public static func permitsDelivery(')[0];
 assert.ok(client.includes('WidgetFetchedVehicle(sampledAt: homeAt, coreOnly: coreOnly)'));
-assert.ok(commit.includes('guard !Task.isCancelled, vehicle.coreOnly || WidgetFetchCache.write(snapshot)'));
+assert.ok(commit.includes('guard !Task.isCancelled, vehicle.coreOnly || WidgetFetchCache.write(snapshot, vehicle: vehicle)'));
 assert.ok(commit.includes('if !vehicle.coreOnly { _ = WidgetFetchCache.clear() }'));
 assert.ok(commit.includes('WidgetHistoryStore.append(vehicle, ownerID: credential.ownerID)'));
-for (const fragment of ['WidgetStatusText.soc(entry.visibleSOC)', 'SOCProgress(percent: entry.visibleSOC,',
-    'WidgetStatusText.updated(presentation.updatedAt,']) {
-    assert.ok(layout.split(fragment).length - 1 >= 3, `missing in one of the widget sizes: ${fragment}`);
-}
 assert.match(layout, /WidgetStatValue\.resolve\([^)]*maxAgeSeconds: WidgetRefreshPolicy\.displayMaxAgeSeconds\)/);
 assert.ok(layout.includes('vehicle.socUpdatedAt, vehicle.chargingUpdatedAt, vehicle.statsUpdatedAt'));
 assert.ok(style.includes('maxAgeSeconds ?? SystemSnapshotFreshness.vehicleMaxAgeSeconds'));
@@ -81,35 +110,50 @@ assert.ok(style.includes('case .some(0): return (WidgetStrings.localized("离线
 assert.ok(style.includes('default: return (WidgetStrings.unknown, false)'));
 assert.match(layout, /if online\.isOnline \{\s*Circle\(\)/);
 
-// Departure Line native designs are selected independently per home size.
+// One family template owns the common affordances. Switches never consume statistics slots.
+const widgetView = layout.split('struct ZeehoVehicleWidgetView: View {')[1].split('// MARK: - 小组件定义')[0];
+const template = size => widgetView.split(`private func ${size}(_ size: CGSize, layout: SystemWidgetLayout)`)[1].split("\n    }")[0];
 for (const size of ['small', 'medium', 'large']) {
-    assert.ok(layout.includes(`entry.design.${size}Style`), `missing ${size} style selection`);
-    assert.ok(layout.includes(`garage${size[0].toUpperCase()}${size.slice(1)}`), `missing ${size} garage fallback`);
-    for (const styleName of ['line', 'digital', 'controls']) {
-        assert.ok(layout.includes(`${styleName}${size[0].toUpperCase()}${size.slice(1)}`), `missing ${styleName} ${size} layout`);
+    const body = template(size);
+    assert.equal(body.match(/^[ ]+refreshButton$/gm)?.length, 1, `${size} needs exactly one refresh button`);
+    assert.ok(widgetView.includes(`${size}(size, layout: entry.design.layout(for: "${size}", statsHidden: entry.statsHidden))`));
+    const family = size[0].toUpperCase() + size.slice(1);
+    assert.ok(body.includes(`entry.statFields(for: .system${family})`));
+    for (const token of ['refreshButton','battery(size:', 'range(size:', 'chargingState', 'styleUpdated','styleName(font:', 'controlRow(actions,', 'SOCProgress(percent: entry.visibleSOC,', 'goalDelta', 'if layout.header', 'layout.controls ? commands : []']) {
+        assert.ok(body.includes(token), `${size} ignores ${token}`);
     }
 }
-for (const family of ['.accessoryCircular', '.accessoryInline', '.accessoryRectangular']) {
+const small = template('small'), medium = template('medium'), large = template('large');
+assert.match(small, /if let first = fields[.]first.*?statCell[(]first.*?if !actions[.]isEmpty.*?controlRow[(]actions,/s);
+assert.match(small, /styleUpdated.*?if !actions[.]isEmpty [{] goalDelta.*?range[(]size:.*?if actions[.]isEmpty [{] goalDelta/s);
+assert.doesNotMatch(small, /artwork|WidgetVehicleArt/);
+assert.doesNotMatch(widgetView, /layout[.](style|goal)/);
+assert.match(medium, /statRow[(]fields\[\.\.\.\],/);
+assert.match(large, /Text[(]WidgetStrings.soc[)].*?battery[(]size:.*?Text[(]WidgetStrings.range[)].*?range[(]size:.*?stride[(]from: 0, to: fields.count, by: layout.columns[)].*?statRow[(]fields[.]dropFirst[(]start[)][.]prefix[(]layout.columns[)]/s);
+assert.match(widgetView, /if let target = entry[.]design[.]targetKm.*?DepartureRail[(]rangeKm:/s);
+assert.ok(!widgetView.includes('comparisonPaused'));
+assert.doesNotMatch(widgetView, /entry[.]design[.](showArt|smallStyle|mediumStyle|largeStyle)/);
+for (const body of [medium, large]) assert.ok(body.includes('let image = layout.art ? artwork : nil'));
+assert.match(widgetView, /command[.]rawValue == entry[.]design[.]smallAction/);
+assert.match(widgetView, /!snapshot[.]isStale[(]at: entry[.]date[)].*?controlActions[.]contains[(]command[.]rawValue[)]/s);
+assert.match(widgetView, /if #available[(]iOS 17.0, [*][)], !actions[.]isEmpty.*?ZeehoWidgetCommandButton[(]command:/s);
+assert.match(widgetView, /private var refreshButton:.*?if #available[(]iOS 17.0, [*][)].*?Button[(]intent: ZeehoWidgetRefreshIntent[(][)][)].*?frame[(]width: 44, height: 44[)].*?accessibilityLabel[(]Text[(]WidgetStrings.refreshAction/s);
+assert.doesNotMatch(widgetView.split('private var refreshButton:')[1].split('var body:')[0], /\belse\b/);
+assert.match(widgetView, /private func battery.*?Text[(]presentation[.]socLabel[)]/s);
+assert.match(widgetView, /private var styleUpdated:.*?WidgetStatusText[.]updated[(]presentation[.]updatedAt,/s);
+assert.ok(widgetView.includes('systemInk: ![WidgetFamily.systemSmall, .systemMedium, .systemLarge].contains(family)'));
+assert.match(widgetView, /accessibilityLabel[(]Text[(]reading[.]label[)][)].*?accessibilityValue/s);
+for (const family of ['.accessoryCircular','.accessoryInline','.accessoryRectangular']) {
     assert.ok(layout.includes(family), `missing ${family} accessory`);
 }
-// A home refresh must be a real intent, independent of the name/time visibility switches.
-const widgetView = layout.split('struct ZeehoVehicleWidgetView: View {')[1];
-const refresh = widgetView.split('private var refreshButton: some View {')[1].split('\n    }')[0];
-assert.match(refresh, /^\s*if #available\(iOS 17\.0, \*\) \{\s*Button\(intent: ZeehoWidgetRefreshIntent\(\)\)/);
-assert.doesNotMatch(refresh, /\n        \} else|entry\.show(Name|Time)/);
-assert.match(refresh, /if family == \.systemSmall \{\s*Image\(systemName: "arrow.clockwise"\)/);
-assert.ok(refresh.includes('.accessibilityLabel(Text(WidgetStrings.refreshAction))'));
+const refresh = widgetView.split('private var refreshButton:')[1].split('var body:')[0];
+assert.doesNotMatch(refresh, /entry[.]show(Name|Time)/);
+assert.ok(refresh.includes('accent(Image(systemName: "arrow.clockwise"))'));
+assert.ok(widgetView.includes('accent(Text(presentation.socLabel))'));
 assert.doesNotMatch(layout, /RefreshPill/);
-for (const size of ['Small', 'Medium', 'Large']) {
-    for (const styleName of ['line', 'digital', 'controls', 'garage']) {
-        const view = `${styleName}${size}`;
-        const body = widgetView.split(`private var ${view}: some View {`)[1].split('\n    }')[0];
-        assert.equal(body.match(/^                refreshButton\b/gm)?.length, 1, `${view} needs one header refresh button`);
-        if (styleName === 'garage') continue;
-        assert.ok(body.includes('styleName(font:'), `${view} ignores showName`);
-        assert.ok(body.includes('styleUpdated'), `${view} ignores showTime`);
-    }
-}
+assert.match(widgetView, /private var goalDelta:.*?else if entry[.]design[.]targetKm != nil.*?WidgetStrings[.]rangeMissing/s);
+assert.ok(presentation.includes('localized("剩余续航", "Remaining range")'));
+assert.ok(widgetView.includes('WidgetVehicleArt(image: image)'));
 const desktop = widgetView.split('var body: some View {')[1].split('private var accessoryContent:')[0];
 assert.match(desktop, /case \.systemSmall, \.systemMedium, \.systemLarge:\s*desktopContent/);
 assert.doesNotMatch(desktop, /lockPrivacy/);

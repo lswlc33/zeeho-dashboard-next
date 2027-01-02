@@ -2,6 +2,8 @@ package io.github.lswlc33.zeehocoui.platform
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import io.github.lswlc33.zeehocoui.surfaces.WidgetStudioCapabilities
+import io.github.lswlc33.zeehocoui.surfaces.WidgetStudioPolicy
 
 public enum class AppHostPlatform { Android, Ios, Other }
 
@@ -23,6 +25,9 @@ public data class AppHostCapabilities(
     val captureManual: Boolean = false,
     val platform: AppHostPlatform = AppHostPlatform.Other,
 ) {
+    public fun widgetStudio(size: String, iosMajor: Int, iosMinor: Int): WidgetStudioCapabilities =
+        WidgetStudioPolicy.capabilities(androidSystem, size, iosMajor, iosMinor)
+
     public fun allowsRoute(path: String): Boolean {
         val metadata = io.github.lswlc33.zeehocoui.navigation.couiRouteMetadata(path)
         if (metadata.isIosOnly && platform != AppHostPlatform.Other && platform != AppHostPlatform.Ios) return false

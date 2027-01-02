@@ -1,0 +1,373 @@
+import Foundation
+import SwiftUI
+import UIKit
+import WidgetKit
+import XCTest
+@testable import ZeehoSystemShared
+
+#if WIDGET_PROBE
+final class WidgetChannelProbeTests: XCTestCase {
+    func testIntentionalFailure() { XCTFail("WidgetVerification negative control") }
+}
+#endif
+
+/// The verification target alone compiles these synthetic samples. No provider, command or intent is run.
+final class WidgetVerificationTests: XCTestCase {
+    private let owner = SystemSnapshotOwner(scopeID: "synthetic_widget",
+        accountVINHash: String(repeating: "a", count: 64), accountHash: String(repeating: "b", count: 64))
+    private let daily: [WidgetStatField] = [.total, .tireFront, .tireRear, .voltage, .today, .last]
+    private let plugged: [WidgetStatField] = [.voltage, .current, .power, .total, .tireFront, .tireRear]
+
+    private func sample(art: Bool = false, controls: Bool = false, dark: Bool = false, charging: Bool = false) throws -> ZeehoVehicleEntry {
+        let clock = Calendar(identifier: .gregorian)
+        let now = try XCTUnwrap(clock.date(from: DateComponents(year: 2027, month: 1, day: 2, hour: 9, minute: 12)))
+        let stamp = Int64(now.timeIntervalSince1970 * 1000)
+        let vehicle = SystemVehicleSnapshot(name: "示例车辆", socPercent: charging ? 63 : 72,
+            socUpdatedAt: stamp, charging: charging, chargingUpdatedAt: stamp, updatedAt: stamp,
+            voltage: 72, current: charging ? 2 : nil, power: charging ? 144 : nil,
+            lockState: 1, seatState: 1, online: 1, todayMileKm: 8, lastMileKm: 3, totalMileKm: 1234,
+            rangeKm: charging ? 39 : 48, tireFrontBar: 2.1, tireRearBar: 2.3, statsUpdatedAt: stamp)
+        let snapshot = try SystemSnapshot(owner: owner, capturedAt: stamp, expiresAt: stamp + 180_000,
+            vehicle: vehicle).validated(expectedOwner: owner, now: now)
+        var entry = ZeehoVehicleEntry(date: now, snapshot: snapshot, requiresRefresh: false)
+        entry.darkMode = dark ? 1 : 0
+        entry.stats = daily
+        entry.mediumStats = Array(daily.prefix(2))
+        entry.chargingStats = plugged
+        entry.mediumChargingStats = Array(plugged.prefix(2))
+        entry.design.mediumArt = art
+        entry.design.largeArt = art
+        entry.design.smallControls = controls
+        entry.design.mediumControls = controls
+        entry.design.largeControls = controls
+        entry.design.smallStat = "total"
+        entry.design.smallChargingStat = "voltage"
+        entry.design.smallAction = "horn"
+        entry.design.controlActions = ["horn", "seat", "loud"]
+        entry.design.tripKm = 35
+        entry.design.reserveKm = 5
+        return entry
+    }
+
+    func testLegacySettingsDoNotOpenLockScreen() throws {
+        let hash = try XCTUnwrap(owner.accountHash)
+        let data = Data(#"{"accountHash":"\#(hash)","showTime":false,"stats":["total","voltage"]}"#.utf8)
+        let settings = try JSONDecoder().decode(SystemWidgetSettings.self, from: data).validated()
+        XCTAssertTrue(settings.design.lockPrivacy)
+        XCTAssertFalse(settings.showTime)
+        XCTAssertEqual(settings.mediumStats, [.total, .voltage])
+        let partial = Data(#"{"accountHash":"\#(hash)","stats":["voltage","retired","range"],"design":{"smallStyle":"line"}}"#.utf8)
+        let migrated = try JSONDecoder().decode(SystemWidgetSettings.self, from: partial).validated()
+        XCTAssertEqual(migrated.stats, [.voltage, .total, .range])
+        XCTAssertEqual(migrated.design.smallStyle, "line")
+        XCTAssertTrue(migrated.design.lockPrivacy)
+    }
+
+    func testLegacyLayoutsYieldToIndependentSwitches() throws {
+        for style in ["garage", "line", "digital", "controls"] {
+            for art in [false, true] {
+                let data = Data(#"{"smallStyle":"\#(style)","mediumStyle":"\#(style)","largeStyle":"\#(style)","showArt":\#(art),"smallControls":null}"#.utf8)
+                let design = try JSONDecoder().decode(SystemWidgetDesign.self, from: data)
+                let small = design.layout(for: "small")
+                XCTAssertEqual(small.slots, 1)
+                XCTAssertFalse(small.art)
+                XCTAssertEqual(small.controls, style == "controls")
+                XCTAssertEqual(design.layout(for: "medium").art, art && style == "garage")
+                XCTAssertEqual(design.layout(for: "large").art, art && (style == "garage" || style == "line"))
+                for size in ["medium", "large"] {
+                    XCTAssertEqual(design.layout(for: size).controls, style == "garage" || style == "controls")
+                }
+                let encoded = try JSONEncoder().encode(design)
+                XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("smallControls"))
+            }
+        }
+        let mixed = Data(#"{"smallStyle":"controls","largeStyle":"line","largeArt":false,"smallControls":false,"mediumControls":false,"largeControls":true}"#.utf8)
+        let restored = try JSONDecoder().decode(SystemWidgetDesign.self, from: mixed)
+        XCTAssertFalse(restored.layout(for: "small").controls)
+        XCTAssertTrue(restored.layout(for: "medium").art)
+        XCTAssertFalse(restored.layout(for: "medium").controls)
+        XCTAssertFalse(restored.layout(for: "large").art)
+        XCTAssertTrue(restored.layout(for: "large").controls)
+        XCTAssertTrue(restored.controlActions.isEmpty)
+    }
+
+    func testIndependentSmallSlotsAndTimeSurviveEncoding() throws {
+        let design = try sample(art: true, controls: true).design
+        let before = try SystemWidgetSettings(accountHash: XCTUnwrap(owner.accountHash),
+            vehicleID: owner.ownerIdentifierString, showTime: false, design: design).validated()
+        let encoded = try JSONEncoder().encode(before)
+        let after = try JSONDecoder().decode(SystemWidgetSettings.self, from: encoded).validated()
+        XCTAssertFalse(after.showTime)
+        XCTAssertEqual(after.design, design)
+        XCTAssertEqual(after.design.smallStat, "total")
+        XCTAssertEqual(after.design.smallChargingStat, "voltage")
+        XCTAssertEqual(after.design.smallAction, "horn")
+    }
+
+    func testUnconfiguredChargingGroupInheritsEachDailyChoice() throws {
+        var entry = try sample(controls: true, charging: true)
+        entry.design.smallChargingStat = ""
+        entry.chargingStats = []
+        entry.mediumChargingStats = []
+        XCTAssertEqual(entry.statFields(for: .systemSmall), [.total])
+        XCTAssertEqual(entry.statFields(for: .systemMedium), Array(daily.prefix(2)))
+        XCTAssertEqual(entry.statFields(for: .systemLarge), daily)
+        entry.statsHidden = true
+        for family in [WidgetFamily.systemSmall, .systemMedium, .systemLarge] {
+            XCTAssertTrue(entry.statFields(for: family).isEmpty)
+        }
+    }
+
+    func testExpiredCoreDoesNotChooseChargingSlotsOrSupplyNumbers() throws {
+        let source = try sample(charging: true)
+        var expired = ZeehoVehicleEntry(date: source.date.addingTimeInterval(2700), snapshot: source.snapshot,
+            requiresRefresh: true)
+        expired.design = source.design
+        XCTAssertNil(expired.presentation.charging)
+        XCTAssertNil(expired.presentation.soc)
+        XCTAssertNil(expired.presentation.rangeKm)
+        XCTAssertEqual(expired.statFields(for: .systemSmall), [.total])
+    }
+
+    func testMissingSmallMetricOverridesFreshCoreAndRespectsCooldown() throws {
+        let entry = try sample()
+        let vehicle = try XCTUnwrap(entry.snapshot?.vehicle)
+        var settings = SystemWidgetSettings(accountHash: try XCTUnwrap(owner.accountHash),
+            stats: [.soc, .chargeState, .voltage, .total, .range, .tireFront],
+            mediumStats: [.total, .voltage], design: entry.design)
+        settings.design.smallStat = "tireTempFront"
+        func missing(_ attempts: [WidgetFetchGroup: WidgetFetchAttempt]) -> Set<WidgetStatField> {
+            WidgetVehicleClient.missingFields(settings, owner: owner, vehicle: vehicle, at: entry.date, attempts: attempts)
+        }
+        XCTAssertEqual(missing([:]), [.tireTempFront])
+        let empty = WidgetFetchAttempt(error: nil, hasValue: false, at: entry.date)
+        XCTAssertTrue(missing([.tires: empty]).isEmpty)
+        XCTAssertFalse(empty.blocks(at: empty.until, force: false))
+        settings.design.smallControls = true
+        XCTAssertEqual(missing([:]), [.tireTempFront])
+        settings.statsHidden = true
+        XCTAssertTrue(missing([:]).isEmpty)
+    }
+
+    func testFixedReadingsStayRequiredWithoutStatisticSlots() throws {
+        let stamp: Int64 = 1_800_000_000_000
+        let now = Date(timeIntervalSince1970: Double(stamp) / 1000)
+        let settings = SystemWidgetSettings(accountHash: try XCTUnwrap(owner.accountHash), statsHidden: true)
+        let charging = SystemVehicleSnapshot(charging: true, chargingUpdatedAt: stamp, updatedAt: stamp,
+            rangeKm: 0, statsUpdatedAt: stamp)
+        let stale = SystemVehicleSnapshot(socPercent: 0, socUpdatedAt: stamp, updatedAt: stamp,
+            rangeKm: 50, statsUpdatedAt: stamp - 300_000)
+        XCTAssertEqual(WidgetVehicleClient.requestedFields(settings, owner: owner, charging: true), [.soc, .range])
+        XCTAssertEqual(WidgetVehicleClient.missingFields(settings, owner: owner, vehicle: charging,
+            at: now, attempts: [:]), [.soc])
+        XCTAssertEqual(WidgetVehicleClient.missingFields(settings, owner: owner, vehicle: stale,
+            at: now, attempts: [:]), [.range])
+        let empty = WidgetFetchAttempt(error: nil, hasValue: false, at: now)
+        XCTAssertTrue(WidgetVehicleClient.missingFields(settings, owner: owner, vehicle: charging,
+            at: now, attempts: [.core: empty]).isEmpty)
+    }
+
+    func testPartialGroupsWaitForFullFetchButDoNotLoseCoverage() {
+        let stamp: Int64 = 1_800_000_000_000
+        let now = Date(timeIntervalSince1970: Double(stamp) / 1000)
+        var response = WidgetFetchedVehicle(sampledAt: stamp, coreOnly: false)
+        response.tireFrontBar = 2.1
+        response.todayMileKm = 0
+        func attempt(_ group: WidgetFetchGroup, _ fields: Set<WidgetStatField>,
+                     error: WidgetFetchError? = nil) -> WidgetFetchAttempt {
+            WidgetVehicleClient.statisticAttempt(group, fields: fields, vehicle: response, error: error, at: now)
+        }
+        for partial in [attempt(.tires, [.tireFront, .tireRear]), attempt(.tires, [.tirePair]),
+                        attempt(.ride, [.today, .duration])] {
+            XCTAssertEqual(partial.outcome, .partial)
+            XCTAssertTrue(partial.blocks(at: now, force: false))
+            XCTAssertFalse(partial.blocks(at: now.addingTimeInterval(1), force: false, fullFetch: true))
+            XCTAssertFalse(partial.blocks(at: now.addingTimeInterval(300), force: false, fullFetch: true))
+        }
+        XCTAssertEqual(attempt(.ride, [.today]).outcome, .value)
+        response.tireFrontBar = nil
+        let empty = attempt(.tires, [.tirePair])
+        XCTAssertEqual(empty.outcome, .empty)
+        XCTAssertTrue(empty.blocks(at: now.addingTimeInterval(300), force: false, fullFetch: true))
+        response.seed = SystemVehicleSnapshot(updatedAt: stamp, tireFrontBar: 2.1, statsUpdatedAt: stamp)
+        XCTAssertEqual(attempt(.tires, [.tireRear]).outcome, .partial)
+        for error in [WidgetFetchError.throttled(600), .unauthorized] {
+            XCTAssertTrue(attempt(.tires, [.tireRear], error: error)
+                .blocks(at: now.addingTimeInterval(300), force: true, fullFetch: true))
+        }
+    }
+
+    func testLocalSelectionUsesWidgetClockAndLateReadings() throws {
+        let stamp: Int64 = 1_800_000_000_000
+        let now = Date(timeIntervalSince1970: Double(stamp) / 1000)
+        let settings = SystemWidgetSettings(accountHash: try XCTUnwrap(owner.accountHash))
+        func snapshot(_ vehicle: SystemVehicleSnapshot) throws -> SystemSnapshot {
+            try SystemSnapshot(owner: owner, capturedAt: stamp, expiresAt: stamp + 180_000, vehicle: vehicle)
+                .validated(expectedOwner: owner, now: now)
+        }
+        let old = try snapshot(SystemVehicleSnapshot(socPercent: 72, socUpdatedAt: stamp - 2_700_000,
+            updatedAt: stamp, totalMileKm: 1000, statsUpdatedAt: stamp))
+        let stats = try snapshot(SystemVehicleSnapshot(updatedAt: stamp, totalMileKm: 1001,
+            rangeKm: 40, statsUpdatedAt: stamp - 1000))
+        XCTAssertFalse(WidgetDataSource.prefersHost(old, over: stats, at: now, settings: settings))
+        let core = try snapshot(SystemVehicleSnapshot(socPercent: 60, socUpdatedAt: stamp,
+            updatedAt: stamp, rangeKm: 40, statsUpdatedAt: stamp))
+        XCTAssertTrue(WidgetDataSource.prefersHost(core, over: stats, at: now, settings: settings))
+        let supplemented = try snapshot(SystemVehicleSnapshot(socPercent: 60, socUpdatedAt: stamp,
+            updatedAt: stamp, rangeKm: 40, tireFrontBar: 2.1, statsUpdatedAt: stamp))
+        XCTAssertTrue(WidgetDataSource.prefersHost(supplemented, over: core, at: now, settings: settings))
+        XCTAssertFalse(WidgetDataSource.prefersHost(core, over: supplemented, at: now, settings: settings))
+    }
+
+    func testAccountDemandRequiresMatchingExplicitProjection() throws {
+        var settings = SystemWidgetSettings(accountHash: try XCTUnwrap(owner.accountHash),
+            stats: [.integral, .unread, .total, .voltage, .today, .last], mediumStats: [.total, .voltage])
+        func accountDemand() -> Set<WidgetStatField> {
+            WidgetVehicleClient.requestedFields(settings, owner: owner, charging: false).intersection([.integral, .unread])
+        }
+        XCTAssertTrue(accountDemand().isEmpty)
+        settings.design.accountStatsAllowed = true
+        XCTAssertTrue(accountDemand().isEmpty)
+        settings.design.projectedOwner = owner.accountVINHash + ".synthetic_old_scope"
+        XCTAssertTrue(accountDemand().isEmpty)
+        settings.design.projectedOwner = owner.ownerIdentifierString
+        XCTAssertEqual(accountDemand(), [.integral, .unread])
+        let other = SystemSnapshotOwner(scopeID: owner.scopeID, accountVINHash: owner.accountVINHash,
+            accountHash: String(repeating: "c", count: 64))
+        XCTAssertFalse(WidgetVehicleClient.allowsAccount(settings, owner: other))
+        settings.statsHidden = true
+        XCTAssertTrue(accountDemand().isEmpty)
+    }
+
+    func testAccountRedactionDoesNotRenewCachedCore() throws {
+        let stamp: Int64 = 1_800_000_000_000
+        let now = Date(timeIntervalSince1970: Double(stamp) / 1000)
+        let vehicle = SystemVehicleSnapshot(socPercent: 72, socUpdatedAt: stamp - 299_000, updatedAt: stamp,
+            rangeKm: 48, integral: 42, unread: 3, statsUpdatedAt: stamp)
+        let snapshot = SystemSnapshot(owner: owner, capturedAt: stamp, expiresAt: stamp + 180_000, vehicle: vehicle)
+        let safe = WidgetDataSource.removingAccountStats(snapshot)
+        XCTAssertNil(safe.vehicle?.integral)
+        XCTAssertNil(safe.vehicle?.unread)
+        XCTAssertEqual(safe.vehicle?.rangeKm, 48)
+        XCTAssertEqual(safe.vehicle?.socUpdatedAt, stamp - 299_000)
+        var record = WidgetFetchCache.Record(owner: owner, grantAt: stamp)
+        record.snapshot = safe
+        XCTAssertNotNil(record.cached(at: now, maxAgeSeconds: WidgetDataSource.fetchCacheSeconds))
+        let deadline = now.addingTimeInterval(1)
+        XCTAssertNil(record.cached(at: deadline, maxAgeSeconds: WidgetDataSource.fetchCacheSeconds))
+        XCTAssertNotNil(record.cached(at: deadline, maxAgeSeconds: WidgetDataSource.cacheMaxAgeSeconds))
+        XCTAssertNil(record.cached(at: now.addingTimeInterval(2401), maxAgeSeconds: WidgetDataSource.cacheMaxAgeSeconds))
+    }
+
+    func testManualRefreshCannotBypassRateOrAuthorizationLimits() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let limited = WidgetFetchAttempt(error: .throttled(90), hasValue: false, at: now)
+        let denied = WidgetFetchAttempt(error: .unauthorized, hasValue: false, at: now)
+        XCTAssertTrue(denied.blocks(at: now, force: true))
+        XCTAssertTrue(limited.blocks(at: now.addingTimeInterval(89), force: true))
+        XCTAssertFalse(limited.blocks(at: now.addingTimeInterval(90), force: true))
+    }
+
+    // ImageRenderer has no WidgetKit host. Supply the family, synthetic art, 16 pt margins and
+    // the production backdrop. The actual desktop content, buttons and typography come from the extension.
+    @MainActor
+    private func render(_ entry: ZeehoVehicleEntry, family: WidgetFamily) throws -> UIImage {
+        let size = CGSize(width: family == .systemSmall ? 158 : 338, height: family == .systemLarge ? 354 : 158)
+        let art = try XCTUnwrap(UIImage(systemName: "car.fill")?.withTintColor(.systemTeal, renderingMode: .alwaysOriginal))
+        let dark = entry.isDark(.light)
+        let palette = WidgetPalette.colors(dark: dark, accent: entry.design.accent,
+            charging: entry.presentation.charging == true, systemInk: false)
+        let view = ZeehoVehicleWidgetView(entry: entry, family: family, art: art)
+            .padding(16)
+            .frame(width: size.width, height: size.height)
+            .background(WidgetSurface(colors: palette).backdrop)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .environment(\.dynamicTypeSize, .large)
+            .environment(\.displayScale, 2)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.uiImage)
+        XCTAssertEqual(image.size, size)
+        return image
+    }
+
+    @MainActor
+    func testOriginalCounterexamplesRespondToSlotAndTimeChanges() async throws {
+        for family in [WidgetFamily.systemSmall, .systemMedium, .systemLarge] {
+            let entry = try sample(art: true, controls: true)
+            let image = try render(entry, family: family)
+            let original = try XCTUnwrap(image.pngData())
+            var changed = entry
+            changed.showTime = false
+            let noTime = try render(changed, family: family)
+            XCTAssertNotEqual(original, try XCTUnwrap(noTime.pngData()), "\(family): showTime")
+            changed = entry
+            changed.design.smallStat = "last"
+            changed.mediumStats[1] = .last
+            changed.stats[5] = .range
+            let otherSlot = try render(changed, family: family)
+            XCTAssertNotEqual(original, try XCTUnwrap(otherSlot.pngData()), "\(family): slot")
+            changed = entry
+            changed.design.tripKm = 0
+            XCTAssertNotEqual(original, try XCTUnwrap(render(changed, family: family).pngData()), "\(family): goal")
+            changed = entry
+            changed.design.smallControls = false
+            changed.design.mediumControls = false
+            changed.design.largeControls = false
+            XCTAssertNotEqual(original, try XCTUnwrap(render(changed, family: family).pngData()), "\(family): controls")
+            changed = entry
+            changed.design.mediumArt = false
+            changed.design.largeArt = false
+            let noArt = try XCTUnwrap(render(changed, family: family).pngData())
+            XCTAssertEqual(original == noArt, family == .systemSmall, "\(family): art")
+        }
+    }
+
+    @MainActor
+    func testDesktopMatrix() async throws {
+        var index = 0
+        for family in [WidgetFamily.systemSmall, .systemMedium, .systemLarge] {
+            let size = family == .systemSmall ? "small" : (family == .systemMedium ? "medium" : "large")
+            let count = family == .systemSmall ? 1 : (family == .systemMedium ? 2 : 6)
+            for art in family == .systemSmall ? [false] : [false, true] {
+                for controls in [false, true] {
+                    for dark in [false, true] {
+                        for charging in [false, true] {
+                            index += 1
+                            try autoreleasepool {
+                                let id = String(format: "V%02d", index)
+                                let entry = try sample(art: art, controls: controls, dark: dark, charging: charging)
+                                let layout = entry.design.layout(for: size)
+                                XCTAssertEqual(layout.art, art, id)
+                                XCTAssertEqual(layout.controls, controls, id)
+                                XCTAssertEqual(layout.slots, count, id)
+                                XCTAssertEqual(entry.design.targetKm, 40, id)
+                                let fields = entry.statFields(for: family)
+                                XCTAssertEqual(fields, Array((charging ? plugged : daily).prefix(count)), id)
+                                let expected = charging
+                                    ? ["72.0 V", "2.0 A", "144 W", "1234.0 km", "2.1 bar", "2.3 bar"]
+                                    : ["1234.0 km", "2.1 bar", "2.3 bar", "72.0 V", "8.0 km", "3.0 km"]
+                                let readings = fields.map { field in
+                                    let reading = WidgetStatValue.resolve(field, vehicle: entry.presentation.vehicle,
+                                        date: entry.date, maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)
+                                    return reading.value + " " + reading.unit
+                                }
+                                XCTAssertEqual(readings, Array(expected.prefix(count)), id)
+                                XCTAssertEqual(entry.presentation.socLabel, charging ? "63%" : "72%", id)
+                                XCTAssertEqual(entry.presentation.rangeLabel, charging ? "39 km" : "48 km", id)
+                                XCTAssertEqual(entry.presentation.charging, charging, id)
+                                let image = try render(entry, family: family)
+                                let png = try XCTUnwrap(image.pngData())
+                                let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+                                attachment.name = id
+                                attachment.lifetime = .keepAlways
+                                add(attachment)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(index, 40)
+    }
+}

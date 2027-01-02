@@ -1,7 +1,9 @@
 package io.github.lswlc33.zeehocoui.surfaces
 
 import io.github.lswlc33.zeehocoui.data.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -92,6 +94,83 @@ class SystemSurfacesControllerTest {
         assertEquals(62.0, snapshot.getValue("vehicle").jsonObject.getValue("socPercent").jsonPrimitive.double)
         assertTrue(controller.synchronize().ok)
         assertNull(f.host.payloads.last()["forceWidgetReload"])
+    }
+
+    @Test fun splitStartupRestoresOnlyAllowedActionsOnceWhenTheOtherGarageFinishes() = runTest {
+        val f = SyntheticSurfaceRepo()
+        val other = CompletableDeferred<Unit>()
+        f.transport.handler = { request ->
+            if (request.endpointId == "vehicle_list" && request.token == syntheticB.token) other.await()
+            f.transport.reply(request)
+        }
+        val host = object : PlatformSystemSurfaces by f.host {
+            override fun allowsSeat(vin: String) = false
+        }
+        val controller = SystemSurfacesController(f.repository, host, f.appPlatform,
+            AppProtocolCredentials("synthetic_app", "synthetic_secret", "synthetic_h5", "synthetic_h5_secret"),
+            syncWidgetsByDefault = true)
+        controller.start(backgroundScope)
+        val startup = async { f.repository.loadAndRefresh() }
+        runCurrent()
+        val early = f.repository.state.value
+        assertTrue(early.vehicleListRefreshing)
+        val first = f.host.payloads.last { "snapshot" in it }
+        assertEquals(JsonArray(emptyList()), first["controlActions"])
+        f.host.action = f.command("horn")
+        assertNull(controller.consumePendingAction())
+        assertNull(controller.pendingControl.value)
+        f.host.payloads.clear()
+
+        other.complete(Unit)
+        startup.await()
+        runCurrent()
+        assertFalse(f.repository.state.value.vehicleListRefreshing)
+        assertEquals(early.responses, f.repository.state.value.responses)
+        assertEquals(early.status, f.repository.state.value.status)
+        val restored = f.host.payloads.single()
+        assertEquals(first["snapshot"], restored["snapshot"])
+        assertEquals(setOf("horn", "loud"), restored.getValue("controlActions").jsonArray.map { it.jsonPrimitive.content }.toSet())
+        assertEquals(setOf("horn", "loud"), controller.state.value.controlActions)
+        assertNull(restored["credential"])
+        f.host.action = f.command("horn", "after-verification")
+        assertNotNull(controller.consumePendingAction())
+        runCurrent()
+        assertEquals(1, f.host.payloads.size)
+        controller.stop()
+    }
+
+    @Test fun livePreviewWaitsForDurableVerificationBeforePublishingControls() = runTest {
+        val f = SyntheticSurfaceRepo()
+        val save = CompletableDeferred<Unit>()
+        val secondary = CompletableDeferred<Unit>()
+        val store = SyntheticStore(AppSnapshotCodec.encode(syntheticState(false)))
+        store.beforeWrite = { save.await() }
+        val repository = AppRepository(store, f.clock, f.transport)
+        f.transport.handler = { request ->
+            if (request.endpointId !in setOf("vehicle_list", "vehicle_home", "battery_info")) secondary.await()
+            f.transport.reply(request)
+        }
+        val controller = SystemSurfacesController(repository, f.host, f.appPlatform,
+            AppProtocolCredentials("synthetic_app", "synthetic_secret", "synthetic_h5", "synthetic_h5_secret"),
+            syncWidgetsByDefault = true)
+        controller.start(backgroundScope)
+        val startup = async { repository.loadAndRefresh() }
+        runCurrent()
+        val preview = f.host.payloads.lastOrNull { "snapshot" in it }
+        f.host.payloads.clear()
+        save.complete(Unit)
+        runCurrent()
+        val verified = f.host.payloads.toList()
+        secondary.complete(Unit)
+        startup.await()
+        assertNotNull(preview)
+        val restored = verified.single()
+        assertEquals(JsonArray(emptyList()), preview["controlActions"])
+        assertEquals(preview["snapshot"], restored["snapshot"])
+        val actions = restored.getValue("controlActions").jsonArray.map { it.jsonPrimitive.content }.toSet()
+        assertEquals(setOf("horn", "seat", "loud"), actions)
+        assertNull(restored["credential"])
+        controller.stop()
     }
 
     @Test fun emptyLiveResponsesDoNotPublishOrClaimManualSuccess() = runTest {

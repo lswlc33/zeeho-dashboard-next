@@ -221,6 +221,35 @@ public enum WidgetCredentialStore {
     }
     #endif
 
+    static func beginRefresh(owner: SystemSnapshotOwner, matching credential: WidgetCredential,
+                             coreOnly: Bool) -> WidgetFetchCache.Record? {
+        #if os(iOS)
+        return try? coordinated { () -> WidgetFetchCache.Record? in
+            guard !Task.isCancelled, readUnlocked(at: Date()) == credential,
+                  try SystemSnapshotStore.currentOwner() == owner else { return nil }
+            if coreOnly {
+                return WidgetFetchCache.read(owner: owner, grantAt: credential.updatedAt)
+                    ?? WidgetFetchCache.Record(owner: owner, grantAt: credential.updatedAt)
+            }
+            return WidgetFetchCache.begin(owner: owner, grantAt: credential.updatedAt)
+        }
+        #else
+        return nil
+        #endif
+    }
+
+    static func recordFailure(_ batch: WidgetFetchCache.Record, matching credential: WidgetCredential,
+                              error: WidgetFetchError, coreOnly: Bool) {
+        #if os(iOS)
+        _ = try? coordinated {
+            guard !Task.isCancelled, readUnlocked(at: Date()) == credential,
+                  try SystemSnapshotStore.currentOwner() == batch.owner,
+                  !coreOnly || error.stopsRequests else { return false }
+            return WidgetFetchCache.fail(batch, error: error)
+        }
+        #endif
+    }
+
     /// Lock order: credential -> snapshot store. Host releases its owner lock before clear().
     /// No await or recursive coordinated call is allowed inside this cross-process lock.
     public static func commitRefresh(_ snapshot: SystemSnapshot, matching credential: WidgetCredential,
@@ -230,14 +259,19 @@ public enum WidgetCredentialStore {
             guard readUnlocked(at: Date()) == credential,
                   let owner = try SystemSnapshotStore.currentOwner(), owner == snapshot.owner,
                   owner.ownerIdentifierString == credential.ownerID else { return false }
-            guard !Task.isCancelled, vehicle.coreOnly || WidgetFetchCache.write(snapshot) else { return false }
+            if snapshot.vehicle?.integral != nil || snapshot.vehicle?.unread != nil {
+                guard WidgetVehicleClient.allowsAccount(try SystemSnapshotStore.widgetSettings(expectedOwner: owner),
+                                                        owner: owner) else { return false }
+            }
+            guard vehicle.grantAt == credential.updatedAt else { return false }
+            guard !Task.isCancelled, vehicle.coreOnly || WidgetFetchCache.write(snapshot, vehicle: vehicle) else { return false }
             // Owner revocation can run independently of this lock; remove any late write.
             guard (try SystemSnapshotStore.currentOwner()) == owner else {
                 if !vehicle.coreOnly { _ = WidgetFetchCache.clear() }
                 return false
             }
             // 撤权不能插入缓存提交与历史追加之间。
-            WidgetHistoryStore.append(vehicle, ownerID: credential.ownerID)
+            if vehicle.seed == nil { WidgetHistoryStore.append(vehicle, ownerID: credential.ownerID) }
             return true
         }) ?? false
         #else

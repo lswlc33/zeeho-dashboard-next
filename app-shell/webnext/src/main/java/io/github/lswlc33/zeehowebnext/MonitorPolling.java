@@ -87,16 +87,18 @@ final class MonitorPolling {
         JSONObject json = Poller.packet(home, battery, NONE, ticket.vin, old.updatedAt, old.batteryAt, 0);
         android.content.SharedPreferences prefs = NativeStore.scopeSp(c, ticket.vehicleKey);
         long now = System.currentTimeMillis();
+        // A previous source’s successful request is not coverage for an empty vehicle snapshot.
+        boolean refill = manual || old.updatedAt == 0;
         JSONObject ride = null;
         JSONObject rideMonth = null;
         String month = LocalDate.now().toString().substring(0, 7);
-        if (home.ok() && (manual || now - prefs.getLong("rideFetchedAt", 0) >= Poller.RIDE_INTERVAL_MS)) {
+        if (home.ok() && (refill || now - prefs.getLong("rideFetchedAt", 0) >= Poller.RIDE_INTERVAL_MS)) {
             Poller.TimedResult r = request(guard, () -> api.rideHome(ticket.vin));
             if (r.auth()) return new MonitorQueue.Result(false, true, 1_800_000);
             ride = r.object(0);
             if (ride != null) MonitorIdentity.commitVehicle(c, ticket, () -> prefs.edit().putLong("rideFetchedAt", r.receivedAt).apply());
         }
-        if (home.ok() && (manual || now - prefs.getLong("rideMonthFetchedAt", 0) >= Poller.RIDE_INTERVAL_MS)) {
+        if (home.ok() && (refill || now - prefs.getLong("rideMonthFetchedAt", 0) >= Poller.RIDE_INTERVAL_MS)) {
             Poller.TimedResult r = request(guard, () -> api.rideMonth(ticket.vin, month));
             if (r.auth()) return new MonitorQueue.Result(false, true, 1_800_000);
             rideMonth = r.object(0);
@@ -107,7 +109,7 @@ final class MonitorPolling {
                 }
             }
         }
-        if (home.ok() && (manual || now - prefs.getLong("tireFetchedAt", 0) >= Poller.TIRE_INTERVAL_MS)) {
+        if (home.ok() && (refill || now - prefs.getLong("tireFetchedAt", 0) >= Poller.TIRE_INTERVAL_MS)) {
             Poller.TimedResult items = request(guard, () -> api.vehicleSetItems(ticket.vin));
             if (items.auth()) return new MonitorQueue.Result(false, true, 1_800_000);
             if (items.ok() && ApiClient.tireSensorType(home.result, items.result, ticket.vin) != null) {

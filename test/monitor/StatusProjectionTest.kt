@@ -82,11 +82,16 @@ object StatusProjectionTest {
                 check(resume.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "page commit was never released" }
             }
         }
-        try {
+        // Let the monitor finish its NativeStore reads before the page pauses while holding LOCK.
+        CouiRangeStore.afterRangeRead = Runnable {
             pageThread.start()
             expect(paused.await(5, java.util.concurrent.TimeUnit.SECONDS), "page reached the real local persistence boundary")
+        }
+        try {
             f.physical(ticket, 90, now + 10_000, now + 9_000)
+            expect(paused.count == 0L, "monitor commit interleaved with page persistence")
         } finally {
+            CouiRangeStore.afterRangeRead = null
             resume.countDown()
             pageThread.join(5_000)
             android.content.SharedPreferences.beforeApply = null
@@ -133,6 +138,69 @@ object StatusProjectionTest {
             "source gate rejection preserves independent viewer message and score domains")
         expect(local.soc == -1 && f.prefs(f.a, f.vin) == aBefore && f.prefs(f.b, f.vin) == bBefore,
             "account fallback never revives rejected physical fields or source writes")
+    }
+    private fun pinnedBattery(now: Long) {
+        val f = Fixture("pinned-battery")
+        val ticket = MonitorIdentity.pollingVehicles(f.c).single { it.vin == f.other }
+        fun apply(at: Long, data: JSONObject, request: Long = at): NativeStore.Status {
+            StatusFeed.apply(f.c, data.put("batteryAt", at).put("batteryRequestAt", request), ticket, AppLog.Scope())
+            return NativeStore.statusFor(f.c, ticket)
+        }
+        apply(now, JSONObject().put("soc", 80).put("remaining", 38).put("rangeMile", 40000)
+            .put("batteryTemp", 27).put("soh", 92).put("chargeCount", 24).put("chargeDays", 3)
+            .put("voltage", 73).put("voltageText", "73").put("current", 2).put("power", 146))
+        val changed = apply(now + 1000, JSONObject().put("soc", 56).put("rangeMile", 21000))
+        expect(changed.rangeMile == 21000 && changed.remaining.isNaN(),
+            "new pinned meter is not hidden behind a previous derived range when derivation is absent")
+        expect(changed.batteryTemp == 27.0 && changed.chargeCount == 24 && changed.chargeDays == 3,
+            "omitted fields do not clear prior measurements")
+        val late = apply(now + 2000, JSONObject().put("vehicleAt", now + 2000).put("lock", 1)
+            .put("remaining", 99).put("rangeMile", JSONObject.NULL).put("batteryTemp", JSONObject.NULL)
+            .put("chargeDays", 12), now)
+        expect(late.lock == 1 && late.batteryTemp == 27.0 && late.rangeMile == 21000
+            && late.remaining.isNaN() && late.chargeDays == 3, "new home cannot admit late battery or derived fields")
+        val clear = JSONObject().put("soc", 54)
+        for (key in listOf("batteryTemp", "soh", "chargeCount", "rangeMile", "remaining", "chargeDays",
+            "voltage", "voltageText", "current", "power")) clear.put(key, JSONObject.NULL)
+        val missing = apply(now + 3000, clear)
+        expect(missing.soc == 54 && missing.batteryTemp.isNaN() && missing.soh.isNaN()
+            && missing.chargeCount == -1 && missing.rangeMile == -1 && missing.remaining.isNaN()
+            && missing.chargeDays == -1, "accepted battery nulls clear old values through persistence")
+        expect(missing.voltage.isNaN() && missing.voltageText.isEmpty() && missing.current.isNaN()
+            && missing.power == -1, "unknown electrical readings cannot fall back to stale voltage text")
+        val zero = apply(now + 4000, JSONObject().put("rangeMile", 0).put("chargeCount", 0).put("remaining", 0))
+        expect(zero.rangeMile == 0 && zero.chargeCount == 0 && zero.remaining == 0.0, "zero remains measured")
+        expect(NativeStore.statusFor(f.c, f.selected()).soc == -1, "pinned update does not touch active car")
+    }
+    private fun restartProjection(now: Long) {
+        val f = Fixture("widget-restart")
+        f.members = mapOf(f.a.id to listOf(f.vin), f.b.id to listOf(f.other))
+        f.publish(f.a)
+        f.route(f.a)
+        fun restart() {
+            // Recreate process-local identity state, not the application’s persisted preferences.
+            MonitorIdentity::class.java.getDeclaredField("states").also { field ->
+                field.isAccessible = true
+                (field.get(null) as MutableMap<*, *>).clear()
+            }
+            f.publish(f.a)
+        }
+        val before = f.selected()
+        f.physical(before, 63, now)
+        restart()
+        expect(!MonitorIdentity.currentVehicle(f.c, before), "cold start never revives the old ticket")
+        expect(NativeStore.statusFor(f.c, f.vin)?.soc == 63, "first offline widget redraw restores the same source")
+        f.physical(before, 4, now + 1_000)
+        expect(NativeStore.statusFor(f.c, f.selected()).soc == 63, "stale callback cannot overwrite restored data")
+        restart()
+        expect(NativeStore.statusFor(f.c, f.selected()).batteryAt == now, "re-reading a restored sample preserves its clock")
+        f.members = f.members + (f.a.id to emptyList())
+        f.publish(f.a)
+        f.members = f.members + (f.a.id to listOf(f.vin))
+        f.publish(f.a)
+        expect(NativeStore.statusFor(f.c, f.selected()).soc == -1, "removing and re-adding the VIN breaks continuity")
+        restart()
+        expect(NativeStore.statusFor(f.c, f.selected()).soc == -1, "a later restart cannot restore pre-removal data")
     }
     @JvmStatic fun main(args: Array<String>) {
         val f = Fixture("current")
@@ -221,6 +289,8 @@ object StatusProjectionTest {
         concurrentPageMonitor(now, false)
         concurrentPageMonitor(now, true)
         accountSurvivesRejectedSource(now)
+        pinnedBattery(now)
+        restartProjection(now)
         println("production NativeStore + StatusFeed + MonitorIdentity: " + checks + " assertions passed")
     }
 }

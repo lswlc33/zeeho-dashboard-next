@@ -20,7 +20,12 @@ final class WidgetTheme {
     enum Mode { DARK, LIGHT }
 
     /** 布局档位。 */
-    enum Size { S1, S2, W4x2, W4x4 }
+    enum Size {
+        S1("1x1"), S2("2x2"), W4x2("4x2"), W4x4("4x4");
+
+        final String key;
+        Size(String key) { this.key = key; }
+    }
 
     private WidgetTheme() {
     }
@@ -28,13 +33,8 @@ final class WidgetTheme {
     /** 桥只接受真实四档；不可把任意网页输入变成自定义布局或任意像素画布。 */
     static Size previewSize(String size) {
         if (size == null) return null;
-        switch (size) {
-            case "1x1": return Size.S1;
-            case "2x2": return Size.S2;
-            case "4x2": return Size.W4x2;
-            case "4x4": return Size.W4x4;
-            default: return null;
-        }
+        for (Size candidate : Size.values()) if (candidate.key.equals(size)) return candidate;
+        return null;
     }
 
     /**
@@ -232,11 +232,11 @@ final class WidgetTheme {
      *  ② **不能把内容挤出去**：1x1 画布只有 68dp，内容（26sp 百分比 + 进度条 + 电压）
      *     约 51dp，所以它的上限就是 8dp；再大就要压字号了。
      *
-     * 于是：1x1=8（安全区下限兼上限）、4x2=12、2x2 与 4x4=14。
+     * 于是：1x1=8（安全区下限兼上限）、2x2=10（增加单格统计）、4x2=12、4x4=14。
      * 大档位多给一点，是因为它们的圆角在视觉上占的比例更小，留白可以更从容。
      */
     /**
-     * 4×4 内容需要的最小高度（dp）：头部两行 40 + hero 88 + stats 74 + 车控 50 + 边距 6。
+     * 4×4 标定高度（dp）：内边距 28 + 头部 38 + 主视觉 90 + 统计 68 + 车控 50 + 弹性间隙 6。
      * 低于这个值就必须进**紧凑模式**，否则内部会重叠
      * （实测：vivo 272×272、280×260 这类偏扁宿主会让电压被进度条压住）。
      */
@@ -273,6 +273,7 @@ final class WidgetTheme {
     static int padFor(Size size) {
         switch (size) {
             case S1: return 8;
+            case S2: return 10;
             case W4x2: return 12;
             default: return 14;
         }
@@ -287,24 +288,13 @@ final class WidgetTheme {
         padding(rv, size, R.id.w_root, padFor(size), 0, 1f, density, true);
         // 头部：4×4 是 18dp（标题独占一行，胶囊另起一行）；其余档位 14/18。
         height(rv, size, R.id.w_header, size == Size.S2 ? 14 : 18, 1f);
-        // 车控按钮行：官方 WL-4.2 要求 48×48dp 触控。4×2 原来 32dp 不达标，提到 48。
-        // **2×2 的 w_controls 装的是状态胶囊（不可点）**，不是车控按钮，不适用该条；
-        // 它按 24dp 保持紧凑——2×2 画布只有 140dp 见方，撑到 44 会把 34sp 的百分比挤没。
-        // 4×2 的车控行 38dp：官方 WL-4.2 建议 48dp，但 4×2 画布只有 220dp 高，
-        // 48dp 会明显吃掉 hero（用户 2026-10-29 反馈"底部四个按钮太高"）。38dp 仍远高于
-        // 旧值 32dp 与 2×2 的 24dp 胶囊，指按得准。
-        height(rv, size, R.id.w_controls, size == Size.S2 ? 24 : size == Size.W4x2 ? 38 : 48, 1f);
-        height(rv, size, R.id.w_charge_row, size == Size.S2 ? 16 : 0, 1f);
+        // 2×2 仅有只读状态胶囊；宽卡保留原车控触控高度。
+        height(rv, size, R.id.w_controls, size == Size.S2 ? 20 : size == Size.W4x2 ? 38 : 48, 1f);
+        if (size == Size.S2) height(rv, size, R.id.w_charge_row, 16, 1f);
         // 4×4 重做后（2026-10-29 第二次）：头部拆两行（标题 / 胶囊·在线），
-        // w_status_row 只存在于 4×4、18dp；hero 弹性、controls 48 定高。
+        // w_status_row 只存在于 4×4、18dp；hero 88dp、controls 48dp 定高。
         height(rv, size, R.id.w_status_row, 18, 1f);
-        // ⚠️ **w_stats 不再写死高度**（2026-11-15 用户反馈「底部 3×2 下排文字下半截被切掉」）。
-        // 单列两行的自然高度取决于字体行高：Roboto(lh≈1.2) 68dp、中文字体(lh≈1.45) 76.5dp。
-        // 原来固定 72dp + minHeight 72 → 中文字体下超 4.5dp，纵向 LinearLayout 直接裁掉
-        // **第三行所在的最后一条**（左下/下中/右下）的下半截。
-        // 这里改成 wrap_content（XML 里 layout_height=wrap_content + minHeight=72dp 保住设计下限），
-        // 让内容自己撑开；多出来的几 dp 由上面的 hero 弹性块让出，卡片总高不变。
-        // **只对完整版生效**：紧凑版（tight）另行处理，见 fitCard 与 BaseWidget.draw。
+        // 两行分别按内容测量，紧凑宿主由 BaseWidget 收起第二行和对应间距。
         if (size == Size.W4x4) {
             rv.setViewLayoutHeight(R.id.w_stats, -2, TypedValue.COMPLEX_UNIT_PX);  // -2 = WRAP_CONTENT
         }
@@ -339,19 +329,18 @@ final class WidgetTheme {
         margin(rv, size, R.id.w_voltage, RemoteViews.MARGIN_TOP, size == Size.S1 ? 3 : 0, 1f);
         margin(rv, size, R.id.w_voltage, RemoteViews.MARGIN_START, size == Size.W4x2 ? 6 : 0, 1f);
         margin(rv, size, R.id.w_progress, RemoteViews.MARGIN_TOP, size == Size.W4x4 ? 4 : size == Size.W4x2 ? 2 : 3, 1f);
-        // 4×4 重做后用 2dp；hero 是弹性块，这里只管间距。
+        // 4×4 主视觉上方保留 2dp。
         margin(rv, size, R.id.w_hero, RemoteViews.MARGIN_TOP, size == Size.W4x4 ? 2 : 0, 1f);
         margin(rv, size, R.id.w_car_box, RemoteViews.MARGIN_START, size == Size.W4x2 ? 6 : 8, 1f);
         margin(rv, size, R.id.w_charge, RemoteViews.MARGIN_TOP, size == Size.W4x4 ? 2 : 0, 1f);
         margin(rv, size, R.id.w_seat, RemoteViews.MARGIN_START, size == Size.W4x2 ? 4 : 4, 1f);
-        margin(rv, size, R.id.w_mid, RemoteViews.MARGIN_START, 4, 1f);
-        margin(rv, size, R.id.w_mid_tire_label, RemoteViews.MARGIN_TOP, 4, 1f);
+        margin(rv, size, R.id.w_mid, RemoteViews.MARGIN_START, size == Size.S2 ? 0 : 4, 1f);
         margin(rv, size, R.id.w_stats, RemoteViews.MARGIN_TOP, size == Size.W4x4 ? 2 : 6, 1f);
         // 4×4 车控行上边距 2dp（2026-11-15 修正）：这里原来是 **6dp**，而布局 XML 的账
-        // 按 2dp 算（`280 = 14×2 + (18+2) + (18+2) + (86+2) + (74+2) + 48`），
+        // 按 2dp 算，
         // 于是 280dp 宿主上总需求 256dp 而可用只有 252dp —— 整张卡自底向上溢出 4dp，
         // 被裁的正是最底部的统计行。2dp 与 XML 注释、与 stats 的上边距一致。
-        margin(rv, size, R.id.w_controls, RemoteViews.MARGIN_TOP, size == Size.W4x4 ? 2 : size == Size.S2 ? 4 : 4, 1f);
+        margin(rv, size, R.id.w_controls, RemoteViews.MARGIN_TOP, size == Size.W4x4 || size == Size.S2 ? 2 : 4, 1f);
         for (int button : new int[]{R.id.w_btn_lock, R.id.w_btn_horn, R.id.w_btn_seat}) {
             margin(rv, size, button, RemoteViews.MARGIN_START, 4, 1f);
         }
@@ -508,7 +497,7 @@ final class WidgetTheme {
                                          boolean dark, String vin, NativeStore.Status status,
                                          android.graphics.Bitmap car, NativeStore.Session session,
                                          float width, float height, boolean fillHost) {
-        // 4×4 扁平宿主（< 258dp）走紧凑版：收起电压行与统计第二行，
+        // 4×4 扁平宿主走紧凑版：收起统计第二行，
         // 否则内部会重叠（官方 WL-4：按尺寸换布局，而不是把内容等比压小）。
         boolean tight = size == Size.W4x4 && height > 0 && height < W4X4_MIN_HEIGHT;
         RemoteViews rv = BaseWidget.draw(c, config, dark, id, vin, status, size, car, tight);

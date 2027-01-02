@@ -4,7 +4,7 @@ import {tmpdir,homedir} from 'node:os';import path from 'node:path';import {spaw
 import json from './CouiMigrationJsonStubs.mjs';
 const root=process.cwd(),src=path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 const harness=readFileSync(path.join(root,'test/run-coui-runtime-regressions.mjs'),'utf8');
-const text=harness.slice(harness.indexOf('const stubs = {')+14,harness.lastIndexOf('};\n\ntry {')+1);
+const text=harness.slice(harness.indexOf('const stubs = {')+14,harness.indexOf('\n};',harness.indexOf('const stubs = {'))+2);
 const android=Function('return ('+text+')')();
 const cache=path.join(process.env.GRADLE_USER_HOME||path.join(homedir(),'.gradle'),'caches/modules-2/files-2.1/com.google.code.gson/gson');
 function jars(d){return readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?jars(path.join(d,e.name)):e.name.endsWith('.jar')?[path.join(d,e.name)]:[]);}

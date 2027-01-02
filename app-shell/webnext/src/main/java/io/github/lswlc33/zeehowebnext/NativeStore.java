@@ -356,6 +356,7 @@ final class NativeStore {
     private static final String K_W_TIME_MODE = "widget_time_mode";
     /** 点击小组件：0 打开面板、1 只刷新。 */
     private static final String K_W_TAP = "widget_tap";
+    private static final String K_W_STUDIO = "widget_studio_";
     private static final String K_MSG_ON = "messages_on";
     private static final String K_CHARGE_ON = "charging_on";
 
@@ -733,8 +734,8 @@ final class NativeStore {
         MonitorIdentity.commitVehicle(c, ticket, () -> {
             SharedPreferences prefs = scopeSp(c, ticket.vehicleKey);
             if (monitorStatusMatches(prefs, MonitorIdentity.session(ticket))
-                && ticket.selectionVersion.equals(prefs.getString("monitor_selection", ""))
-                && ticket.membershipVersion.equals(prefs.getString("monitor_membership", ""))) accepted[0] = readStatus(prefs);
+                && ticket.sampleSelection.equals(prefs.getString("monitor_selection", ""))
+                && ticket.sampleMembership.equals(prefs.getString("monitor_membership", ""))) accepted[0] = readStatus(prefs);
         });
         return accepted[0];
     }
@@ -748,7 +749,7 @@ final class NativeStore {
     }
     static void saveStatusFor(Context c, MonitorIdentity.VehicleTicket ticket, Status status) {
         MonitorIdentity.commitVehicle(c, ticket, () -> writeMonitorIdentity(writeStatus(scopeSp(c, ticket.vehicleKey).edit(), status), MonitorIdentity.session(ticket))
-            .putString("monitor_selection", ticket.selectionVersion).putString("monitor_membership", ticket.membershipVersion).apply());
+            .putString("monitor_selection", ticket.sampleSelection).putString("monitor_membership", ticket.sampleMembership).apply());
     }
     static void saveStatusFor(Context c, MonitorIdentity.AccountTicket ticket, Status status) {
         MonitorIdentity.commitIfAuthorized(c, ticket, () -> writeMonitorIdentity(writeStatus(scopeSp(c, ticket.accountKey).edit(), status), MonitorIdentity.session(ticket)).apply());
@@ -1800,6 +1801,9 @@ final class NativeStore {
             case "showTime": return K_W_TIME;
             case "timeMode": return K_W_TIME_MODE;
             case "tap": return K_W_TAP;
+            case "mediumArt": case "largeArt": case "mediumControls": case "largeControls":
+            case "statsHidden": case "accent": case "tripKm": case "reserveKm":
+                return K_W_STUDIO + field;
             default: return "";
         }
     }
@@ -1807,6 +1811,13 @@ final class NativeStore {
     private static Object widgetValue(SharedPreferences p, String field, int id, Object def) {
         String key = widgetKey(field);
         if (key.isEmpty()) return def;
+        // 工作室新键从第一版起即为固定类型，避免预览反复复制整份车况偏好。
+        if (key.startsWith(K_W_STUDIO)) {
+            if (id > 0 && p.contains(key + "_" + id)) key += "_" + id;
+            if (def instanceof Boolean) return p.getBoolean(key, (Boolean) def);
+            if (def instanceof Integer) return p.getInt(key, (Integer) def);
+            return p.getString(key, (String) def);
+        }
         java.util.Map<String, ?> all = p.getAll();
         if (id > 0) {
             String instance = key + "_" + id;
@@ -1855,13 +1866,25 @@ final class NativeStore {
             SharedPreferences p = sp(c);
             Object before;
             Object next;
-            if ("vin".equals(field)) { before = wGet(p, field, id, ""); next = safe(value); }
-            else if ("showName".equals(field) || "showTime".equals(field)) {
-                before = wGetBool(p, field, id, true);
-                next = "1".equals(value) || "true".equalsIgnoreCase(value);
-            } else {
-                int fallback = "dark".equals(field) ? -1 : 0;
-                before = wGetInt(p, field, id, fallback); next = parseInt(value, fallback);
+            switch (field) {
+                case "vin":
+                    before = wGet(p, field, id, ""); next = safe(value);
+                    break;
+                case "accent":
+                    before = wGet(p, field, id, "auto");
+                    next = value;
+                    break;
+                case "mediumArt": case "largeArt": case "mediumControls": case "largeControls":
+                    before = widgetToggle(c, id, field);
+                    next = "1".equals(value);
+                    break;
+                case "showName": case "showTime": case "statsHidden":
+                    before = wGetBool(p, field, id, !"statsHidden".equals(field));
+                    next = "1".equals(value) || "true".equalsIgnoreCase(value);
+                    break;
+                default:
+                    int fallback = "dark".equals(field) ? -1 : "reserveKm".equals(field) ? 10 : 0;
+                    before = wGetInt(p, field, id, fallback); next = parseInt(value, fallback);
             }
             AppLog.Scope scope = journalScope(c, snapshot(c), "native-store");
             SharedPreferences.Editor e = p.edit();
@@ -1915,7 +1938,32 @@ final class NativeStore {
     static int widgetTimeMode(Context c, int id) { return wGetInt(sp(c), "timeMode", id, 0); }
     static void setWidgetTimeMode(Context c, int v) { setWidgetFor(c, 0, "timeMode", String.valueOf(v)); }
 
-    /** 只清配置覆盖；id=0 清全局六字段，实例删除时也复用，绝不删除系统绑定。 */
+    /** 升级只读旧配置：实例覆盖优先于全局；同一层上独立开关优先于旧样式。 */
+    static boolean widgetToggle(Context c, int id, String field) {
+        SharedPreferences p = sp(c);
+        String key = K_W_STUDIO + field;
+        String suffix = "_" + id;
+        if (id > 0 && p.contains(key + suffix)) return p.getBoolean(key + suffix, true);
+
+        boolean large = field.startsWith("large");
+        boolean art = field.endsWith("Art");
+        String styleKey = K_W_STUDIO + (large ? "largeStyle" : "mediumStyle");
+        String artKey = K_W_STUDIO + "showArt";
+        boolean localStyle = id > 0 && p.contains(styleKey + suffix);
+        boolean localArt = art && id > 0 && p.contains(artKey + suffix);
+        if (!localStyle && !localArt && p.contains(key)) return p.getBoolean(key, true);
+
+        String style = p.getString(localStyle ? styleKey + suffix : styleKey, "garage");
+        if (!art) return "garage".equals(style) || "controls".equals(style);
+        return p.getBoolean(localArt ? artKey + suffix : artKey, true)
+            && ("garage".equals(style) || (large && "line".equals(style)));
+    }
+    static boolean widgetStatsHidden(Context c, int id) { return wGetBool(sp(c), "statsHidden", id, false); }
+    static String widgetAccent(Context c, int id) { return wGet(sp(c), "accent", id, "auto"); }
+    static int widgetTripKm(Context c, int id) { return wGetInt(sp(c), "tripKm", id, 0); }
+    static int widgetReserveKm(Context c, int id) { return wGetInt(sp(c), "reserveKm", id, 10); }
+
+    /** 只清配置覆盖；id=0 清全局，实例删除时也复用，绝不删除系统绑定。 */
     static void clearWidgetConfig(Context c, int id) {
         if (id < 0) return;
         synchronized (LOCK) {
@@ -1924,17 +1972,22 @@ final class NativeStore {
             AppLog.Scope scope = journalScope(c, snapshot(c), "native-store");
             boolean changed = false;
             String suffix = id > 0 ? "_" + id : "";
-            for (String f : new String[] { "vin", "dark", "showName", "showTime", "timeMode", "tap" }) {
+            for (String f : new String[] { "vin", "dark", "showName", "showTime", "timeMode", "tap",
+                    "mediumArt", "largeArt", "mediumControls", "largeControls",
+                    "statsHidden", "accent", "tripKm", "reserveKm" }) {
                 // 标准键和旧 camelCase 键必须一起移除，否则回读会重新捡起旧覆盖。
                 changed |= p.contains(widgetKey(f) + suffix) || p.contains("widget_" + f + suffix);
                 e.remove(widgetKey(f) + suffix).remove("widget_" + f + suffix);
             }
-            // 指标顺序也是"这个实例的配置"，恢复默认时要一起清——两个尺寸的键都要清，
-            // 否则用户改了 4×2 再点恢复默认，回到编辑页仍是自定义的那两格。
-            changed |= p.contains(K_W_STATS + suffix) || p.contains(K_W_STATS_4X2 + suffix)
-                || p.contains(K_W_STATS_CHARGING + suffix) || p.contains(K_W_STATS_4X2_CHARGING + suffix);
-            e.remove(K_W_STATS + suffix).remove(K_W_STATS_4X2 + suffix)
-                .remove(K_W_STATS_CHARGING + suffix).remove(K_W_STATS_4X2_CHARGING + suffix);
+            for (String field : new String[] { "smallStyle", "mediumStyle", "largeStyle", "showArt" }) {
+                changed |= p.contains(K_W_STUDIO + field + suffix) || p.contains("widget_" + field + suffix);
+                e.remove(K_W_STUDIO + field + suffix).remove("widget_" + field + suffix);
+            }
+            for (String key : new String[] { K_W_STATS, K_W_STATS_4X2, K_W_STATS_2X2,
+                    K_W_STATS_CHARGING, K_W_STATS_4X2_CHARGING, K_W_STATS_2X2_CHARGING }) {
+                changed |= p.contains(key + suffix);
+                e.remove(key + suffix);
+            }
             MonitorIdentity.widgetConfigChanged(c, e::apply);
             if (changed) accepted(scope, "小组件恢复默认", "widgetId=" + id + "；仅移除本地配置覆盖");
         }
@@ -1976,30 +2029,34 @@ final class NativeStore {
         return out;
     }
 
-    /**
-     * 4×4 统计格的指标顺序（逗号分隔的 WidgetStats id）。
-     *
-     * 单独存一个键而不是塞进 widgetValue 那套字段：它是"列表"不是标量，
-     * 复用 wGet 的 String 通道会把逗号当普通字符、还会和老键的解析规则打架。
-     * 没配置过就回默认顺序（= 0.9x 时代那六个硬编码格）。
-     */
+    /** 各尺寸独立存储逗号分隔的指标 id；保留原有 4×4 和 4×2 的键名。 */
     private static final String K_W_STATS = "widget_stats_v1";
 
     /** 4×2 的两格单独存：4×4 存的是六格，混用同一个键会互相覆盖（长度都不同）。 */
     private static final String K_W_STATS_4X2 = "widget_stats_4x2_v1";
-    /** 充电状态下的 4×4 / 4×2 独立指标顺序。 */
+    private static final String K_W_STATS_2X2 = "widget_stats_2x2_v1";
+    /** 充电状态的独立指标顺序。 */
+    private static final String K_W_STATS_2X2_CHARGING = "widget_stats_2x2_charging_v1";
     private static final String K_W_STATS_CHARGING = "widget_stats_charging_v1";
     private static final String K_W_STATS_4X2_CHARGING = "widget_stats_4x2_charging_v1";
 
     private static String statsKey(String size, int id, boolean charging) {
-        String base = "4x2".equals(size)
-            ? (charging ? K_W_STATS_4X2_CHARGING : K_W_STATS_4X2)
-            : (charging ? K_W_STATS_CHARGING : K_W_STATS);
+        String base = switch (size) {
+            case "2x2" -> charging ? K_W_STATS_2X2_CHARGING : K_W_STATS_2X2;
+            case "4x2" -> charging ? K_W_STATS_4X2_CHARGING : K_W_STATS_4X2;
+            case "4x4" -> charging ? K_W_STATS_CHARGING : K_W_STATS;
+            default -> throw new IllegalArgumentException(size);
+        };
         return id > 0 ? base + "_" + id : base;
     }
 
     static int statSlots(String size) {
-        return "4x2".equals(size) ? WidgetStats.SLOTS_4X2 : ("4x4".equals(size) ? WidgetStats.SLOTS : 0);
+        return switch (size) {
+            case "2x2" -> WidgetStats.SLOTS_2X2;
+            case "4x2" -> WidgetStats.SLOTS_4X2;
+            case "4x4" -> WidgetStats.SLOTS;
+            default -> 0;
+        };
     }
 
     /** 4×4 六格（历史签名，等价于 widgetStats(c, id, "4x4", false)）。 */
@@ -2014,18 +2071,17 @@ final class NativeStore {
     /**
      * 某个尺寸与状态（日常 / 充电）的指标顺序。
      *
-     * 4×2 和 4×4、日常和充电各自独立存储；实例未单独配置时继承全局默认。
+     * 不按车图、车控或隐藏状态删减容量，恢复显示时应保留原有配置。
      */
     static java.util.List<String> widgetStats(Context c, int id, String size, boolean charging) {
-        java.util.Map<String, ?> all = sp(c).getAll();
         int slots = statSlots(size);
         java.util.List<String> out = new java.util.ArrayList<>();
         if (slots <= 0) return out;
-        Object raw = null;
-        if (id > 0) raw = all.get(statsKey(size, id, charging));
-        if (raw == null) raw = all.get(statsKey(size, 0, charging));
-        if (raw instanceof String) {
-            for (String part : ((String) raw).split(",")) {
+        SharedPreferences p = sp(c);
+        String raw = id > 0 ? p.getString(statsKey(size, id, charging), null) : null;
+        if (raw == null) raw = p.getString(statsKey(size, 0, charging), null);
+        if (raw != null) {
+            for (String part : raw.split(",")) {
                 String id2 = part.trim();
                 if (!id2.isEmpty()) out.add(id2);
             }

@@ -5,7 +5,7 @@ class AppLog {static class Scope {String accountId="synthetic",sessionId="test";
 class NativeStore {
  static final Object LOCK=new Object();
  static class Status implements Cloneable {
-  int lock=0,totalMile=-1,chargedMin=-1,noRead=-1,charge,soc=-1,integral=-1; boolean chargeKnown;
+  int lock=0,totalMile=-1,chargedMin=-1,noRead=-1,charge,soc=-1,integral=-1,fans=-1,follows=-1,posts=-1; boolean chargeKnown;
   long updatedAt,vehicleRequestAt,batteryAt,batteryRequestAt,msgAt,msgRequestAt;
   String vin="",vehicleName="",msgTitle="",msgId="",msgTime="";
   Status copy(){try{return (Status)clone();}catch(CloneNotSupportedException e){throw new AssertionError(e);}}
@@ -45,6 +45,9 @@ class NativeStore {
  static AppLog.Scope ownerScope(Context c,Session s,String source){return new AppLog.Scope();}
  static String journalVehicle(String v){return "synthetic vehicle";}
  static void journal(AppLog.Scope s,String type,String title,String phase,String level,String detail){}
+}
+class CouiRangeStore {
+ static void attachDerivedRangeMetrics(Context c,NativeStore.Session s,JSONObject packet,NativeStore.Status old){}
 }
 class CouiAccountRetention {
  static String vehicleKey(Context c,String v){return v.equals(NativeStore.selected.vin)?NativeStore.selected.vehicleAccountId+"-"+v:v;}

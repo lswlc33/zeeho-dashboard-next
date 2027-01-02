@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehowebnext
 
 import android.content.Context
 import android.content.SharedPreferences
+import io.github.lswlc33.zeehowebnext.WidgetTheme.Size
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -50,9 +51,105 @@ object WidgetAuthorityTest {
             "cold" -> coldStart()
             "delete" -> deletion()
             "aba" -> reconfiguration()
-            else -> { deletion(); reconfiguration(); resetAndFallback(); coldStart(); manual(); concurrentPublication() }
+            "studio" -> studioSettings()
+            else -> { studioSettings(); deletion(); reconfiguration(); resetAndFallback(); coldStart(); manual(); concurrentPublication() }
         }
         println("PASS widget authority: real onDeleted/setWidgetFor/clearWidgetConfig, immediate stale rejection, ABA, cold start, manual source, serialized publication")
+    }
+    private fun studioSettings() {
+        val f = Fixture("studio")
+        f.bind(); f.start()
+        val c = f.c
+        val ticket = f.selected()
+        val prefs = c.getSharedPreferences("webnext_native", 0)
+        prefs.edit().putString("widget_showName_1", "0")
+            .putString("widget_stats_4x2_v1_1", "range,chargeCount")
+            .putString("widget_stats_charging_v1", "power,fullMin,current,charged,batteryTemp,fullAt").apply()
+        val old = prefs.all
+        fun stats(id: Int, size: String, charging: Boolean = false) = NativeStore.widgetStats(c, id, size, charging)
+        fun config(size: Size) = BaseWidget.configFor(c, 1, size)
+        fun layout(size: Size) = config(size).layout(size)
+        check(stats(1, "1x1").isEmpty())
+        check(layout(Size.S1).slots == 0 && layout(Size.S2).slots == 1)
+        check(listOf(Size.S1, Size.S2).none { layout(it).art || layout(it).controls })
+        check(listOf(Size.W4x2, Size.W4x4).all { layout(it).art && layout(it).controls })
+        check(stats(1, "2x2") == listOf("total") && stats(1, "2x2", true) == listOf("fullMin"))
+        check(stats(1, "4x2") == listOf("remaining", "chargeCount"))
+        check(stats(1, "4x4", true) == listOf("power", "fullMin", "current", "charged", "batteryTemp", "fullAt"))
+        check(prefs.all == old) { "reading a legacy range must not rewrite it" }
+        for (field in WidgetStats.ALL.filterNot { it.retired }) {
+            check(WidgetStats.resolve(listOf(field.id), 1).single() == field) { field.id }
+        }
+        for (style in listOf("garage", "digital", "controls", "line")) {
+            prefs.edit().putString("widget_studio_mediumStyle", style)
+                .putString("widget_studio_largeStyle", style).apply()
+            val legacy = prefs.all
+            check(layout(Size.W4x2).art == (style == "garage"))
+            check(layout(Size.W4x4).art == (style == "garage" || style == "line"))
+            for (size in listOf(Size.W4x2, Size.W4x4)) {
+                check(layout(size).controls == (style == "garage" || style == "controls"))
+            }
+            check(prefs.all == legacy)
+        }
+        prefs.edit().putBoolean("widget_studio_showArt", false)
+            .putString("widget_studio_smallStyle_1", "controls")
+            .putString("widget_studio_mediumStyle_1", "garage").apply()
+        check(!layout(Size.W4x4).art && !layout(Size.W4x2).art && layout(Size.W4x2).controls)
+        check(!layout(Size.S2).controls)
+        val global = mapOf("mediumArt" to "1", "largeArt" to "1", "mediumControls" to "0", "largeControls" to "1",
+            "accent" to "mint", "tripKm" to "200", "reserveKm" to "100")
+        global.forEach { (field, value) -> NativeStore.setWidgetFor(c, 0, field, value) }
+        check(!layout(Size.W4x2).art && layout(Size.W4x2).controls) // legacy instance wins over global
+        check(layout(Size.W4x4).art && layout(Size.W4x4).controls)
+        prefs.edit().putBoolean("widget_studio_showArt_1", false).apply()
+        check(!layout(Size.W4x4).art && layout(Size.W4x4).controls)
+        val legacy = prefs.all
+        NativeStore.setWidgetFor(c, 1, "showArt", "1")
+        NativeStore.setWidgetFor(c, 1, "mediumStyle", "digital")
+        check(legacy == prefs.all) { "legacy settings must remain read-only" }
+        for ((family, size) in listOf("medium" to Size.W4x2, "large" to Size.W4x4)) {
+            val other = if (size == Size.W4x2) Size.W4x4 else Size.W4x2
+            val untouched = config(other)
+            for (art in listOf("1", "0")) for (controls in listOf("1", "0")) {
+                val before = config(size)
+                NativeStore.setWidgetFor(c, 1, family + "Art", art)
+                NativeStore.setWidgetFor(c, 1, family + "Controls", controls)
+                val after = config(size)
+                check(before.sameSettings(after) == (before.layout(size) == after.layout(size)))
+                check(untouched.sameSettings(config(other)))
+                val result = after.withNameAndTime("Preview", 0).layout(size)
+                check(result.art == (art == "1") && result.controls == (controls == "1"))
+                check(result.slots == if (size == Size.W4x2) 2 else 6)
+            }
+        }
+        NativeStore.setWidgetFor(c, 0, "statsHidden", "1")
+        check(layout(Size.W4x2).slots == 0 && layout(Size.W4x4).slots == 0)
+        check(NativeStore.widgetAccent(c, 1) == "mint" && NativeStore.widgetStatsHidden(c, 1))
+        check(NativeStore.widgetTripKm(c, 1) == 200 && NativeStore.widgetReserveKm(c, 1) == 100)
+        check(NativeStore.setWidgetStats(c, 0, "2x2", false, listOf("remaining")))
+        check(NativeStore.setWidgetStats(c, 0, "2x2", true, listOf("current")))
+        check(NativeStore.setWidgetStats(c, 1, "2x2", true, listOf("power")))
+        check(!NativeStore.setWidgetStats(c, 1, "2x2", true, listOf("soh")))
+        check(!NativeStore.setWidgetStats(c, 1, "2x2", true, listOf("today", "total")))
+        check(!NativeStore.setWidgetStats(c, 2, "2x2", false, listOf("today")))
+        check(stats(1, "2x2") == listOf("remaining") && stats(1, "2x2", true) == listOf("power"))
+        check(!NativeStore.widgetShowName(c, 1) && old.all { prefs.all[it.key] == it.value })
+        check(MonitorIdentity.currentVehicle(c, ticket))
+        NativeStore.clearWidgetConfig(c, 1)
+        check(stats(1, "2x2", true) == listOf("current"))
+        check(layout(Size.W4x2).art && !layout(Size.W4x2).controls)
+        check(layout(Size.W4x4).art && layout(Size.W4x4).controls)
+        check(prefs.all.keys.none { it.startsWith("widget_studio_") && it.endsWith("_1") })
+        check(NativeStore.widgetShowName(c, 1))
+        NativeStore.setWidgetFor(c, 1, "accent", "blue")
+        NativeStore.clearWidgetConfig(c, 0)
+        check(NativeStore.widgetAccent(c, 1) == "blue" && NativeStore.widgetAccent(c, 0) == "auto")
+        check(!NativeStore.widgetStatsHidden(c, 1))
+        check(listOf(Size.W4x2, Size.W4x4).all { layout(it).art && layout(it).controls })
+        check(prefs.all.keys.none { it.startsWith("widget_studio_") && !it.endsWith("_1") })
+        check(NativeStore.widgetTripKm(c, 1) == 0 && NativeStore.widgetReserveKm(c, 1) == 10)
+        check(stats(1, "2x2") == listOf("total") && stats(1, "2x2", true) == listOf("fullMin"))
+        println("PASS widget studio: independent toggles, scalar + slot inheritance, legacy retention, projection and reset")
     }
     private fun deletion() {
         val f = Fixture("delete")

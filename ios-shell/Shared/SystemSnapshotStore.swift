@@ -174,8 +174,8 @@ public enum SystemSnapshotStore {
         }
     }
 
-    public static func widgetSettings(expectedOwner: SystemSnapshotOwner) throws -> SystemWidgetSettings {
-        try coordinated(create: false) { root in
+    public static func widgetSettings(expectedOwner: SystemSnapshotOwner, waitForLock: Bool = true) throws -> SystemWidgetSettings {
+        try coordinated(create: false, waitForLock: waitForLock) { root in
             guard let active = try owner(at: root), active == expectedOwner else {
                 throw SystemSnapshotError("snapshot_owner_mismatch")
             }
@@ -231,8 +231,26 @@ public enum SystemSnapshotStore {
             let target = root.appendingPathComponent(settingsName)
             try ensureRegularFile(target, missingAllowed: true)
             var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as! [String: Any]
-            if let existing = try? settingsObject(at: root, active: active), let refresh = existing[refreshKey] { object[refreshKey] = refresh }
-            try protectedWrite(try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), to: target)
+            let existing = try settingsObject(at: root, active: active)
+            let old = try decodeSettings(existing)
+            guard old.design.schemaVersion == 1, value.design.schemaVersion == 1,
+                  value.design.projectedOwner.isEmpty || value.design.projectedOwner == active.ownerIdentifierString else {
+                throw SystemSnapshotError("widget_projection_conflict")
+            }
+            if old.design.projectedOwner == active.ownerIdentifierString {
+                guard old.design.editRevision < value.design.editRevision ||
+                        (old.design.editRevision == value.design.editRevision &&
+                         old.design.operationID == value.design.operationID) else {
+                    throw SystemSnapshotError("widget_projection_conflict")
+                }
+            }
+            if let refresh = existing[refreshKey] { object[refreshKey] = refresh }
+            let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+            guard data.count <= 2048 else { throw SystemSnapshotError("widget_settings_too_large") }
+            try protectedWrite(data, to: target)
+            guard try settings(at: root, active: active) == value else {
+                throw SystemSnapshotError("widget_projection_unverified")
+            }
         }
     }
 
@@ -290,7 +308,15 @@ public enum SystemSnapshotStore {
     }
 
     private static func settings(at root: URL, active: SystemSnapshotOwner) throws -> SystemWidgetSettings {
-        let object = try settingsObject(at: root, active: active)
+        let value = try decodeSettings(settingsObject(at: root, active: active))
+        guard value.design.schemaVersion == 1,
+              value.design.projectedOwner.isEmpty || value.design.projectedOwner == active.ownerIdentifierString else {
+            throw SystemSnapshotError("widget_projection_conflict")
+        }
+        return value
+    }
+
+    private static func decodeSettings(_ object: [String: Any]) throws -> SystemWidgetSettings {
         let data = try JSONSerialization.data(withJSONObject: object)
         return try JSONDecoder().decode(SystemWidgetSettings.self, from: data).validated()
     }
@@ -627,7 +653,7 @@ public enum SystemSnapshotStore {
         guard known.count <= maxVehicles + 3 else { throw SystemSnapshotError("snapshot_storage_limit") }
     }
 
-    private static func coordinated<T>(create: Bool, revoking: Bool = false, action: (URL) throws -> T) throws -> T {
+    private static func coordinated<T>(create: Bool, revoking: Bool = false, waitForLock: Bool = true, action: (URL) throws -> T) throws -> T {
         #if os(iOS) || os(macOS)
         let manager = FileManager.default
         guard let container = manager.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
@@ -655,6 +681,7 @@ public enum SystemSnapshotStore {
         // Widget 的极短读锁不能导致账号切换清理永久失败；最多等 100 ms，不无界阻塞 extension。
         for attempt in 0..<21 {
             if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { locked = true; break }
+            if !waitForLock { break }
             if attempt < 20 { usleep(5_000) }
         }
         guard locked else { throw SystemSnapshotError("snapshot_store_busy") }

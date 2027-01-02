@@ -235,12 +235,24 @@ public class AndroidSystemHostPort(
             "widgets" -> synchronized(NativeStore.LOCK) {
                 val rows = JSONArray()
                 (listOf(0) + NativeStore.widgetIds(app).toList()).forEach { id ->
+                    val size = widgetSize(id)
+                    if (id > 0 && size.isEmpty()) return@forEach
                     rows.put(JSONObject().put("id", id).put("vin", NativeStore.widgetVin(app, id))
                         .put("vehicle", NativeStore.vehicleName(app, NativeStore.widgetEffectiveVin(app, id)))
-                        .put("size", if (id == 0) "" else WidgetProviders.sizeForProvider(app, AppWidgetManager.getInstance(app).getAppWidgetInfo(id)?.provider))
+                        .put("size", size)
                         .put("dark", NativeStore.widgetDark(app, id)).put("showName", NativeStore.widgetShowName(app, id))
                         .put("showTime", NativeStore.widgetShowTime(app, id)).put("timeMode", NativeStore.widgetTimeMode(app, id))
                         .put("tap", NativeStore.widgetTap(app, id))
+                        .put("mediumArt", NativeStore.widgetToggle(app, id, "mediumArt"))
+                        .put("largeArt", NativeStore.widgetToggle(app, id, "largeArt"))
+                        .put("mediumControls", NativeStore.widgetToggle(app, id, "mediumControls"))
+                        .put("largeControls", NativeStore.widgetToggle(app, id, "largeControls"))
+                        .put("statsHidden", NativeStore.widgetStatsHidden(app, id))
+                        .put("accent", NativeStore.widgetAccent(app, id))
+                        .put("tripKm", NativeStore.widgetTripKm(app, id))
+                        .put("reserveKm", NativeStore.widgetReserveKm(app, id))
+                        .put("stats2x2", JSONArray(NativeStore.widgetStats(app, id, "2x2", false)))
+                        .put("stats2x2Charging", JSONArray(NativeStore.widgetStats(app, id, "2x2", true)))
                         .put("stats4x4", JSONArray(NativeStore.widgetStats(app, id, "4x4", false)))
                         .put("stats4x2", JSONArray(NativeStore.widgetStats(app, id, "4x2", false)))
                         .put("stats4x4Charging", JSONArray(NativeStore.widgetStats(app, id, "4x4", true)))
@@ -346,33 +358,22 @@ public class AndroidSystemHostPort(
                     val captured = native(identity)
                     synchronized(NativeStore.LOCK) {
                         checkNative(identity, captured)
-                        val id = args.number("id")
+                        val id = args.text("id").toInt()
                         require(id == 0 || NativeStore.widgetBound(app, id))
                         when (action) {
                             "widget.reset" -> NativeStore.clearWidgetConfig(app, id)
-                            "widget.stats" -> check(NativeStore.setWidgetStats(app, id, args.text("size"),
-                                args.flag("charging"),
-                                (args["fields"] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }))
-                            else -> {
-                                val field = args.text("field"); val value = args.text("value")
-                                require(field in setOf("vin", "dark", "showName", "showTime", "timeMode", "tap"))
-                                if (field == "vin") require(value.isEmpty() || repository.state.value.vehicles.any { it.vin == value })
-                                if (field == "dark") require(value.toIntOrNull() in -1..3)
-                                if (field == "timeMode") require(value.toIntOrNull() in 0..2)
-                                if (field == "tap") require(value.toIntOrNull() in 0..1)
-                                NativeStore.setWidgetFor(app, id, field, value)
-                                if (field == "showTime" && value == "1" && NativeStore.widgetTimeMode(app, id) == 2) NativeStore.setWidgetFor(app, id, "timeMode", "0")
-                                val actual = when (field) {
-                                    "vin" -> NativeStore.widgetVin(app, id)
-                                    "dark" -> NativeStore.widgetDark(app, id).toString()
-                                    "showName" -> if (NativeStore.widgetShowName(app, id)) "1" else "0"
-                                    "showTime" -> if (NativeStore.widgetShowTime(app, id)) "1" else "0"
-                                    "timeMode" -> NativeStore.widgetTimeMode(app, id).toString()
-                                    else -> NativeStore.widgetTap(app, id).toString()
-                                }
-                                check(actual == value) { "SYSTEM_WIDGET_READBACK" }
+                            "widget.stats" -> {
+                                val size = args.text("size")
+                                require(id == 0 || widgetSize(id) == size)
+                                val charging = args.getValue("charging").jsonPrimitive.boolean
+                                val fields = args.getValue("fields").jsonArray.map { it.jsonPrimitive.content }
+                                require(fields.isNotEmpty())
+                                check(NativeStore.setWidgetStats(app, id, size, charging, fields))
+                                check(NativeStore.widgetStats(app, id, size, charging) == fields) { "SYSTEM_WIDGET_READBACK" }
                             }
+                            else -> setWidgetValue(id, args)
                         }
+                        if (previewDelegate.isInitialized()) preview.configurationChanged()
                     }
                     withContext(Dispatchers.Main.immediate) { WidgetProviders.updateAll(app) }
                 }
@@ -382,17 +383,7 @@ public class AndroidSystemHostPort(
                     val manager = AppWidgetManager.getInstance(app)
                     check(manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(ComponentName(app, provider), null, null))
                 }
-                "widget.preview" -> {
-                    val chargingArg = args["charging"]?.jsonPrimitive?.booleanOrNull
-        val ticket = withContext(Dispatchers.Main.immediate) { preview.begin(args.number("id"), args.text("size"), chargingArg) }
-                    repeat(30) {
-                        check(identity)
-                        val reply = JSONObject(preview.poll(ticket))
-                        if (reply.optBoolean("done")) return@withContext json(reply)
-                        delay(50)
-                    }
-                    error("SYSTEM_PREVIEW_TIMEOUT")
-                }
+                "widget.preview" -> return@withContext readWidgetPreview(identity, args)
                 "cache.clear" -> {
                     val captured = native(identity)
                     val selected = (args["ids"] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }.distinct()
@@ -529,14 +520,62 @@ public class AndroidSystemHostPort(
         }
     }
 
+    private fun widgetSize(id: Int): String = if (id == 0) "" else WidgetProviders.sizeForProvider(
+        app, AppWidgetManager.getInstance(app).getAppWidgetInfo(id)?.provider,
+    )
+
+    private fun setWidgetValue(id: Int, args: JsonObject) {
+        val field = args.text("field")
+        val value = requireNotNull(args["value"]?.jsonPrimitive?.contentOrNull)
+        when (field) {
+            "vin" -> require(value.isEmpty() || repository.state.value.vehicles.any { it.vin == value })
+            "showName", "showTime", "statsHidden", "mediumArt", "largeArt",
+            "mediumControls", "largeControls" -> require(value == "0" || value == "1")
+            "accent" -> require(value in setOf("auto", "mint", "blue", "amber"))
+            else -> {
+                val range = when (field) {
+                    "dark" -> -1..3
+                    "timeMode" -> 0..2
+                    "tap" -> 0..1
+                    "tripKm" -> 0..200
+                    "reserveKm" -> 0..100
+                    else -> error("SYSTEM_WIDGET_FIELD")
+                }
+                val number = value.toInt()
+                require(number in range && value == number.toString())
+            }
+        }
+        NativeStore.setWidgetFor(app, id, field, value)
+        if (field == "showTime" && value == "1" && NativeStore.widgetTimeMode(app, id) == 2) {
+            NativeStore.setWidgetFor(app, id, "timeMode", "0")
+        }
+        val actual = when (field) {
+            "vin" -> NativeStore.widgetVin(app, id)
+            "dark" -> NativeStore.widgetDark(app, id).toString()
+            "showName" -> if (NativeStore.widgetShowName(app, id)) "1" else "0"
+            "showTime" -> if (NativeStore.widgetShowTime(app, id)) "1" else "0"
+            "timeMode" -> NativeStore.widgetTimeMode(app, id).toString()
+            "tap" -> NativeStore.widgetTap(app, id).toString()
+            "mediumArt", "largeArt", "mediumControls", "largeControls" ->
+                if (NativeStore.widgetToggle(app, id, field)) "1" else "0"
+            "statsHidden" -> if (NativeStore.widgetStatsHidden(app, id)) "1" else "0"
+            "accent" -> NativeStore.widgetAccent(app, id)
+            "tripKm" -> NativeStore.widgetTripKm(app, id).toString()
+            "reserveKm" -> NativeStore.widgetReserveKm(app, id).toString()
+            else -> error("SYSTEM_WIDGET_FIELD")
+        }
+        check(actual == value) { "SYSTEM_WIDGET_READBACK" }
+    }
+
     /** Offscreen RemoteViews rendering reads cached data only; it never publishes or fetches. */
     private suspend fun readWidgetPreview(identity: SystemHostIdentity, args: JsonObject): JsonObject {
         val chargingArg = args["charging"]?.jsonPrimitive?.booleanOrNull
-        val ticket = withContext(Dispatchers.Main.immediate) { preview.begin(args.number("id"), args.text("size"), chargingArg) }
+        val renderer = withContext(Dispatchers.Main.immediate) { preview }
+        val ticket = renderer.begin(args.text("id").toInt(), args.text("size"), chargingArg)
         repeat(40) {
             currentCoroutineContext().ensureActive()
             check(identity)
-            val reply = JSONObject(preview.poll(ticket))
+            val reply = JSONObject(renderer.poll(ticket))
             if (reply.optBoolean("done")) return json(reply)
             delay(50)
         }

@@ -44,13 +44,21 @@ final class WidgetProviders {
  static int updates; static void updateAll(Context c){updates++;}
 }
 final class WidgetStats {
- static final int SLOTS=8,SLOTS_4X2=4;
+ static final int SLOTS=6,SLOTS_4X2=2,SLOTS_2X2=1;
  static final class Field {String id;boolean retired;}
- static List<Field> resolve(List<String> ids,int slots){return Collections.emptyList();}
+ static List<Field> resolve(List<String> ids,int slots,boolean charging){return Collections.emptyList();}
  static Field byId(String id){return null;}
 }
-// Only a charge-transition log gap threshold; no parser behavior is replaced or exercised.
-final class BatteryReading {static final long MAX_GAP_MS=300_000L;}
+final class CouiRangeStore {
+ static Runnable afterRangeRead;
+ static void attachDerivedRangeMetrics(Context c,NativeStore.Session s,JSONObject packet,NativeStore.Status old){
+  if(afterRangeRead!=null)afterRangeRead.run();
+ }
+}
+final class BatteryReading {
+ static final long MAX_GAP_MS=300_000L;
+ static int chargeState(Object home,Object battery,String text){throw new AssertionError("unexpected charge text in projection test");}
+}
 final class MonitorService {static void refreshServiceReadingNow(){}}
 final class PendingEvents {
  static boolean current(Context c,NativeStore.Session s,boolean vehicle){return vehicle?NativeStore.sameVehicle(c,s):NativeStore.sameAccount(c,s);}

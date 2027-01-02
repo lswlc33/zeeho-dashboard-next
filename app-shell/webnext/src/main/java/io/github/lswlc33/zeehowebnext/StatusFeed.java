@@ -23,9 +23,12 @@ final class StatusFeed {
     private static final String[] READING_FIELDS = {
         "soc", "charging", "power", "voltage", "current", "voltageText", "fullMin", "fullMinAt"
     };
-    // 仪表续航、电池温度/SOH、充电次数及页面同口径的充后统计只随新鲜 battery_info 接受。
+    // 电池缺测由已接受的 battery_info 显式清空；未请求的字段保留。
     private static final String[] BATTERY_FIELDS = {
-        "rangeMile", "batteryTemp", "soh", "chargeCount", "chargeDays", "chargeKm", "chargeUsed", "per10", "remaining", "perAh", "batteryRangeInputs"
+        "rangeMile", "batteryTemp", "soh", "chargeCount", "batteryRangeInputs"
+    };
+    private static final String[] DERIVED_FIELDS = {
+        "chargeDays", "chargeKm", "chargeUsed", "per10", "remaining", "perAh"
     };
     private static final String[] MESSAGE_FIELDS = { "noRead", "msgTitle", "msgId", "msgTime" };
     // 积分是账号级慢变量，由 Poller 单独请求后塞进包里（Poller 的 integralTotal）。它以前挂在
@@ -33,8 +36,7 @@ final class StatusFeed {
     // 不成立，积分被一起丢掉，小组件里永远是「—」。让它自成一域，不跟任何别的时钟。
     private static final String[] EXTRA_VEHICLE_FIELDS = {
         "tireFront", "tireRear", "tireTempFront", "tireTempRear", "todayMile", "totalMile",
-        "lastRideMile", "lastRideMin", "monthMile", "monthDays", "monthMin", "maxSpeed", "avgSpeed", "carbon",
-        "chargeDays", "chargeKm", "chargeUsed", "per10", "remaining", "perAh"
+        "lastRideMile", "lastRideMin", "monthMile", "monthDays", "monthMin", "maxSpeed", "avgSpeed", "carbon"
     };
     private static final String[] SCORE_FIELDS = { "integral", "fans", "follows", "carbon", "posts" };
 
@@ -54,14 +56,8 @@ final class StatusFeed {
     static void apply(Context c, JSONObject j, MonitorIdentity.VehicleTicket ticket, AppLog.Scope scope) {
         HistoryClear.prepareCharge(c);
         // 严禁在 MonitorIdentity.commitVehicle 锁内调用 NativeStore.LOCK 或 Keystore 解密（会与前台 NativeStore.LOCK -> MonitorIdentity 形成 AB-BA 死锁导致 ANR）。
-        // 锁外预先补算充后统计与剩余续航。
-        try {
-            NativeStore.Session snap = NativeStore.snapshot(c);
-            if (snap != null && ticket != null && ticket.vin != null && ticket.vin.equals(snap.vin)) {
-                NativeStore.Status oldSnap = NativeStore.statusFor(c, ticket.vin);
-                CouiRangeStore.attachDerivedRangeMetrics(c, snap, j, oldSnap == null ? new NativeStore.Status() : oldSnap);
-            }
-        } catch (Exception ignored) { }
+        // 固定车按轮询票据读取自己的配置和原始样本，不能借用当前查看者的同 VIN 投影。
+        CouiRangeStore.attachDerivedRangeMetrics(c, MonitorIdentity.session(ticket), j, NativeStore.statusFor(c, ticket));
         final boolean[] changed = {false};
         MonitorIdentity.commitVehicle(c, ticket, () -> {
             try {
@@ -250,7 +246,8 @@ final class StatusFeed {
     private static void fields(JSONObject to, JSONObject from, String[] fields) throws Exception {
         for (String field : fields) {
             if (!from.has(field)) continue;
-            if (!from.isNull(field) || "chargedMin".equals(field) || "eta".equals(field) || "charged".equals(field)) {
+            if (!from.isNull(field) || fields == BATTERY_FIELDS || fields == DERIVED_FIELDS
+                || "chargedMin".equals(field) || "eta".equals(field) || "charged".equals(field)) {
                 to.put(field, from.opt(field));
             }
         }
@@ -284,7 +281,19 @@ final class StatusFeed {
                 m.json.put("fullMin", j.opt("fullMin")).put("fullMinAt", j.isNull("fullMin") ? 0L : at);
             }
         }
-        if (m.battery) fields(m.json, j, BATTERY_FIELDS);
+        if (m.battery) {
+            fields(m.json, j, BATTERY_FIELDS);
+            for (String field : new String[] {"voltage", "voltageText", "current", "power"}) {
+                if (j.has(field) && j.isNull(field)) m.json.put(field, JSONObject.NULL);
+            }
+        }
+        // 派生值必须随真实采样提交，不能经无时钟的 extra 通道回写迟到的电量或续航。
+        boolean homeOnly = m.vehicle && m.batteryAt <= 0 && m.vehicleRequestAt >= old.batteryAt;
+        if (homeOnly && !j.isNull("rangeMile")) m.json.put("rangeMile", j.opt("rangeMile"));
+        if (m.battery || homeOnly) {
+            fields(m.json, j, DERIVED_FIELDS);
+            if (m.json.has("rangeMile") && !m.json.has("remaining")) m.json.put("remaining", JSONObject.NULL);
+        }
         if (m.message) fields(m.json, j, MESSAGE_FIELDS);
         // 积分不受 vehicle/battery/msg 任何一个时钟约束：迟到响应的新鲜度已经由 Poller 在
         // TimedResult.object() 里按自己的 scoreFetchedAt 丢弃过，这里只认「这一包带了积分」。

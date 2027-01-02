@@ -33,7 +33,10 @@ enum ZeehoWidgetArt {
         let ratio = min(1, min(Double(maxPixelWidth) / Double(width), Double(maxPixelHeight) / Double(height)))
         guard ratio < 1 else { return image }
         let target = CGSize(width: width * ratio, height: height * ratio)
-        let renderer = UIGraphicsImageRenderer(size: target)
+        // 尺寸已按像素裁定，不能再按屏幕倍率放大。
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
         return renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
     }
 }

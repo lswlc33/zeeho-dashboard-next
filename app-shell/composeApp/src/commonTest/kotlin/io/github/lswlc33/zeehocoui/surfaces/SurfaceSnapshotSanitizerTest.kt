@@ -112,4 +112,55 @@ class SurfaceSnapshotSanitizerTest {
         assertEquals(0.0,v.getValue("voltage").jsonPrimitive.double)
         assertFalse(v.getValue("charging").jsonPrimitive.boolean)
     }
+    @Test fun laterStatisticsDoNotAdvanceCoreMeasurements() {
+        val coreAt = now - 45_000
+        val state = syntheticState().copy(responses = mapOf(
+            "vehicle_home" to reply("""{"bmssoc":61}""", 45_000),
+            "integral_total" to reply("""{"integralTotal":42}""", 1_000),
+            "tire_monitor" to reply("""{"realTimeData":[{"sensorPosition":1,"tirePressure":2.1}]}""", 2_000),
+        ))
+        val value = SurfaceSnapshotSanitizer.vehicle(state, coreAt, now)
+        assertEquals(42.0, value.getValue("integral").jsonPrimitive.double)
+        assertEquals(2.1, value.getValue("tireFrontBar").jsonPrimitive.double)
+        assertEquals(coreAt, value.getValue("socUpdatedAt").jsonPrimitive.long)
+        assertEquals(coreAt, value.getValue("updatedAt").jsonPrimitive.long)
+        assertEquals(now - 2_000, value.getValue("statsUpdatedAt").jsonPrimitive.long)
+    }
+    @Test fun viewerAccountCountersAreTotalsNotListFlags() {
+        val state = syntheticState().copy(selectedVehicleAccountId = syntheticB.id, responses = mapOf(
+            "integral_total" to reply("""{"integralTotal":"42","integral":4}""", 2_000),
+            "msg_unread" to reply("""{"noRead":0,"messageVOList":[{"unread":1}]}""", 1_000),
+        ))
+        val v = SurfaceSnapshotSanitizer.vehicle(state, now)
+        assertEquals(42.0, v.getValue("integral").jsonPrimitive.double)
+        assertEquals(0, v.getValue("unread").jsonPrimitive.int)
+        assertEquals(now - 2_000, v.getValue("statsUpdatedAt").jsonPrimitive.long)
+        val loggedOut = SurfaceSnapshotSanitizer.vehicle(state.copy(currentAccountId = ""), now)
+        assertFalse("integral" in loggedOut || "unread" in loggedOut)
+        val invalid = snapshot(mapOf("msg_unread" to reply("""{"noRead":1.5,"unread":1}"""),
+            "integral_total" to reply("""{"integralTotal":-1}""")))
+        assertFalse("statsUpdatedAt" in invalid)
+    }
+    @Test fun monitoringPreservesWheelPositionUnitsAndOldestValidTime() {
+        val v = snapshot(mapOf(
+            "vehicle_home" to reply("""{"frontTirePressure":1.8,"rearTirePressure":2.3}""", 4_000),
+            "tire_monitor" to reply("""{"realTimeData":[
+                {"sensorPosition":2,"tirePressure":230,"tireTemp":0},
+                {"sensorPosition":1,"tirePressure":"2.1","tireTemp":21},
+                {"sensorPosition":3,"tirePressure":1.7}]}""", 1_000),
+        ))
+        assertEquals(2.1, v.getValue("tireFrontBar").jsonPrimitive.double)
+        assertEquals(2.3, v.getValue("tireRearBar").jsonPrimitive.double)
+        assertEquals(21.0, v.getValue("tireFrontTemp").jsonPrimitive.double)
+        assertEquals(0.0, v.getValue("tireRearTemp").jsonPrimitive.double)
+        assertEquals(now - 4_000, v.getValue("statsUpdatedAt").jsonPrimitive.long)
+    }
+    @Test fun rejectsForeignExpiredAndUnidentifiedWheels() {
+        for (reading in listOf(
+            reply("""{"vinNo":"other","realTimeData":[{"sensorPosition":1,"tirePressure":2.1}]}"""),
+            reply("""{"realTimeData":[{"vin":"other","sensorPosition":1,"tirePressure":2.1}]}"""),
+            reply("""{"realTimeData":[{"sensorPosition":1,"tirePressure":2.1}]}""", 900_000),
+            reply("""{"realTimeData":[{"sensorPosition":3,"tirePressure":2.1}]}"""),
+        )) assertFalse("statsUpdatedAt" in snapshot(mapOf("tire_monitor" to reading)))
+    }
 }

@@ -113,15 +113,20 @@ assert.match(notificationHistory, /row.systemFlag\("legacyContentMissing"\)/);
 assert.doesNotMatch(notificationHistory, /maxLines\s*=|TextOverflow.Ellipsis|session.run\(|port.perform\(/, 'History preserves wrapping content and is read-only');
 ordered(taskCapture.slice(taskCapture.indexOf('internal fun AndroidSystemTasksPage')), ['asp_cat_task_sign_status', 'asp_cat_task_blind_title', 'asp_cat_task_list', 'asp_cat_task_log_title']);
 ordered(taskCapture.slice(taskCapture.indexOf('internal fun AndroidSystemCapturePage')), ['asp_ccap_intro', 'asp_ccap_step1_title', 'asp_ccap_step2_title', 'asp_ccap_step3_title', 'asp_ccap_step4_title', 'asp_ccap_how_title', 'asp_ccap_diag_view']);
-// f099990 按用户要求移除小组件管理页多余的「壁纸」与「添加组件」分组；目标与尺寸改由顶部 ChipTabRow 承载后
-// 分组键为 widget_target_tabs。契约只保留仍存在的分组，并保持它们的先后顺序。
-ordered(widget.slice(widget.indexOf('item("widget_target_tabs")')), ['asp_cws_default_4x2', 'asp_cws_preview', 'asp_cws_appearance', 'asp_cs_widget_vehicle', 'asp_cws_stats', 'asp_cws_reset_global']);
+// The native route chooses the target; shared studio owns grouping, preview, metrics and appearance.
+const studio = await read(ui + 'SystemSurfaceStudio.kt');
+ordered(widget.slice(widget.indexOf('item("widget_target_tabs")')), ['asp_cws_default_1x1', 'asp_cws_default_2x2',
+  'asp_cws_default_4x2', 'asp_cws_default_4x4', 'SystemSurfaceStudio(', 'nativePreview = { AndroidWidgetPreview(',
+  'platformOptions = { AndroidWidgetOptions(', 'item("widget_reset")', 'asp_cws_reset_global']);
+ordered(studio, ['if (capabilities.variants)', 'nativePreview?.invoke()', 'StudioStatGrid(', 'asp_cs_widget_theme', 'platformOptions?.invoke()']);
+ordered(widget.slice(widget.indexOf('private fun AndroidWidgetOptions(')), ['asp_cws_appearance', 'asp_cws_time_mode', 'asp_cws_tap', 'asp_cs_widget_vehicle', 'asp_cws_effective_vehicle']);
+assert.doesNotMatch(widget, /widget\.pin|widget_wallpaper|asp_cws_(?:add|wallpaper)/);
 assert.match(widget, /asp_widget_preview_unavailable/);
 assert.match(taskCapture, /asp_capture_local_input/);
 assert.match(utility, /CouiBottomSheet\(show = open != null/);
 // 预览读取现在包在 session.protect 里，参数换成多行写法；身份作用域读取的契约不变。
 assert.match(widget, /session\.port\.read\(\s*"widget_preview",\s*session\.identity/);
-assert.match(widget, /if \(image != null\) Image\(bitmap = image/);
+assert.match(widget, /image != null -> Image\(bitmap = image/);
 assert.match(widget, /show = reset/);
 assert.match(widget, /session.run\("widget.reset", systemArgs\("id" to JsonPrimitive\(id\)\)\)/);
 console.log('PASS shared Android system source contracts: ' + routes.length + ' routes, identity-scoped host reads, explicit confirmations, split background/automation/history pages, draft/readback invariants and control order, ' + used.length + ' referenced bilingual strings (' + english.size + ' total)');

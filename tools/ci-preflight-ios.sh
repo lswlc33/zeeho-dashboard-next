@@ -16,9 +16,12 @@ fi
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ios_root="$repository_root/ios-shell"
 
+bash "$ios_root/scripts/verify-widget-tests.sh" --self-test
+
 # Contract-level checks run everywhere; they are the ones that catch the rules
 # Apple only enforces at the very end of a full build.
 if command -v node >/dev/null; then
+    node "$repository_root/tools/widget-studio-catalog.mjs"
     node "$ios_root/Tests/native-port-contract.mjs"
     node "$ios_root/Tests/widget-layout-contract.mjs"
     node "$ios_root/Tests/widget-fetch-contract.mjs"

@@ -101,9 +101,10 @@ public class HistoryTest {
  battery(c,first,at+120000,42);drain(bw);check(rows(c,first).size()==2,"expired ticket cannot admit a new sample");
  MonitorIdentity.VehicleTicket removed=new MonitorIdentity.VehicleTicket("synthetic-removed","vin");hold=block(bw);battery(c,removed,at,20);removed.member=false;hold.countDown();drain(bw);check(rows(c,removed).isEmpty(),"destructive membership removal rejects queued publish");
  // Charge FIFO must retain each frozen owner when UI is elsewhere and its lease expires.
+ // Recorded samples are ten minutes old. No live charge timer accompanies the historical packets.
  first.lease=true;other.lease=true;hold=block(cw);
- check(ChargeLog.recordHistory(c,first,packet(at,40),0,1,at,at,new AppLog.Scope()),"background charge A accepted off selected UI");
- check(ChargeLog.recordHistory(c,other,packet(at,80),0,1,at,at,new AppLog.Scope()),"background charge B accepted");
+ check(ChargeLog.recordHistory(c,first,packet(at,40),-1,1,at,at,new AppLog.Scope()),"background charge A accepted off selected UI");
+ check(ChargeLog.recordHistory(c,other,packet(at,80),-1,1,at,at,new AppLog.Scope()),"background charge B accepted");
  check(ChargeLog.recordHistory(c,first,packet(at+60000,41),0,0,at+60000,at+60000,new AppLog.Scope()),"A end accepted");
  check(ChargeLog.recordHistory(c,other,packet(at+120000,81),0,0,at+120000,at+120000,new AppLog.Scope()),"B end accepted");
  first.lease=false;other.lease=false;hold.countDown();drain(cw);

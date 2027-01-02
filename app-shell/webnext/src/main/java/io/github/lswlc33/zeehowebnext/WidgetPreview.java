@@ -50,7 +50,7 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
         final NativeStore.Status status;
         final BaseWidget.Config config;
         final WidgetTheme.HostBounds host;
-        final boolean previewCharging;
+        final boolean previewCharging, tight;
         final java.util.List<String> stats;
 
         Request(String ticket, int id, WidgetTheme.Size size, NativeStore.Session session,
@@ -60,8 +60,10 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
             this.ticket = ticket; this.id = id; this.size = size; this.session = session;
             this.configurationRevision = configurationRevision;
             this.host = host;
+            this.tight = size == WidgetTheme.Size.W4x4 && host.height > 0 && host.height < WidgetTheme.W4X4_MIN_HEIGHT;
             this.previewCharging = previewCharging;
-            this.stats = new java.util.ArrayList<>(NativeStore.widgetStats(activity, id, sizeKey(size), previewCharging));
+            this.stats = config.layout(size).getSlots() == 0 ? java.util.Collections.emptyList()
+                : NativeStore.widgetStats(activity, id, size.key, previewCharging);
             this.actualVin = actualVin; this.configuredVin = configuredVin; this.dark = dark;
             this.config = config; this.status = status; this.source = source; this.caption = caption;
             this.renderVin = "sample".equals(source) ? SAMPLE_VIN : actualVin;
@@ -94,7 +96,7 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
                 }
                 NativeStore.Session session = NativeStore.snapshot(activity);
                 String vin = NativeStore.widgetEffectiveVin(activity, id);
-                BaseWidget.Config config = BaseWidget.configFor(activity, id);
+                BaseWidget.Config config = BaseWidget.configFor(activity, id, size);
                 // 禁止回退到主车摘要；statusFor 本身会核验账号 epoch 和 VIN。
                 NativeStore.Status status = NativeStore.statusFor(activity, vin);
                 boolean sample = status == null;
@@ -181,25 +183,16 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
             && (r.id == 0 || NativeStore.widgetBound(activity, r.id))
             && r.actualVin.equals(NativeStore.widgetEffectiveVin(activity, r.id))
             && r.configuredVin.equals(NativeStore.widgetVin(activity, r.id))
-            && (r.id == 0 || sizeKey(r.size).equals(boundSize(r.id)))
-            && r.stats.equals(NativeStore.widgetStats(activity, r.id, sizeKey(r.size), r.previewCharging))
+            && (r.id == 0 || r.size.key.equals(boundSize(r.id)))
+            && (r.stats.isEmpty() || r.stats.equals(NativeStore.widgetStats(activity, r.id, r.size.key, r.previewCharging)))
             && r.dark == BaseWidget.darkFor(activity, r.id)
-            && r.config.sameSettings(BaseWidget.configFor(activity, r.id))
+            && r.config.sameSettings(BaseWidget.configFor(activity, r.id, r.size))
             && r.host.same(WidgetTheme.previewBounds(activity, r.id, r.size));
     }
 
     private String boundSize(int id) {
         android.appwidget.AppWidgetProviderInfo info = android.appwidget.AppWidgetManager.getInstance(activity).getAppWidgetInfo(id);
         return WidgetProviders.sizeForProvider(activity, info == null ? null : info.provider);
-    }
-
-    private static String sizeKey(WidgetTheme.Size size) {
-        switch (size) {
-            case S1: return "1x1";
-            case S2: return "2x2";
-            case W4x2: return "4x2";
-            default: return "4x4";
-        }
     }
 
     private void renderLatest() {
@@ -232,17 +225,13 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
                 }
                 BaseWidget.Config config = request.config;
                 if ("sample".equals(request.source)) {
-                    config = new BaseWidget.Config(config.showName, config.showTime, config.authFailed,
-                        config.hideSeatStatus, config.hideSeatCushion, config.darkPref, config.timeMode, config.tap,
-                        config.lightText, activity.getString(R.string.widget_preview_sample_name), SAMPLE_AT);
+                    config = config.withNameAndTime(activity.getString(R.string.widget_preview_sample_name), SAMPLE_AT);
                 }
-                // 车图也只是现有缓存。缺图与桌面同样隐藏；绝不触发 ensure/下载。
-                Bitmap car = request.size == WidgetTheme.Size.W4x2 || request.size == WidgetTheme.Size.W4x4
+                // 样例走桌面同款占位图，只有展示车图时才读取当前车辆的本地缓存。
+                Bitmap car = config.layout(request.size).getArt() && "snapshot".equals(request.source)
                     ? WidgetCar.load(activity, request.renderVin) : null;
-                boolean tight = Build.VERSION.SDK_INT >= 31 && request.size == WidgetTheme.Size.W4x4
-                    && request.host.height > 0 && request.host.height < WidgetTheme.W4X4_MIN_HEIGHT;
                 remote = BaseWidget.draw(activity, config, request.dark, request.id, request.renderVin,
-                    request.status, request.size, car, tight);
+                    request.status, request.size, car, request.tight);
             }
         }
         String rendered;
@@ -301,7 +290,8 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
             return new JSONObject().put("ticket", r.ticket).put("done", true).put("ok", true)
                 .put("previewOnly", true).put("base64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
                 .put("width", width).put("height", height).put("source", r.source)
-                .put("widgetId", r.id).put("size", sizeKey(r.size))
+                .put("widgetId", r.id).put("size", r.size.key)
+                .put("compactStats", r.tight && !r.stats.isEmpty())
                 .put("nominalWidth", nominalWidth).put("nominalHeight", nominalHeight)
                 .put("measuredWidth", measuredWidth).put("measuredHeight", measuredHeight)
                 .put("nominalWidthDp", WidgetTheme.widthDp(r.size)).put("nominalHeightDp", WidgetTheme.heightDp(r.size))

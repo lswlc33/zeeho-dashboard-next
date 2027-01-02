@@ -54,8 +54,12 @@ private func currentVehicleValue<Value>(_ read: (SystemVehicleSnapshot, Date) ->
           let settings = try? SystemSnapshotStore.widgetSettings(expectedOwner: snapshot.owner) else {
         throw VehicleQueryError.unavailable
     }
-    guard !settings.design.lockPrivacy else { throw VehicleQueryError.hidden }
-    guard let value = read(vehicle, now) else { throw VehicleQueryError.unavailable }
+    guard !settings.design.lockPrivacy, settings.design.projectedOwner == snapshot.owner.ownerIdentifierString,
+          IosSystemSurfaces.shared.permitsPrivateDisplay(owner: snapshot.owner) else {
+        throw VehicleQueryError.hidden
+    }
+    let deliveredAt = Date()
+    guard !snapshot.isStale(at: deliveredAt), let value = read(vehicle, deliveredAt) else { throw VehicleQueryError.unavailable }
     return value
 }
 
@@ -100,8 +104,10 @@ struct VehicleChargingIntent: AppIntent {
 /// 操作按钮绑定快捷指令；执行时捕获当前车辆，交由与小组件相同的确认入口。
 @available(iOS 16.0, *)
 private func requestCurrentVehicleAction(_ command: ZeehoWidgetCommand) -> IntentDialog {
-    guard let owner = try? SystemSnapshotStore.currentOwner() else { return ZeehoWidgetCommand.unavailable }
-    return command.requestConfirmation(ownerID: owner.ownerIdentifierString)
+    guard let ownerID = ZeehoWidgetCommandMailbox.authorizedOwner(for: command.rawValue) else {
+        return ZeehoWidgetCommand.unavailable
+    }
+    return command.requestConfirmation(ownerID: ownerID)
 }
 
 @available(iOS 16.0, *)

@@ -8,6 +8,8 @@ import ZeehoSystemShared
 private struct LiveActivityPresentation {
     let state: ZeehoActivityAttributes.ContentState
     let design: SystemWidgetDesign
+    let compactLeading: WidgetStatField
+    let compactTrailing: WidgetStatField
     let kind: ZeehoActivityKind
     let date: Date
     let snapshot: SystemSnapshot?
@@ -15,10 +17,24 @@ private struct LiveActivityPresentation {
 
     init(_ context: ActivityViewContext<ZeehoActivityAttributes>, date: Date = Date()) {
         state = context.state
-        design = context.state.design ?? SystemWidgetDesign()
+        // 旧活动可能还携带可见读数。只有活动和当前车辆的共享投影同时明示允许才展示。
+        if let saved = context.state.design, !saved.lockPrivacy,
+           saved.projectedOwner == context.attributes.owner.ownerIdentifierString,
+           let current = try? SystemSnapshotStore.widgetSettings(expectedOwner: context.attributes.owner, waitForLock: false),
+           current.design.projectedOwner == saved.projectedOwner, !current.design.lockPrivacy,
+           let valid = try? context.state.snapshot.validated(expectedOwner: context.attributes.owner, now: date) {
+            design = current.design
+            compactLeading = current.compactLeading
+            compactTrailing = current.compactTrailing
+            snapshot = valid
+        } else {
+            design = SystemWidgetDesign()
+            compactLeading = .soc
+            compactTrailing = .range
+            snapshot = nil
+        }
         kind = SystemActivityPolicy.effectiveKind(initial: context.attributes.kind, displayKind: context.state.displayKind)
         self.date = date
-        snapshot = try? context.state.snapshot.validated(expectedOwner: context.attributes.owner, now: date)
         if #available(iOS 16.2, *) {
             systemIsStale = context.isStale
             return
@@ -34,7 +50,7 @@ private struct LiveActivityPresentation {
         return receipt
     }
     var recordsURL: URL? {
-        guard !design.lockPrivacy, let snapshot, receipt != nil || charging else { return nil }
+        guard canShowReadings, let snapshot, receipt != nil || charging else { return nil }
         return URL(string: "zeehocoui://charge-history/\(snapshot.owner.scopeID)")
     }
     var updatedAt: Int64? {
@@ -175,9 +191,8 @@ private struct LiveActivityPresentation {
         }
         let main: WidgetStatField = !charging && rangeKm != nil ? .range : .soc
         let first: WidgetStatField = main == .range ? .soc : .range
-        let extra: [WidgetStatField] = charging ? [.power, .current, .voltage] : [.tirePair, .voltage, .today]
-        let fields = (charging ? extra : []) + (state.stats ?? []) + extra
-        let next = fields.lazy.filter { $0 != main && $0 != first && $0 != .chargeState }
+        let fields: [WidgetStatField] = charging ? [.power, .current, .voltage] : [.tirePair, .voltage]
+        let next = fields.lazy
             .map { self.metric($0) }.first { $0.value != WidgetStrings.missing }
         return [metric(first)] + (next.map { [$0] } ?? [])
     }
@@ -207,7 +222,7 @@ private struct LiveActivityPresentation {
                 unit: WidgetStrings.localized("分", "min"))
         }
         if !design.autoCompact {
-            return metric(leading ? state.compactLeading ?? .soc : state.compactTrailing ?? .range)
+            return metric(leading ? compactLeading : compactTrailing)
         }
         if leading { return metric(.soc) }
         guard charging, let difference = difference else { return metric(.range) }
@@ -332,6 +347,7 @@ private struct LiveActivityStatus: View {
             Image(systemName: presentation.icon).foregroundColor(tint).accessibilityHidden(true)
             Text(presentation.status).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.78)
         }
+        .privacySensitive(!presentation.design.lockPrivacy)
     }
 }
 
@@ -401,7 +417,7 @@ private struct LiveActivityCompact: View {
             }
         }
         .foregroundColor(leading ? tint : .white)
-        .privacySensitive(presentation.canShowReadings)
+        .privacySensitive(!presentation.design.lockPrivacy)
     }
 }
 
@@ -429,6 +445,7 @@ private struct LiveActivityMinimal: View {
         } else {
             Image(systemName: presentation.icon).foregroundColor(tint)
                 .accessibilityLabel(Text(presentation.status))
+                .privacySensitive(!presentation.design.lockPrivacy)
         }
     }
 }

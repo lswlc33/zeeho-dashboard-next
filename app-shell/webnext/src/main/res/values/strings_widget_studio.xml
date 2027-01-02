@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_studio_range">续航 %1$s</string>
+    <string name="widget_studio_goal">目标 %1$d km · %2$s</string>
+    <string name="widget_studio_goal_range">续航 %1$s · 目标 %2$d km · %3$s</string>
+    <string name="widget_studio_reached">已达线</string>
+    <string name="widget_studio_days">天</string>
+</resources>

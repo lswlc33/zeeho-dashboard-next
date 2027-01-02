@@ -16,7 +16,7 @@ enum WidgetStrings {
     static var privacy: String { localized("读数已隐藏", "Readings hidden") }
     static var needsUpdate: String { localized("待更新", "Outdated") }
     static var rangeMissing: String { localized("续航未知", "Range unavailable") }
-    static var comparisonPaused: String { localized("已暂停里程比较", "Comparison paused") }
+    static var range: String { localized("剩余续航", "Remaining range") }
     static var unavailable: String { localized("车况暂无数据", "Vehicle data unavailable") }
     static var unavailableShort: String { localized("打开 App 主页同步", "Open the app to sync") }
     static var unavailableHint: String { localized("打开 App 进入主页即可同步当前车辆；系统决定小组件的刷新时间。", "Enable sharing in the app and sync the current vehicle. iOS controls refresh timing.") }
@@ -194,23 +194,23 @@ struct WidgetUpdatedAt: View {
 struct WidgetSurface: ViewModifier {
     let colors: WidgetPalette.Colors
 
-    private var backdrop: some View {
+    var backdrop: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let height = proxy.size.height
             ZStack {
                 colors.bg
-                RadialGradient(colors: [colors.accent.opacity(0.21), .clear],
+                RadialGradient(colors: [colors.accent.opacity(0.10), .clear],
                                center: UnitPoint(x: 0.83, y: 0.26), startRadius: 0, endRadius: width * 0.56)
                 Path { path in
-                    for index in 0..<12 {
+                    for index in 0..<6 {
                         let dx = width * CGFloat(index) / 50
                         path.move(to: CGPoint(x: width * 0.36 + dx, y: 0))
                         path.addCurve(to: CGPoint(x: width + dx, y: height * 0.35),
                                       control1: CGPoint(x: width * 0.71 + dx, y: height * 0.18),
                                       control2: CGPoint(x: width * 0.43 + dx, y: height * 0.95))
                     }
-                }.stroke(colors.accent.opacity(0.11), lineWidth: 0.6)
+                }.stroke(colors.accent.opacity(0.055), lineWidth: 0.6)
             }
         }
     }

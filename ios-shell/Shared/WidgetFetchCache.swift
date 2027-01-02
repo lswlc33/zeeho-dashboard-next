@@ -7,12 +7,41 @@ import Foundation
 // · 「刷新」按钮是 AppIntent，执行完必须靠 `reloadTimelines` 让系统重读，而 intent 无法
 //   把数据直接塞进渲染 —— 只能落一份缓存，让下一次读取命中。
 //
-// 缓存只存 `SystemSnapshot`（Shared 白名单里的同一个结构），不含 token、VIN 以外的
-// 任何凭据；VIN 本来就在快照的 owner 摘要之外单独存放，所以这里也不落原始 VIN。
+// 版本二将快照、完整归属、授权时间、在途代次及冷却合为一个原子文件。
+// 旧版裸快照无法证明账号数据来源，不作为新版缓存解码；不落盘授权摘要、请求参数或原始 VIN。
+enum WidgetFetchGroup: String, Codable, Sendable { case core, ride, tires, integral, unread }
+
+struct WidgetFetchAttempt: Codable, Sendable, Equatable {
+    enum Outcome: String, Codable, Sendable { case value, partial, empty, denied, failed, limited }
+    let outcome: Outcome
+    let until: Date
+
+    init(error: WidgetFetchError?, hasValue: Bool, at date: Date = Date()) {
+        switch error {
+        case .throttled(let retry): outcome = .limited; until = date.addingTimeInterval(retry)
+        case .unauthorized, .noCredential: outcome = .denied; until = date.addingTimeInterval(900)
+        case .some: outcome = .failed; until = date.addingTimeInterval(60)
+        case .none:
+            outcome = hasValue ? .value : .empty
+            until = date.addingTimeInterval(hasValue ? 0 : 600)
+        }
+    }
+
+    init(partialAt date: Date) {
+        outcome = .partial
+        until = date.addingTimeInterval(WidgetDataSource.fetchCacheSeconds)
+    }
+
+    func blocks(at date: Date, force: Bool, fullFetch: Bool = false) -> Bool {
+        // 部分返回只抑制热缓存补项；新一轮从零组装时仍要重取已知可用的值。
+        if fullFetch && outcome == .partial { return false }
+        return date < until && (!force || outcome == .limited || outcome == .denied)
+    }
+}
+
 public enum WidgetFetchCache {
     private static let directoryName = "WidgetFetch-v1"
     private static let fileName = "widget-fetch.json"
-    /// 快照本身的存储上限是 8KB，这里留一倍余量。
     private static let maxBytes = 16 * 1024
 
     private static func directoryURL() throws -> URL {
@@ -23,25 +52,63 @@ public enum WidgetFetchCache {
         try directoryURL().appendingPathComponent(fileName, isDirectory: false)
     }
 
-    /// 读缓存。owner 必须与请求方一致（换车/换账号后旧缓存立刻失效），
-    /// 且 `capturedAt` 不能超过 maxAgeSeconds —— 过期就当作没有，由调用方重新拉或退快照。
-    public static func read(ownerID: String, at date: Date = Date(), maxAgeSeconds: Double) -> SystemSnapshot? {
-        guard maxAgeSeconds > 0, let data = boundedRead(try? fileURL(), limit: maxBytes),
-              let snapshot = try? JSONDecoder().decode(SystemSnapshot.self, from: data),
-              snapshot.owner.ownerIdentifierString == ownerID,
-              snapshot.vehicle != nil else { return nil }
-        let age = date.timeIntervalSince1970 - Double(snapshot.capturedAt) / 1000
-        guard age >= -SystemSnapshotFreshness.futureToleranceSeconds, age < maxAgeSeconds else { return nil }
-        return snapshot
+    struct Record: Codable, Sendable {
+        let owner: SystemSnapshotOwner
+        let grantAt: Int64
+        var generation = UUID()
+        var snapshot: SystemSnapshot?
+        var sensorType: String?
+        var attempts: [WidgetFetchGroup: WidgetFetchAttempt] = [:]
+
+        func cached(at date: Date, maxAgeSeconds: Double) -> SystemSnapshot? {
+            guard let snapshot, snapshot.vehicle != nil,
+                  (try? snapshot.validated(expectedOwner: owner, now: date)) != nil,
+                  SystemSnapshotFreshness.isFresh(SystemActivityPolicy.widgetSourceAt(snapshot, at: date),
+                      at: date, maxAgeSeconds: maxAgeSeconds) else { return nil }
+            return snapshot
+        }
     }
 
-    /// Cache failures are observable; callers must not report a committed live refresh.
-    @discardableResult public static func write(_ snapshot: SystemSnapshot) -> Bool {
+    static func read(owner: SystemSnapshotOwner, grantAt: Int64) -> Record? {
+        guard let data = boundedRead(try? fileURL(), limit: maxBytes),
+              let record = try? JSONDecoder().decode(Record.self, from: data),
+              record.owner == owner, record.grantAt == grantAt else { return nil }
+        return record
+    }
+
+    // 调用方持有凭据跨进程锁。先占代次，后完成的旧请求不得覆盖更新的在途或已提交批次。
+    static func begin(owner: SystemSnapshotOwner, grantAt: Int64) -> Record? {
+        var batch = read(owner: owner, grantAt: grantAt) ?? Record(owner: owner, grantAt: grantAt)
+        batch.generation = UUID()
+        return persist(batch) ? batch : nil
+    }
+
+    static func fail(_ batch: Record, error: WidgetFetchError) -> Bool {
+        let stored = read(owner: batch.owner, grantAt: batch.grantAt)
+        // 仅首次轻量探测可能没有预占记录；绝不把已清除的在途快照重新写回。
+        guard stored?.generation == batch.generation || (stored == nil && batch.snapshot == nil && error.stopsRequests) else { return false }
+        var current = stored ?? Record(owner: batch.owner, grantAt: batch.grantAt)
+        current.attempts[.core] = WidgetFetchAttempt(error: error, hasValue: false)
+        return persist(current)
+    }
+
+    static func write(_ snapshot: SystemSnapshot, vehicle: WidgetFetchedVehicle) -> Bool {
+        guard var batch = read(owner: snapshot.owner, grantAt: vehicle.grantAt),
+              batch.generation == vehicle.generation,
+              (try? snapshot.validated(expectedOwner: batch.owner)) != nil,
+              let sampledAt = SystemActivityPolicy.widgetSourceAt(snapshot),
+              sampledAt >= (batch.snapshot.flatMap { SystemActivityPolicy.widgetSourceAt($0) } ?? 0) else { return false }
+        batch.snapshot = snapshot
+        batch.sensorType = vehicle.sensorType
+        batch.attempts.merge(vehicle.attempts) { _, latest in latest }
+        return persist(batch)
+    }
+
+    private static func persist(_ record: Record) -> Bool {
         do {
-            _ = try snapshot.validated(expectedOwner: snapshot.owner)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            let data = try encoder.encode(snapshot)
+            let data = try encoder.encode(record)
             guard data.count <= maxBytes else { return false }
             let directory = try directoryURL()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

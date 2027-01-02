@@ -32,6 +32,8 @@ public enum WidgetDiagnostics {
         public let elapsedMs: Int64?
         public let processID: Int32?
         public let hasVehicle: Bool?
+        public let operationID: String?
+        public let editRevision: Int64?
     }
 
     private static let directoryName = "WidgetDiagnostics-v1"
@@ -42,7 +44,7 @@ public enum WidgetDiagnostics {
 
     public static func record(_ phase: Phase, snapshot: SystemSnapshot? = nil,
                               origin: String = "", reason: String = "", requestID: String = "",
-                              family: String = "", elapsedMs: Int64? = nil) {
+                              family: String = "", elapsedMs: Int64? = nil, design: SystemWidgetDesign? = nil) {
         let recordedAt = Int64(Date().timeIntervalSince1970 * 1000)
         // 容器解析和写盘不能先于 Widget 注册、预览或时间线 completion。
         queue.async {
@@ -53,13 +55,21 @@ public enum WidgetDiagnostics {
                 capturedAt: snapshot?.capturedAt, origin: String(origin.prefix(32)), reason: String(reason.prefix(96)),
                 requestID: String(requestID.prefix(64)), family: String(family.prefix(32)),
                 elapsedMs: elapsedMs, processID: ProcessInfo.processInfo.processIdentifier,
-                hasVehicle: snapshot?.vehicle != nil)
+                hasVehicle: snapshot?.vehicle != nil, operationID: design?.operationID,
+                editRevision: design?.editRevision)
             os_log("widget: phase=%{public}@ build=%{public}@ trace=%{public}@ family=%{public}@ origin=%{public}@ reason=%{public}@",
                    log: .default, type: .default, phase.rawValue, receipt.build,
                    receipt.requestID ?? "", receipt.family ?? "", receipt.origin, receipt.reason)
             guard let data = try? JSONEncoder().encode(receipt), data.count <= maxBytes,
                   let root = try? directory(create: true) else { return }
             write(data, to: root.appendingPathComponent(phase.rawValue + ".json"))
+            if phase == .timelineReady, let owner = snapshot?.owner, snapshot?.vehicle != nil,
+               let slot = desktopFamilies[family], let design, !design.operationID.isEmpty,
+               design.projectedOwner == owner.ownerIdentifierString, !requestID.isEmpty,
+               let current = try? SystemSnapshotStore.widgetSettings(expectedOwner: owner),
+               current.design.operationID == design.operationID, current.design.editRevision == design.editRevision {
+                write(data, to: root.appendingPathComponent("ready-" + slot + ".json"))
+            }
             // 有界事件历史保留同一次请求的先后顺序，不能只用各阶段最后一条拼接出假链路。
             var events = history(at: root).filter { $0.recordedAt >= recordedAt - Int64(maxAgeSeconds * 1000) }
             events.append(receipt)
@@ -76,6 +86,23 @@ public enum WidgetDiagnostics {
               let receipt = try? JSONDecoder().decode(Receipt.self, from: data), receipt.phase == phase,
               valid(receipt, at: date) else { return nil }
         return receipt
+    }
+
+    private static let desktopFamilies = ["systemSmall": "small", "systemMedium": "medium", "systemLarge": "large"]
+
+    public static func generatedFamilies(owner: SystemSnapshotOwner, design: SystemWidgetDesign) -> [String] {
+        guard !design.operationID.isEmpty, design.projectedOwner == owner.ownerIdentifierString,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+              let root = try? directory(create: false) else { return [] }
+        return desktopFamilies.compactMap { family, slot in
+            guard let data = boundedRead(root.appendingPathComponent("ready-" + slot + ".json"), limit: maxBytes),
+                  let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
+                  valid(receipt, at: Date()), receipt.phase == .timelineReady, receipt.hasVehicle == true,
+                  receipt.family == family, receipt.requestID?.isEmpty == false, receipt.build == build,
+                  receipt.ownerID == owner.ownerIdentifierString, receipt.editRevision == design.editRevision,
+                  receipt.operationID == design.operationID else { return nil }
+            return slot
+        }.sorted()
     }
 
     public static func recent(at date: Date = Date()) -> [Receipt] {

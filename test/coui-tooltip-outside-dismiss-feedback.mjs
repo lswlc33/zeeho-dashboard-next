@@ -193,13 +193,21 @@ test('tooltip help stays explanatory while live values, errors, and authorizatio
   assert.match(background, /facts\.rootReadError\) item \{\s*BasicComponent\(title = stringResource\(Res\.string\.feedback_system_status_root_read_error\)/);
   assert.match(background, /"root\.request" -> Res\.string\.asp_crp_confirm_body/);
 
+});
+
+test('Android widget studio keeps help dismissible and status visible', () => {
   const widgets = source['AndroidSystemWidgetPage.kt'];
+  const calls = callsNamed(widgets, 'TooltipBox');
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].args, /\bdismissOnTouchOutside\s*=\s*true\b/);
+  assert.match(calls[0].args, /\benableUserInput\s*=\s*true\b/);
   assert.match(widgets, /private fun WidgetInfoTooltip\(help: StringResource\)/);
   assert.match(widgets, /Tooltip\(text = stringResource\(help\), mode = TooltipMode\.Info\)/);
   assert.equal(widgetHelpUses.length, 4, 'all widget help rows must use explicit static string resources');
   assert.ok(widgetHelpUses.every(({ text }) => /WidgetInfoTooltip\(Res\.string\.[A-Za-z0-9_]+\)/.test(text)));
   assert.match(widgets, /Text\(stringResource\(Res\.string\.feedback_widget_tips_preview_summary\)/);
   assert.match(widgets, /Text\(stringResource\(Res\.string\.asp_widget_preview_unavailable\)/);
-  assert.match(widgets, /summary = stringResource\(Res\.string\.feedback_widget_tips_global_summary\)/);
-  assert.match(widgets, /summary = stringResource\(Res\.string\.feedback_widget_tips_wallpaper_summary\)/);
+  assert.match(widgets, /stringResource\(if \(id == 0\) Res\.string\.feedback_widget_tips_global_summary else Res\.string\.asp_cws_instance_hint\)/);
+  assert.match(widgets, /if \(failed\) Text\(stringResource\(Res\.string\.asp_cws_preview_stale\)/);
+  assert.doesNotMatch(widgets, /widget\.pin|feedback_widget_tips_wallpaper/);
 });

@@ -22,6 +22,21 @@ final class SystemSurfaceModelTests: XCTestCase {
         XCTAssertNil(value.vehicle?.visibleSOCPercent(at: now))
         XCTAssertNil(value.vehicle?.visibleCharging(at: now))
     }
+    func testWidgetReloadDetectsLateFieldsWithoutClockOnlyChanges() {
+        func vehicle(_ at: Int64, tire: Double? = nil, ride: Double? = nil, unread: Int? = nil) -> SystemVehicleSnapshot {
+            SystemVehicleSnapshot(socPercent: 64, socUpdatedAt: at, charging: false, chargingUpdatedAt: at,
+                updatedAt: at, lastMileKm: ride, rangeKm: 31, unread: unread, tireFrontBar: tire, statsUpdatedAt: at)
+        }
+        let first = vehicle(timestamp - 2_000)
+        let tires = vehicle(timestamp, tire: 2.1)
+        XCTAssertTrue(vehicle(timestamp).hasSameWidgetContent(as: first, at: now))
+        XCTAssertFalse(tires.hasSameWidgetContent(as: first, at: now))
+        XCTAssertFalse(vehicle(timestamp).hasSameWidgetContent(as: tires, at: now))
+        XCTAssertFalse(vehicle(timestamp, tire: 2.2).hasSameWidgetContent(as: tires, at: now))
+        XCTAssertFalse(vehicle(timestamp, ride: 0).hasSameWidgetContent(as: first, at: now))
+        XCTAssertFalse(vehicle(timestamp, unread: 0).hasSameWidgetContent(as: first, at: now))
+        XCTAssertFalse(vehicle(timestamp).hasSameWidgetContent(as: vehicle(timestamp - 2_700_000), at: now))
+    }
     func testOwnerEpochAndAccountIsolation() throws {
         let value = try decode(vehicle: ["updatedAt": timestamp])
         let anotherEpoch = SystemSnapshotOwner(scopeID: "synthetic_epoch_2", accountVINHash: owner.accountVINHash,

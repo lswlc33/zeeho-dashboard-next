@@ -9,7 +9,8 @@ class NativeStore {
  static boolean backgroundEnabled(Context c){return background;}static long backgroundGeneration(){return 1;}
  static boolean monitorConfigured(Context c){return true;}static Session snapshot(Context c){return now;}
  static boolean sameVehicle(Context c,Session s){return s==now;}static Status status(Context c){return new Status();}
- static Status statusFor(Context c,Object t){return new Status();}static void cleanLegacySnapshots(Context c){}
+ static final Status sampled=new Status();
+ static Status statusFor(Context c,Object t){return t instanceof MonitorIdentity.VehicleTicket?sampled:new Status();}static void cleanLegacySnapshots(Context c){}
  static int[] widgetIds(Context c){return new int[0];}static String widgetEffectiveVin(Context c,int id){return "";}
  static Session vehicleSession(Context c,String vin){return null;}static SharedPreferences scopeSp(Context c,String key){return c.getSharedPreferences(key,0);}
 }
@@ -42,14 +43,17 @@ class ApiClient {
   }catch(InterruptedException e){throw new RuntimeException(e);}finally{concurrent.decrementAndGet();ownerRunning.get(token).decrementAndGet();}
  }
  Result integralTotal(String uid){return new Result(new JSONObject());}
- Result vehicleHome(String v){throw new AssertionError("no synthetic vehicle expected");}Result batteryInfo(String v){return vehicleHome(v);}
- Result rideHome(String v){return vehicleHome(v);}Result vehicleSetItems(String v){return vehicleHome(v);}Result tireMonitor(String v,Result h,Result i){return vehicleHome(v);}
+ Result userInfo(String uid){return new Result(new JSONObject());}
+ static int rides,months,tires;
+ Result rideMonth(String vin,String month){months++;return vehicleHome(vin);}
+ Result vehicleHome(String v){if(!"sample-car".equals(v))throw new AssertionError("unexpected vehicle");return new Result(new JSONObject());}Result batteryInfo(String v){return vehicleHome(v);}
+ Result rideHome(String v){rides++;return vehicleHome(v);}Result vehicleSetItems(String v){tires++;return vehicleHome(v);}Result tireMonitor(String v,Result h,Result i){return vehicleHome(v);}
  static Object tireSensorType(Result h,Result i,String v){return null;}static JSONObject obj(Result r){return r==null?null:r.value;}
 }
 class StatusFeed {
  static final Map<String,AtomicInteger> commits=new ConcurrentHashMap<>();
  static void apply(Context c,JSONObject j,MonitorIdentity.AccountTicket t,AppLog.Scope s){commits.computeIfAbsent(t.accountKey,k->new AtomicInteger()).incrementAndGet();}
- static void apply(Context c,JSONObject j,MonitorIdentity.VehicleTicket t,AppLog.Scope s){throw new AssertionError("unexpected vehicle");}
+ static void apply(Context c,JSONObject j,MonitorIdentity.VehicleTicket t,AppLog.Scope s){NativeStore.sampled.updatedAt=System.currentTimeMillis();}
 }
 class Poller {
  static final long RIDE_INTERVAL_MS=600000,TIRE_INTERVAL_MS=1200000;
@@ -58,6 +62,7 @@ class Poller {
  static class TimedResult {final ApiClient.Result result;final long requestAt,receivedAt;TimedResult(ApiClient.Result r,long a,long b){result=r;requestAt=a;receivedAt=b;}
  boolean ok(){return result!=null;}boolean auth(){return false;}JSONObject object(int i){return ApiClient.obj(result);}}
  static JSONObject packet(TimedResult h,TimedResult b,TimedResult m,String vin,long ha,long ba,long ma){return new JSONObject();}
+ static void putUserFields(JSONObject j,JSONObject user){}static void putRideMonthDays(JSONObject j,JSONObject ride,String month){}
  static void putExtras(JSONObject j,JSONObject r,JSONObject s,Object t){}static void putTireFields(JSONObject a,JSONObject b){}
 }
 class AppLog {static class Scope {Scope withRun(String r){return this;}}static Scope account(Context c,String a,String n,String s){return new Scope();}static Scope application(Context c,String s){return new Scope();}static void event(Scope s,String a,String b,String c,String d,String e){}}
