@@ -183,6 +183,18 @@ final class WidgetTheme {
             rv.setViewLayoutWidth(R.id.w_root, bounds[0], TypedValue.COMPLEX_UNIT_DIP);
             rv.setViewLayoutHeight(R.id.w_root, bounds[1], TypedValue.COMPLEX_UNIT_DIP);
         }
+        if (size == Size.W4x2) {
+            // 125dp：上下 10 + 双行头部 32 + 数据/电量条 51 + 间距 6 + 车控 26。
+            // 每档都写回完整尺寸，防止宿主复用扁卡时保留被压缩的字号和间距。
+            boolean flat = bounds[1] < 142;
+            boolean compact = bounds[1] < 167;
+            padding(rv, size, R.id.w_root, padFor(size), flat ? 5 : compact ? 7 : 12, 1f, density, false);
+            rv.setTextViewTextSize(R.id.w_soc, TypedValue.COMPLEX_UNIT_DIP, flat ? 22 : compact ? 27 : 32);
+            height(rv, size, R.id.w_controls, flat ? 26 : compact ? 32 : 38, 1f);
+            margin(rv, size, R.id.w_progress, RemoteViews.MARGIN_TOP, compact ? 2 : 4, 1f);
+            margin(rv, size, R.id.w_controls, RemoteViews.MARGIN_TOP, compact ? 6 : 8, 1f);
+            return;
+        }
         applyContentSizing(rv, size, contentScale(size, bounds[0], bounds[1]), density);
         // 紧凑版必须在 applyContentSizing **之后**设：那里对完整版写的是 wrap_content，
         // 顺序反过来会被它覆盖（BaseWidget.draw 里那份同理）。
@@ -289,7 +301,7 @@ final class WidgetTheme {
         // 头部：4×4 是 18dp（标题独占一行，胶囊另起一行）；其余档位 14/18。
         height(rv, size, R.id.w_header, size == Size.S2 ? 14 : 18, 1f);
         // 2×2 仅有只读状态胶囊；宽卡保留原车控触控高度。
-        height(rv, size, R.id.w_controls, size == Size.S2 ? 20 : size == Size.W4x2 ? 38 : 48, 1f);
+        height(rv, size, R.id.w_controls, size == Size.S2 ? 20 : 48, 1f);
         if (size == Size.S2) height(rv, size, R.id.w_charge_row, 16, 1f);
         // 4×4 重做后（2026-10-29 第二次）：头部拆两行（标题 / 胶囊·在线），
         // w_status_row 只存在于 4×4、18dp；hero 88dp、controls 48dp 定高。
@@ -310,8 +322,7 @@ final class WidgetTheme {
         height(rv, size, R.id.w_progress, progress, 1f);
         // ProgressBar 由明确的 layoutHeight 测量；不能反射未标注 RemotableViewMethod 的 maxHeight。
         if (BaseWidget.has(size, R.id.w_refresh)) {
-            // 刷新按钮同样要够点：4×2 行高提到 18dp 后按钮跟着变宽到 40dp。
-            rv.setViewLayoutWidth(R.id.w_refresh, size == Size.W4x2 ? 40 : 38, TypedValue.COMPLEX_UNIT_DIP);
+            rv.setViewLayoutWidth(R.id.w_refresh, 38, TypedValue.COMPLEX_UNIT_DIP);
         }
         padding(rv, size, R.id.w_refresh, 2, 0, 1f, density, false);
         for (int button : new int[]{R.id.w_btn_unlock, R.id.w_btn_lock, R.id.w_btn_horn, R.id.w_btn_seat}) {
@@ -327,13 +338,13 @@ final class WidgetTheme {
         margin(rv, size, R.id.w_unit, RemoteViews.MARGIN_START, size == Size.S1 ? 1 : 2, 1f);
         margin(rv, size, R.id.w_unit, RemoteViews.MARGIN_BOTTOM, size == Size.S1 ? 3 : size == Size.W4x4 ? 5 : 4, 1f);
         margin(rv, size, R.id.w_voltage, RemoteViews.MARGIN_TOP, size == Size.S1 ? 3 : 0, 1f);
-        margin(rv, size, R.id.w_voltage, RemoteViews.MARGIN_START, size == Size.W4x2 ? 6 : 0, 1f);
-        margin(rv, size, R.id.w_progress, RemoteViews.MARGIN_TOP, size == Size.W4x4 ? 4 : size == Size.W4x2 ? 2 : 3, 1f);
+        margin(rv, size, R.id.w_voltage, RemoteViews.MARGIN_START, 0, 1f);
+        margin(rv, size, R.id.w_progress, RemoteViews.MARGIN_TOP, size == Size.W4x4 ? 4 : 3, 1f);
         // 4×4 主视觉上方保留 2dp。
         margin(rv, size, R.id.w_hero, RemoteViews.MARGIN_TOP, size == Size.W4x4 ? 2 : 0, 1f);
-        margin(rv, size, R.id.w_car_box, RemoteViews.MARGIN_START, size == Size.W4x2 ? 6 : 8, 1f);
+        margin(rv, size, R.id.w_car_box, RemoteViews.MARGIN_START, 8, 1f);
         margin(rv, size, R.id.w_charge, RemoteViews.MARGIN_TOP, size == Size.W4x4 ? 2 : 0, 1f);
-        margin(rv, size, R.id.w_seat, RemoteViews.MARGIN_START, size == Size.W4x2 ? 4 : 4, 1f);
+        margin(rv, size, R.id.w_seat, RemoteViews.MARGIN_START, 4, 1f);
         margin(rv, size, R.id.w_mid, RemoteViews.MARGIN_START, size == Size.S2 ? 0 : 4, 1f);
         margin(rv, size, R.id.w_stats, RemoteViews.MARGIN_TOP, size == Size.W4x4 ? 2 : 6, 1f);
         // 4×4 车控行上边距 2dp（2026-11-15 修正）：这里原来是 **6dp**，而布局 XML 的账

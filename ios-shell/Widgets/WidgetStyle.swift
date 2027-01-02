@@ -24,14 +24,15 @@ enum WidgetPalette {
         let accent: Color
         let warn: Color
         let dot: Color
-        var line: Color { text.opacity(0.14) }
-        var btnSoftBg: Color { text.opacity(0.09) }
+        let line: Color
+        let btnSoftBg: Color
     }
 
-    static func colors(dark: Bool, accent: String, charging: Bool, systemInk: Bool) -> Colors {
+    static func colors(dark: Bool, accent: String, charging: Bool, systemInk: Bool, desktop: Bool = false) -> Colors {
         if systemInk {
             return Colors(bg: .clear, text: .primary, muted: .primary.opacity(0.80),
-                          accent: .primary, warn: .primary, dot: .primary)
+                          accent: .primary, warn: .primary, dot: .primary,
+                          line: .primary.opacity(0.14), btnSoftBg: .primary.opacity(0.09))
         }
         let warn = hex(dark ? 0xFFCF89 : 0x875307)
         let tint: Color
@@ -41,9 +42,17 @@ enum WidgetPalette {
         case "auto" where charging: tint = hex(dark ? 0xC2FC74 : 0x336B08)
         default: tint = hex(dark ? 0x8DFFFB : 0x006F64)
         }
-        return Colors(bg: hex(dark ? 0x0C1C20 : 0xF6FCFA), text: hex(dark ? 0xF5FAF9 : 0x0A2425),
+        if desktop {
+            // WidgetTheme solid cards and pills; the custom tint still follows WidgetStudioPolicy.
+            return Colors(bg: hex(dark ? 0x101318 : 0xF7F9FD), text: hex(dark ? 0xF5F6F8 : 0x131720),
+                          muted: hex(dark ? 0x9AA0A6 : 0x5F6B7A), accent: tint, warn: hex(dark ? 0xFFB4A2 : 0xC2410C),
+                          dot: hex(dark ? 0x8CE99A : 0x0E8A5F), line: hex(dark ? 0x262C36 : 0xE2E8F2),
+                          btnSoftBg: hex(dark ? 0x30363B : 0xEDF0F3))
+        }
+        let text = hex(dark ? 0xF5FAF9 : 0x0A2425)
+        return Colors(bg: hex(dark ? 0x0C1C20 : 0xF6FCFA), text: text,
                       muted: hex(dark ? 0xB3C6C6 : 0x485F5D), accent: tint, warn: warn,
-                      dot: hex(dark ? 0x88E8B3 : 0x087043))
+                      dot: hex(dark ? 0x88E8B3 : 0x087043), line: text.opacity(0.14), btnSoftBg: text.opacity(0.09))
     }
 
     /// 0xRRGGBB → Color（sRGB，不透明）。
@@ -57,67 +66,8 @@ enum WidgetPalette {
 }
 
 enum WidgetMetrics {
-    static let buttonCorner: CGFloat = 22
+    static let buttonCorner: CGFloat = 16
     static let pillPadH: CGFloat = 6
-}
-
-/// 圆点是表显续航，竖线是用户设定的往返 + 预留里程。两者共用一把刻度尺。
-struct DepartureRail: View {
-    let rangeKm: Double
-    let targetKm: Int
-    let difference: Int
-    let tint: Color
-    var compact = false
-
-    private var delta: String {
-        if difference == 0 { return WidgetStrings.localized("已达线", "At goal") }
-        let km = "\(abs(difference)) km"
-        if compact { return (difference > 0 ? "+" : "−") + km }
-        return difference > 0
-            ? WidgetStrings.localized("超出 \(km)", "\(km) over")
-            : WidgetStrings.localized("还差 \(km)", "\(km) short")
-    }
-
-    var body: some View {
-        VStack(spacing: 3) {
-            HStack(spacing: 4) {
-                Image(systemName: "flag.fill").imageScale(.small)
-                if !compact { Text(WidgetStrings.localized("出发线", "Goal")) }
-                Text("\(targetKm) km")
-                Spacer(minLength: 2)
-                Text(delta).bold().foregroundColor(tint)
-            }
-            .lineLimit(1)
-            .font(.system(size: compact ? 11 : 12, weight: .medium, design: .rounded))
-            .monospacedDigit()
-            .minimumScaleFactor(0.87)
-            .frame(height: 15)
-            GeometryReader { proxy in
-                let width = max(0, proxy.size.width - 10)
-                let limit = ceil((max(rangeKm, Double(targetKm), 70) + 5) / 20) * 20
-                let position = width * CGFloat(rangeKm / limit)
-                let goal = width * CGFloat(Double(targetKm) / limit)
-                let stroke = StrokeStyle(lineWidth: 5, dash: [max(1, width / 20 - 1.5), 1.5])
-                ZStack(alignment: .leading) {
-                    Path { path in
-                        path.move(to: CGPoint(x: 5, y: 6))
-                        path.addLine(to: CGPoint(x: 5 + width, y: 6))
-                    }.stroke(style: stroke).opacity(0.22)
-                    Path { path in
-                        path.move(to: CGPoint(x: 5, y: 6))
-                        path.addLine(to: CGPoint(x: 5 + position, y: 6))
-                    }.stroke(tint, style: stroke)
-                    Capsule().frame(width: 3, height: 12).position(x: goal + 5, y: 6)
-                    Circle().fill(tint).frame(width: 9, height: 9)
-                        .overlay(Circle().stroke(lineWidth: 1)).position(x: position + 5, y: 6)
-                }
-            }
-            .frame(height: 12)
-            .environment(\.layoutDirection, .leftToRight)
-            .accessibilityHidden(true)
-        }
-        .accessibilityElement(children: .combine)
-    }
 }
 
 // MARK: - 单个统计格的取值
@@ -128,6 +78,18 @@ struct WidgetStatValue {
     let label: String
     let value: String
     let unit: String
+
+    // 只拆分已通过时效过滤的读数。积分也可能用「分」，不能按单位判断时长。
+    func mediumParts(for field: WidgetStatField) -> [(number: String, suffix: String)] {
+        guard value != WidgetStrings.missing else { return [(value, "")] }
+        if field == .duration, let minutes = Int(value), minutes >= 60 {
+            let hours = String(minutes / 60)
+            if minutes % 60 == 0 { return [(hours, WidgetStrings.localized("时", "h"))] }
+            return [(hours, WidgetStrings.localized("时", "h ")), (String(minutes % 60), unit)]
+        }
+        let spaced = !unit.isEmpty && unit != "%" && field != .duration
+        return [(value, spaced ? " " + unit : unit)]
+    }
 
     /// 桌面统一传入展示窗口；实时活动保留共享层的车况和慢统计各自的默认时效。
     static func resolve(_ field: WidgetStatField, vehicle: SystemVehicleSnapshot?,

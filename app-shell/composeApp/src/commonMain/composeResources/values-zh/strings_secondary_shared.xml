@@ -103,10 +103,10 @@
     <string name="secondary_csd_feature_cast">查看投屏设备权限与功能可用情况</string>
     <string name="secondary_cbs_background_title">后台保护</string>
     <string name="secondary_cbs_background_summary">后台同步、ROOT 保护与电池设置</string>
-    <string name="secondary_cbs_notifications_title">消息通知</string>
+    <string name="secondary_cbs_notifications_title">通知管理</string>
     <string name="secondary_cbs_notifications_summary">通知授权、消息分类与通知历史</string>
-    <string name="secondary_cf_widgets">桌面小组件</string>
-    <string name="secondary_cf_widgets_hint">已有小组件与系统添加入口</string>
+    <string name="secondary_cf_widgets">组件工作室</string>
+    <string name="secondary_cf_widgets_hint">桌面小组件的显示内容与外观</string>
     <string name="secondary_cf_logs">诊断日志</string>
     <string name="secondary_csd_feature_logs">导出诊断日志，便于排查问题</string>
     <string name="secondary_cf_cache">缓存与存储</string>

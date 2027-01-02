@@ -62,20 +62,17 @@ extension SystemVehicleSnapshot {
 }
 
 public struct SystemWidgetLayout: Decodable, Sendable {
-    public fileprivate(set) var slots: Int
+    public let slots: Int
     public let columns: Int
     public fileprivate(set) var art: Bool
     public fileprivate(set) var controls: Bool
     public let header: Bool
 }
 
-/// A local odometer comparison, never an estimate of route feasibility. Zero disables the target.
 public struct SystemWidgetDesign: Codable, Hashable, Sendable {
     public var smallStyle: String = "garage"
     public var mediumStyle: String = "garage"
     public var largeStyle: String = "digital"
-    public var tripKm: Int = 0
-    public var reserveKm: Int = 10
     public var showArt: Bool = true
     // Missing keys use the legacy style for that size only; explicit false always wins.
     public var mediumArt: Bool?
@@ -107,12 +104,11 @@ public struct SystemWidgetDesign: Codable, Hashable, Sendable {
     private static let layoutCatalog = (try? JSONDecoder().decode(
         [String: SystemWidgetLayout].self, from: Data(layoutCatalogJSON.utf8))) ?? [:]
 
-    public func layout(for family: String, statsHidden: Bool = false) -> SystemWidgetLayout {
+    public func layout(for family: String) -> SystemWidgetLayout {
         guard var layout = Self.layoutCatalog[family] else {
             // Keep the core reading and refresh affordance if a layout is unavailable.
             return SystemWidgetLayout(slots: 0, columns: 1, art: false, controls: false, header: true)
         }
-        if statsHidden { layout.slots = 0 }
         switch family {
         case "small":
             layout.controls = layout.controls && (smallControls ?? (smallStyle == "controls"))
@@ -128,9 +124,9 @@ public struct SystemWidgetDesign: Codable, Hashable, Sendable {
     }
 
     /// WidgetKit and supplemental requests must consume the same ordered projection.
-    public func statFields(for family: String, statsHidden: Bool, charging: Bool,
+    public func statFields(for family: String, charging: Bool,
                            daily: [WidgetStatField] = [], plugged: [WidgetStatField] = []) -> [WidgetStatField] {
-        let slots = layout(for: family, statsHidden: statsHidden).slots
+        let slots = layout(for: family).slots
         guard slots > 0 else { return [] }
         if family == "small" {
             let field = charging && !smallChargingStat.isEmpty ? smallChargingStat : smallStat
@@ -147,7 +143,7 @@ public struct SystemWidgetDesign: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case smallStyle, mediumStyle, largeStyle, tripKm, reserveKm, showArt, lockPrivacy
+        case smallStyle, mediumStyle, largeStyle, showArt, lockPrivacy
         case mediumArt, largeArt, smallControls, mediumControls, largeControls
         case autoCompact, showReceipt, liveGauge, accent, smallStat, smallChargingStat, smallAction
         case schemaVersion, editRevision, operationID, projectedOwner, accountStatsAllowed, controlActions
@@ -158,8 +154,6 @@ public struct SystemWidgetDesign: Codable, Hashable, Sendable {
         smallStyle = (try? box.decode(String.self, forKey: .smallStyle)) ?? smallStyle
         mediumStyle = (try? box.decode(String.self, forKey: .mediumStyle)) ?? mediumStyle
         largeStyle = (try? box.decode(String.self, forKey: .largeStyle)) ?? largeStyle
-        tripKm = (try? box.decode(Int.self, forKey: .tripKm)) ?? tripKm
-        reserveKm = (try? box.decode(Int.self, forKey: .reserveKm)) ?? reserveKm
         showArt = (try? box.decode(Bool.self, forKey: .showArt)) ?? showArt
         mediumArt = try box.decodeIfPresent(Bool.self, forKey: .mediumArt)
         largeArt = try box.decodeIfPresent(Bool.self, forKey: .largeArt)
@@ -188,12 +182,6 @@ public struct SystemWidgetDesign: Codable, Hashable, Sendable {
         if WidgetStatField(rawValue: smallChargingStat) == nil { smallChargingStat = "" }
         if !["horn", "seat", "loud"].contains(smallAction) { smallAction = "" }
     }
-    public var targetKm: Int? { tripKm > 0 ? tripKm + reserveKm : nil }
-
-    public func difference(rangeKm: Double?) -> Int? {
-        guard let targetKm, let rangeKm else { return nil }
-        return Int(rangeKm.rounded(.down)) - targetKm
-    }
 
     var isValid: Bool {
         let layouts = ["garage", "line", "digital", "controls"]
@@ -203,7 +191,6 @@ public struct SystemWidgetDesign: Codable, Hashable, Sendable {
             && ["", "horn", "seat", "loud"].contains(smallAction)
             && controlActions.count <= 3 && controlActions.allSatisfy(["horn", "seat", "loud"].contains)
             && editRevision >= 0 && operationID.utf8.count <= 64 && projectedOwner.utf8.count <= 161
-            && (0...200).contains(tripKm) && (0...100).contains(reserveKm)
             && ["auto", "mint", "blue", "amber"].contains(accent)
     }
 }
@@ -211,15 +198,16 @@ public struct SystemWidgetDesign: Codable, Hashable, Sendable {
 public struct SystemWidgetSettings: Codable, Equatable, Sendable {
     public let accountHash: String
     public var vehicleID: String?
-    public var showName: Bool
-    public var showTime: Bool
+    // Keep the wire keys for older clients. Retired switches no longer override the desktop layout.
+    public let showName = true
+    public let showTime = true
+    public let statsHidden = false
     /// 深浅色：-1 跟随系统、0 浅色、1 深色（与 Android widget_dark 同语义）。
     public var darkMode: Int
     /// 4×4 大号六格统计顺序（空表示沿用该档默认顺序）。
     public var stats: [WidgetStatField]
     /// 4×2 中号两格统计顺序；与大号各自保存，改一个尺寸不会重排另一个。
     public var mediumStats: [WidgetStatField]
-    public var statsHidden: Bool
     /// 4×4 充电态独立六格；iOS 空配置沿用日常，Android 则保留自己的充电默认值。
     public var chargingStats: [WidgetStatField]
     /// 4×2 充电态独立两格；空表示沿用日常中号配置。
@@ -231,17 +219,14 @@ public struct SystemWidgetSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case accountHash, vehicleID, showName, showTime, darkMode, stats, mediumStats, statsHidden, chargingStats, mediumChargingStats, compactLeading, compactTrailing, design }
 
-    public init(accountHash: String, vehicleID: String? = nil, showName: Bool = true, showTime: Bool = true,
+    public init(accountHash: String, vehicleID: String? = nil,
                 darkMode: Int = -1, stats: [WidgetStatField] = [], mediumStats: [WidgetStatField] = [],
-                statsHidden: Bool = false,
                 chargingStats: [WidgetStatField] = [], mediumChargingStats: [WidgetStatField] = [],
                 compactLeading: WidgetStatField = .soc, compactTrailing: WidgetStatField = .range,
                 design: SystemWidgetDesign = SystemWidgetDesign()) {
         self.design = design
         self.accountHash = accountHash; self.vehicleID = vehicleID
-        self.showName = showName; self.showTime = showTime
         self.darkMode = darkMode; self.stats = stats; self.mediumStats = mediumStats
-        self.statsHidden = statsHidden
         self.chargingStats = chargingStats; self.mediumChargingStats = mediumChargingStats
         self.compactLeading = compactLeading; self.compactTrailing = compactTrailing
     }
@@ -251,8 +236,6 @@ public struct SystemWidgetSettings: Codable, Equatable, Sendable {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         accountHash = try box.decode(String.self, forKey: .accountHash)
         vehicleID = try box.decodeIfPresent(String.self, forKey: .vehicleID)
-        showName = (try? box.decodeIfPresent(Bool.self, forKey: .showName)) ?? true
-        showTime = (try? box.decodeIfPresent(Bool.self, forKey: .showTime)) ?? true
         darkMode = (try? box.decodeIfPresent(Int.self, forKey: .darkMode)) ?? -1
         // Old versions may contain a retired metric. Preserve every remaining valid selection in order.
         func slots(_ key: CodingKeys, fallback: [WidgetStatField] = []) -> [WidgetStatField] {
@@ -265,7 +248,6 @@ public struct SystemWidgetSettings: Codable, Equatable, Sendable {
         }
         stats = slots(.stats)
         mediumStats = slots(.mediumStats, fallback: Array(stats.prefix(2)))
-        statsHidden = (try? box.decode(Bool.self, forKey: .statsHidden)) ?? false
         chargingStats = slots(.chargingStats)
         mediumChargingStats = slots(.mediumChargingStats, fallback: Array(chargingStats.prefix(2)))
         compactLeading = (try? box.decodeIfPresent(WidgetStatField.self, forKey: .compactLeading)) ?? .soc

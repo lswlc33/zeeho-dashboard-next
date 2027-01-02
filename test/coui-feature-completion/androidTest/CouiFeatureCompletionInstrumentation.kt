@@ -64,19 +64,21 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
             screen("widgets", false) {
                 requireText(s(R.string.cws_preview_sample))
                 capture("widgets-light")
-                scrollTo(s(R.string.cs_widget_name))
-                click(s(R.string.cs_widget_name))
-                eventually { !NativeStore.widgetShowName(targetContext, 0) }
-                check(!NativeStore.widgetShowName(targetContext, small) && !NativeStore.widgetShowName(targetContext, large)) { "Global defaults did not reach unmodified instances" }
+                scrollTo(s(R.string.cws_tap))
+                click(s(R.string.cws_tap))
+                click(s(R.string.cws_tap_refresh))
+                eventually { NativeStore.widgetTap(targetContext, 0) == 1 }
+                check(NativeStore.widgetTap(targetContext, small) == 1 && NativeStore.widgetTap(targetContext, large) == 1) { "Global defaults did not reach unmodified instances" }
                 capture("widget-options")
             }
             screen("widgets", false) {
                 click(s(R.string.cws_target))
                 click(targetContext.getString(R.string.cws_instance, small, "4×2"))
-                scrollTo(s(R.string.cs_widget_name))
-                click(s(R.string.cs_widget_name))
-                eventually { NativeStore.widgetShowName(targetContext, small) }
-                check(!NativeStore.widgetShowName(targetContext, 0) && !NativeStore.widgetShowName(targetContext, large))
+                scrollTo(s(R.string.cws_tap))
+                click(s(R.string.cws_tap))
+                click(s(R.string.cws_tap_open))
+                eventually { NativeStore.widgetTap(targetContext, small) == 0 }
+                check(NativeStore.widgetTap(targetContext, 0) == 1 && NativeStore.widgetTap(targetContext, large) == 1)
                 report.append("PASS real widget global/instance write-readback isolation\n")
             }
             screen("widgets", true) { requireText(s(R.string.cws_preview_sample)); capture("widgets-dark") }

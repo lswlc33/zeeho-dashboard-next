@@ -25,8 +25,8 @@ test('each background row reports only its verifiable fact', async () => {
   ]);
   assert.ok(zh.includes('<string name="profile_shared_guard">后台同步与保护</string>'),
     'The guard row is titled background sync & protection');
-  assert.ok(zh.includes('<string name="profile_shared_notifications">消息通知设置</string>'),
-    'The notification row keeps the 设置 wording');
+  assert.ok(zh.includes('<string name="profile_shared_notifications">通知管理</string>'),
+    'The notification row names the notification management destination');
   assert.ok(sections.includes('profileGuardStatus(model)') && sections.includes('Res.string.profile_shared_root'),
     'The guard status reports ROOT, enabled or off only');
   assert.ok(sections.includes('profileTaskStatus(model)') && sections.includes('Res.string.profile_shared_closed'),

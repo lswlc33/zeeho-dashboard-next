@@ -18,15 +18,18 @@ final class WidgetVerificationTests: XCTestCase {
     private let daily: [WidgetStatField] = [.total, .tireFront, .tireRear, .voltage, .today, .last]
     private let plugged: [WidgetStatField] = [.voltage, .current, .power, .total, .tireFront, .tireRear]
 
-    private func sample(art: Bool = false, controls: Bool = false, dark: Bool = false, charging: Bool = false) throws -> ZeehoVehicleEntry {
+    private func sample(art: Bool = false, controls: Bool = false, dark: Bool = false,
+                        charging: Bool = false, missingRange: Bool = false,
+                        voltage: Double? = 72, lastRideMinutes: Double? = nil) throws -> ZeehoVehicleEntry {
         let clock = Calendar(identifier: .gregorian)
         let now = try XCTUnwrap(clock.date(from: DateComponents(year: 2027, month: 1, day: 2, hour: 9, minute: 12)))
         let stamp = Int64(now.timeIntervalSince1970 * 1000)
         let vehicle = SystemVehicleSnapshot(name: "示例车辆", socPercent: charging ? 63 : 72,
             socUpdatedAt: stamp, charging: charging, chargingUpdatedAt: stamp, updatedAt: stamp,
-            voltage: 72, current: charging ? 2 : nil, power: charging ? 144 : nil,
-            lockState: 1, seatState: 1, online: 1, todayMileKm: 8, lastMileKm: 3, totalMileKm: 1234,
-            rangeKm: charging ? 39 : 48, tireFrontBar: 2.1, tireRearBar: 2.3, statsUpdatedAt: stamp)
+            voltage: voltage, current: charging ? 2 : nil, power: charging ? 144 : nil,
+            lockState: 1, seatState: 1, online: 1, todayMileKm: 8, lastMileKm: 3,
+            lastRideMinutes: lastRideMinutes, totalMileKm: 1234,
+            rangeKm: missingRange ? nil : (charging ? 39 : 48), tireFrontBar: 2.1, tireRearBar: 2.3, statsUpdatedAt: stamp)
         let snapshot = try SystemSnapshot(owner: owner, capturedAt: stamp, expiresAt: stamp + 180_000,
             vehicle: vehicle).validated(expectedOwner: owner, now: now)
         var entry = ZeehoVehicleEntry(date: now, snapshot: snapshot, requiresRefresh: false)
@@ -44,17 +47,17 @@ final class WidgetVerificationTests: XCTestCase {
         entry.design.smallChargingStat = "voltage"
         entry.design.smallAction = "horn"
         entry.design.controlActions = ["horn", "seat", "loud"]
-        entry.design.tripKm = 35
-        entry.design.reserveKm = 5
         return entry
     }
 
     func testLegacySettingsDoNotOpenLockScreen() throws {
         let hash = try XCTUnwrap(owner.accountHash)
-        let data = Data(#"{"accountHash":"\#(hash)","showTime":false,"stats":["total","voltage"]}"#.utf8)
+        let data = Data(#"{"accountHash":"\#(hash)","showTime":false,"statsHidden":true,"stats":["total","voltage"]}"#.utf8)
         let settings = try JSONDecoder().decode(SystemWidgetSettings.self, from: data).validated()
         XCTAssertTrue(settings.design.lockPrivacy)
-        XCTAssertFalse(settings.showTime)
+        XCTAssertTrue(settings.showTime)
+        XCTAssertFalse(settings.statsHidden)
+        XCTAssertTrue(WidgetVehicleClient.requestedFields(settings, owner: owner, charging: false).contains(.voltage))
         XCTAssertEqual(settings.mediumStats, [.total, .voltage])
         let partial = Data(#"{"accountHash":"\#(hash)","stats":["voltage","retired","range"],"design":{"smallStyle":"line"}}"#.utf8)
         let migrated = try JSONDecoder().decode(SystemWidgetSettings.self, from: partial).validated()
@@ -91,13 +94,12 @@ final class WidgetVerificationTests: XCTestCase {
         XCTAssertTrue(restored.controlActions.isEmpty)
     }
 
-    func testIndependentSmallSlotsAndTimeSurviveEncoding() throws {
+    func testIndependentSmallSlotsSurviveEncoding() throws {
         let design = try sample(art: true, controls: true).design
         let before = try SystemWidgetSettings(accountHash: XCTUnwrap(owner.accountHash),
-            vehicleID: owner.ownerIdentifierString, showTime: false, design: design).validated()
+            vehicleID: owner.ownerIdentifierString, design: design).validated()
         let encoded = try JSONEncoder().encode(before)
         let after = try JSONDecoder().decode(SystemWidgetSettings.self, from: encoded).validated()
-        XCTAssertFalse(after.showTime)
         XCTAssertEqual(after.design, design)
         XCTAssertEqual(after.design.smallStat, "total")
         XCTAssertEqual(after.design.smallChargingStat, "voltage")
@@ -112,20 +114,21 @@ final class WidgetVerificationTests: XCTestCase {
         XCTAssertEqual(entry.statFields(for: .systemSmall), [.total])
         XCTAssertEqual(entry.statFields(for: .systemMedium), Array(daily.prefix(2)))
         XCTAssertEqual(entry.statFields(for: .systemLarge), daily)
-        entry.statsHidden = true
-        for family in [WidgetFamily.systemSmall, .systemMedium, .systemLarge] {
-            XCTAssertTrue(entry.statFields(for: family).isEmpty)
-        }
     }
 
     func testExpiredCoreDoesNotChooseChargingSlotsOrSupplyNumbers() throws {
-        let source = try sample(charging: true)
+        let source = try sample(charging: true, lastRideMinutes: 125)
         var expired = ZeehoVehicleEntry(date: source.date.addingTimeInterval(2700), snapshot: source.snapshot,
             requiresRefresh: true)
         expired.design = source.design
         XCTAssertNil(expired.presentation.charging)
         XCTAssertNil(expired.presentation.soc)
         XCTAssertNil(expired.presentation.rangeKm)
+        for field in [WidgetStatField.voltage, .duration] {
+            let reading = WidgetStatValue.resolve(field, vehicle: expired.presentation.vehicle, date: expired.date,
+                maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)
+            XCTAssertEqual(reading.mediumParts(for: field).map { $0.number + $0.suffix }.joined(), WidgetStrings.missing)
+        }
         XCTAssertEqual(expired.statFields(for: .systemSmall), [.total])
     }
 
@@ -145,14 +148,14 @@ final class WidgetVerificationTests: XCTestCase {
         XCTAssertFalse(empty.blocks(at: empty.until, force: false))
         settings.design.smallControls = true
         XCTAssertEqual(missing([:]), [.tireTempFront])
-        settings.statsHidden = true
+        settings.design.smallStat = "total"
         XCTAssertTrue(missing([:]).isEmpty)
     }
 
-    func testFixedReadingsStayRequiredWithoutStatisticSlots() throws {
+    func testFixedReadingsStayRequiredWithoutSettings() throws {
         let stamp: Int64 = 1_800_000_000_000
         let now = Date(timeIntervalSince1970: Double(stamp) / 1000)
-        let settings = SystemWidgetSettings(accountHash: try XCTUnwrap(owner.accountHash), statsHidden: true)
+        let settings: SystemWidgetSettings? = nil
         let charging = SystemVehicleSnapshot(charging: true, chargingUpdatedAt: stamp, updatedAt: stamp,
             rangeKm: 0, statsUpdatedAt: stamp)
         let stale = SystemVehicleSnapshot(socPercent: 0, socUpdatedAt: stamp, updatedAt: stamp,
@@ -235,7 +238,7 @@ final class WidgetVerificationTests: XCTestCase {
         let other = SystemSnapshotOwner(scopeID: owner.scopeID, accountVINHash: owner.accountVINHash,
             accountHash: String(repeating: "c", count: 64))
         XCTAssertFalse(WidgetVehicleClient.allowsAccount(settings, owner: other))
-        settings.statsHidden = true
+        settings.design.accountStatsAllowed = false
         XCTAssertTrue(accountDemand().isEmpty)
     }
 
@@ -271,18 +274,20 @@ final class WidgetVerificationTests: XCTestCase {
     // ImageRenderer has no WidgetKit host. Supply the family, synthetic art, 16 pt margins and
     // the production backdrop. The actual desktop content, buttons and typography come from the extension.
     @MainActor
-    private func render(_ entry: ZeehoVehicleEntry, family: WidgetFamily) throws -> UIImage {
-        let size = CGSize(width: family == .systemSmall ? 158 : 338, height: family == .systemLarge ? 354 : 158)
+    private func render(_ entry: ZeehoVehicleEntry, family: WidgetFamily, compact: Bool = false) throws -> UIImage {
+        let size = compact
+            ? CGSize(width: family == .systemSmall ? 141 : 292, height: family == .systemLarge ? 311 : 141)
+            : CGSize(width: family == .systemSmall ? 158 : 338, height: family == .systemLarge ? 354 : 158)
         let art = try XCTUnwrap(UIImage(systemName: "car.fill")?.withTintColor(.systemTeal, renderingMode: .alwaysOriginal))
         let dark = entry.isDark(.light)
         let palette = WidgetPalette.colors(dark: dark, accent: entry.design.accent,
-            charging: entry.presentation.charging == true, systemInk: false)
+            charging: entry.presentation.charging == true, systemInk: false, desktop: true)
         let view = ZeehoVehicleWidgetView(entry: entry, family: family, art: art)
             .padding(16)
             .frame(width: size.width, height: size.height)
-            .background(WidgetSurface(colors: palette).backdrop)
+            .background(palette.bg)
             .environment(\.colorScheme, dark ? .dark : .light)
-            .environment(\.dynamicTypeSize, .large)
+            .environment(\.dynamicTypeSize, compact ? .accessibility2 : .large)
             .environment(\.displayScale, 2)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
@@ -292,24 +297,24 @@ final class WidgetVerificationTests: XCTestCase {
     }
 
     @MainActor
-    func testOriginalCounterexamplesRespondToSlotAndTimeChanges() async throws {
+    func testDesktopRangeIsFixedOnlyOnSmallAndSelectableOnLargerFamilies() async throws {
         for family in [WidgetFamily.systemSmall, .systemMedium, .systemLarge] {
             let entry = try sample(art: true, controls: true)
             let image = try render(entry, family: family)
             let original = try XCTUnwrap(image.pngData())
             var changed = entry
-            changed.showTime = false
-            let noTime = try render(changed, family: family)
-            XCTAssertNotEqual(original, try XCTUnwrap(noTime.pngData()), "\(family): showTime")
-            changed = entry
             changed.design.smallStat = "last"
             changed.mediumStats[1] = .last
             changed.stats[5] = .range
             let otherSlot = try render(changed, family: family)
             XCTAssertNotEqual(original, try XCTUnwrap(otherSlot.pngData()), "\(family): slot")
-            changed = entry
-            changed.design.tripKm = 0
-            XCTAssertNotEqual(original, try XCTUnwrap(render(changed, family: family).pngData()), "\(family): goal")
+            let narrow = try XCTUnwrap(render(entry, family: family, compact: true).pngData())
+            XCTAssertNotEqual(narrow, try XCTUnwrap(render(changed, family: family, compact: true).pngData()),
+                              "\(family): compact layout must still render the last statistic")
+            let noRange = try sample(art: true, controls: true, missingRange: true)
+            XCTAssertEqual(noRange.presentation.rangeLabel, WidgetStrings.rangeMissing)
+            let missingRange = try XCTUnwrap(render(noRange, family: family).pngData())
+            XCTAssertEqual(original == missingRange, family != .systemSmall, "\(family): fixed range with artwork")
             changed = entry
             changed.design.smallControls = false
             changed.design.mediumControls = false
@@ -320,6 +325,54 @@ final class WidgetVerificationTests: XCTestCase {
             changed.design.largeArt = false
             let noArt = try XCTUnwrap(render(changed, family: family).pngData())
             XCTAssertEqual(original == noArt, family == .systemSmall, "\(family): art")
+            if family != .systemSmall {
+                var noArtNoRange = noRange
+                noArtNoRange.design.mediumArt = false
+                noArtNoRange.design.largeArt = false
+                XCTAssertEqual(noArt, try XCTUnwrap(render(noArtNoRange, family: family).pngData()),
+                               "\(family): disabling artwork must not add a range readout")
+                for art in [false, true] {
+                    var selected = entry
+                    var missing = noRange
+                    selected.mediumStats[1] = .range
+                    selected.stats[5] = .range
+                    missing.mediumStats = selected.mediumStats
+                    missing.stats = selected.stats
+                    selected.design.mediumArt = art
+                    selected.design.largeArt = art
+                    missing.design = selected.design
+                    let selectedImage = try XCTUnwrap(render(selected, family: family).pngData())
+                    XCTAssertNotEqual(selectedImage, art ? original : noArt, "\(family): editable range slot")
+                    XCTAssertNotEqual(selectedImage, try XCTUnwrap(render(missing, family: family).pngData()),
+                                      "\(family): selected range must reflect missing data")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testMediumFixedVoltageAndDurationFormatting() async throws {
+        let cases = [(59, WidgetStrings.localized("59分", "59min")), (60, WidgetStrings.localized("1时", "1h")),
+                     (125, WidgetStrings.localized("2时5分", "2h 5min"))]
+        for (minutes, expected) in cases {
+            let entry = try sample(lastRideMinutes: Double(minutes))
+            let reading = WidgetStatValue.resolve(.duration, vehicle: entry.presentation.vehicle, date: entry.date,
+                maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)
+            XCTAssertEqual(reading.value, String(minutes))
+            XCTAssertEqual(reading.mediumParts(for: .duration).map { $0.number + $0.suffix }.joined(), expected)
+        }
+        let points = WidgetStatValue(label: WidgetStatField.integral.title, value: "125", unit: "分")
+        XCTAssertEqual(points.mediumParts(for: .integral).first?.number, "125")
+        for art in [false, true] {
+            var entry = try sample(art: art, controls: true, lastRideMinutes: 125)
+            var missing = try sample(art: art, controls: true, voltage: nil, lastRideMinutes: 125)
+            entry.mediumStats = [.duration, .total]
+            missing.mediumStats = entry.mediumStats
+            for compact in [false, true] {
+                let shown = try XCTUnwrap(render(entry, family: .systemMedium, compact: compact).pngData())
+                let hidden = try XCTUnwrap(render(missing, family: .systemMedium, compact: compact).pngData())
+                XCTAssertNotEqual(shown, hidden, "Voltage must appear outside the two selected statistics")
+            }
         }
     }
 
@@ -341,7 +394,6 @@ final class WidgetVerificationTests: XCTestCase {
                                 XCTAssertEqual(layout.art, art, id)
                                 XCTAssertEqual(layout.controls, controls, id)
                                 XCTAssertEqual(layout.slots, count, id)
-                                XCTAssertEqual(entry.design.targetKm, 40, id)
                                 let fields = entry.statFields(for: family)
                                 XCTAssertEqual(fields, Array((charging ? plugged : daily).prefix(count)), id)
                                 let expected = charging

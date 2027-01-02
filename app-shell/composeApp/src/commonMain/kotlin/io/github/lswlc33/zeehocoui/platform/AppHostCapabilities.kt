@@ -25,6 +25,8 @@ public data class AppHostCapabilities(
     val captureManual: Boolean = false,
     val platform: AppHostPlatform = AppHostPlatform.Other,
 ) {
+    public val iosSystemSurfaces: Boolean get() = platform == AppHostPlatform.Ios && widgets
+
     public fun widgetStudio(size: String, iosMajor: Int, iosMinor: Int): WidgetStudioCapabilities =
         WidgetStudioPolicy.capabilities(androidSystem, size, iosMajor, iosMinor)
 
@@ -33,7 +35,8 @@ public data class AppHostCapabilities(
         if (metadata.isIosOnly && platform != AppHostPlatform.Other && platform != AppHostPlatform.Ios) return false
         if (metadata.isAndroidOnly && platform != AppHostPlatform.Other && platform != AppHostPlatform.Android) return false
         return when (path.substringBefore('/').substringBefore('?')) {
-        "background", "notifications", "notification_history", "cache", "automation", "recovery" -> androidSystem
+        "background", "notification_history", "cache", "automation", "recovery" -> androidSystem
+        "notifications" -> androidSystem || iosSystemSurfaces
         "logs" -> androidSystem || platform == AppHostPlatform.Ios
         "capture" -> androidSystem || captureManual
         "tasks" -> androidSystem || tasks

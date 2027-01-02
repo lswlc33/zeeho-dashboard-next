@@ -401,8 +401,8 @@ final class ShellBridge {
     /**
      * 小组件设置的读入口：返回 JSON，页面自己渲染成设置卡。
      *
-     * 字段：vin（当前指定的 VIN，空=跟随）、dark（-1/0/1）、showName、showTime、
-     *      timeMode（0 相对/1 绝对/2 不显示）、tap（0 打开面板/1 只刷新）、currentVin（页面当前车）。
+     * 字段：vin（当前指定的 VIN，空=跟随）、dark（-1 至 3）、
+     *      tap（0 打开面板/1 只刷新）、currentVin（页面当前车）。
      */
     /**
      * 取某个实例（appWidgetId）的设置；id=0 表示「全局默认 / 第一块」。
@@ -459,7 +459,7 @@ final class ShellBridge {
     }
 
     /**
-     * @param sizeOverride 为 null 时用实例真实尺寸（id=0 就是空）；4×2 / 4×4 的全局默认
+     * @param sizeOverride 为 null 时用实例真实尺寸（id=0 就是空）；2×2 / 4×2 / 4×4 的全局默认
      *                     由调用方显式指定，因为它们没有实例可问。
      */
     private JSONObject widgetSettingsSnapshot(int id, AppWidgetManager manager, String sizeOverride)
@@ -483,13 +483,10 @@ final class ShellBridge {
         o.put("dark", NativeStore.widgetDark(activity, id));
         // 网页按能力显示新增主题；旧壳缺字段时继续只提供原有三档。
         o.put("supportedDarkModes", new org.json.JSONArray(java.util.Arrays.asList(-1, 0, 1, 2, 3)));
-        o.put("showName", NativeStore.widgetShowName(activity, id));
-        o.put("showTime", NativeStore.widgetShowTime(activity, id));
-        o.put("timeMode", NativeStore.widgetTimeMode(activity, id));
         o.put("tap", NativeStore.widgetTap(activity, id));
         o.put("hideSeatStatus", NativeStore.hideSeatStatusFor(activity, effectiveVin));
         o.put("hideSeatCushion", NativeStore.hideSeatCushionFor(activity, effectiveVin));
-        // 4×4 统计格的自定义：可选指标表 + 当前顺序 + 是否仍是默认排版。
+        // 统计格的自定义：可选指标表 + 当前顺序 + 是否仍是默认排版。
         // 页面只认 id 与标题，取值/判空全在原生（避免两端口径漂移）。
         org.json.JSONArray fields = new org.json.JSONArray();
         for (WidgetStats.Field f : WidgetStats.ALL) {
@@ -497,7 +494,7 @@ final class ShellBridge {
             fields.put(new JSONObject().put("id", f.id).put("title", f.title(activity)));
         }
         o.put("statFields", fields);
-        // 尺寸知道自己有几格：4×2 两格、4×4 六格、1×1 / 2×2 没有可配置位。
+        // 尺寸知道自己有几格：2×2 一格、4×2 两格、4×4 六格，1×1 没有可配置位。
         // 页面只认 statSlots，不再硬编码"六格"。
         int slots = NativeStore.statSlots(size);
         o.put("statSlots", slots);
@@ -645,7 +642,7 @@ final class ShellBridge {
     }
 
     /**
-     * 按尺寸读写统计格配置（2026-10-29 加）：4×2 只有两格、4×4 有六格，
+     * 按尺寸读写统计格配置（2026-10-29 加）：2×2 一格、4×2 两格、4×4 六格，
      * 全局默认（id=0）也要分尺寸存，所以读取必须带上尺寸。
      * 同样避开重载——每个签名一个独立方法名。
      *
@@ -657,8 +654,8 @@ final class ShellBridge {
         JSONObject o = new JSONObject();
         try {
             synchronized (NativeStore.LOCK) {
-                String normalized = "4x2".equals(size) ? "4x2" : ("4x4".equals(size) ? "4x4" : "");
-                if (normalized.isEmpty()) {
+                String normalized = safe(size);
+                if (NativeStore.statSlots(normalized) == 0) {
                     return o.put("ok", false).put("id", id).put("error", "bad_size").toString();
                 }
                 if (id < 0 || (id > 0 && !NativeStore.widgetBound(activity, id))) {
@@ -685,8 +682,8 @@ final class ShellBridge {
     @JavascriptInterface
     public boolean setWidgetStatsForSize(int id, String size, String csv) {
         try {
-            String normalized = "4x2".equals(size) ? "4x2" : ("4x4".equals(size) ? "4x4" : "");
-            if (normalized.isEmpty()) return false;
+            String normalized = safe(size);
+            if (NativeStore.statSlots(normalized) == 0) return false;
             synchronized (NativeStore.LOCK) {
                 if (id < 0 || (id > 0 && !NativeStore.widgetBound(activity, id))) return false;
                 if (id > 0) {
@@ -710,7 +707,7 @@ final class ShellBridge {
     }
 
     /**
-     * 写入小组件设置。key: vin / dark / showName / showTime / timeMode / tap。
+     * 写入小组件设置。key: vin / dark / tap。
      * 写完立刻刷新所有小组件，用户不用等下一轮轮询。
      */
     /** 写某个实例的设置；id=0 写全局默认。同样避开重载，见 widgetSettingsFor 的注释。 */
@@ -727,7 +724,7 @@ final class ShellBridge {
         String v = safe(value);
         boolean vinChanged;
         switch (k) {
-            case "vin": case "dark": case "showName": case "showTime": case "timeMode": case "tap":
+            case "vin": case "dark": case "tap":
                 synchronized (NativeStore.LOCK) {
                     String before = NativeStore.widgetVin(activity, id);
                     NativeStore.setWidgetFor(activity, id, k, v);

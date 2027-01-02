@@ -7,8 +7,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
@@ -16,10 +14,7 @@ import io.github.lswlc33.zeehocoui.surfaces.SystemSurfaceDesign
 import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesState
 import io.github.lswlc33.zeehocoui.surfaces.WidgetPreviewState
 import io.github.lswlc33.zeehocoui.surfaces.WidgetStudioPolicy
-import io.github.lswlc33.zeehocoui.ui.DashboardCard as Card
 import io.github.suqi8.coui.kmp.basic.*
-import io.github.suqi8.coui.kmp.icon.COUIIcons
-import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.*
@@ -33,17 +28,13 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import kotlin.io.encoding.Base64
 
-private data class WidgetTargetTab(val id: Int, val size: String)
-
 private data class NativePreview(val image: ImageBitmap, val sample: Boolean, val updatedAt: Long, val compactStats: Boolean)
 
 private fun JsonObject.studioState(ready: Boolean): SystemSurfacesState {
     fun metrics(key: String) = getValue(key).jsonArray.map { WidgetStudioPolicy.canonicalField(it.jsonPrimitive.content) }
     return SystemSurfacesState(
         androidWidget = true, supported = true, loaded = true, canEditPresentation = ready,
-        darkMode = systemLong("dark").toInt(), showName = systemFlag("showName"),
-        showTime = systemFlag("showTime") && systemLong("timeMode") != 2L,
-        statsHidden = systemFlag("statsHidden"),
+        darkMode = systemLong("dark").toInt(),
         mediumStats = metrics("stats4x2"), mediumChargingStats = metrics("stats4x2Charging"),
         stats = metrics("stats4x4"), chargingStats = metrics("stats4x4Charging"),
         design = SystemSurfaceDesign(
@@ -53,7 +44,6 @@ private fun JsonObject.studioState(ready: Boolean): SystemSurfacesState {
             mediumControls = systemFlag("mediumControls"),
             largeControls = systemFlag("largeControls"),
             accent = systemText("accent"),
-            tripKm = systemLong("tripKm").toInt(), reserveKm = systemLong("reserveKm").toInt(),
         ),
     )
 }
@@ -64,16 +54,11 @@ private fun SystemSurfacesState.writeChange(next: SystemSurfacesState, set: (Str
     val changed = next.design
     when {
         darkMode != next.darkMode -> set("dark", next.darkMode.toString())
-        showName != next.showName -> set("showName", flag(next.showName))
-        showTime != next.showTime -> set("showTime", flag(next.showTime))
-        statsHidden != next.statsHidden -> set("statsHidden", flag(next.statsHidden))
         design.mediumArt != changed.mediumArt -> set("mediumArt", flag(changed.mediumArt))
         design.largeArt != changed.largeArt -> set("largeArt", flag(changed.largeArt))
         design.mediumControls != changed.mediumControls -> set("mediumControls", flag(changed.mediumControls))
         design.largeControls != changed.largeControls -> set("largeControls", flag(changed.largeControls))
         design.accent != changed.accent -> set("accent", changed.accent)
-        design.tripKm != changed.tripKm -> set("tripKm", changed.tripKm.toString())
-        design.reserveKm != changed.reserveKm -> set("reserveKm", changed.reserveKm.toString())
     }
 }
 
@@ -87,21 +72,13 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
     var selectedId by remember { mutableIntStateOf(0) }
     var defaultSize by remember { mutableStateOf("4x2") }
     val widgets = session.data.systemRows("widgets")
-    val targetTabs = buildList {
-        listOf("1x1", "2x2", "4x2", "4x4").forEach { add(WidgetTargetTab(0, it)) }
-        for (row in widgets) {
-            val instanceId = row.systemLong("id").toInt()
-            if (instanceId > 0) add(WidgetTargetTab(instanceId, row.systemText("size")))
-        }
+    val instances = widgets.filter { it.systemLong("id") > 0 }.map {
+        WidgetEditTarget(it.systemText("size"), instanceId = it.systemLong("id").toInt())
     }
     val id = selectedId
     val widget = widgets.firstOrNull { it.systemLong("id").toInt() == id }
     val effectiveSize = if (id == 0) defaultSize else widget?.systemText("size").orEmpty()
-    val size = when (effectiveSize) {
-        "4x4" -> WidgetStatSize.Large
-        "4x2" -> WidgetStatSize.Medium
-        else -> WidgetStatSize.Small
-    }
+    val size = WidgetStatSize.entries.firstOrNull { it.dimension == effectiveSize } ?: WidgetStatSize.Small
     val ready = session.loaded && widget != null && !session.busy
     val studio = remember(widget, ready) { widget?.studioState(ready) }
     var charging by remember(id, effectiveSize) { mutableStateOf(false) }
@@ -187,9 +164,7 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
             CouiBottomSheet(
                 show = slot != null && ready, title = stringResource(Res.string.asp_cws_stat_pick),
                 subtitle = slot?.description(), onDismiss = { editingSlot = null },
-                endAction = { WidgetInfoTooltip(Res.string.asp_cws_stats_help) },
             ) {
-                AndroidSystemHint(Res.string.feedback_widget_tips_unknown_summary)
                 androidWidgetMetricGroups.forEach { group ->
                     AndroidSystemCard {
                         group.forEach { (metric, label) ->
@@ -236,42 +211,21 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
             item("widget_initial") { SystemInitialRead(session) { session.refresh() } }
             return@CouiPage
         }
-        item("widget_target_tabs") {
-            ChipTabRow(
-                tabs = targetTabs.map { tab ->
-                    when {
-                        tab.id != 0 -> stringResource(Res.string.sys_widget_instance, tab.size.replace('x', '×'), tab.id)
-                        tab.size == "1x1" -> stringResource(Res.string.asp_cws_default_1x1)
-                        tab.size == "2x2" -> stringResource(Res.string.asp_cws_default_2x2)
-                        tab.size == "4x2" -> stringResource(Res.string.asp_cws_default_4x2)
-                        else -> stringResource(Res.string.asp_cws_default_4x4)
-                    }
-                },
-                selectedTabIndex = targetTabs.indexOf(WidgetTargetTab(id, effectiveSize)),
-                onTabSelected = { index ->
-                    val tab = targetTabs[index]
-                    selectedId = tab.id
-                    if (tab.id == 0) defaultSize = tab.size
-                },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
-            )
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(if (id == 0) Res.string.feedback_widget_tips_global_summary else Res.string.asp_cws_instance_hint),
-                    modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
-                )
-                WidgetInfoTooltip(Res.string.asp_cws_scope_help)
+        item("widget_target") {
+            WidgetTargetPicker(WidgetEditTarget(effectiveSize, id.takeIf { it > 0 }), instances, ready) { target ->
+                editingSlot = null
+                selectedId = target.instanceId ?: 0
+                if (!target.added) defaultSize = target.dimension
             }
         }
         item("widget_studio") {
             key(id, effectiveSize) {
                 SystemSurfaceStudio(
-                    state = studio, app = state, size = size, exampleCharging = charging,
-                    onSizeChange = {}, onExampleChange = { charging = it == true },
+                    state = studio, app = state, size = size, charging = charging, onChargingChange = { charging = it },
                     edit = { change -> studio.writeChange(change(studio), ::set) },
                     onSlotClick = { editingSlot = it }, androidSize = effectiveSize,
                     nativePreview = { AndroidWidgetPreview(preview, effectiveSize, charging, previewLoading, failed) },
-                    platformOptions = { AndroidWidgetOptions(widget, state, studio, effectiveSize, ::set) },
+                    platformOptions = { AndroidWidgetOptions(widget, state, studio, ::set) },
                     metricLabel = { stringResource(androidWidgetMetricLabels[it] ?: Res.string.asp_unknown) },
                 )
             }
@@ -293,44 +247,32 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
 private fun AndroidWidgetPreview(
     preview: NativePreview?, size: String, charging: Boolean, loading: Boolean, failed: Boolean,
 ) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val image = preview?.image
-            when {
-                image != null -> Image(bitmap = image, contentDescription = stringResource(Res.string.asp_cws_preview),
-                    modifier = Modifier.widthIn(max = when (size) { "1x1" -> 68.dp; "2x2" -> 140.dp; else -> 280.dp })
-                        .fillMaxWidth().aspectRatio(image.width.toFloat() / image.height).heightIn(max = 400.dp))
-                loading -> LoadingPlaceholder(height = 200.dp)
-                else -> Text(stringResource(Res.string.asp_widget_preview_unavailable), style = COUITheme.textStyles.bodyM,
-                    color = COUITheme.colorScheme.labelSecondary)
-            }
-            if (preview != null) {
-                val source = if (preview.sample) stringResource(Res.string.sys_panel_preview_sample)
-                    else stringResource(Res.string.asp_cws_snapshot_at, systemTime(preview.updatedAt))
-                Text(when {
-                    size == "1x1" -> source
-                    charging -> stringResource(Res.string.asp_cws_preview_charging, source)
-                    else -> stringResource(Res.string.asp_cws_preview_daily, source)
-                }, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                if (preview.compactStats) Text(stringResource(Res.string.widget_studio_compact_stats),
-                    style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                if (loading) CircularProgressIndicator(size = 22.dp)
-                if (failed) Text(stringResource(Res.string.asp_cws_preview_stale), style = COUITheme.textStyles.bodyS,
-                    color = COUITheme.colorScheme.error)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(Res.string.feedback_widget_tips_preview_summary), modifier = Modifier.weight(1f),
-                    style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                WidgetInfoTooltip(Res.string.feedback_widget_tips_preview_help)
-            }
+    StudioPreviewFrame {
+        val image = preview?.image
+        when {
+            image != null -> Image(bitmap = image, contentDescription = stringResource(Res.string.asp_cws_preview),
+                modifier = Modifier.widthIn(max = when (size) { "1x1" -> 68.dp; "2x2" -> 170.dp; else -> 320.dp })
+                    .fillMaxWidth().aspectRatio(image.width.toFloat() / image.height).heightIn(max = 400.dp))
+            loading -> LoadingPlaceholder(height = 200.dp)
+            else -> Text(stringResource(Res.string.asp_widget_preview_unavailable), style = COUITheme.textStyles.bodyM,
+                color = COUITheme.colorScheme.labelSecondary)
+        }
+        if (preview != null) {
+            val source = if (preview.sample) stringResource(Res.string.sys_panel_preview_sample)
+                else stringResource(Res.string.asp_cws_snapshot_at, systemTime(preview.updatedAt))
+            StudioPreviewCaption(source, if (size == "1x1") null else charging)
+            if (preview.compactStats) Text(stringResource(Res.string.widget_studio_compact_stats),
+                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+            if (loading) CircularProgressIndicator(size = 22.dp)
+            if (failed) Text(stringResource(Res.string.asp_cws_preview_stale), style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.error)
         }
     }
 }
 
 @Composable
 private fun AndroidWidgetOptions(
-    widget: JsonObject, state: AppState, studio: SystemSurfacesState, size: String, set: (String, String) -> Unit,
+    widget: JsonObject, state: AppState, studio: SystemSurfacesState, set: (String, String) -> Unit,
 ) {
     val ready = studio.canEditPresentation
     val vin = widget.systemText("vin")
@@ -342,11 +284,6 @@ private fun AndroidWidgetOptions(
     } + if (missing) listOf(stringResource(Res.string.sys_panel_unavailable_vehicle, vin.takeLast(4))) else emptyList()
     PreferenceCategory(title = stringResource(Res.string.asp_cws_appearance))
     AndroidSystemCard {
-        if (size != "1x1" && studio.showTime) item {
-            AndroidSystemDropdown(Res.string.asp_cws_time_mode,
-                listOf(stringResource(Res.string.asp_cws_time_relative), stringResource(Res.string.asp_cws_time_absolute)),
-                widget.systemLong("timeMode").toInt(), { set("timeMode", it.toString()) }, ready)
-        }
         item {
             AndroidSystemDropdown(Res.string.asp_cws_tap,
                 listOf(stringResource(Res.string.asp_cws_tap_open), stringResource(Res.string.asp_cws_tap_refresh)),
@@ -355,28 +292,6 @@ private fun AndroidWidgetOptions(
         item {
             AndroidSystemDropdown(Res.string.asp_cs_widget_vehicle, labels, choices.indexOf(vin),
                 { if (!missing || it != choices.lastIndex) set("vin", choices[it]) }, ready)
-        }
-        item {
-            BasicComponent(title = stringResource(Res.string.asp_cws_effective_vehicle),
-                summary = widget.systemText("vehicle").ifBlank { stringResource(Res.string.asp_cws_no_vehicle) },
-                endActions = { WidgetInfoTooltip(Res.string.asp_cws_vehicle_help) })
-        }
-    }
-}
-
-@Composable
-private fun WidgetInfoTooltip(help: StringResource) {
-    val state = rememberTooltipState()
-    val scope = rememberCoroutineScope()
-    val description = stringResource(Res.string.feedback_widget_tips_info_label)
-    TooltipBox(
-        state = state,
-        tooltip = { Tooltip(text = stringResource(help), mode = TooltipMode.Info) },
-        dismissOnTouchOutside = true,
-        enableUserInput = true,
-    ) {
-        IconButton(onClick = { scope.launch { state.show() } }, modifier = Modifier.semantics { contentDescription = description }) {
-            Icon(COUIIcons.Info, null, Modifier.size(20.dp), tint = COUITheme.colorScheme.labelSecondary)
         }
     }
 }

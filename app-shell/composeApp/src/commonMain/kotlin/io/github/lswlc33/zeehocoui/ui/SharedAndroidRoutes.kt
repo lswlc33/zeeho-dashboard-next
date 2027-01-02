@@ -16,7 +16,7 @@ import io.github.suqi8.coui.kmp.basic.BasicComponent
 import org.jetbrains.compose.resources.stringResource
 
 /** Android system routes stay in the shared catalog for Android, but are capability-gated on iOS. */
-internal val androidOnlyRouteRoots: Set<String> = (androidSystemRoutes - setOf("widgets", "logs")) + androidSystemFeatureRoutes
+internal val androidOnlyRouteRoots: Set<String> = (androidSystemRoutes - setOf("widgets", "notifications", "logs")) + androidSystemFeatureRoutes
 
 internal fun sharedAndroidDestinationAvailable(route: AppRoute, capabilities: AppHostCapabilities): Boolean =
     capabilities.allowsRoute(route.path)
@@ -129,6 +129,8 @@ internal fun SharedAndroidRoutePage(
         root in setOf("appearance", "theme") -> AppearancePage(preferences, onThemeChange, onBack, onOpen = onOpen)
         root == "catalog" -> AndroidSecondaryCatalogPage(state, onBack, onOpen)
         root in setOf("history", "battery", "battery_history") -> HistoryPage(repository, state, onBack, onOpen = onOpen)
+        root == "notifications" && LocalAppHostCapabilities.current.iosSystemSurfaces && surfaces != null ->
+            SystemSurfacesPage(surfaces, state, onBack, notifications = true)
         root == "system_surfaces" || (root == "widgets" && !LocalAppHostCapabilities.current.androidSystem && surfaces?.state?.value?.supported == true) -> {
             if (surfaces != null) SystemSurfacesPage(surfaces, state, onBack)
             else AndroidSystemPage("widgets", state, onBack, onOpen)

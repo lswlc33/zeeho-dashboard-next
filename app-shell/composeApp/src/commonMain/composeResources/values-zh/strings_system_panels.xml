@@ -6,7 +6,7 @@
     <string name="sys_panel_message_end">已加载全部消息。</string>
     <string name="sys_panel_export_title">导出应用日志</string>
     <string name="sys_panel_export_body">导出前会脱敏日志，但内容仍可能含个人信息。分享前请检查文件。</string>
-    <string name="sys_panel_preview_sample">示例小组件预览</string>
+    <string name="sys_panel_preview_sample">示例数据</string>
     <string name="sys_panel_preview_snapshot">当前缓存的小组件快照</string>
     <string name="sys_panel_preview_at">快照时间：%1$s</string>
     <string name="sys_panel_unavailable_vehicle">不可用车辆（%1$s）</string>

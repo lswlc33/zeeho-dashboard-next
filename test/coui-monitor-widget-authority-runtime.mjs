@@ -27,17 +27,11 @@ try {
  'package android.content; public class Context {public static final int MODE_PRIVATE=0;final java.io.File files;final java.util.Map<String,SharedPreferences> prefs=new java.util.concurrent.ConcurrentHashMap<>();public Context(String p){files=new java.io.File(p);}public String getString(int id){return "synthetic-"+id;}public java.io.File getFilesDir(){return files;}public Context getApplicationContext(){return this;}public SharedPreferences getSharedPreferences(String n,int m){return prefs.computeIfAbsent(n,k->new SharedPreferences());}}'));
  stubs.push(put('android/appwidget/AppWidgetProvider.java','package android.appwidget;import android.content.Context;public class AppWidgetProvider {public void onDeleted(Context c,int[] ids){}}'));
  run('javac',['--release','17','-encoding','UTF-8','-cp',gson,'-d',classes,...stubs]);
- const helpers=['static final class Session {','private static String widgetKey(','private static Object widgetValue(','private static String wGet(','private static int wGetInt(','private static boolean wGetBool(','static boolean widgetBound(','static void setWidgetFor(','private static int parseInt(','static String widgetVin(','static void setWidgetVin(Context c, String vin)','static void setWidgetVin(Context c, int id, String vin)','static String widgetEffectiveVin(Context c, int id)','static void clearWidgetConfig(',
+ const helpers=['static final class Session {','private static String widgetKey(','private static Object widgetValue(','private static String wGet(','private static int wGetInt(','static boolean widgetBound(','static void setWidgetFor(','private static int parseInt(','static String widgetVin(','static void setWidgetVin(Context c, String vin)','static void setWidgetVin(Context c, int id, String vin)','static String widgetEffectiveVin(Context c, int id)','static void clearWidgetConfig(',
    'static boolean widgetToggle(',
    'static int widgetDark(',
-   'static boolean widgetShowTime(',
-   'static int widgetTimeMode(',
    'static int widgetTap(',
-   'static boolean widgetStatsHidden(',
    'static String widgetAccent(',
-   'static int widgetTripKm(',
-   'static int widgetReserveKm(',
-   'static boolean widgetShowName(',
    'private static String statsKey(',
    'static int statSlots(',
    'static java.util.List<String> widgetStats(Context c, int id, String size, boolean charging)',
@@ -54,7 +48,7 @@ try {
  const boundary=put('io/github/lswlc33/zeehowebnext/WidgetAuthorityBoundaries.java',
  'package io.github.lswlc33.zeehowebnext;import android.content.*;import android.appwidget.AppWidgetProvider;import java.util.*;import io.github.lswlc33.zeehocoui.surfaces.*;class NativeStore {'+
  'static final Object LOCK=new Object();static boolean enabled=true;static Session receipt;static final Set<Integer> bound=new LinkedHashSet<>();static final Map<String,Session> routes=new LinkedHashMap<>();'+constants+'\n'+helpers+
- 'static boolean authFailed(Context c){return false;}static boolean hideSeatStatusFor(Context c,String vin){return false;}static boolean hideSeatCushionFor(Context c,String vin){return false;}static String vehicleName(Context c,String vin){return "Synthetic";}'+
+ 'static boolean authFailed(Context c){return false;}static boolean hideSeatStatusFor(Context c,String vin){return false;}static boolean hideSeatCushionFor(Context c,String vin){return false;}static String vehicleName(Context c,String vin){return "Synthetic:"+vin;}'+
  'static int[] widgetIds(Context c){return bound.stream().mapToInt(Integer::intValue).toArray();}static Session snapshot(Context c){synchronized(LOCK){return receipt;}}static Session receiptSnapshot(){return receipt;}static Session vehicleSession(Context c,String vin){synchronized(LOCK){return routes.get(vin);}}static String vin(Context c){synchronized(LOCK){return receipt.vin;}}static boolean backgroundEnabled(Context c){return enabled;}static SharedPreferences sp(Context c){return c.getSharedPreferences("webnext_native",0);}static String safe(String s){return s==null?"":s;}static AppLog.Scope journalScope(Context c,Session s,String src){return new AppLog.Scope();}static void accepted(AppLog.Scope s,String a,String b){}static String journalVehicle(String v){return v;}static void journal(AppLog.Scope s,String a,String b,String d,String e,String f){} }'+
  resources+'class AppLog {static class Scope{}}class WidgetTheme {'+size+'}'+
  'class BaseWidget extends AppWidgetProvider {static boolean lightTextFor(Context c,int d){return false;}'+config+'}');

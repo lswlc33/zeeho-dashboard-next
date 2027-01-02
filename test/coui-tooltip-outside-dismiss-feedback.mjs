@@ -127,19 +127,16 @@ const tooltipOwners = [
   ['MissingValueTooltip.kt', 'MissingValueTooltip'],
   ['BatteryHistoryPage.kt', 'BatteryStat'],
   ['BackgroundProtectionPage.kt', 'BackgroundInfoTooltip'],
-  ['AndroidSystemWidgetPage.kt', 'WidgetInfoTooltip'],
 ];
 const tooltipCalls = tooltipOwners.map(([file, owner]) => ({
   file,
   owner,
   calls: callsNamed(source[file], 'TooltipBox'),
 }));
-const widgetHelpUses = [...source['AndroidSystemWidgetPage.kt'].matchAll(/\bWidgetInfoTooltip\(\s*(Res\.string\.[A-Za-z0-9_]+)\s*\)/g)]
-  .map(([text]) => ({ text, line: lineAt(source['AndroidSystemWidgetPage.kt'], source['AndroidSystemWidgetPage.kt'].indexOf(text)) }));
 const backgroundHelpRows = [...source['BackgroundProtectionPage.kt'].matchAll(/\bBackgroundInfoTooltip\(purpose\)/g)]
   .map(([,], index, rows) => ({ line: lineAt(source['BackgroundProtectionPage.kt'], rows[index].index) }));
 console.log('TooltipBox call sites: ' + tooltipCalls.flatMap(({ file, calls }) => calls.map(call => file + ':' + lineAt(source[file], call.offset))).join(', '));
-console.log('Tooltip entry rows: BackgroundProtectionPage.kt:' + backgroundHelpRows.map(row => row.line).join(', ') + '; AndroidSystemWidgetPage.kt:' + widgetHelpUses.map(row => row.line).join(', '));
+console.log('Tooltip entry rows: BackgroundProtectionPage.kt:' + backgroundHelpRows.map(row => row.line).join(', '));
 
 test('every audited TooltipBox explicitly dismisses on outside touch', () => {
   assert.deepEqual(tooltipCalls.map(({ file, calls }) => [file, calls.length]), [
@@ -147,7 +144,6 @@ test('every audited TooltipBox explicitly dismisses on outside touch', () => {
     ['MissingValueTooltip.kt', 1],
     ['BatteryHistoryPage.kt', 1],
     ['BackgroundProtectionPage.kt', 1],
-    ['AndroidSystemWidgetPage.kt', 1],
   ]);
   for (const { file, calls } of tooltipCalls) {
     assert.match(calls[0].args, /\bdismissOnTouchOutside\s*=\s*true\b/, file + ' TooltipBox must opt into outside-touch dismissal');
@@ -159,8 +155,6 @@ test('information remains available through COUI gestures or an accessible click
   assert.match(source['CouiInfoTooltip.kt'], /IconButton\(onClick = \{\s*scope\.launch\s*\{\s*state\.show\(\)\s*}\s*}/);
   assert.match(source['BackgroundProtectionPage.kt'], /enableUserInput\s*=\s*true/);
   assert.match(source['BackgroundProtectionPage.kt'], /IconButton\(onClick = \{\s*scope\.launch\s*\{\s*state\.show\(\)\s*}\s*}/);
-  assert.match(source['AndroidSystemWidgetPage.kt'], /enableUserInput\s*=\s*true/);
-  assert.match(source['AndroidSystemWidgetPage.kt'], /IconButton\(onClick = \{\s*scope\.launch\s*\{\s*state\.show\(\)\s*}\s*}/);
 
   assert.match(source['MissingValueTooltip.kt'], /Modifier\.clickable\(role = Role\.Button, onClickLabel = reason\)\s*\{\s*scope\.launch\s*\{\s*state\.show\(\)\s*}\s*}/);
   assert.match(source['MissingValueTooltip.kt'], /Text\("—", style = textStyle/);
@@ -195,19 +189,12 @@ test('tooltip help stays explanatory while live values, errors, and authorizatio
 
 });
 
-test('Android widget studio keeps help dismissible and status visible', () => {
+test('Android widget studio has no help icons and keeps preview status visible', () => {
   const widgets = source['AndroidSystemWidgetPage.kt'];
-  const calls = callsNamed(widgets, 'TooltipBox');
-  assert.equal(calls.length, 1);
-  assert.match(calls[0].args, /\bdismissOnTouchOutside\s*=\s*true\b/);
-  assert.match(calls[0].args, /\benableUserInput\s*=\s*true\b/);
-  assert.match(widgets, /private fun WidgetInfoTooltip\(help: StringResource\)/);
-  assert.match(widgets, /Tooltip\(text = stringResource\(help\), mode = TooltipMode\.Info\)/);
-  assert.equal(widgetHelpUses.length, 4, 'all widget help rows must use explicit static string resources');
-  assert.ok(widgetHelpUses.every(({ text }) => /WidgetInfoTooltip\(Res\.string\.[A-Za-z0-9_]+\)/.test(text)));
-  assert.match(widgets, /Text\(stringResource\(Res\.string\.feedback_widget_tips_preview_summary\)/);
+  assert.equal(callsNamed(widgets, 'TooltipBox').length, 0);
+  assert.doesNotMatch(widgets, /WidgetInfoTooltip|COUIIcons[.]Info|feedback_widget_tips_/);
   assert.match(widgets, /Text\(stringResource\(Res\.string\.asp_widget_preview_unavailable\)/);
-  assert.match(widgets, /stringResource\(if \(id == 0\) Res\.string\.feedback_widget_tips_global_summary else Res\.string\.asp_cws_instance_hint\)/);
+  assert.doesNotMatch(widgets, /feedback_widget_tips_(?:global|preview)_summary|asp_cws_instance_hint/);
   assert.match(widgets, /if \(failed\) Text\(stringResource\(Res\.string\.asp_cws_preview_stale\)/);
   assert.doesNotMatch(widgets, /widget\.pin|feedback_widget_tips_wallpaper/);
 });

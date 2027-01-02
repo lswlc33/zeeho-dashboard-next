@@ -3,6 +3,7 @@ package io.github.lswlc33.zeehocoui.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
@@ -25,9 +26,9 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppState, onBack: () -> Unit) {
+internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppState, onBack: () -> Unit, notifications: Boolean = false) {
     val state by controller.state.collectAsState()
-    val historyHost = LocalHistoryHostPort.current
+    val errorText = if (notifications) Res.string.widget_notifications_error else Res.string.widget_error
     val snackbar = remember(controller, app.accountEpoch, app.vehicleEpoch) { SnackbarHostState() }
     val task = rememberUiTask(snackbar)
     val scope = rememberCoroutineScope()
@@ -36,14 +37,6 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
         mutableStateOf(emptySet<SystemSurfaceActionKey>())
     }
     var initialSyncBusy by remember(controller) { mutableStateOf(false) }
-    var editingSlot by remember(snackbar) { mutableStateOf<WidgetStatSlot?>(null) }
-    var studioSize by remember(snackbar) { mutableStateOf(WidgetStatSize.Small) }
-    var exampleCharging by remember(snackbar) { mutableStateOf<Boolean?>(null) }
-    DisposableEffect(controller) {
-        controller.setStudioVisible(true)
-        onDispose { controller.setStudioVisible(false) }
-    }
-
     val pageWideBusy = initialSyncBusy || (!state.loaded && (task.busy || state.busy))
 
     fun actionBusy(key: SystemSurfaceActionKey): Boolean = key in inFlightKeys
@@ -71,7 +64,7 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                 }
                 if (controller.repository.featureIdentityCurrent(identity)) {
                     reportedError = controller.state.value.errorCode
-                    val message = if (!result.ok) Res.string.widget_error
+                    val message = if (!result.ok) errorText
                         else if (notifySuccess) Res.string.sys_done else null
                     if (message != null) scope.launch { snackbar.showSnackbar(getString(message)) }
                 }
@@ -97,42 +90,259 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
         if (error.isEmpty()) reportedError = ""
         else if (error != "CANCELLED" && error != reportedError) {
             reportedError = error
-            snackbar.showSnackbar(getString(Res.string.widget_error))
+            snackbar.showSnackbar(getString(errorText))
         }
     }
 
-    val canEditStats = state.canEditPresentation && !state.statsHidden
-    LaunchedEffect(canEditStats) { if (!canEditStats) editingSlot = null }
     LaunchedEffect(controller) {
-        if (!controller.state.value.loaded) runAction(notifySuccess = false, pageWide = true) { controller.synchronize() }
-    }
-    LaunchedEffect(controller, app.accountEpoch, app.vehicleEpoch, state.enabled, state.liveActivityGeneration, state.keepAliveMode) {
-        if (!state.enabled) return@LaunchedEffect
-        while (true) {
-            controller.readRuntime()
-            val latest = controller.state.value
-            when {
-                latest.liveActivityOutcome == "queued" -> delay(750)
-                latest.keepAliveMode != "off" -> delay(4_000)
-                else -> return@LaunchedEffect
-            }
+        if (!controller.state.value.loaded) {
+            runAction(notifySuccess = false, pageWide = true) { controller.synchronize() }
+            return@LaunchedEffect
+        }
+        if (notifications && controller.state.value.presentationStatus in setOf("local", "unknown", "privacyPending")) {
+            runAction(notifySuccess = false) { controller.readStudioStatus(); SystemSurfacesResult(true, "") }
         }
     }
-
     fun editPresentation(change: (SystemSurfacesState) -> SystemSurfacesState) {
         controller.editPresentation(app.accountEpoch, app.vehicleEpoch, change)
     }
 
-    fun selectStat(slot: WidgetStatSlot, field: String) {
-        editPresentation { current -> slot.replace(current, field) }
+    if (notifications) {
+        val historyHost = LocalHistoryHostPort.current
+        fun changeDesign(change: (SystemSurfaceDesign) -> SystemSurfaceDesign) {
+            editPresentation { current -> current.copy(design = change(current.design)) }
+        }
+
+        LaunchedEffect(controller, app.accountEpoch, app.vehicleEpoch, state.enabled, state.liveActivityGeneration, state.keepAliveMode) {
+            if (!state.enabled) return@LaunchedEffect
+            while (true) {
+                controller.readRuntime()
+                val latest = controller.state.value
+                when {
+                    latest.liveActivityOutcome == "queued" -> delay(750)
+                    latest.keepAliveMode != "off" -> delay(4_000)
+                    else -> return@LaunchedEffect
+                }
+            }
+        }
+
+        fun liveActivity(vehicle: Boolean? = null, charging: Boolean? = null) {
+            runAction(SystemSurfaceActionKey.LiveActivity) {
+                val latest = controller.state.value
+                controller.setLiveActivities(vehicle ?: latest.liveVehicle, charging ?: latest.liveCharging,
+                    app.accountEpoch, app.vehicleEpoch)
+            }
+        }
+
+        val liveStatus = when {
+            !state.enabled || (!state.liveVehicle && !state.liveCharging && !state.design.liveGauge) -> Res.string.widget_status_live_off
+            state.liveActivityOutcome == "unavailable" -> Res.string.widget_status_live_unavailable
+            !state.liveActivityAuthorized -> Res.string.widget_status_live_denied
+            else -> when (state.liveActivityOutcome) {
+                "started", "updated" -> Res.string.widget_status_live_active
+                "queued" -> Res.string.widget_status_live_queued
+                "request_failed" -> Res.string.widget_status_live_failed
+                "source_stale" -> Res.string.widget_status_live_stale
+                "requires_foreground" -> Res.string.widget_status_live_foreground
+                "ended" -> Res.string.widget_status_live_ended
+                "disabled" -> Res.string.widget_status_live_inactive
+                "idle" -> Res.string.widget_status_live_ready
+                else -> Res.string.home_shared_unknown
+            }
+        }
+        val liveStatusText = stringResource(liveStatus)
+        val liveError = liveStatus == Res.string.widget_status_live_failed || liveStatus == Res.string.widget_status_live_stale ||
+            liveStatus == Res.string.widget_status_live_denied || liveStatus == Res.string.widget_status_live_unavailable
+
+        val keepAliveError = state.keepAliveStatus == "system_error" || state.keepAliveError.isNotEmpty()
+        val keepAliveStatusText = when {
+            keepAliveError -> stringResource(Res.string.widget_keepalive_error)
+            state.keepAliveStatus == "off" -> stringResource(Res.string.widget_keepalive_off)
+            state.keepAliveStatus == "permission_required" -> stringResource(Res.string.widget_keepalive_need_perm)
+            state.keepAliveStatus == "waiting_for_charge" -> stringResource(Res.string.widget_keepalive_waiting_charge)
+            state.keepAliveStatus == "running" && state.keepAliveActive -> stringResource(Res.string.widget_keepalive_running)
+            else -> stringResource(Res.string.widget_keepalive_error)
+        }
+
+        val locationAuthLabel = when (state.locationAuth) {
+            "always" -> stringResource(Res.string.widget_location_auth_always)
+            "whenInUse" -> stringResource(Res.string.widget_location_auth_when_in_use)
+            "denied" -> stringResource(Res.string.widget_location_auth_denied)
+            else -> stringResource(Res.string.widget_location_auth_unset)
+        }
+
+        CouiPage(title = stringResource(Res.string.widget_notifications_title), onBack = onBack, snackbarHostState = snackbar) {
+            if (state.supportsStudioActivity) {
+                item(key = "sec-live") {
+                    PreferenceCategory(title = stringResource(Res.string.widget_section_live_activity))
+                }
+                item(key = "card-live") {
+                    val active = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.LiveActivity) && state.enabled
+                    val editable = state.canEditPresentation
+                    val design = state.design
+                    RowsCard {
+                        item {
+                            BasicComponent(
+                                title = stringResource(Res.string.widget_status_live),
+                                endActions = { SurfaceTrailingText(liveStatusText, error = liveError) },
+                            )
+                        }
+                        item {
+                            SwitchPreference(
+                                title = stringResource(Res.string.widget_vehicle_activity),
+                                checked = state.liveVehicle, enabled = active,
+                                onCheckedChange = { liveActivity(vehicle = it) },
+                            )
+                        }
+                        item {
+                            SwitchPreference(
+                                title = stringResource(Res.string.widget_charging_activity),
+                                checked = state.liveCharging, enabled = active,
+                                onCheckedChange = { liveActivity(charging = it) },
+                            )
+                        }
+                        item {
+                            SwitchPreference(title = stringResource(Res.string.widget_studio_gauge_activity), checked = design.liveGauge,
+                                enabled = editable, onCheckedChange = { value -> changeDesign { it.copy(liveGauge = value) } })
+                        }
+                        item {
+                            SurfaceLockPrivacy(state) { value -> changeDesign { it.copy(lockPrivacy = value) } }
+                        }
+                    }
+                    PreferenceCategory(title = stringResource(Res.string.widget_live_display))
+                    RowsCard {
+                        item {
+                            SwitchPreference(title = stringResource(Res.string.widget_studio_smart_compact), checked = design.autoCompact,
+                                enabled = editable, onCheckedChange = { value -> changeDesign { it.copy(autoCompact = value) } })
+                        }
+                        if (!design.autoCompact) {
+                            item {
+                                StudioCompactRow(stringResource(Res.string.widget_compact_leading), state.compactLeading, editable) { value ->
+                                    editPresentation { it.copy(compactLeading = value) }
+                                }
+                            }
+                            item {
+                                StudioCompactRow(stringResource(Res.string.widget_compact_trailing), state.compactTrailing, editable) { value ->
+                                    editPresentation { it.copy(compactTrailing = value) }
+                                }
+                            }
+                        }
+                        item {
+                            SwitchPreference(title = stringResource(Res.string.widget_studio_receipt), checked = design.showReceipt,
+                                enabled = editable, onCheckedChange = { value -> changeDesign { it.copy(showReceipt = value) } })
+                        }
+                    }
+                    StudioSaveStatus(state)
+                }
+            }
+
+            item(key = "sec-keepalive") {
+                PreferenceCategory(title = stringResource(Res.string.widget_section_keepalive))
+            }
+            item(key = "card-keepalive") {
+                val options = listOf(
+                    Triple("off", Res.string.widget_keepalive_off, Res.string.widget_keepalive_off_hint),
+                    Triple("charging", Res.string.widget_keepalive_charging, Res.string.widget_keepalive_charging_hint),
+                    Triple("always", Res.string.widget_keepalive_always, Res.string.widget_keepalive_always_hint),
+                )
+                RowsCard {
+                    item {
+                        BasicComponent(
+                            title = stringResource(Res.string.widget_keepalive_status),
+                            endActions = {
+                                SurfaceTrailingText(
+                                    keepAliveStatusText,
+                                    error = keepAliveError || (state.keepAliveMode != "off" && state.locationAuth == "denied"),
+                                )
+                            },
+                        )
+                    }
+                    if (state.keepAliveMode != "off") {
+                        item {
+                            BasicComponent(
+                                title = stringResource(Res.string.widget_last_background_sample),
+                                summary = if (state.backgroundSampleFailed) stringResource(Res.string.widget_background_failed) else null,
+                                endActions = {
+                                    SurfaceTrailingText(
+                                        state.lastBackgroundSampleAt?.let { formatHomeLocalDateTime(it, "MM-dd HH:mm:ss") }
+                                            ?: stringResource(Res.string.widget_studio_not_synced),
+                                        error = state.backgroundSampleFailed,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    options.forEach { (mode, titleRes, hintRes) ->
+                        item {
+                            val selected = state.keepAliveMode == mode
+                            val canSelect = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.KeepAliveMode) &&
+                                state.supported && (mode == "off" || (state.enabled && app.account != null && app.vehicle != null))
+                            val select = {
+                                if (!selected && canSelect) runAction(SystemSurfaceActionKey.KeepAliveMode) {
+                                    controller.setKeepAliveMode(mode, app.accountEpoch, app.vehicleEpoch)
+                                }
+                            }
+                            BasicComponent(
+                                title = stringResource(titleRes),
+                                summary = stringResource(hintRes),
+                                enabled = canSelect,
+                                endActions = {
+                                    RadioButton(
+                                        selected = selected,
+                                        enabled = canSelect,
+                                        onClick = select,
+                                    )
+                                },
+                                onClick = select,
+                            )
+                        }
+                    }
+                    if (state.keepAliveMode != "off") {
+                        item {
+                            ArrowPreference(
+                                title = stringResource(Res.string.widget_location_auth),
+                                summary = if (state.locationAuth != "always") stringResource(Res.string.widget_keepalive_open_settings) else null,
+                                endActions = {
+                                    SurfaceTrailingText(
+                                        locationAuthLabel,
+                                        error = state.locationAuth == "denied",
+                                    )
+                                },
+                                onClick = { historyHost?.openLocationSettings() },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
 
-    fun liveActivity(vehicle: Boolean? = null, charging: Boolean? = null) {
-        runAction(SystemSurfaceActionKey.LiveActivity) {
-            val latest = controller.state.value
-            controller.setLiveActivities(vehicle ?: latest.liveVehicle, charging ?: latest.liveCharging,
-                app.accountEpoch, app.vehicleEpoch)
+    var editingSlot by remember(snackbar) { mutableStateOf<WidgetStatSlot?>(null) }
+    var target by remember(snackbar) { mutableStateOf(WidgetEditTarget(WidgetStatSize.Medium.dimension)) }
+    val studioSize = WidgetStatSize.entries.first { it.dimension == target.dimension }
+    var installed by remember(controller) { mutableStateOf<List<WidgetEditTarget>?>(null) }
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(controller, focused) {
+        if (!focused) return@LaunchedEffect
+        installed = controller.installedWidgetFamilies()?.let { active ->
+            WidgetStatSize.entries.filter { it.family in active }.map { WidgetEditTarget(it.dimension, added = true) }
         }
+        if (target.added && target !in installed.orEmpty()) {
+            editingSlot = null
+            target = WidgetEditTarget(target.dimension)
+        }
+    }
+    var charging by remember(snackbar, target) { mutableStateOf(false) }
+    DisposableEffect(controller) {
+        controller.setStudioVisible(true)
+        onDispose { controller.setStudioVisible(false) }
+    }
+
+    val canEditStats = state.canEditPresentation
+    LaunchedEffect(canEditStats) { if (!canEditStats) editingSlot = null }
+    fun selectStat(slot: WidgetStatSlot, field: String) {
+        editPresentation { current -> slot.replace(current, field) }
     }
 
     val sharingStatusText = when {
@@ -141,45 +351,8 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
         else -> stringResource(Res.string.widget_status_sharing_off)
     }
 
-    val liveStatus = when {
-        !state.enabled || (!state.liveVehicle && !state.liveCharging) -> Res.string.widget_status_live_off
-        state.liveActivityOutcome == "unavailable" -> Res.string.widget_status_live_unavailable
-        !state.liveActivityAuthorized -> Res.string.widget_status_live_denied
-        else -> when (state.liveActivityOutcome) {
-            "started", "updated" -> Res.string.widget_status_live_active
-            "queued" -> Res.string.widget_status_live_queued
-            "request_failed" -> Res.string.widget_status_live_failed
-            "source_stale" -> Res.string.widget_status_live_stale
-            "requires_foreground" -> Res.string.widget_status_live_foreground
-            "ended" -> Res.string.widget_status_live_ended
-            "disabled" -> Res.string.widget_status_live_inactive
-            "idle" -> Res.string.widget_status_live_ready
-            else -> Res.string.home_shared_unknown
-        }
-    }
-    val liveStatusText = stringResource(liveStatus)
-    val liveError = liveStatus == Res.string.widget_status_live_failed || liveStatus == Res.string.widget_status_live_stale ||
-        liveStatus == Res.string.widget_status_live_denied || liveStatus == Res.string.widget_status_live_unavailable
-
-    val keepAliveError = state.keepAliveStatus == "system_error" || state.keepAliveError.isNotEmpty()
-    val keepAliveStatusText = when {
-        keepAliveError -> stringResource(Res.string.widget_keepalive_error)
-        state.keepAliveStatus == "off" -> stringResource(Res.string.widget_keepalive_off)
-        state.keepAliveStatus == "permission_required" -> stringResource(Res.string.widget_keepalive_need_perm)
-        state.keepAliveStatus == "waiting_for_charge" -> stringResource(Res.string.widget_keepalive_waiting_charge)
-        state.keepAliveStatus == "running" && state.keepAliveActive -> stringResource(Res.string.widget_keepalive_running)
-        else -> stringResource(Res.string.widget_keepalive_error)
-    }
-
     val sourceSyncText = state.lastSyncAt?.let { formatHomeLocalDateTime(it, "yyyy-MM-dd HH:mm:ss") }
         ?: stringResource(Res.string.widget_studio_not_synced)
-
-    val locationAuthLabel = when (state.locationAuth) {
-        "always" -> stringResource(Res.string.widget_location_auth_always)
-        "whenInUse" -> stringResource(Res.string.widget_location_auth_when_in_use)
-        "denied" -> stringResource(Res.string.widget_location_auth_denied)
-        else -> stringResource(Res.string.widget_location_auth_unset)
-    }
 
     CouiPage(
         title = stringResource(Res.string.widget_title),
@@ -190,7 +363,7 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
             val fields = slot?.let { state.widgetStats(it.size, it.charging) }.orEmpty()
             CouiBottomSheet(
                 show = slot != null && canEditStats,
-                title = stringResource(Res.string.widget_statistics),
+                title = stringResource(Res.string.asp_cws_stat_pick),
                 subtitle = slot?.let { it.description() },
                 onDismiss = { editingSlot = null },
             ) {
@@ -199,10 +372,12 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                         // Legacy IDs remain readable, but the widget snapshot has no ETA or elapsed charge time.
                         if (!WidgetStudioPolicy.selectable(field, state.androidWidget)) return@forEach
                         item(key = field) {
-                            val selected = slot != null && fields.getOrNull(slot.index) == field
+                            val used = fields.indexOf(field)
+                            val selected = slot != null && slot.index == used
                             RadioButtonPreference(
                                 title = stringResource(label),
                                 selected = selected,
+                                summary = if (used >= 0 && !selected) stringResource(Res.string.asp_cws_swap_slot, used + 1) else null,
                                 enabled = canEditStats && slot != null,
                                 onClick = {
                                     editingSlot = null
@@ -215,14 +390,16 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
             }
         },
     ) {
-        item(key = "sec-studio") {
-            PreferenceCategory(title = stringResource(Res.string.widget_studio_title))
+        item(key = "widget_target") {
+            WidgetTargetPicker(target, installed, enabled = true) {
+                editingSlot = null
+                target = it
+            }
         }
         item(key = "card-studio") {
             key(app.accountEpoch, app.vehicleEpoch) {
                 SystemSurfaceStudio(
-                    state = state, app = app, size = studioSize, exampleCharging = exampleCharging,
-                    onSizeChange = { studioSize = it }, onExampleChange = { exampleCharging = it },
+                    state = state, app = app, size = studioSize, charging = charging, onChargingChange = { charging = it },
                     edit = ::editPresentation, onSlotClick = { editingSlot = it },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -253,38 +430,6 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                             stringResource(Res.string.widget_studio_snapshot_only) else null,
                         endActions = { SurfaceTrailingText(sharingStatusText, error = !state.appGroupAvailable) },
                     )
-                }
-                if (state.supportsStudioActivity) item {
-                    BasicComponent(
-                        title = stringResource(Res.string.widget_status_live),
-                        endActions = { SurfaceTrailingText(liveStatusText, error = liveError) },
-                    )
-                }
-                item {
-                    BasicComponent(
-                        title = stringResource(Res.string.widget_keepalive_status),
-                        endActions = {
-                            SurfaceTrailingText(
-                                keepAliveStatusText,
-                                error = keepAliveError || (state.keepAliveMode != "off" && state.locationAuth == "denied"),
-                            )
-                        },
-                    )
-                }
-                if (state.keepAliveMode != "off") {
-                    item {
-                        BasicComponent(
-                            title = stringResource(Res.string.widget_last_background_sample),
-                            summary = if (state.backgroundSampleFailed) stringResource(Res.string.widget_background_failed) else null,
-                            endActions = {
-                                SurfaceTrailingText(
-                                    state.lastBackgroundSampleAt?.let { formatHomeLocalDateTime(it, "MM-dd HH:mm:ss") }
-                                        ?: stringResource(Res.string.widget_studio_not_synced),
-                                    error = state.backgroundSampleFailed,
-                                )
-                            },
-                        )
-                    }
                 }
                 item {
                     BasicComponent(
@@ -329,7 +474,6 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                     BasicComponent(
                         title = stringResource(Res.string.widget_sync),
                         enabled = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.Refresh),
-                        endActions = { SurfaceTrailingText(stringResource(Res.string.widget_studio_refresh_hint)) },
                         onClick = { runAction(SystemSurfaceActionKey.Refresh, pageWide = true) { controller.refresh() } },
                     )
                 }
@@ -337,92 +481,18 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                     BasicComponent(
                         title = stringResource(Res.string.widget_reload),
                         enabled = app.account != null && app.vehicle != null && !pageWideBusy && !actionBusy(SystemSurfaceActionKey.Runtime),
-                        endActions = { SurfaceTrailingText(stringResource(Res.string.widget_studio_runtime_hint)) },
                         onClick = { runAction(SystemSurfaceActionKey.Runtime, notifySuccess = false) { controller.readStudioStatus(); SystemSurfacesResult(true, "") } },
                     )
                 }
             }
         }
-
-        if (state.supportsStudioActivity) {
-            item(key = "sec-live") {
-                PreferenceCategory(title = stringResource(Res.string.widget_section_live_activity))
-            }
-            item(key = "card-live") {
-                val active = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.LiveActivity) && state.enabled
-                RowsCard {
-                    item {
-                        SwitchPreference(
-                            title = stringResource(Res.string.widget_vehicle_activity),
-                            checked = state.liveVehicle, enabled = active,
-                            onCheckedChange = { liveActivity(vehicle = it) },
-                        )
-                    }
-                    item {
-                        SwitchPreference(
-                            title = stringResource(Res.string.widget_charging_activity),
-                            checked = state.liveCharging, enabled = active,
-                            onCheckedChange = { liveActivity(charging = it) },
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4. Background Location Keep-Alive (Off / Charging-only / Always)
-        item(key = "sec-keepalive") {
-            PreferenceCategory(title = stringResource(Res.string.widget_section_keepalive))
-        }
-        item(key = "card-keepalive") {
-            val options = listOf(
-                Triple("off", Res.string.widget_keepalive_off, Res.string.widget_keepalive_off_hint),
-                Triple("charging", Res.string.widget_keepalive_charging, Res.string.widget_keepalive_charging_hint),
-                Triple("always", Res.string.widget_keepalive_always, Res.string.widget_keepalive_always_hint),
-            )
-            RowsCard {
-                options.forEach { (mode, titleRes, hintRes) ->
-                    item {
-                        val selected = state.keepAliveMode == mode
-                        val canSelect = !pageWideBusy && !actionBusy(SystemSurfaceActionKey.KeepAliveMode) &&
-                            state.supported && (mode == "off" || (state.enabled && app.account != null && app.vehicle != null))
-                        val select = {
-                            if (!selected && canSelect) runAction(SystemSurfaceActionKey.KeepAliveMode) {
-                                controller.setKeepAliveMode(mode, app.accountEpoch, app.vehicleEpoch)
-                            }
-                        }
-                        BasicComponent(
-                            title = stringResource(titleRes),
-                            summary = stringResource(hintRes),
-                            enabled = canSelect,
-                            endActions = {
-                                RadioButton(
-                                    selected = selected,
-                                    enabled = canSelect,
-                                    onClick = select,
-                                )
-                            },
-                            onClick = select,
-                        )
-                    }
-                }
-                if (state.keepAliveMode != "off") {
-                    item {
-                        ArrowPreference(
-                            title = stringResource(Res.string.widget_location_auth),
-                            summary = if (state.locationAuth != "always") stringResource(Res.string.widget_keepalive_open_settings) else null,
-                            endActions = {
-                                SurfaceTrailingText(
-                                    locationAuthLabel,
-                                    error = state.locationAuth == "denied",
-                                )
-                            },
-                            onClick = { historyHost?.openLocationSettings() },
-                        )
-                    }
-                }
-            }
-        }
     }
+}
+
+@Composable
+private fun StudioCompactRow(title: String, value: String, enabled: Boolean, onChange: (String) -> Unit) {
+    val values = SystemSurfacesController.compactFields.toList()
+    StudioDropdown(title, values, values.map { stringResource(studioStatLabelRes(it)) }, value, enabled, onChange)
 }
 
 @Composable
@@ -440,14 +510,14 @@ internal val SystemSurfacesState.supportsStudioActivity: Boolean
     get() = WidgetStudioPolicy.capabilities(androidWidget, "small", iosMajor, iosMinor).live
 
 internal enum class WidgetStatSize(
-    val family: String, val label: StringResource,
+    val family: String, val dimension: String, val label: StringResource,
     val title: StringResource,
 ) {
-    Small("small", Res.string.widget_studio_small, Res.string.widget_stats_small_title),
-    Medium("medium", Res.string.widget_studio_medium, Res.string.widget_stats_medium_title),
-    Large("large", Res.string.widget_studio_large, Res.string.widget_stats_large_title);
+    Small("small", "2x2", Res.string.widget_studio_small, Res.string.widget_stats_small_title),
+    Medium("medium", "4x2", Res.string.widget_studio_medium, Res.string.widget_stats_medium_title),
+    Large("large", "4x4", Res.string.widget_studio_large, Res.string.widget_stats_large_title);
 
-    fun layout(design: SystemSurfaceDesign, hidden: Boolean): WidgetStudioLayout =
+    fun layout(design: SystemSurfaceDesign): WidgetStudioLayout =
         WidgetStudioPolicy.layout(family,
             showArt = when (this) {
                 Small -> false
@@ -459,12 +529,11 @@ internal enum class WidgetStatSize(
                 Medium -> design.mediumControls
                 Large -> design.largeControls
             },
-            statsHidden = hidden,
         )
 }
 
 internal fun SystemSurfacesState.widgetStats(size: WidgetStatSize, charging: Boolean): List<String> {
-    val layout = size.layout(design, statsHidden)
+    val layout = size.layout(design)
     val configured = when (size) {
         WidgetStatSize.Small -> listOf(if (charging && (androidWidget || design.smallChargingStat.isNotEmpty()))
             design.smallChargingStat else design.smallStat)

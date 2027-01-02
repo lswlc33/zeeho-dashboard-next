@@ -115,11 +115,12 @@ ordered(taskCapture.slice(taskCapture.indexOf('internal fun AndroidSystemTasksPa
 ordered(taskCapture.slice(taskCapture.indexOf('internal fun AndroidSystemCapturePage')), ['asp_ccap_intro', 'asp_ccap_step1_title', 'asp_ccap_step2_title', 'asp_ccap_step3_title', 'asp_ccap_step4_title', 'asp_ccap_how_title', 'asp_ccap_diag_view']);
 // The native route chooses the target; shared studio owns grouping, preview, metrics and appearance.
 const studio = await read(ui + 'SystemSurfaceStudio.kt');
-ordered(widget.slice(widget.indexOf('item("widget_target_tabs")')), ['asp_cws_default_1x1', 'asp_cws_default_2x2',
-  'asp_cws_default_4x2', 'asp_cws_default_4x4', 'SystemSurfaceStudio(', 'nativePreview = { AndroidWidgetPreview(',
-  'platformOptions = { AndroidWidgetOptions(', 'item("widget_reset")', 'asp_cws_reset_global']);
-ordered(studio, ['if (capabilities.variants)', 'nativePreview?.invoke()', 'StudioStatGrid(', 'asp_cs_widget_theme', 'platformOptions?.invoke()']);
-ordered(widget.slice(widget.indexOf('private fun AndroidWidgetOptions(')), ['asp_cws_appearance', 'asp_cws_time_mode', 'asp_cws_tap', 'asp_cs_widget_vehicle', 'asp_cws_effective_vehicle']);
+ordered(widget.slice(widget.indexOf('item("widget_target")')), ['WidgetTargetPicker(', 'SystemSurfaceStudio(',
+  'nativePreview = { AndroidWidgetPreview(', 'platformOptions = { AndroidWidgetOptions(', 'item("widget_reset")', 'asp_cws_reset_global']);
+ordered(studio, ['asp_cws_target', 'asp_cws_global', 'widget_studio_added)', 'if (capabilities.variants)', 'nativePreview?.invoke()',
+  'StudioPreviewCard(', 'widget_studio_content', 'widget_studio_show_art', 'widget_studio_show_controls',
+  'StudioStatGrid(', 'asp_cs_widget_theme', 'platformOptions?.invoke()']);
+ordered(widget.slice(widget.indexOf('private fun AndroidWidgetOptions(')), ['asp_cws_appearance', 'asp_cws_tap', 'asp_cs_widget_vehicle']);
 assert.doesNotMatch(widget, /widget\.pin|widget_wallpaper|asp_cws_(?:add|wallpaper)/);
 assert.match(widget, /asp_widget_preview_unavailable/);
 assert.match(taskCapture, /asp_capture_local_input/);

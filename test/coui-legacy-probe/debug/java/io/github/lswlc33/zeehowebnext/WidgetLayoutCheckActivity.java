@@ -24,8 +24,6 @@ public final class WidgetLayoutCheckActivity extends Activity {
         super.onCreate(saved);
         spacingLine("RUN id=" + getIntent().getStringExtra("runId"));
         boolean dark = getIntent().getBooleanExtra("dark", true);
-        boolean hideName = getIntent().getBooleanExtra("hideName", false);
-        boolean hideTime = getIntent().getBooleanExtra("hideTime", false);
         float scale = getIntent().getFloatExtra("hostScale", 1f);
         String scenario = getIntent().getStringExtra("scenario");
         ScrollView scroll = new ScrollView(this);
@@ -49,13 +47,13 @@ public final class WidgetLayoutCheckActivity extends Activity {
             String selected = getIntent().getStringExtra("size");
             if (selected != null && !selected.equals(size.name())) continue;
             NativeStore.Status status = status(scenario);
-            BaseWidget.Config config = config(status, dark, !hideName, !hideTime, "auth".equals(scenario));
+            BaseWidget.Config config = config(status, dark, "auth".equals(scenario));
             int w = Math.round(WidgetTheme.widthDp(size) * scale);
             int h = Math.round(WidgetTheme.heightDp(size) * scale);
             boolean fillHost = "vivo".equals(scenario);
             if (fillHost) { w = Math.round(w * 1.1f); h = Math.round(h * .8f); }
             if ("hyperos".equals(scenario)) h = Math.round(h * 1.15f);
-            String tag = size.name() + "/" + scale + "/" + hideName + "/" + hideTime + "/" + scenario;
+            String tag = size.name() + "/" + scale + "/" + scenario;
             View view = render(size, status, config, dark, car, w, h, fillHost);
             inspectCard(view, tag);
             if (fillHost) {
@@ -98,8 +96,7 @@ public final class WidgetLayoutCheckActivity extends Activity {
             if (width <= 0 || height <= 0) throw new IllegalArgumentException("widthDp/heightDp must be positive");
             car = android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.widget_car_preview);
             NativeStore.Status s = status(getIntent().getStringExtra("scenario"));
-            BaseWidget.Config config = config(s, dark, !getIntent().getBooleanExtra("hideName", false),
-                !getIntent().getBooleanExtra("hideTime", false), false);
+            BaseWidget.Config config = config(s, dark, false);
             android.widget.RemoteViews rv = BaseWidget.draw(this, config, dark, 0, "OFFLINE", s,
                 WidgetTheme.Size.W4x4, car, tight);
             WidgetTheme.fitCard(rv, WidgetTheme.Size.W4x4, width, height,
@@ -279,9 +276,9 @@ public final class WidgetLayoutCheckActivity extends Activity {
         return "unknown".equals(scenario) ? new NativeStore.Status() : s;
     }
 
-    private BaseWidget.Config config(NativeStore.Status s, boolean dark, boolean name, boolean time, boolean auth) {
-        return new BaseWidget.Config(name, time, auth, getIntent().getBooleanExtra("hideSeatStatus", false),
-            dark ? 1 : 0, 1, 0,
+    private BaseWidget.Config config(NativeStore.Status s, boolean dark, boolean auth) {
+        return new BaseWidget.Config(auth, getIntent().getBooleanExtra("hideSeatStatus", false),
+            dark ? 1 : 0, 0,
             "华为智选：极核电自", s.updatedAt);
     }
 
@@ -305,16 +302,26 @@ public final class WidgetLayoutCheckActivity extends Activity {
     private void runHostMatrix() {
         Bitmap car = android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.widget_car_preview);
         for (WidgetTheme.Size size : WidgetTheme.Size.values()) {
+            if (size == WidgetTheme.Size.W4x2) {
+                for (boolean dark : new boolean[]{false, true}) {
+                    NativeStore.Status s = status("full");
+                    s.fullMin = 349;
+                    inspectCard(render(size, s, config(s, dark, false), dark, car, 280, 125, true),
+                        "medium/280x125/" + dark);
+                }
+            }
             for (float[] ratio : new float[][]{{1.1f,.8f},{.8f,1.1f},{1f,1f},{1.4f,1.2f}}) {
                 int w = Math.round(WidgetTheme.widthDp(size) * ratio[0]);
                 int h = Math.round(WidgetTheme.heightDp(size) * ratio[1]);
-                for (boolean dark : new boolean[]{false,true}) for (int flags = 0; flags < 4; flags++) {
+                for (boolean dark : new boolean[]{false,true}) {
                     NativeStore.Status s = status("idle");
-                    String tag = "vivo/" + size + "/" + w + "x" + h + "/" + dark + "/" + flags;
-                    View view = render(size, s, config(s, dark, (flags & 1) != 0, (flags & 2) != 0, false),
+                    String tag = "vivo/" + size + "/" + w + "x" + h + "/" + dark;
+                    View view = render(size, s, config(s, dark, false),
                         dark, car, w, h, true);
                     View card = view.findViewById(R.id.w_root);
-                    if (card.getWidth() != view.getWidth() || card.getHeight() != view.getHeight()) {
+                    int expectedHeight = size == WidgetTheme.Size.W4x2
+                        ? dp(WidgetTheme.fitDp(size, w, h, true)[1]) : view.getHeight();
+                    if (card.getWidth() != view.getWidth() || card.getHeight() != expectedHeight) {
                         fail(tag, "card does not fill host");
                     }
                     inspectCard(view, tag);
@@ -340,7 +347,7 @@ public final class WidgetLayoutCheckActivity extends Activity {
                 }
                 WidgetTheme.HostBounds host = WidgetTheme.previewBounds(this, id, size);
                 NativeStore.Status s = status("idle");
-                android.widget.RemoteViews rv = BaseWidget.draw(this, config(s, true, true, true, false), true,
+                android.widget.RemoteViews rv = BaseWidget.draw(this, config(s, true, false), true,
                     id, "OFFLINE", s, size, car);
                 WidgetTheme.fitCard(rv, size, host.width, host.height, host.density, host.fillHost);
                 manager.updateAppWidget(id, rv);
@@ -356,12 +363,12 @@ public final class WidgetLayoutCheckActivity extends Activity {
         Bitmap car = android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.widget_car_preview);
         for (WidgetTheme.Size size : WidgetTheme.Size.values()) {
             for (float scale : new float[]{.75f, 1f, 1.25f, 1.4f, 1.6f}) {
-                for (int flags = 0; flags < 4; flags++) for (boolean dark : new boolean[]{false, true}) {
+                for (boolean dark : new boolean[]{false, true}) {
                     for (String scenario : new String[]{"idle", "charging", "full", "unknown", "auth"}) {
                         NativeStore.Status s = status(scenario);
-                        String tag = size + "/" + scale + "/" + flags + "/" + dark + "/" + scenario;
-                        View view = render(size, s, config(s, dark, (flags & 1) != 0, (flags & 2) != 0,
-                            "auth".equals(scenario)), dark, car, Math.round(WidgetTheme.widthDp(size) * scale),
+                        String tag = size + "/" + scale + "/" + dark + "/" + scenario;
+                        View view = render(size, s, config(s, dark, "auth".equals(scenario)),
+                            dark, car, Math.round(WidgetTheme.widthDp(size) * scale),
                             Math.round(WidgetTheme.heightDp(size) * scale));
                         inspectCard(view, tag);
                     }
@@ -378,13 +385,13 @@ public final class WidgetLayoutCheckActivity extends Activity {
         Bitmap car = android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.widget_car_preview);
         for (WidgetTheme.Size size : WidgetTheme.Size.values()) {
             NativeStore.Status s = status("idle");
-            View view = render(size, s, config(s, false, true, true, false), false, car,
+            View view = render(size, s, config(s, false, false), false, car,
                 WidgetTheme.widthDp(size), WidgetTheme.heightDp(size));
             dump(view, size.name());
         }
         // 单按钮隔离：判断是「文字没画」还是「被别的东西盖住」。
         NativeStore.Status s = status("idle");
-        View card = render(WidgetTheme.Size.W4x2, s, config(s, false, true, true, false), false, car,
+        View card = render(WidgetTheme.Size.W4x2, s, config(s, false, false), false, car,
             WidgetTheme.widthDp(WidgetTheme.Size.W4x2), WidgetTheme.heightDp(WidgetTheme.Size.W4x2));
         View controls = card.findViewById(R.id.w_controls);
         Bitmap only = Bitmap.createBitmap(controls.getWidth(), controls.getHeight(), Bitmap.Config.ARGB_8888);
@@ -518,7 +525,7 @@ public final class WidgetLayoutCheckActivity extends Activity {
         checks++;
         View card = view.findViewById(R.id.w_root);
         View controls = view.findViewById(R.id.w_controls);
-        if (controls != null) {
+        if (controls != null && controls.getVisibility() == View.VISIBLE) {
             int gap = card.getHeight() - controls.getBottom();
             if (Math.abs(gap - card.getPaddingBottom()) > 1) fail(tag, "bottomGap=" + gap + " padding=" + card.getPaddingBottom());
         }
@@ -529,6 +536,31 @@ public final class WidgetLayoutCheckActivity extends Activity {
         }
         View hero = view.findViewById(R.id.w_hero);
         if (hero != null && hero.getHeight() <= 0) fail(tag, "empty hero");
+        View subtitle = view.findViewById(R.id.w_subtitle);
+        if (subtitle != null) {
+            if (!(refresh instanceof ImageView) || ((ImageView) refresh).getDrawable() == null
+                    || !getString(R.string.widget_refresh).contentEquals(refresh.getContentDescription())) {
+                fail(tag, "missing refresh icon or description");
+            }
+            if (subtitle.getVisibility() == View.VISIBLE && (subtitle.getBackground() != null
+                    || rawBounds(subtitle, card)[1] < rawBounds(view.findViewById(R.id.w_title), card)[3])) {
+                fail(tag, "state is not a plain subtitle");
+            }
+            int[] soc = rawBounds(view.findViewById(R.id.w_soc), card);
+            int[] charge = rawBounds(view.findViewById(R.id.w_charge), card);
+            if (charge[0] != soc[0] || charge[1] < soc[3]) fail(tag, "charge not below battery");
+            View progress = view.findViewById(R.id.w_progress);
+            if (progress.getVisibility() == View.VISIBLE) {
+                int[] bar = rawBounds(progress, card);
+                int gap = bar[1] - charge[3];
+                if (gap < 0 || gap > dp(4) + 1) fail(tag, "data-to-bar gap=" + gap);
+                if (controls.getVisibility() == View.VISIBLE && controls.getTop() - bar[3] <= gap) {
+                    fail(tag, "bar too close to controls");
+                }
+                if (view.findViewById(R.id.w_car_box).getVisibility() == View.GONE
+                        && progress.getWidth() != hero.getWidth()) fail(tag, "bar not full width");
+            }
+        }
         // 胶囊：文字必须真正被包住——既要有墨迹，且墨迹左右各留出内边距，不能贴边溢出。
         for (int id : new int[]{R.id.w_lock, R.id.w_seat}) {
             View pill = view.findViewById(id);
@@ -657,7 +689,7 @@ public final class WidgetLayoutCheckActivity extends Activity {
         NativeStore.Status s = WidgetPreview.sampleStatus(this);
         Bitmap car = android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.widget_car_preview);
         for (boolean dark : new boolean[]{false, true}) for (WidgetTheme.Size size : WidgetTheme.Size.values()) {
-            BaseWidget.Config config = new BaseWidget.Config(true, true, false, false, dark ? 1 : 0, 1, 0,
+            BaseWidget.Config config = new BaseWidget.Config(false, false, dark ? 1 : 0, 0,
                 getString(R.string.widget_preview_title), s.updatedAt);
             View view = render(size, s, config, dark, car, WidgetTheme.widthDp(size), WidgetTheme.heightDp(size));
             Bitmap bitmap = snapshot(view);

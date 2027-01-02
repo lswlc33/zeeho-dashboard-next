@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 4×4：双行头部，主视觉右侧容纳续航或车图和可选目标；车控行可独立收起。
+<!-- 4×4：双行头部，主视觉右侧可选车图；车控行可独立收起。
      280dp = 内边距 28 + 头部 38 + 主视觉 90 + 统计 68 + 车控 50 + 弹性间隙 6。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_host"
@@ -140,7 +140,7 @@
             android:layout_height="0dp"
             android:layout_weight="1" />
 
-        <!-- 主视觉右侧给车图或续航；出发线在同一列下方，不挤占两行统计。 -->
+        <!-- 关闭车图后，电量行自动占满主视觉。 -->
         <LinearLayout
             android:id="@+id/w_hero"
             android:layout_width="match_parent"
@@ -158,9 +158,10 @@
                 android:orientation="vertical">
 
                 <LinearLayout
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="bottom"
+                    android:gravity="center_vertical"
+                    android:baselineAligned="false"
                     android:orientation="horizontal">
 
                     <TextView
@@ -180,52 +181,40 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="2dp"
+                        android:layout_gravity="bottom"
                         android:layout_marginBottom="5dp"
                         android:includeFontPadding="false"
                         android:maxLines="1"
                         android:text="%"
                         android:textColor="@color/widget_text_secondary"
                         android:textSize="12sp" />
-                </LinearLayout>
-
-                <!-- 充电状态与电压同一行（2026-12-02 用户要求）：
-                     电压原来单独占一行，40sp 的数字 + 两行小字 + 进度条在 88dp 高的
-                     hero 里放不下，最后一行（电压）的下半截被裁掉。并到「充电中」右边
-                     既不裁切，也和 2x2 的「电压当小尾巴」一致。 -->
-                <LinearLayout
-                    android:id="@+id/w_charge_row"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="1dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
 
                     <TextView
-                        android:id="@+id/w_charge"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
-                        android:singleLine="true"
-                        android:text="@string/widget_no_data"
-                        android:textColor="@color/widget_accent"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/w_voltage"
-                        android:layout_width="wrap_content"
+                        android:id="@+id/w_charge_wide"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="6dp"
-                        android:ellipsize="end"
+                        android:layout_weight="1.5"
+                        android:gravity="end|center_vertical"
                         android:includeFontPadding="false"
-                        android:maxLines="1"
-                        android:singleLine="true"
-                        android:text="@string/widget_soc_unknown"
-                        android:textColor="@color/widget_text_secondary"
-                        android:textSize="10sp" />
+                        android:maxLines="2"
+                        android:ellipsize="end"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
                 </LinearLayout>
+
+                <TextView
+                    android:id="@+id/w_charge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:singleLine="true"
+                    android:text="@string/widget_no_data"
+                    android:textColor="@color/widget_accent"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
 
                 <ProgressBar
                     android:id="@+id/w_progress"
@@ -245,71 +234,21 @@
                     android:progressTint="@color/widget_accent" />
             </LinearLayout>
 
-            <LinearLayout
+            <FrameLayout
+                android:id="@+id/w_car_box"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="60"
-                android:orientation="vertical">
+                android:layout_marginStart="6dp"
+                android:layout_weight="60">
 
-                <TextView
-                    android:id="@+id/w_range"
+                <ImageView
+                    android:id="@+id/w_car"
                     android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:fontFamily="sans-serif-medium"
-                    android:maxLines="2"
-                    android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="9dp"
-                    android:autoSizeMaxTextSize="21dp"
-                    android:autoSizeStepGranularity="1dp"
-                    android:visibility="gone" />
-
-                <FrameLayout
-                    android:id="@+id/w_car_box"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1">
-
-                    <ImageView
-                        android:id="@+id/w_car"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:layout_gravity="center"
-                        android:contentDescription="@string/widget_title"
-                        android:scaleType="fitCenter" />
-                </FrameLayout>
-
-                <TextView
-                    android:id="@+id/w_goal"
-                    android:layout_width="match_parent"
-                    android:layout_height="24dp"
-                    android:gravity="center"
-                    android:fontFamily="sans-serif-medium"
-                    android:includeFontPadding="false"
-                    android:maxLines="2"
-                    android:autoSizeTextType="uniform"
-                    android:autoSizeMinTextSize="8dp"
-                    android:autoSizeMaxTextSize="12dp"
-                    android:autoSizeStepGranularity="1dp"
-                    android:visibility="gone" />
-
-                <ProgressBar
-                    android:id="@+id/w_goal_progress"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="match_parent"
-                    android:layout_height="4dp"
-                    android:minHeight="0dp"
-                    android:maxHeight="4dp"
-                    android:indeterminate="false"
-                    android:background="@drawable/widget_chip"
-                    android:clipToOutline="true"
-                    android:progressBackgroundTint="@color/widget_line"
-                    android:progressTint="@color/widget_accent"
-                    android:visibility="gone" />
-            </LinearLayout>
+                    android:layout_height="match_parent"
+                    android:layout_gravity="center"
+                    android:contentDescription="@string/widget_title"
+                    android:scaleType="fitCenter" />
+            </FrameLayout>
         </LinearLayout>
 
         <!-- 弹性留白 ②：hero 与统计区之间。 -->

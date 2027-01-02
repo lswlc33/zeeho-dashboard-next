@@ -19,8 +19,6 @@
     <string name="cs_failed">操作未完成，请重试</string>
     <string name="cs_widget_default">默认组件样式</string>
     <string name="cs_widget_instance">桌面组件 #%1$d</string>
-    <string name="cs_widget_name">显示车辆名称</string>
-    <string name="cs_widget_time">显示更新时间</string>
     <string name="cs_widget_dark">深色背景</string>
     <string name="cs_widget_theme">主题</string>
     <string name="cs_widget_follow">跟随当前车辆</string>

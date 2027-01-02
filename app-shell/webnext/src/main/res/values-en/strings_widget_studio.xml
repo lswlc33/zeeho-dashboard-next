@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_studio_range">Range %1$s</string>
-    <string name="widget_studio_goal">Goal %1$d km · %2$s</string>
-    <string name="widget_studio_goal_range">Range %1$s · Goal %2$d km · %3$s</string>
-    <string name="widget_studio_reached">At goal</string>
+    <string name="widget_medium_hour_unit">h</string>
+    <string name="widget_medium_minute_unit">m</string>
+    <string name="widget_medium_preview_subtitle">Locked · Seat shut</string>
+    <string name="widget_medium_preview_charge">Charging · 82.8 V</string>
     <string name="widget_studio_days">d</string>
     <string name="widget_title">@string/app_name</string>
     <string name="widget_no_data">Open app to sync</string>

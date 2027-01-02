@@ -159,7 +159,10 @@ for(const m of ['StartCarPlayIntent()','StopCarPlayIntent()'])not(provider,m);
 // An array literal there fails with "cannot convert '[AppShortcut]' to 'AppShortcut'".
 assert.ok(!/static var appShortcuts: \[AppShortcut\]\s*\{\s*\[/.test(provider),'appShortcuts must not be an array literal');assertions++;
 const layout=read('Widgets/ZeehoWidgets.swift');
-for(const m of ['.systemSmall, .systemMedium, .systemLarge','statsHidden: settings?.statsHidden ?? false','ZeehoLiveActivityWidget()'])has(layout,m);
+for(const m of ['.systemSmall, .systemMedium, .systemLarge','ZeehoLiveActivityWidget()'])has(layout,m);
+for(const m of ['statsHidden','showName','showTime'])not(layout,m);
+for(const m of ['getCurrentConfigurations', 'widget.kind == "ZeehoVehicleWidget"', 'callback.complete(families: families)'])has(bridge,m);
+for(const m of ['controller.installedWidgetFamilies()', 'WidgetTargetPicker(target, installed'])has(surfacePage,m);
 // Shared intents must compile in the host without any extension-only styling.
 const hostIntents=intents.replace(/#if WIDGET_EXTENSION[\s\S]*?#endif/g,'');
 for(const m of ['WidgetStrings','WidgetPalette','WidgetMetrics','ControlWidgetButton','WidgetCredentialStore'])not(hostIntents,m);

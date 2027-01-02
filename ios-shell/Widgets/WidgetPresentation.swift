@@ -12,7 +12,7 @@ enum WidgetStrings {
     static var title: String { localized("几何面板", "Zeeho Panel") }
     static var vehicle: String { localized("车辆", "Vehicle") }
     static var displayName: String { localized("车辆状态", "Vehicle status") }
-    static var description: String { localized("查看表显续航、电量和出发线。在组件工作室选择布局，刷新时机由系统决定。", "See range, battery and your departure goal. Choose layouts in Widget Studio. iOS schedules refreshes.") }
+    static var description: String { localized("查看表显续航和电量。在组件工作室选择布局，刷新时机由系统决定。", "See range and battery level. Choose layouts in Widget Studio. iOS schedules refreshes.") }
     static var privacy: String { localized("读数已隐藏", "Readings hidden") }
     static var needsUpdate: String { localized("待更新", "Outdated") }
     static var rangeMissing: String { localized("续航未知", "Range unavailable") }
@@ -79,11 +79,6 @@ enum WidgetValueText {
     static func charging(_ value: Bool?) -> String {
         guard let value = value else { return WidgetStrings.unknown }
         return value ? WidgetStrings.charging : WidgetStrings.notCharging
-    }
-
-    static func chargingSymbol(_ value: Bool?) -> String {
-        guard let value = value else { return "questionmark.circle" }
-        return value ? "bolt.fill" : "powerplug"
     }
 
     static func batterySymbol(soc: Double?, charging: Bool?) -> String {
@@ -190,37 +185,15 @@ struct WidgetUpdatedAt: View {
     }
 }
 
-// 系统移除卡片背景时，光晕和等高线也应一起消失。
 struct WidgetSurface: ViewModifier {
     let colors: WidgetPalette.Colors
-
-    var backdrop: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let height = proxy.size.height
-            ZStack {
-                colors.bg
-                RadialGradient(colors: [colors.accent.opacity(0.10), .clear],
-                               center: UnitPoint(x: 0.83, y: 0.26), startRadius: 0, endRadius: width * 0.56)
-                Path { path in
-                    for index in 0..<6 {
-                        let dx = width * CGFloat(index) / 50
-                        path.move(to: CGPoint(x: width * 0.36 + dx, y: 0))
-                        path.addCurve(to: CGPoint(x: width + dx, y: height * 0.35),
-                                      control1: CGPoint(x: width * 0.71 + dx, y: height * 0.18),
-                                      control2: CGPoint(x: width * 0.43 + dx, y: height * 0.95))
-                    }
-                }.stroke(colors.accent.opacity(0.055), lineWidth: 0.6)
-            }
-        }
-    }
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
-            content.containerBackground(for: .widget) { backdrop }
+            content.containerBackground(for: .widget) { colors.bg }
         } else {
-            content.padding(13).background(backdrop)
+            content.padding(13).background(colors.bg)
         }
     }
 }

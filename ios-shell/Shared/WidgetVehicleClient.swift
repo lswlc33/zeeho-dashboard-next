@@ -435,11 +435,10 @@ public enum WidgetVehicleClient {
         var fields: Set<WidgetStatField> = [.soc, .range]
         guard let settings else { return fields }
         let design = settings.design
-        let hidden = settings.statsHidden
-        fields.formUnion(design.statFields(for: "small", statsHidden: hidden, charging: charging))
-        fields.formUnion(design.statFields(for: "medium", statsHidden: hidden, charging: charging,
+        fields.formUnion(design.statFields(for: "small", charging: charging))
+        fields.formUnion(design.statFields(for: "medium", charging: charging,
                                            daily: settings.mediumStats, plugged: settings.mediumChargingStats))
-        fields.formUnion(design.statFields(for: "large", statsHidden: hidden, charging: charging,
+        fields.formUnion(design.statFields(for: "large", charging: charging,
                                            daily: settings.stats, plugged: settings.chargingStats))
         fields.subtract([.fullAt, .charged])
         if !allowsAccount(settings, owner: owner) { fields.subtract([.integral, .unread]) }

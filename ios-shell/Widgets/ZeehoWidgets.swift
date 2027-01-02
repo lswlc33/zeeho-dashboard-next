@@ -12,8 +12,6 @@ struct ZeehoVehicleEntry: TimelineEntry {
     let date: Date
     let snapshot: SystemSnapshot?
     let requiresRefresh: Bool
-    var showName = true
-    var showTime = true
     /// 深浅色：-1 跟随系统、0 浅色、1 深色（与 Android widget_dark 同语义）。
     var darkMode: Int = -1
     /// 4×4 六格统计；空数组表示用大号默认顺序。
@@ -22,8 +20,6 @@ struct ZeehoVehicleEntry: TimelineEntry {
     var mediumStats: [WidgetStatField] = []
     var chargingStats: [WidgetStatField] = []
     var mediumChargingStats: [WidgetStatField] = []
-    /// 原生编辑面板里「隐藏统计」开关；true 时 4×4/4×2 的统计块整块不占位。
-    var statsHidden = false
     var design = SystemWidgetDesign()
     /// 这一帧的数据来源（诊断用，也决定「打开面板同步」那句提示要不要出现）。
     var origin: WidgetDataSourceResult.Origin = .snapshot
@@ -53,12 +49,12 @@ struct ZeehoVehicleEntry: TimelineEntry {
         let charging = presentation.charging == true
         switch family {
         case .systemSmall:
-            return design.statFields(for: "small", statsHidden: statsHidden, charging: charging)
+            return design.statFields(for: "small", charging: charging)
         case .systemMedium:
-            return design.statFields(for: "medium", statsHidden: statsHidden, charging: charging,
+            return design.statFields(for: "medium", charging: charging,
                                      daily: mediumStats, plugged: mediumChargingStats)
         case .systemLarge:
-            return design.statFields(for: "large", statsHidden: statsHidden, charging: charging,
+            return design.statFields(for: "large", charging: charging,
                                      daily: stats, plugged: chargingStats)
         default: return []
         }
@@ -268,10 +264,10 @@ struct ZeehoVehicleProvider: TimelineProvider {
                 let stale = !SystemSnapshotFreshness.isFresh(source, at: deadline,
                     maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)
                 entries.append(ZeehoVehicleEntry(date: deadline, snapshot: snapshot, requiresRefresh: stale,
-                    showName: entry.showName, showTime: entry.showTime, darkMode: entry.darkMode,
+                    darkMode: entry.darkMode,
                     stats: entry.stats, mediumStats: entry.mediumStats,
                     chargingStats: entry.chargingStats, mediumChargingStats: entry.mediumChargingStats,
-                    statsHidden: entry.statsHidden, design: entry.design,
+                    design: entry.design,
                     origin: entry.origin, authorizationProof: entry.authorizationProof))
             }
         }
@@ -323,11 +319,10 @@ enum ZeehoWidgetReader {
                 design.projectedOwner != owner.ownerIdentifierString || settings?.accountHash != owner.accountHash)
             return ZeehoVehicleEntry(date: now,
                 snapshot: hideAccount ? WidgetDataSource.removingAccountStats(snapshot) : snapshot,
-                requiresRefresh: entry.requiresRefresh, showName: settings?.showName ?? true,
-                showTime: settings?.showTime ?? true, darkMode: settings?.darkMode ?? -1,
+                requiresRefresh: entry.requiresRefresh, darkMode: settings?.darkMode ?? -1,
                 stats: settings?.stats ?? [], mediumStats: settings?.mediumStats ?? [],
                 chargingStats: settings?.chargingStats ?? [], mediumChargingStats: settings?.mediumChargingStats ?? [],
-                statsHidden: settings?.statsHidden ?? false, design: design, origin: entry.origin,
+                design: design, origin: entry.origin,
                 requestID: entry.requestID, diagnosticReason: entry.diagnosticReason, authorizationProof: entry.authorizationProof)
         }
         var empty = ZeehoVehicleEntry(date: entry.date, snapshot: nil, requiresRefresh: false)
@@ -347,29 +342,25 @@ enum ZeehoWidgetReader {
     }
 
     /// 同步读（只用于图库预览）：只走快照/缓存，不联网。
-    static func read(at date: Date, vehicleID: String? = nil, showName: Bool? = nil,
-                     showTime: Bool? = nil) -> ZeehoVehicleEntry {
+    static func read(at date: Date, vehicleID: String? = nil) -> ZeehoVehicleEntry {
         if vehicleID == nil || vehicleID?.isEmpty == true {
-            return entry(WidgetDataSource.loadLocal(at: date), at: date,
-                         showName: showName, showTime: showTime)
+            return entry(WidgetDataSource.loadLocal(at: date), at: date)
         }
         return makeEntry(snapshot: readSnapshot(at: date, vehicleID: vehicleID),
-                         origin: .snapshot, at: date, showName: showName, showTime: showTime)
+                         origin: .snapshot, at: date)
     }
 
     /// 把取数结果组装成 entry（Provider 用）。
-    static func entry(_ result: WidgetDataSourceResult, at date: Date,
-                      showName: Bool? = nil, showTime: Bool? = nil) -> ZeehoVehicleEntry {
-        var value = makeEntry(snapshot: result.snapshot, origin: result.origin, at: date,
-                              showName: showName, showTime: showTime)
+    static func entry(_ result: WidgetDataSourceResult, at date: Date) -> ZeehoVehicleEntry {
+        var value = makeEntry(snapshot: result.snapshot, origin: result.origin, at: date)
         value.diagnosticReason = result.reason
         value.authorizationProof = result.authorizationProof
         return value
     }
 
     private static func makeEntry(snapshot: SystemSnapshot?, origin: WidgetDataSourceResult.Origin,
-                                 at date: Date, showName: Bool?, showTime: Bool?) -> ZeehoVehicleEntry {
-        // 显示开关只是装饰：配置文件坏了也必须照样显示车况，不能连带吞掉快照。
+                                 at date: Date) -> ZeehoVehicleEntry {
+        // 配置文件坏了也必须照样显示车况，不能连带吞掉快照。
         let owner = try? SystemSnapshotStore.currentOwner()
         let settings = owner.flatMap { try? SystemSnapshotStore.widgetSettings(expectedOwner: $0) }
         let currentSnapshot: SystemSnapshot?
@@ -377,12 +368,10 @@ enum ZeehoWidgetReader {
         else { currentSnapshot = nil }
         let projected = SystemSnapshotStore.applyingDualDisplay(currentSnapshot)
         return ZeehoVehicleEntry(date: date, snapshot: projected, requiresRefresh: false,
-            showName: showName ?? settings?.showName ?? true,
-            showTime: showTime ?? settings?.showTime ?? true,
             darkMode: settings?.darkMode ?? -1,
             stats: settings?.stats ?? [], mediumStats: settings?.mediumStats ?? [],
             chargingStats: settings?.chargingStats ?? [], mediumChargingStats: settings?.mediumChargingStats ?? [],
-            statsHidden: settings?.statsHidden ?? false, design: settings?.design ?? SystemWidgetDesign(), origin: origin)
+            design: settings?.design ?? SystemWidgetDesign(), origin: origin)
     }
 
     private static func readSnapshot(at date: Date, vehicleID: String?) -> SystemSnapshot? {
@@ -414,9 +403,9 @@ private struct StatePill: View {
         Text(text)
             .font(.system(size: fontSize))
             .foregroundColor(colors.text)
-            .lineLimit(1)
+            .lineLimit(1).minimumScaleFactor(0.68)
             .padding(.horizontal, WidgetMetrics.pillPadH)
-            .frame(maxHeight: .infinity)
+            .padding(.vertical, 2)
             .background(Capsule().fill(colors.btnSoftBg))
     }
 }
@@ -468,36 +457,45 @@ struct ZeehoVehicleWidgetView: View {
     private var presentation: WidgetVehiclePresentation { entry.presentation }
     private var colors: WidgetPalette.Colors {
         WidgetPalette.colors(dark: entry.isDark(colorScheme), accent: entry.design.accent,
-            charging: presentation.charging == true, systemInk: ![WidgetFamily.systemSmall, .systemMedium, .systemLarge].contains(family))
+            charging: presentation.charging == true, systemInk: ![WidgetFamily.systemSmall, .systemMedium, .systemLarge].contains(family),
+            desktop: true)
     }
 
-    @ViewBuilder
     private func styleName(font: Font) -> some View {
-        if entry.showName {
-            Text(presentation.name).font(font).foregroundColor(colors.text)
-                .lineLimit(1).minimumScaleFactor(0.82).truncationMode(.tail)
-        }
+        Text(presentation.name).font(font).foregroundColor(colors.text)
+            .lineLimit(1).minimumScaleFactor(0.76).truncationMode(.tail)
     }
 
-    @ViewBuilder
     private var styleUpdated: some View {
-        if entry.showTime {
-            let stamp = WidgetStatusText.updated(presentation.updatedAt, stale: presentation.isStale, now: entry.date)
-            Text(stamp)
-                .font(.caption2.monospacedDigit()).foregroundColor(presentation.isStale ? colors.warn : colors.muted)
-                .lineLimit(1).minimumScaleFactor(0.72)
-                .accessibilityLabel(Text("\(WidgetStrings.lastUpdated) \(stamp)"))
+        HStack(spacing: 2) {
+            if presentation.isStale {
+                Image(systemName: "exclamationmark.circle").accessibilityLabel(Text(WidgetStrings.mayBeStale))
+            }
+            WidgetSyncAge(timestamp: presentation.updatedAt, compact: true)
         }
+        .font(.system(size: family == .systemSmall ? 9 : 11))
+        .foregroundColor(presentation.isStale ? colors.warn : colors.muted)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var accessoryUpdated: some View {
+        let stamp = WidgetStatusText.updated(presentation.updatedAt, stale: presentation.isStale, now: entry.date)
+        return Text(stamp)
+            .font(.caption2.monospacedDigit())
+            .foregroundColor(presentation.isStale ? colors.warn : colors.muted)
+            .lineLimit(1).minimumScaleFactor(0.72)
+            .accessibilityLabel(Text("\(WidgetStrings.lastUpdated) \(stamp)"))
     }
 
     @ViewBuilder
     private var refreshButton: some View {
         if #available(iOS 17.0, *) {
+            let diameter: CGFloat = family == .systemMedium ? 24 : 30
             Button(intent: ZeehoWidgetRefreshIntent()) {
                 accent(Image(systemName: "arrow.clockwise"))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(colors.accent)
-                    .frame(width: 30, height: 30)
+                    .frame(width: diameter, height: diameter)
                     .background(Circle().fill(colors.btnSoftBg))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
@@ -534,9 +532,9 @@ struct ZeehoVehicleWidgetView: View {
             GeometryReader { bounds in
                 let size = bounds.size
                 switch family {
-                case .systemMedium: medium(size, layout: entry.design.layout(for: "medium", statsHidden: entry.statsHidden))
-                case .systemLarge: large(size, layout: entry.design.layout(for: "large", statsHidden: entry.statsHidden))
-                default: small(size, layout: entry.design.layout(for: "small", statsHidden: entry.statsHidden))
+                case .systemMedium: medium(size, layout: entry.design.layout(for: "medium"))
+                case .systemLarge: large(size, layout: entry.design.layout(for: "large"))
+                default: small(size, layout: entry.design.layout(for: "small"))
                 }
             }
         }
@@ -597,9 +595,9 @@ struct ZeehoVehicleWidgetView: View {
     @available(iOS 16.0, *)
     private var accessoryInline: some View {
         return HStack(spacing: 3) {
-            if entry.showName { Text(presentation.name) }
+            Text(presentation.name)
             Text("\(presentation.socLabel) · \(presentation.rangeLabel)")
-            if entry.showTime { styleUpdated }
+            accessoryUpdated
         }
         .lineLimit(1).minimumScaleFactor(0.65)
         .privacySensitive()
@@ -613,24 +611,16 @@ struct ZeehoVehicleWidgetView: View {
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 accent(Image(systemName: WidgetValueText.batterySymbol(soc: entry.visibleSOC, charging: presentation.charging)))
-                if entry.showName { Text(presentation.name).font(.caption.weight(.semibold)).lineLimit(1) }
+                Text(presentation.name).font(.caption.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 2)
-                if entry.showTime { styleUpdated }
+                accessoryUpdated
                 Text(online.text).font(.caption2).lineLimit(1)
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(presentation.socLabel)
                     .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
-                if let range = presentation.rangeKm {
-                    Text(String(format: "%.0f km", range)).font(.caption.monospacedDigit())
-                } else {
-                    Text(WidgetStrings.rangeMissing).font(.caption)
-                }
+                Text(presentation.rangeLabel).font(.caption.monospacedDigit())
                 Spacer(minLength: 0)
-            }
-            if let goal = entry.design.targetKm, let range = presentation.rangeKm,
-               let difference = entry.design.difference(rangeKm: range) {
-                DepartureRail(rangeKm: range, targetKm: goal, difference: difference, tint: colors.accent, compact: true)
             }
         }
         .lineLimit(1).minimumScaleFactor(0.72)
@@ -659,29 +649,31 @@ struct ZeehoVehicleWidgetView: View {
 
     // Shared content for all desktop sizes. Field order comes from the family and current charge state.
     private func battery(size: CGFloat) -> some View {
-        accent(Text(presentation.socLabel))
+        let label = family == .systemMedium && entry.visibleSOC != nil
+            ? Text(WidgetStatusText.soc(entry.visibleSOC)) + Text("%").font(.system(size: size * 0.62, weight: .semibold, design: .rounded))
+            : Text(presentation.socLabel)
+        return accent(label)
             .font(.system(size: size, weight: .bold, design: .rounded).monospacedDigit())
-            .foregroundColor(colors.accent)
+            .foregroundColor(colors.text)
             .lineLimit(1).minimumScaleFactor(0.6)
             .accessibilityLabel(Text(WidgetStrings.soc))
             .accessibilityValue(Text(presentation.soc == nil ? WidgetStrings.unknown : presentation.socLabel))
     }
 
     private func range(size: CGFloat) -> some View {
-        Text(presentation.rangeLabel)
+        Text(presentation.rangeKm == nil ? WidgetStrings.missing : presentation.rangeLabel)
             .font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
-            .foregroundColor(colors.text).lineLimit(1).minimumScaleFactor(0.63)
+            .foregroundColor(colors.accent).lineLimit(1).minimumScaleFactor(0.63)
             .accessibilityLabel(Text(WidgetStrings.range))
             .accessibilityValue(Text(presentation.rangeLabel))
     }
 
-    private var chargingState: some View {
+    private func chargingState(size: CGFloat) -> some View {
         let offline = presentation.vehicle?.visibleOnlineState(at: entry.date, maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds) == 0
-        let value = offline && family != .systemLarge ? WidgetStrings.localized("离线", "Offline") : WidgetValueText.charging(presentation.charging)
-        return Text(value)
-            .font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.68)
-            .foregroundColor(presentation.charging == true ? colors.accent : colors.muted)
-            .accessibilityLabel(Text(value))
+        let state = offline ? WidgetStrings.localized("离线", "Offline") : WidgetValueText.charging(presentation.charging)
+        return Text(state)
+            .font(.system(size: size, weight: .medium)).lineLimit(1).minimumScaleFactor(0.65)
+            .foregroundColor(offline ? colors.warn : (presentation.charging == true ? colors.accent : colors.muted))
     }
 
     private var onlineState: some View {
@@ -713,43 +705,22 @@ struct ZeehoVehicleWidgetView: View {
         }
     }
 
-    @ViewBuilder
-    private func goalRail(compact: Bool) -> some View {
-        if let target = entry.design.targetKm, let km = presentation.rangeKm,
-           let delta = entry.design.difference(rangeKm: km) {
-            DepartureRail(rangeKm: km, targetKm: target, difference: delta, tint: colors.accent, compact: compact)
-        } else if entry.design.targetKm != nil {
-            Text(WidgetStrings.localized("暂无续航数据", "Range unavailable"))
-                .font(.caption).foregroundColor(colors.muted)
-        }
-    }
-
-    @ViewBuilder
-    private var goalDelta: some View {
-        if let delta = entry.design.difference(rangeKm: presentation.rangeKm) {
-            let amount = "\(abs(delta)) km"
-            let label = delta == 0 ? WidgetStrings.localized("已达线", "At goal")
-                : (delta > 0 ? "+" : "−") + amount
-            Text(label).font(.caption2.bold().monospacedDigit()).foregroundColor(colors.accent)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityLabel(Text(WidgetStrings.localized("目标差额", "Range margin")))
-                .accessibilityValue(Text(label))
-        } else if entry.design.targetKm != nil {
-            Text(WidgetStrings.missing).font(.caption2).foregroundColor(colors.muted)
-                .accessibilityLabel(Text(WidgetStrings.rangeMissing))
-        }
-    }
-
     private func statCell(_ field: WidgetStatField, size: CGFloat, inline: Bool) -> some View {
         let reading = WidgetStatValue.resolve(field, vehicle: presentation.vehicle, date: entry.date,
             maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)
         let missing = reading.value == WidgetStrings.missing
         let unit = missing || reading.unit.isEmpty ? "" : (reading.unit == "%" ? "%" : " " + reading.unit)
-        let title = Text(reading.label).font(.system(size: inline ? 10 : 11, weight: .medium))
-            .foregroundColor(colors.muted).lineLimit(1).minimumScaleFactor(0.68)
-        let value = Text(reading.value + unit)
+        let title = Text(reading.label).font(.system(size: family == .systemLarge ? 11 : 10, weight: .medium))
+            .foregroundColor(colors.muted).lineLimit(1).minimumScaleFactor(0.55)
+        let formatted = family == .systemMedium
+            ? reading.mediumParts(for: field).reduce(Text("")) { result, part in
+                result + Text(part.number) + Text(part.suffix)
+                    .font(.system(size: size * 0.62, weight: .medium)).foregroundColor(colors.muted)
+            }
+            : Text(reading.value + unit)
+        let value = formatted
             .font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
-            .foregroundColor(colors.text).lineLimit(1).minimumScaleFactor(0.62).layoutPriority(1)
+            .foregroundColor(colors.text).lineLimit(1).minimumScaleFactor(0.55).layoutPriority(1)
         return Group {
             if inline {
                 HStack(spacing: 3) { title; Spacer(minLength: 0); value }
@@ -763,20 +734,24 @@ struct ZeehoVehicleWidgetView: View {
         .accessibilityValue(Text(missing ? WidgetStrings.unknown : reading.value + unit))
     }
 
-    private func statRow(_ fields: ArraySlice<WidgetStatField>, size: CGFloat, inline: Bool = false) -> some View {
-        HStack(spacing: 6) {
+    private func statRow(_ fields: ArraySlice<WidgetStatField>, size: CGFloat) -> some View {
+        HStack(spacing: 4) {
             ForEach(fields.indices, id: \.self) { index in
                 if index != fields.startIndex {
-                    Rectangle().fill(colors.line).frame(width: 1, height: inline ? 12 : 24).accessibilityHidden(true)
+                    Rectangle().fill(colors.line).frame(width: 1, height: 24).accessibilityHidden(true)
                 }
-                statCell(fields[index], size: size, inline: inline)
+                statCell(fields[index], size: size, inline: false)
             }
         }
     }
 
-    private var artwork: UIImage? {
-        if previewFamily != nil { return previewArt }
-        return ZeehoWidgetArt.vehicleImage(ownerID: presentation.ownerID)
+    @ViewBuilder
+    private var vehicleArt: some View {
+        if let image = previewFamily != nil ? previewArt : ZeehoWidgetArt.vehicleImage(ownerID: presentation.ownerID) {
+            WidgetVehicleArt(image: image)
+        } else {
+            WidgetVehicleFallback(soc: entry.visibleSOC, tint: colors.accent, track: colors.line)
+        }
     }
 
     private var commands: [ZeehoWidgetCommand] {
@@ -793,7 +768,7 @@ struct ZeehoVehicleWidgetView: View {
             HStack(spacing: 6) {
                 ForEach(actions, id: \.self) { command in
                     ZeehoWidgetCommandButton(command: command, fontSize: compact ? 12 : 13, colors: colors,
-                                             ownerID: presentation.ownerID, compact: compact)
+                                             ownerID: presentation.ownerID, compact: compact, medium: family == .systemMedium)
                 }
             }
             .frame(height: 44)
@@ -803,50 +778,39 @@ struct ZeehoVehicleWidgetView: View {
     private func small(_ size: CGSize, layout: SystemWidgetLayout) -> some View {
         let actions = layout.controls ? commands : []
         let fields = entry.statFields(for: .systemSmall)
-        let crowded = size.height < 132 || dynamicType.isAccessibilitySize
-        return VStack(alignment: .leading, spacing: crowded ? 0 : 3) {
+        let tight = size.width < 122 || size.height < 122
+        return VStack(spacing: tight ? 0 : 2) {
             if layout.header {
-                HStack(spacing: 1) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        styleName(font: .caption.weight(.semibold))
-                        styleUpdated
-                        if !actions.isEmpty { goalDelta }
-                    }
+                HStack(spacing: 3) {
+                    styleName(font: .system(size: 11, weight: .semibold))
                     Spacer(minLength: 0)
-                    refreshButton
+                    styleUpdated.frame(maxWidth: size.width * 0.46, alignment: .trailing)
                 }
             }
-            HStack(spacing: 3) {
-                battery(size: actions.isEmpty ? 30 : (crowded ? 19 : 24))
+            HStack(spacing: 2) {
+                battery(size: tight ? 24 : 30)
                 Spacer(minLength: 0)
-                VStack(alignment: .trailing, spacing: 0) {
-                    range(size: 14)
-                    if actions.isEmpty { goalDelta }
-                }
-                if !actions.isEmpty {
-                    let offline = presentation.vehicle?.visibleOnlineState(at: entry.date, maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds) == 0
-                    Image(systemName: offline ? "wifi.slash" : WidgetValueText.chargingSymbol(presentation.charging))
-                        .font(.caption2).foregroundColor(colors.muted)
-                        .accessibilityLabel(Text(offline ? WidgetStrings.localized("离线", "Offline") : WidgetValueText.charging(presentation.charging)))
-                }
+                refreshButton
+                    .padding(.vertical, tight ? -6 : 0)
             }
             .frame(maxHeight: .infinity)
-            if actions.isEmpty {
-                SOCProgress(percent: entry.visibleSOC, height: 4, colors: colors).accessibilityHidden(true)
-                HStack(spacing: 3) {
-                    chargingState
-                    Spacer(minLength: 0)
-                    locks(compact: true)
-                }
-                .font(.system(size: 10)).foregroundColor(colors.muted)
+            SOCProgress(percent: entry.visibleSOC, height: 4, colors: colors).accessibilityHidden(true)
+            HStack(spacing: 3) {
+                chargingState(size: 10)
+                Spacer(minLength: 0)
+                range(size: 11)
             }
-            HStack(spacing: 4) {
-                if let first = fields.first {
-                    statCell(first, size: 12, inline: actions.isEmpty)
+            HStack(spacing: 3) {
+                VStack(spacing: 2) {
+                    if let first = fields.first {
+                        statCell(first, size: 11, inline: actions.isEmpty)
+                    }
+                    HStack(spacing: 3) {
+                        locks(compact: !actions.isEmpty || tight)
+                    }.font(.system(size: 10))
                 }
                 if !actions.isEmpty {
-                    controlRow(actions, compact: true)
-                        .frame(width: fields.isEmpty ? nil : 48)
+                    controlRow(actions, compact: true).frame(width: 44)
                 }
             }
         }
@@ -856,65 +820,63 @@ struct ZeehoVehicleWidgetView: View {
     private func medium(_ size: CGSize, layout: SystemWidgetLayout) -> some View {
         let fields = entry.statFields(for: .systemMedium)
         let actions = layout.controls ? commands : []
-        let compact = size.height < 136 || dynamicType.isAccessibilitySize
-        let compactStats = !actions.isEmpty && (size.height < 126 || dynamicType.isAccessibilitySize)
-        let inlineGoal = !actions.isEmpty || size.height < 120
-        let image = layout.art ? artwork : nil
-        let centered = fields.isEmpty && image == nil && actions.isEmpty
-        return VStack(spacing: compact ? 1 : 4) {
+        let compact = size.width < 306 || dynamicType.isAccessibilitySize
+        let tight = !actions.isEmpty && size.height < 122
+        let voltage = WidgetStatValue.resolve(.voltage, vehicle: presentation.vehicle, date: entry.date,
+            maxAgeSeconds: WidgetRefreshPolicy.displayMaxAgeSeconds)
+        return VStack(spacing: 0) {
             if layout.header {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     VStack(alignment: .leading, spacing: 1) {
-                        styleName(font: .subheadline.weight(.semibold))
-                        if !centered {
-                            HStack(spacing: 4) {
-                                chargingState
-                                locks(compact: true)
-                            }.font(.caption2).foregroundColor(colors.muted)
+                        HStack(spacing: 4) {
+                            styleName(font: .system(size: 13, weight: .semibold))
+                            if tight { locks(compact: true) }
                         }
-                    }
-                    Spacer(minLength: 0)
-                    VStack(alignment: .trailing, spacing: 1) {
-                        if !centered {
-                            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                battery(size: 22)
-                                range(size: 17)
+                        if !tight {
+                            let subtitle = [WidgetStatusText.lockPill(vehicle: presentation.vehicle, date: entry.date),
+                                            WidgetStatusText.seatPill(vehicle: presentation.vehicle, date: entry.date)]
+                                .compactMap { $0 }.joined(separator: " · ")
+                            if !subtitle.isEmpty {
+                                Text(subtitle).font(.system(size: 10)).foregroundColor(colors.muted)
+                                    .lineLimit(1).minimumScaleFactor(0.75)
                             }
                         }
-                        HStack(spacing: 5) {
-                            if inlineGoal { goalDelta }
-                            styleUpdated
-                        }
-                    }.layoutPriority(1)
-                    refreshButton
-                }
-            }
-            if centered {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    battery(size: 34)
+                    }
                     Spacer(minLength: 0)
-                    chargingState
-                    range(size: 23)
-                }.frame(maxHeight: .infinity)
-            }
-            if !inlineGoal && entry.design.targetKm != nil {
-                goalRail(compact: true)
-            } else if actions.isEmpty || (fields.isEmpty && image == nil) {
-                SOCProgress(percent: entry.visibleSOC, height: 5, colors: colors).accessibilityHidden(true)
-            }
-            if !fields.isEmpty || image != nil {
-                HStack(spacing: 8) {
-                    if !fields.isEmpty {
-                        statRow(fields[...], size: compactStats ? 13 : 15, inline: compactStats)
-                    }
-                    if let image {
-                        WidgetVehicleArt(image: image)
-                            .frame(maxWidth: fields.isEmpty ? .infinity : size.width * 0.23, maxHeight: .infinity)
-                    }
+                    styleUpdated.frame(maxWidth: size.width * 0.24, alignment: .trailing)
+                    refreshButton
+                        .padding(.vertical, tight ? -10 : -6)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .font(.system(size: 11))
             }
-            controlRow(actions, compact: size.width < 306 || dynamicType.isAccessibilitySize)
+            HStack(spacing: 5) {
+                VStack(spacing: 2) {
+                    HStack(spacing: 4) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            battery(size: tight ? 24 : 32)
+                            HStack(spacing: 3) {
+                                chargingState(size: 10)
+                                if voltage.value != WidgetStrings.missing {
+                                    Text("· \(voltage.value) \(voltage.unit)")
+                                        .font(.system(size: 10).monospacedDigit())
+                                        .foregroundColor(colors.muted).lineLimit(1).minimumScaleFactor(0.7)
+                                }
+                            }
+                        }
+                        .frame(width: size.width * (layout.art ? 0.30 : 0.34), alignment: .leading)
+                        statRow(fields[...], size: tight ? 16 : 18)
+                    }
+                    SOCProgress(percent: entry.visibleSOC, height: 4, colors: colors).accessibilityHidden(true)
+                }
+                if layout.art {
+                    vehicleArt.frame(width: size.width * 0.20)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !actions.isEmpty {
+                // 保留 44 pt 操作热区，上方 7 pt 留白与进度条分隔，下方延伸至系统边距。
+                controlRow(actions, compact: compact).padding(.bottom, -7)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -922,65 +884,39 @@ struct ZeehoVehicleWidgetView: View {
     private func large(_ size: CGSize, layout: SystemWidgetLayout) -> some View {
         let fields = entry.statFields(for: .systemLarge)
         let actions = layout.controls ? commands : []
-        let image = layout.art ? artwork : nil
-        let hasBothRows = !actions.isEmpty && !fields.isEmpty
-        let compact = size.height < (hasBothRows ? 380 : 330) || dynamicType.isAccessibilitySize
-        let inlineGoal = hasBothRows && (size.height < 320 || dynamicType.isAccessibilitySize)
-        return VStack(alignment: .leading, spacing: compact ? 4 : 9) {
+        let compact = size.height < 330 || dynamicType.isAccessibilitySize
+        return VStack(spacing: compact ? 4 : 8) {
             if layout.header {
-                HStack(spacing: 6) {
-                    if layout.art && image == nil {
-                        WidgetVehicleFallback(soc: entry.visibleSOC, tint: colors.accent, track: colors.line)
-                            .frame(width: 28, height: 28)
-                    }
+                HStack(spacing: 5) {
                     styleName(font: .headline.weight(.semibold))
                     Spacer(minLength: 0)
-                    if inlineGoal { goalDelta }
                     styleUpdated
                     refreshButton
                 }
             }
-            VStack(spacing: compact ? 4 : 10) {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(WidgetStrings.soc).foregroundColor(colors.muted).accessibilityHidden(true)
-                        battery(size: compact ? 32 : 40)
-                    }
-                    Spacer(minLength: 0)
-                    if let image {
-                        WidgetVehicleArt(image: image)
-                            .frame(width: size.width * 0.28, height: compact ? 48 : 62)
+            HStack(spacing: 6) {
+                locks(compact: dynamicType.isAccessibilitySize)
+                Spacer(minLength: 0)
+                onlineState
+            }
+            HStack(spacing: 8) {
+                VStack(spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        battery(size: compact ? 34 : 40)
                         Spacer(minLength: 0)
+                        chargingState(size: layout.art ? 12 : 14)
                     }
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text(WidgetStrings.range).foregroundColor(colors.muted).accessibilityHidden(true)
-                        range(size: compact ? 25 : 30)
-                    }
+                    SOCProgress(percent: entry.visibleSOC, height: 5, colors: colors).accessibilityHidden(true)
                 }
-                .font(.caption.weight(.medium))
-                .lineLimit(1).minimumScaleFactor(0.7)
-                SOCProgress(percent: entry.visibleSOC, height: 5, colors: colors).accessibilityHidden(true)
-                HStack(spacing: 6) {
-                    chargingState
-                    Spacer(minLength: 0)
-                    locks(compact: dynamicType.isAccessibilitySize)
-                    onlineState
+                if layout.art {
+                    vehicleArt.frame(width: size.width * 0.38)
                 }
-                .frame(height: 22)
-                if !inlineGoal { goalRail(compact: false) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !fields.isEmpty {
-                VStack(spacing: compact ? 6 : 10) {
-                    ForEach(Array(stride(from: 0, to: fields.count, by: layout.columns)), id: \.self) { start in
-                        if start > 0 {
-                            Rectangle().fill(colors.line).frame(height: 1).accessibilityHidden(true)
-                        }
-                        statRow(fields.dropFirst(start).prefix(layout.columns), size: compact ? 15 : 17)
-                    }
+            VStack(spacing: compact ? 8 : 12) {
+                ForEach(Array(stride(from: 0, to: fields.count, by: layout.columns)), id: \.self) { start in
+                    statRow(fields.dropFirst(start).prefix(layout.columns), size: compact ? 15 : 17)
                 }
-                .padding(.horizontal, 6).padding(.vertical, compact ? 4 : 11)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(colors.btnSoftBg))
             }
             controlRow(actions, compact: size.width < 306 || dynamicType.isAccessibilitySize)
         }
@@ -1013,7 +949,7 @@ struct ZeehoVehicleWidget: Widget {
 
 // 可编辑版（`ZeehoConfigurableVehicleWidget` / `ZeehoVehicleWidgetConfiguration`）
 // 已在 1.1.23 整体撤除：真机添加后整个是空白，且同一份视图在静态版上完全正常。
-// 编辑能力改由 App 内提供（`widget.set` 支持 showName/showTime/dark/stats）。
+// 编辑能力改由 App 内提供（`widget.set` 支持主题与统计槽）。
 // 相关类型与 provider 从 `Widgets/WidgetConfiguration.swift` 一并删除，
 // 避免以后有人看到「有这个类型」就以为图库里应该有。
 

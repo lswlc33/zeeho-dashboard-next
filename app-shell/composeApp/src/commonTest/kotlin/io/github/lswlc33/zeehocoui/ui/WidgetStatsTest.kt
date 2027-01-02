@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import io.github.lswlc33.zeehocoui.platform.AppHostCapabilities
+import io.github.lswlc33.zeehocoui.platform.AppHostPlatform
 import io.github.lswlc33.zeehocoui.surfaces.WidgetStudioPolicy
 import io.github.lswlc33.zeehocoui.surfaces.SystemSurfaceDesign
 import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesState
@@ -28,35 +29,36 @@ class WidgetStatsTest {
         for (size in WidgetStatSize.entries) for (controls in flags) {
             val small = size == WidgetStatSize.Small
             val capacity = listOf(1, 2, 6)[size.ordinal]
-            for (hidden in flags) for (art in flags) {
+            for (art in flags) {
                 val design = SystemSurfaceDesign(smallControls = controls, mediumControls = controls,
-                    largeControls = controls, mediumArt = art, largeArt = art, tripKm = 35, reserveKm = 5)
-                val layout = size.layout(design, hidden)
-                assertEquals(if (hidden) 0 else capacity, layout.slots)
+                    largeControls = controls, mediumArt = art, largeArt = art)
+                val layout = size.layout(design)
+                assertEquals(capacity, layout.slots)
                 assertEquals(size.ordinal + 1, layout.columns)
                 assertEquals(!small && art, layout.art)
                 assertEquals(controls, layout.controls)
-                val native = WidgetStudioPolicy.layout(sizes[size.ordinal], art, controls, hidden)
+                val native = WidgetStudioPolicy.layout(sizes[size.ordinal], art, controls)
                 assertEquals(layout.copy(controls = !small && controls), native)
                 for (android in flags) for (charging in flags) {
-                    val state = SystemSurfacesState(androidWidget = android, design = design, statsHidden = hidden)
+                    val state = SystemSurfacesState(androidWidget = android, design = design)
                     val fields = state.widgetStats(size, charging)
                     assertEquals(layout.slots, fields.distinct().size)
                     assertTrue(fields.all { WidgetStudioPolicy.selectable(it, android) })
-                    assertEquals(40, state.design.targetKm)
                 }
             }
         }
     }
 
     @Test fun oldPreferencesSeedSwitchesOnlyUntilOverridden() {
-        val json = kotlinx.serialization.json.Json { encodeDefaults = true }
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true; ignoreUnknownKeys = true }
         val legacy = json.decodeFromString<SystemSurfaceDesign>(
-            """{"mediumStyle":"garage","largeStyle":"line","smallStyle":"controls","showArt":false}""")
+            """{"mediumStyle":"garage","largeStyle":"line","smallStyle":"controls","showArt":false,"tripKm":35,"reserveKm":5}""")
         assertTrue(legacy.mediumControls && legacy.smallControls)
         assertFalse(legacy.largeControls || legacy.mediumArt || legacy.largeArt)
         val edited = legacy.copy(mediumArt = true, largeControls = true)
-        val saved = json.decodeFromString<SystemSurfaceDesign>(json.encodeToString(edited))
+        val encoded = json.encodeToString(edited)
+        assertFalse("tripKm" in encoded || "reserveKm" in encoded)
+        val saved = json.decodeFromString<SystemSurfaceDesign>(encoded)
         assertTrue(saved.mediumArt && saved.mediumControls && saved.largeControls)
         assertFalse(saved.largeArt)
         assertTrue(saved.copy(largeArt = true).copy(largeControls = false).largeArt)
@@ -76,16 +78,27 @@ class WidgetStatsTest {
         assertEquals("charged", slot.replace(edited, "charged").design.smallChargingStat)
         assertFailsWith<IllegalArgumentException> { slot.replace(edited, "unread") }
         assertFailsWith<IllegalArgumentException> { slot.replace(edited.copy(androidWidget = false), "monthDays") }
-        val hidden = edited.copy(statsHidden = true)
-        assertEquals(hidden, slot.replace(hidden, "power"))
-        assertEquals(edited, hidden.copy(statsHidden = false))
+        assertEquals("power", slot.replace(edited, "power").design.smallChargingStat)
+    }
+
+    @Test fun notificationsUseTheAvailableHostWithoutExposingAndroidHistoryOnIos() {
+        val ios = AppHostCapabilities(platform = AppHostPlatform.Ios, widgets = true)
+        assertTrue(ios.allowsRoute("notifications"))
+        assertFalse(ios.allowsRoute("notification_history"))
+        assertFalse(ios.copy(widgets = false).allowsRoute("notifications"))
+        assertFalse(ios.widgetStudio("small", 16, 0).live)
+        assertTrue(ios.widgetStudio("small", 16, 1).live)
+        val android = AppHostCapabilities(platform = AppHostPlatform.Android, androidSystem = true)
+        assertTrue(android.allowsRoute("notifications"))
+        assertTrue(android.allowsRoute("notification_history"))
+        assertFalse(android.allowsRoute("system_surfaces"))
     }
 
     @Test fun miniatureAndPlatformSpecificControlsNeverExposeUnavailableOptions() {
         val mini = AppHostCapabilities(androidSystem = true).widgetStudio("1x1", 0, 0)
         assertTrue(mini.android && mini.mini)
-        assertFalse(mini.live || mini.variants || mini.art || mini.goal || mini.interactions)
-        val layout = WidgetStudioPolicy.layout("1x1", true, true, false)
+        assertFalse(mini.live || mini.variants || mini.art || mini.interactions)
+        val layout = WidgetStudioPolicy.layout("1x1", true, true)
         assertFalse(layout.header || layout.controls || layout.art)
         assertEquals(0, layout.slots)
         assertFalse(AppHostCapabilities().widgetStudio("small", 16, 1).interactions)
@@ -94,8 +107,6 @@ class WidgetStatsTest {
         assertEquals(0xFFC2FC74.toInt(), WidgetStudioPolicy.accentArgb(true, "auto", true))
         assertEquals(0xFF006F64.toInt(), WidgetStudioPolicy.accentArgb(false, "auto", false))
         assertEquals(0xFF174F9A.toInt(), WidgetStudioPolicy.accentArgb(false, "blue", true))
-        assertNull(WidgetStudioPolicy.targetKm(0, 10))
-        assertEquals(300, WidgetStudioPolicy.targetKm(200, 100))
     }
 
     @Test fun defaultsAreSixUniqueKnownFields() {
@@ -173,9 +184,7 @@ class WidgetStatsTest {
         assertEquals(listOf("total", "voltage"), final.widgetStats(WidgetStatSize.Medium, true))
         assertEquals("range", final.chargingStats.first())
         assertTrue(final.stats.isEmpty())
-        val hidden = final.copy(statsHidden = true)
-        WidgetStatSize.entries.forEach { assertTrue(hidden.widgetStats(it, true).isEmpty()) }
-        assertEquals(final, hidden.copy(statsHidden = false))
+        assertEquals(listOf(1, 2, 6), WidgetStatSize.entries.map { final.widgetStats(it, true).size })
     }
 
     @Test fun noNewPermanentUnknownsButOldSlotsRemainReplaceable() {

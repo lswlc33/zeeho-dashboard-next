@@ -202,7 +202,7 @@ public fun ZeehoCouiApp(
         }
         snackbar.showSnackbar(getString(message))
     }
-    // Surface sync errors are displayed inside the Widgets & Live Activities page instead of
+    // Surface sync errors are displayed in Widget Studio or notification settings instead of
     // popping an anonymous generic error snackbar on the Home screen during cold start.
     LaunchedEffect(surfaceTicket?.id) {
         if (surfaceTicket != null) while (stack.size > 1) popRoute()

@@ -17,9 +17,6 @@
     <string name="cws_appearance">外观与操作</string>
     <string name="cws_theme_white">半透明白</string>
     <string name="cws_theme_black">半透明黑</string>
-    <string name="cws_time_mode">更新时间格式</string>
-    <string name="cws_time_relative">相对时间</string>
-    <string name="cws_time_absolute">具体时间</string>
     <string name="cws_tap">点击组件</string>
     <string name="cws_tap_open">打开面板</string>
     <string name="cws_tap_refresh">仅刷新数据</string>

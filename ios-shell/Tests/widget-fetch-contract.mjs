@@ -58,9 +58,9 @@ assert.ok(source.includes('deadline: manualCore ? nil : result.supplementDeadlin
 assert.ok(source.includes('if let deadline, seed == nil || ProcessInfo.processInfo.systemUptime >= deadline'));
 const demand = client.split('static func requestedFields(')[1].split('static func missingFields(')[0];
 assert.ok(demand.includes('var fields: Set<WidgetStatField> = [.soc, .range]'));
-assert.ok(demand.includes('let hidden = settings.statsHidden'));
+assert.doesNotMatch(demand, /statsHidden/);
 for (const family of ['small', 'medium', 'large']) {
-    assert.ok(demand.includes(`design.statFields(for: "${family}", statsHidden: hidden, charging: charging`));
+    assert.ok(demand.includes(`design.statFields(for: "${family}", charging: charging`));
 }
 assert.ok(demand.includes('daily: settings.mediumStats, plugged: settings.mediumChargingStats'));
 assert.ok(demand.includes('daily: settings.stats, plugged: settings.chargingStats'));

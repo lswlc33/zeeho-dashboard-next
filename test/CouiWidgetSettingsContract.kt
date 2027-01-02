@@ -4,7 +4,7 @@ package io.github.lswlc33.zeehowebnext
 fun main() {
     var checks = 0
     fun verify(value: Boolean, message: String) { check(value) { message }; checks++ }
-    val defaults = CouiWidgetSettings(0, "", "", "", true, true, -1, 0, 0,
+    val defaults = CouiWidgetSettings(0, "", "", "", -1, 0, listOf("total"),
         listOf("soc", "range", "speed", "odo", "voltage", "current"), listOf("soc", "range"))
     for (size in couiWidgetSizes) {
         verify(couiWidgetEditingSize(defaults, size) == size, "Global preview accepts $size")
@@ -12,8 +12,9 @@ fun main() {
     }
     verify(couiWidgetEditingSize(defaults, "unknown") == null, "Unknown preview size is rejected")
     verify(couiWidgetEditingSize(defaults.copy(id = 101, size = ""), "4x4") == null, "Unknown provider is not silently 4x4")
-    verify(defaults.stats("1x1").isEmpty() && defaults.stats("2x2").isEmpty(), "Small providers have no configurable slots")
+    verify(defaults.stats("1x1").isEmpty() && defaults.stats("2x2").size == 1, "Only the mini provider has no slots")
     verify(defaults.stats("4x4").size == 6 && defaults.stats("4x2").size == 2, "Size-specific layouts remain separate")
+    verify(couiWidgetChooseStat(defaults.stats2x2, "2x2", 0, "soc") == listOf("soc"), "Small metric replaces one slot")
     val six = defaults.stats4x4
     verify(couiWidgetChooseStat(six, "4x4", 0, "range") == listOf("range", "soc", "speed", "odo", "voltage", "current"), "Duplicate metric swaps slots")
     verify(couiWidgetChooseStat(six, "4x4", 2, "temperature") == listOf("soc", "range", "temperature", "odo", "voltage", "current"), "Unused metric replaces one slot")
@@ -24,12 +25,13 @@ fun main() {
         verify(couiWidgetChooseStat(ids, size, 0, "range") == null, "Malformed size/list is rejected")
     for (slot in listOf(-1, 6)) verify(couiWidgetChooseStat(six, "4x4", slot, "range") == null, "Stale slot is rejected")
     verify(couiWidgetChooseStat(six, "4x4", 0, " ") == null, "Empty metric is rejected")
-    val global = defaults.copy(vin = "SYNTHETIC-VEHICLE", dark = 3, timeMode = 1, tap = 1, stats4x2 = listOf("speed", "range"))
+    val global = defaults.copy(vin = "SYNTHETIC-VEHICLE", dark = 3, tap = 1, stats4x2 = listOf("speed", "range"))
     val inherited = global.copy(id = 101, size = "4x2", vehicle = "Synthetic display name")
     verify(inherited.sameOptions(global), "Instance reset compares effective global values, ignoring id/provider/name")
     verify(!inherited.sameOptions(defaults), "Customized globals are not built-in defaults")
-    val changes = listOf(global.copy(vin = ""), global.copy(showName = false), global.copy(showTime = false), global.copy(dark = -1),
-        global.copy(timeMode = 0), global.copy(tap = 0), global.copy(stats4x4 = six.reversed()), global.copy(stats4x2 = global.stats4x2.reversed()))
+    val changes = listOf(global.copy(vin = ""), global.copy(dark = -1),
+        global.copy(tap = 0), global.copy(stats2x2 = listOf("soc")),
+        global.copy(stats4x4 = six.reversed()), global.copy(stats4x2 = global.stats4x2.reversed()))
     for (changed in changes) verify(!inherited.sameOptions(changed), "Every persisted option participates in readback/reset checks")
     val owner = CouiWidgetSettingsOwner("SYNTHETIC-ACCOUNT", "SYNTHETIC-VEHICLE", 7, 11)
     verify(owner == owner.copy(), "Same owner can receive its result")

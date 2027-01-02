@@ -15,7 +15,7 @@
     <string name="profile_shared_allowed">Allowed</string>
     <string name="profile_shared_not_allowed">Not allowed</string>
     <string name="profile_shared_daily_tasks">Daily tasks</string>
-    <string name="profile_shared_notifications">Notifications</string>
+    <string name="profile_shared_notifications">Manage Notifications</string>
     <string name="profile_shared_unknown">Unknown</string>
     <string name="profile_shared_guard_unknown">Unknown</string>
     <string name="profile_shared_off">Off</string>

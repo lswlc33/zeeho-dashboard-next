@@ -6,23 +6,22 @@ internal data class CouiWidgetSettings(
     val size: String,
     val vin: String,
     val vehicle: String,
-    val showName: Boolean,
-    val showTime: Boolean,
     val dark: Int,
-    val timeMode: Int,
     val tap: Int,
+    val stats2x2: List<String>,
     val stats4x4: List<String>,
     val stats4x2: List<String>,
 ) {
     fun stats(size: String): List<String> = when (size) {
+        "2x2" -> stats2x2
         "4x4" -> stats4x4
         "4x2" -> stats4x2
         else -> emptyList()
     }
 
     fun sameOptions(other: CouiWidgetSettings): Boolean =
-        vin == other.vin && showName == other.showName && showTime == other.showTime &&
-            dark == other.dark && timeMode == other.timeMode && tap == other.tap &&
+        vin == other.vin && dark == other.dark && tap == other.tap &&
+            stats2x2 == other.stats2x2 &&
             stats4x4 == other.stats4x4 && stats4x2 == other.stats4x2
 }
 
@@ -37,7 +36,7 @@ internal fun couiWidgetEditingSize(widget: CouiWidgetSettings, defaultSize: Stri
 
 /** A metric already in another slot swaps places; malformed/stale slot requests are rejected. */
 internal fun couiWidgetChooseStat(ids: List<String>, size: String, slot: Int, field: String): List<String>? {
-    val count = when (size) { "4x2" -> 2; "4x4" -> 6; else -> return null }
+    val count = when (size) { "2x2" -> 1; "4x2" -> 2; "4x4" -> 6; else -> return null }
     if (ids.size != count || ids.distinct().size != count || slot !in ids.indices || field.isBlank()) return null
     val next = ids.toMutableList()
     val used = next.indexOf(field)

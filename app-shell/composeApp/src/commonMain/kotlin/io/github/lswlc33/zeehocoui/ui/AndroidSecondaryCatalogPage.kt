@@ -22,7 +22,7 @@ import org.jetbrains.compose.resources.stringResource
 internal data class AndroidSecondaryFeatureEntry(val id: String, val title: StringResource, val summary: StringResource, val group: StringResource)
 
 /** Same feature order and grouped preference tree as Android CouiSettingsContent. */
-internal val androidSecondaryFeatureEntries = listOf(
+private val defaultSecondaryFeatureEntries = listOf(
     AndroidSecondaryFeatureEntry("vehicle_share", Res.string.secondary_cap_share_title, Res.string.secondary_cap_share_title, Res.string.secondary_cf_group_vehicle),
     AndroidSecondaryFeatureEntry("vehicle_nfc", Res.string.secondary_cap_nfc_title, Res.string.secondary_cap_nfc_title, Res.string.secondary_cf_group_vehicle),
     AndroidSecondaryFeatureEntry("battery", Res.string.secondary_cf_battery, Res.string.secondary_cf_battery_hint, Res.string.secondary_cf_group_vehicle),
@@ -49,6 +49,17 @@ internal val androidSecondaryFeatureEntries = listOf(
     AndroidSecondaryFeatureEntry("cache", Res.string.secondary_cf_cache, Res.string.secondary_cf_cache_hint, Res.string.secondary_cf_group_app),
     AndroidSecondaryFeatureEntry("logs", Res.string.secondary_cf_logs, Res.string.secondary_csd_feature_logs, Res.string.secondary_cf_group_app),
 )
+
+private val iosSecondaryFeatureEntries = defaultSecondaryFeatureEntries.map { feature ->
+    when (feature.id) {
+        "notifications" -> feature.copy(title = Res.string.widget_notifications_title, summary = Res.string.widget_section_live_activity)
+        "widgets" -> feature.copy(title = Res.string.widget_title, summary = Res.string.widget_summary)
+        else -> feature
+    }
+}
+
+private val androidSecondaryFeatureEntries: List<AndroidSecondaryFeatureEntry>
+    @Composable get() = if (LocalAppHostCapabilities.current.iosSystemSurfaces) iosSecondaryFeatureEntries else defaultSecondaryFeatureEntries
 
 @Composable
 internal fun AndroidSecondaryCatalogPage(state: AppState, onBack: () -> Unit, onOpen: (String) -> Unit) {

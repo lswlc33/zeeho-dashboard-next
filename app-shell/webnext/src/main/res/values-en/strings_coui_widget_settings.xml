@@ -3,7 +3,6 @@
     <string name="widget_state_unknown">Unknown</string>
     <string name="widget_online">Online</string>
     <string name="widget_offline">Offline</string>
-    <string name="widget_updated">Updated %1$s</string>
     <string name="widget_updated_stale">Updated %1$s · May be stale</string>
     <string name="cws_target">Edit settings for</string>
     <string name="cws_global">Global defaults</string>
@@ -22,9 +21,6 @@
     <string name="cws_appearance">Appearance and actions</string>
     <string name="cws_theme_white">Translucent white</string>
     <string name="cws_theme_black">Translucent black</string>
-    <string name="cws_time_mode">Update time format</string>
-    <string name="cws_time_relative">Relative time</string>
-    <string name="cws_time_absolute">Exact time</string>
     <string name="cws_tap">When widget is tapped</string>
     <string name="cws_tap_open">Open dashboard</string>
     <string name="cws_tap_refresh">Refresh data only</string>

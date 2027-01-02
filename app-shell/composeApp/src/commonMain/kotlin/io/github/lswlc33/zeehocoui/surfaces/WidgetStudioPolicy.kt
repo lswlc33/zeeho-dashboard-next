@@ -6,7 +6,7 @@ public data class WidgetStudioLayout(
 
 public data class WidgetStudioCapabilities(
     val android: Boolean, val mini: Boolean, val variants: Boolean,
-    val interactions: Boolean, val live: Boolean, val art: Boolean, val goal: Boolean,
+    val interactions: Boolean, val live: Boolean, val art: Boolean,
 )
 
 /** Size determines capacity. Neither optional element changes the statistics grid. */
@@ -16,7 +16,7 @@ public object WidgetStudioPolicy {
     private val medium = WidgetStudioLayout(2, 2, true, true)
     private val large = WidgetStudioLayout(6, 3, true, true)
 
-    public fun layout(size: String, showArt: Boolean, showControls: Boolean, statsHidden: Boolean): WidgetStudioLayout {
+    public fun layout(size: String, showArt: Boolean, showControls: Boolean): WidgetStudioLayout {
         val base = when (size) {
             "1x1" -> return miniature
             "small", "2x2" -> small
@@ -25,7 +25,6 @@ public object WidgetStudioPolicy {
             else -> error("Unknown widget size: $size")
         }
         return base.copy(
-            slots = if (statsHidden) 0 else base.slots,
             art = base.art && showArt, controls = base.controls && size != "2x2" && showControls,
         )
     }
@@ -36,11 +35,9 @@ public object WidgetStudioPolicy {
             android = android, mini = mini, variants = !mini,
             interactions = !mini && (if (android) size != "2x2" && size != "small" else iosMajor >= 17),
             live = !android && (iosMajor > 16 || iosMajor == 16 && iosMinor >= 1),
-            art = !mini && size != "small" && size != "2x2", goal = !mini,
+            art = !mini && size != "small" && size != "2x2",
         )
     }
-
-    public fun targetKm(tripKm: Int, reserveKm: Int): Int? = if (tripKm == 0) null else tripKm + reserveKm
 
     /** Translucent cards use wallpaper contrast instead of a fixed accent. */
     public fun customAccent(darkMode: Int): Boolean = darkMode != 2 && darkMode != 3

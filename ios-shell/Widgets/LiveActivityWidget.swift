@@ -71,12 +71,9 @@ private struct LiveActivityPresentation {
         !design.lockPrivacy && kind == .charging && receipt == nil && vehicle?.visibleCharging(at: date) == true
     }
     var rangeKm: Double? {
-        guard (kind == .vehicle || kind == .charging), receipt == nil, canShowReadings,
-              SystemSnapshotFreshness.isFresh(vehicle?.statsUpdatedAt, at: date,
-                  maxAgeSeconds: SystemSnapshotFreshness.vehicleMaxAgeSeconds) else { return nil }
-        return vehicle?.rangeKm
+        guard (kind == .vehicle || kind == .charging), receipt == nil, canShowReadings else { return nil }
+        return vehicle?.visibleRange(at: date, maxAgeSeconds: SystemSnapshotFreshness.vehicleMaxAgeSeconds)
     }
-    var difference: Int? { design.difference(rangeKm: rangeKm) }
     var chargeElapsed: String? {
         guard charging, let snapshot = snapshot,
               let seconds = SystemActivityPolicy.confirmedChargeElapsed(snapshot: snapshot,
@@ -108,9 +105,6 @@ private struct LiveActivityPresentation {
             case .interrupted: return WidgetStrings.rideInterrupted
             case .ended: return WidgetStrings.rideEnded
             }
-        }
-        if charging, let difference = difference, difference >= 0 {
-            return WidgetStrings.localized("已达线 · 仍在充电", "Target met · Charging")
         }
         if vehicle?.visibleCharging(at: date) == true { return WidgetStrings.charging }
         switch vehicle?.visibleLockState(at: date) {
@@ -149,9 +143,8 @@ private struct LiveActivityPresentation {
     }
 
     func metric(_ field: WidgetStatField) -> WidgetStatValue {
-        // 以同一整数里程比较和显示，避免向上取整后读数达线、差额却为负。
         if field == .range {
-            return WidgetStatValue(label: field.title, value: rangeKm.map { String(Int($0)) } ?? WidgetStrings.missing, unit: "km")
+            return WidgetStatValue(label: field.title, value: rangeKm.map { String(format: "%.0f", $0) } ?? WidgetStrings.missing, unit: "km")
         }
         return WidgetStatValue.resolve(field, vehicle: vehicle, date: date,
             maxAgeSeconds: SystemSnapshotFreshness.vehicleMaxAgeSeconds)
@@ -224,12 +217,7 @@ private struct LiveActivityPresentation {
         if !design.autoCompact {
             return metric(leading ? compactLeading : compactTrailing)
         }
-        if leading { return metric(.soc) }
-        guard charging, let difference = difference else { return metric(.range) }
-        let gap = WidgetStrings.localized("差", "−")
-        return WidgetStatValue(label: WidgetStrings.localized("出发线", "Range goal"),
-            value: difference < 0 ? "\(gap)\(-difference)" : WidgetStrings.localized("已达线", "Met"),
-            unit: difference < 0 ? "km" : "")
+        return metric(leading ? .soc : .range)
     }
 }
 
@@ -317,22 +305,13 @@ private struct LiveActivityDetails: View {
                 }
                 .font(.caption.monospacedDigit()).foregroundColor(.secondary)
             }
-        } else if presentation.kind != .gauge {
-            if let goal = presentation.design.targetKm {
-                if let range = presentation.rangeKm, let delta = presentation.difference {
-                    DepartureRail(rangeKm: range, targetKm: goal, difference: delta, tint: tint, compact: false)
-                } else {
-                    Label(WidgetStrings.localized("暂无有效续航，暂停比较", "Range unavailable · Comparison paused"),
-                          systemImage: "flag").font(.caption).foregroundColor(.secondary)
-                }
-            } else if presentation.charging, let progress = presentation.vehicle?.visibleChargeProgress(at: presentation.date) {
-                HStack(spacing: 8) {
-                    Text(WidgetStrings.chargeProgress)
-                    ProgressView(value: progress, total: 100).tint(tint)
-                    Text(WidgetValueText.percent(progress))
-                }
-                .font(.caption.monospacedDigit()).foregroundColor(.secondary)
+        } else if presentation.charging, let progress = presentation.vehicle?.visibleChargeProgress(at: presentation.date) {
+            HStack(spacing: 8) {
+                Text(WidgetStrings.chargeProgress)
+                ProgressView(value: progress, total: 100).tint(tint)
+                Text(WidgetValueText.percent(progress))
             }
+            .font(.caption.monospacedDigit()).foregroundColor(.secondary)
         }
     }
 }

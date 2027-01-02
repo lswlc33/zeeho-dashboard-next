@@ -139,12 +139,9 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
     }
 
     private struct Appearance: Codable {
-        let showName: Bool?
-        let showTime: Bool?
         let darkMode: Int?
         let stats: [WidgetStatField]?
         let mediumStats: [WidgetStatField]?
-        let statsHidden: Bool?
         let chargingStats: [WidgetStatField]?
         let mediumChargingStats: [WidgetStatField]?
         let compactLeading: WidgetStatField?
@@ -152,8 +149,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         let design: SystemWidgetDesign?
         func bind(to owner: SystemSnapshotOwner) throws -> SystemWidgetSettings {
             try SystemWidgetSettings(accountHash: owner.accountHash ?? owner.accountVINHash,
-                showName: showName ?? true, showTime: showTime ?? true, darkMode: darkMode ?? -1,
-                stats: stats ?? [], mediumStats: mediumStats ?? [], statsHidden: statsHidden ?? false,
+                darkMode: darkMode ?? -1, stats: stats ?? [], mediumStats: mediumStats ?? [],
                 chargingStats: chargingStats ?? [],
                 mediumChargingStats: mediumChargingStats ?? [],
                 compactLeading: compactLeading ?? .soc, compactTrailing: compactTrailing ?? .range,
@@ -429,6 +425,25 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         let vehicleArtURL: String?
         let gaugeSession: String?
         let gauge: SystemGaugeSnapshot?
+    }
+
+    func installedWidgetFamilies(callback: IosWidgetFamiliesCallback) {
+        WidgetCenter.shared.getCurrentConfigurations { result in
+            guard case .success(let widgets) = result else {
+                callback.complete(families: nil)
+                return
+            }
+            var families = Set<String>()
+            for widget in widgets where widget.kind == "ZeehoVehicleWidget" {
+                switch widget.family {
+                case .systemSmall: families.insert("small")
+                case .systemMedium: families.insert("medium")
+                case .systemLarge: families.insert("large")
+                default: continue
+                }
+            }
+            callback.complete(families: families)
+        }
     }
 
     func appGroupIdentifier() -> String { AppGroup.current() }

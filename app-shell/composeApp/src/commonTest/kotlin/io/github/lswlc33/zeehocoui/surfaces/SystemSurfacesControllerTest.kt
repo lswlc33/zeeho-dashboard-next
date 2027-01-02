@@ -10,6 +10,23 @@ import kotlin.test.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SystemSurfacesControllerTest {
+    @Test fun installedWidgetsAreReadOnDemandWithoutPublishingOrFetchingVehicleData() = runTest {
+        val f = SyntheticSurfaceRepo()
+        var installed: Set<String>? = null
+        val host = object : PlatformSystemSurfaces by f.host {
+            override suspend fun installedWidgetFamilies(): Set<String>? = installed
+        }
+        val controller = SystemSurfacesController(f.repository, host, f.appPlatform)
+        assertNull(controller.installedWidgetFamilies())
+        installed = setOf("small", "large")
+        assertEquals(installed, controller.installedWidgetFamilies())
+        installed = emptySet()
+        assertEquals(emptySet(), controller.installedWidgetFamilies())
+        assertTrue(f.host.payloads.isEmpty())
+        assertTrue(f.transport.requests.isEmpty())
+        assertFalse(controller.state.value.loaded)
+    }
+
     @Test fun lockedStorageDoesNotPreventLiveSamplingOrWriteTheGarage() = runTest {
         val clock = SyntheticPlatform()
         val store = SyntheticStore(AppSnapshotCodec.encode(syntheticState()))
@@ -186,7 +203,7 @@ class SystemSurfacesControllerTest {
         assertTrue(f.host.payloads.none { "snapshot" in it })
     }
 
-    @Test fun defaultWidgetSyncRespectsHiddenStatsAndIndependentRefreshOptOut() = runTest {
+    @Test fun defaultSyncRetiresLegacyVisibilityButKeepsDesignAndIndependentRefreshOptOut() = runTest {
         val f = SyntheticSurfaceRepo()
         f.repository.load()
         val controller = SystemSurfacesController(f.repository, f.host, f.appPlatform, AppProtocolCredentials("synthetic_app", "synthetic_secret", "synthetic_h5", "synthetic_h5_secret"), syncWidgetsByDefault = true)
@@ -196,17 +213,21 @@ class SystemSurfacesControllerTest {
         assertTrue(controller.synchronize().ok)
         assertTrue(controller.state.value.enabled)
         assertNotNull(f.host.owner)
-        val design = SystemSurfaceDesign(mediumStyle = "line", tripKm = 32, reserveKm = 10,
+        val design = SystemSurfaceDesign(mediumStyle = "line",
             showArt = false, lockPrivacy = true, autoCompact = false, accent = "mint")
-        assertNull(SystemSurfaceDesign().targetKm)
-        assertEquals(42, design.targetKm)
-        assertTrue(controller.setPresentation(true, false, true, true, 1, listOf("soc"), true, design = design).ok)
+        assertTrue(controller.setPresentation(true, false, 1, listOf("soc"), design = design).ok)
         assertTrue(f.host.payloads.any { it["credential"] != null && it["credentialApproved"]?.jsonPrimitive?.boolean == true })
         assertTrue(controller.setBackgroundRefresh(false).ok)
+        val legacy = JsonObject(f.host.configuration.getValue("settings").jsonObject + mapOf(
+            "showName" to JsonPrimitive(false), "showTime" to JsonPrimitive(false), "statsHidden" to JsonPrimitive(true)))
+        f.host.configuration = JsonObject(f.host.configuration + ("settings" to legacy))
         f.host.payloads.clear()
         val restarted = SystemSurfacesController(f.repository, f.host, f.appPlatform, AppProtocolCredentials("synthetic_app", "synthetic_secret", "synthetic_h5", "synthetic_h5_secret"), syncWidgetsByDefault = true)
         assertTrue(restarted.synchronize().ok)
-        assertTrue(restarted.state.value.statsHidden)
+        val saved = f.host.configuration.getValue("settings").jsonObject
+        assertEquals(JsonPrimitive(true), saved["showName"])
+        assertEquals(JsonPrimitive(true), saved["showTime"])
+        assertEquals(JsonPrimitive(false), saved["statsHidden"])
         assertEquals(design, restarted.state.value.design)
         assertFalse(restarted.state.value.backgroundRefresh)
         assertEquals(listOf("soc"), restarted.state.value.stats)
@@ -221,7 +242,7 @@ class SystemSurfacesControllerTest {
         f.host.payloads.clear()
         controller.publishGauge(identity, "session", "ble", 24.5, time)
         assertTrue(f.host.payloads.isEmpty())
-        assertTrue(controller.setPresentation(true, true, true, true, -1, emptyList(), false,
+        assertTrue(controller.setPresentation(true, true, -1, emptyList(),
             design = SystemSurfaceDesign(liveGauge = true)).ok)
         f.host.payloads.clear()
         controller.publishGauge(identity, "session", "gps", 23.0, time - 10_000)
@@ -239,7 +260,7 @@ class SystemSurfacesControllerTest {
         val f = SyntheticSurfaceRepo(); val controller = f.ready()
         f.host.configuration = JsonObject(f.host.configuration + ("keepAliveMode" to JsonPrimitive("always")))
         assertTrue(controller.setKeepAliveMode("always").ok)
-        assertTrue(controller.setPresentation(false, false, false, true, 1, listOf("soc"), true).ok)
+        assertTrue(controller.setPresentation(false, false, 1, listOf("soc")).ok)
         assertTrue(controller.setBackgroundRefresh(false).ok)
         val owner = assertNotNull(f.host.owner)
         val configuration = f.host.configuration
@@ -270,7 +291,7 @@ class SystemSurfacesControllerTest {
     }
     @Test fun unrelatedAccountRemovalRetiresActionsButOnlyCredentialRotationRevokesSharing() = runTest {
         val f = SyntheticSurfaceRepo(); val controller = f.ready()
-        assertTrue(controller.setPresentation(false, false, true, false, 1, listOf("range"), false).ok)
+        assertTrue(controller.setPresentation(false, false, 1, listOf("range")).ok)
         assertTrue(controller.setBackgroundRefresh(true, true).ok)
         val owner = assertNotNull(f.host.owner)
         val configuration = f.host.configuration
@@ -310,14 +331,13 @@ class SystemSurfacesControllerTest {
     }
     @Test fun sameOwnerRestartPreservesPresentationAndIndependentRefresh() = runTest {
         val f=SyntheticSurfaceRepo();val first=f.ready()
-        assertTrue(first.setPresentation(true,true,false,false,1,listOf("soc","voltage"),true).ok)
+        assertTrue(first.setPresentation(true,true,1,listOf("soc","voltage")).ok)
         assertTrue(first.setBackgroundRefresh(true,true).ok)
         val previousOwner=f.host.owner;f.host.payloads.clear()
         val second=f.controller();assertTrue(second.synchronize().ok)
         assertEquals(previousOwner,f.host.owner);assertTrue(second.state.value.enabled)
         assertTrue(second.state.value.liveVehicle);assertTrue(second.state.value.liveCharging)
-        assertFalse(second.state.value.showName);assertFalse(second.state.value.showTime)
-        assertEquals(1,second.state.value.darkMode);assertTrue(second.state.value.statsHidden)
+        assertEquals(1,second.state.value.darkMode)
         assertEquals(listOf("soc","voltage"),second.state.value.stats)
         // 同户重启保留独立刷新状态；默认同步会在当前凭据可用时重放授权。
         assertTrue(second.state.value.backgroundRefresh)
@@ -325,12 +345,12 @@ class SystemSurfacesControllerTest {
     }
     @Test fun mediumAndLargeStatsPersistSeparately() = runTest {
         val f=SyntheticSurfaceRepo();val first=f.ready()
-        assertTrue(first.setPresentation(true,true,true,true,-1,
-            listOf("soc","voltage","power","current","range","total"),false,
+        assertTrue(first.setPresentation(true,true,-1,
+            listOf("soc","voltage","power","current","range","total"),
             mediumStats=listOf("integral","unread")).ok)
         // 改大号不能覆盖已经设好的中号两格。
-        assertTrue(first.setPresentation(true,true,true,true,-1,
-            listOf("range","soc","voltage","current","power","total"),false,
+        assertTrue(first.setPresentation(true,true,-1,
+            listOf("range","soc","voltage","current","power","total"),
             mediumStats=first.state.value.mediumStats).ok)
         assertEquals(listOf("integral","unread"),first.state.value.mediumStats)
         val second=f.controller();assertTrue(second.synchronize().ok)
@@ -491,7 +511,7 @@ class SystemSurfacesControllerTest {
         val old = f.repository.state.value
         f.repository.selectAccount(syntheticB.id); f.host.payloads.clear()
         assertEquals("STALE_RESULT", controller.setKeepAliveMode("always", old.accountEpoch, old.vehicleEpoch).code)
-        assertEquals("STALE_RESULT", controller.setPresentation(true, false, true, true, -1, emptyList(), false,
+        assertEquals("STALE_RESULT", controller.setPresentation(true, false, -1, emptyList(),
             expectedAccountEpoch = old.accountEpoch, expectedVehicleEpoch = old.vehicleEpoch).code)
         assertTrue(f.host.payloads.isEmpty())
     }
@@ -563,7 +583,7 @@ class SystemSurfacesControllerTest {
         val chargingLarge = listOf("chargeState", "fullAt", "charged", "voltage", "current", "power")
         val chargingMedium = listOf("charged", "soc")
         assertTrue(first.setPresentation(
-            true, true, true, true, -1, dailyLarge, false,
+            true, true, -1, dailyLarge,
             chargingStats = chargingLarge,
             mediumStats = dailyMedium,
             mediumChargingStats = chargingMedium,
@@ -576,7 +596,7 @@ class SystemSurfacesControllerTest {
         // Updating the default large group must preserve both charging groups.
         val updatedDailyLarge = listOf("range", "soc", "voltage", "current", "power", "total")
         assertTrue(first.setPresentation(
-            true, true, true, true, -1, updatedDailyLarge, false,
+            true, true, -1, updatedDailyLarge,
         ).ok)
         assertEquals(updatedDailyLarge, first.state.value.stats)
         assertEquals(dailyMedium, first.state.value.mediumStats)
@@ -586,7 +606,7 @@ class SystemSurfacesControllerTest {
         // Updating the charging medium group must preserve the default groups.
         val updatedChargingMedium = listOf("soc", "charged")
         assertTrue(first.setPresentation(
-            true, true, true, true, -1, updatedDailyLarge, false,
+            true, true, -1, updatedDailyLarge,
             mediumChargingStats = updatedChargingMedium,
         ).ok)
         assertEquals(updatedDailyLarge, first.state.value.stats)

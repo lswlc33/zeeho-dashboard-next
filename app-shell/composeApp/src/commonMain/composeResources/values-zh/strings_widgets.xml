@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_title">小组件与实时活动</string>
-    <string name="widget_summary">桌面小组件、锁屏与灵动岛</string>
+    <string name="widget_title">组件工作室</string>
+    <string name="widget_summary">桌面与锁屏小组件</string>
     <string name="widget_enable">向小组件共享车辆数据</string>
     <string name="widget_enable_hint">默认关闭。仅共享所选账号与车辆的数据，切换身份时清除旧共享数据。</string>
     <string name="widget_enable_confirm">启用小组件数据共享？</string>
@@ -13,16 +13,12 @@
     <string name="widget_vehicle_activity">车况实时活动</string>
     <string name="widget_charging_activity">充电实时活动</string>
     <string name="widget_activity_hint">需要系统版本与权限支持。展示观测值和更新时间，不猜测未知的充电进度。</string>
-    <string name="widget_show_name">显示车辆名称</string>
-    <string name="widget_show_time">显示更新时间</string>
     <string name="widget_theme">小组件外观</string>
     <string name="widget_theme_system">跟随系统</string>
     <string name="widget_theme_light">浅色</string>
     <string name="widget_theme_dark">深色</string>
     <string name="widget_compact_leading">灵动岛左侧数值</string>
     <string name="widget_compact_trailing">灵动岛右侧数值</string>
-    <string name="widget_compact_hint">关闭智能模式后可选左右数值。骑行、仪表和收据状态优先，显示取决于设备和系统授权。</string>
-    <string name="widget_show_statistics">显示桌面统计指标</string>
     <string name="widget_statistics">统计指标</string>
     <string name="widget_stats_hint">不同尺寸单独设置，缺失数据保持未知。</string>
     <string name="widget_stats_medium_title">4×2 中号统计项</string>
@@ -59,18 +55,18 @@
     <string name="widget_stat_tire_temp_rear">后胎温度</string>
     <string name="widget_stat_integral">积分</string>
     <string name="widget_stat_unread">未读消息</string>
-    <string name="widget_section_status">当前状态</string>
+    <string name="widget_section_status">刷新状态</string>
     <string name="widget_section_sharing">桌面小组件</string>
     <string name="widget_section_live_activity">实时活动（灵动岛与锁屏）</string>
-    <string name="widget_section_keepalive">后台定位保活</string>
-    <string name="widget_section_appearance">小组件外观</string>
+    <string name="widget_section_keepalive">后台更新</string>
+    <string name="widget_section_appearance">外观</string>
     <string name="widget_section_stats">统计指标</string>
     <string name="widget_section_about">隐私与说明</string>
     <string name="widget_status_sharing">数据共享</string>
     <string name="widget_status_sharing_on">已启用</string>
     <string name="widget_status_sharing_off">已关闭</string>
     <string name="widget_status_appgroup_missing">共享容器不可用（请检查签名 App Group）</string>
-    <string name="widget_status_live">实时活动</string>
+    <string name="widget_status_live">当前状态</string>
     <string name="widget_status_live_active">运行中</string>
     <string name="widget_status_live_ready">已就绪</string>
     <string name="widget_status_live_queued">等待系统处理</string>
@@ -83,13 +79,13 @@
     <string name="widget_keepalive_error">后台定位出错</string>
     <string name="widget_status_live_denied">系统未开启实时活动权限</string>
     <string name="widget_status_live_off">未开启</string>
-    <string name="widget_keepalive_off">不保活</string>
-    <string name="widget_keepalive_off_hint">不申请后台定位，最省电。</string>
-    <string name="widget_keepalive_charging">仅充电保活</string>
-    <string name="widget_keepalive_charging_hint">系统允许时检查充电状态，检测到充电后开启后台定位和采样。明确结束后停止定位，长时间无法确认时恢复等待。</string>
-    <string name="widget_keepalive_always">始终保活</string>
-    <string name="widget_keepalive_always_hint">尝试通过低功耗定位维持后台采样，更新车况、小组件和实时活动。刷新时间由系统调度。</string>
-    <string name="widget_keepalive_status">保活状态</string>
+    <string name="widget_keepalive_off">关闭</string>
+    <string name="widget_keepalive_off_hint">不使用后台定位。</string>
+    <string name="widget_keepalive_charging">仅充电时</string>
+    <string name="widget_keepalive_charging_hint">检测到充电后使用后台定位，充电结束后停止。</string>
+    <string name="widget_keepalive_always">始终</string>
+    <string name="widget_keepalive_always_hint">使用低功耗定位更新车况，更新时间由系统决定。</string>
+    <string name="widget_keepalive_status">后台定位</string>
     <string name="widget_keepalive_running">定位已启动</string>
     <string name="widget_last_background_sample">最近后台采样</string>
     <string name="widget_background_failed">上次后台采样失败</string>
@@ -101,7 +97,6 @@
     <string name="widget_location_auth_when_in_use">仅使用期间（建议改为始终）</string>
     <string name="widget_location_auth_denied">已拒绝（点击前往设置）</string>
     <string name="widget_location_auth_unset">尚未授权</string>
-    <string name="widget_slot_hint">相同尺寸的组件共用设置。隐藏统计不会清除已选指标。</string>
     <string name="widget_slot_tl">上左</string>
     <string name="widget_slot_tm">上中</string>
     <string name="widget_slot_tr">上右</string>
@@ -110,6 +105,5 @@
     <string name="widget_slot_br">下右</string>
     <string name="widget_stats_mode_default">日常</string>
     <string name="widget_stats_mode_charging">充电</string>
-    <string name="widget_stats_mode_hint">仅切换正在编辑的分组，不改变实际充电状态。</string>
     <string name="widget_stats_small_title">2×2 小号统计项</string>
 </resources>

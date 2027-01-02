@@ -103,10 +103,10 @@
     <string name="secondary_csd_feature_cast">Check casting permissions and feature availability</string>
     <string name="secondary_cbs_background_title">Background protection</string>
     <string name="secondary_cbs_background_summary">Background sync, ROOT protection, and battery settings</string>
-    <string name="secondary_cbs_notifications_title">Message notifications</string>
+    <string name="secondary_cbs_notifications_title">Manage Notifications</string>
     <string name="secondary_cbs_notifications_summary">Notification permission, categories and history</string>
-    <string name="secondary_cf_widgets">Home-screen widgets</string>
-    <string name="secondary_cf_widgets_hint">Existing widgets and the system pin flow</string>
+    <string name="secondary_cf_widgets">Component Studio</string>
+    <string name="secondary_cf_widgets_hint">Home screen widget content and appearance</string>
     <string name="secondary_cf_logs">Diagnostic logs</string>
     <string name="secondary_csd_feature_logs">Export diagnostic logs to help troubleshoot issues</string>
     <string name="secondary_cf_cache">Cache and storage</string>

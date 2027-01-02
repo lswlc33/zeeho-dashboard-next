@@ -4,30 +4,30 @@ import test from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const page = read("../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidSystemWidgetPage.kt");
-const en = read("../app-shell/composeApp/src/commonMain/composeResources/values/strings_feedback_widget_tips.xml");
-const zh = read("../app-shell/composeApp/src/commonMain/composeResources/values-zh/strings_feedback_widget_tips.xml");
+const editor = read("../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/SystemSurfaceStudio.kt");
+const apple = read("../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/SystemSurfacesPage.kt");
 
-test("localized tooltip icons expose an accessible tap and long-press target", () => {
-  const keys = Array.from(en.matchAll(/<string name="([^"]+)"/g), (m) => m[1]);
-  assert.deepEqual(Array.from(zh.matchAll(/<string name="([^"]+)"/g), (m) => m[1]), keys);
-  assert.ok(page.includes("TooltipBox("));
-  assert.ok(page.includes("enableUserInput = true"));
-  assert.ok(page.includes("Modifier.semantics { contentDescription = description }"));
-  assert.ok(page.includes("Icon(COUIIcons.Info, null"));
-  for (const key of ["asp_cws_scope_help", "feedback_widget_tips_preview_help", "asp_cws_stats_help", "asp_cws_vehicle_help"]) {
-    assert.ok(page.includes("WidgetInfoTooltip(Res.string." + key + ")"));
+test("both editors use one grouped picker with no tooltip or retired settings", () => {
+  for (const source of [page, editor, apple]) {
+    assert.doesNotMatch(source, /WidgetInfoTooltip|COUIIcons[.]Info|TooltipBox|feedback_widget_tips_|asp_cws_\w+_help/);
+    assert.doesNotMatch(source, /statsHidden|showTime|showName|timeMode|widget_show_|asp_cws_time_/);
   }
+  for (const source of [page, apple]) assert.ok(source.includes("WidgetTargetPicker("));
+  assert.match(editor, /OverlayDropdownPreference[(]title = stringResource[(]Res.string.asp_cws_target[)].*?entries = listOf[(].*?DropdownEntry[(]title = stringResource[(]Res.string.asp_cws_global[)].*?DropdownEntry[(]title = stringResource[(]Res.string.widget_studio_added[)]/s);
+  assert.ok(editor.includes("widget_studio_added_unknown"));
+  assert.ok(editor.includes("widget_studio_added_empty"));
+  assert.ok(editor.includes("widget_studio_shared_size"));
+  assert.ok(apple.includes("controller.installedWidgetFamilies()"));
+  assert.ok(apple.includes("it.family in active"));
 });
 
-test("widget studio keeps privacy, unknown values and simulated data visible without retired groups", () => {
-  assert.doesNotMatch(page, /widget\.pin|asp_cws_(?:add|pin|wallpaper)|feedback_widget_tips_wallpaper/);
-  assert.ok(page.includes("feedback_widget_tips_preview_summary"));
-  assert.ok(page.includes("feedback_widget_tips_unknown_summary"));
+test("widget studio keeps stale and simulated data visible without retired groups", () => {
+  assert.doesNotMatch(page, /widget[.]pin|asp_cws_(?:add|pin|wallpaper)/);
   assert.ok(page.includes('session.run("widget.reset"'));
   assert.ok(page.includes('when (result.systemText("source"))'));
   assert.match(page, /"sample" -> true\s+"snapshot" -> false\s+else -> return@protect/);
   for (const key of ["sys_panel_preview_sample", "asp_cws_snapshot_at", "asp_cws_preview_charging", "asp_cws_preview_daily", "asp_cws_preview_stale"]) {
-    assert.ok(page.includes("Res.string." + key));
+    assert.ok((page + editor).includes("Res.string." + key));
   }
   assert.ok(page.includes("systemTime(preview.updatedAt)"));
 });

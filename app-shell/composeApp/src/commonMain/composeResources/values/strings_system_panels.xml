@@ -6,7 +6,7 @@
     <string name="sys_panel_message_end">You are all caught up.</string>
     <string name="sys_panel_export_title">Export application logs</string>
     <string name="sys_panel_export_body">Logs are sanitized before export and may still contain personal information. Review the file before sharing.</string>
-    <string name="sys_panel_preview_sample">Example widget preview</string>
+    <string name="sys_panel_preview_sample">Sample data</string>
     <string name="sys_panel_preview_snapshot">Current cached widget snapshot</string>
     <string name="sys_panel_preview_at">Snapshot time: %1$s</string>
     <string name="sys_panel_unavailable_vehicle">Unavailable vehicle (%1$s)</string>

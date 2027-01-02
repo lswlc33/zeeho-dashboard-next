@@ -20,10 +20,10 @@ MODEL_CASES = {
     "testWrapperTimestampCannotRefreshCoreMeasurement",
     "testWidgetTodayMileageEndsAtBeijingMidnightBeforeSampleExpiry",
     "testWidgetCoreReadingsExpireIndependentlyAtDisplayDeadline",
-    "testSettingsRejectDuplicatesAndKeepHiddenSlots",
+    "testSettingsRejectDuplicatesAndRestoreLegacyHiddenSlots",
     "testSettingsCodableRoundTripPreservesEveryField",
     "testLegacySharedStatsListFillsTheMediumSlots",
-    "testDepartureUsesWholeIndicatedKilometresOnly",
+    "testLegacyDesignPreservesSettingsWithoutRetiredDistances",
     "testOldStatisticsCannotExpireFreshSOCOrReviveOldSOC",
     "testVehicleActivityChangesDisplayWithoutSwitchingFamilies",
     "testLegacyActivityDecodesWithoutDisplayKind",
@@ -34,7 +34,7 @@ MODEL_CASES = {
     "testIsolatedGroupNeverProbesLegacyContainer",
 }
 WIDGET_CASES = {
-    "testFixedReadingsStayRequiredWithoutStatisticSlots",
+    "testFixedReadingsStayRequiredWithoutSettings",
     "testPartialGroupsWaitForFullFetchButDoNotLoseCoverage",
     "testLocalSelectionUsesWidgetClockAndLateReadings",
     "testAccountRedactionDoesNotRenewCachedCore",
@@ -43,10 +43,11 @@ WIDGET_CASES = {
     "testManualRefreshCannotBypassRateOrAuthorizationLimits",
     "testLegacySettingsDoNotOpenLockScreen",
     "testLegacyLayoutsYieldToIndependentSwitches",
-    "testIndependentSmallSlotsAndTimeSurviveEncoding",
+    "testIndependentSmallSlotsSurviveEncoding",
     "testUnconfiguredChargingGroupInheritsEachDailyChoice",
     "testExpiredCoreDoesNotChooseChargingSlotsOrSupplyNumbers",
-    "testOriginalCounterexamplesRespondToSlotAndTimeChanges",
+    "testDesktopRangeIsFixedOnlyOnSmallAndSelectableOnLargerFamilies",
+    "testMediumFixedVoltageAndDurationFormatting",
     "testDesktopMatrix",
 }
 REQUIRED = {"SystemSurfaceModelTests/" + case for case in MODEL_CASES} | {

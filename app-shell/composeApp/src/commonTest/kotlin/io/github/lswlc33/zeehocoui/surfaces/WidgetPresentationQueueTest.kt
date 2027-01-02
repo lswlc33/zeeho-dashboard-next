@@ -31,7 +31,7 @@ class WidgetPresentationQueueTest {
             if (action == "commit") {
                 delay(25)
                 if (response == "stale") {
-                    saved = JsonObject(saved + ("showName" to JsonPrimitive(false)))
+                    saved = JsonObject(saved + ("darkMode" to JsonPrimitive(1)))
                     revision++
                     response = "requested"
                 } else if (response != "failed") {
@@ -68,22 +68,23 @@ class WidgetPresentationQueueTest {
     @Test fun offlineEditsCoalesceAndSurvivePageDisposalWithoutExportingCredentials() = runTest {
         val studio = startStudio()
         studio.controller.setStudioVisible(true)
-        studio.edit { it.copy(showName = false) }
-        studio.edit { it.copy(showTime = false) }
-        studio.edit { it.copy(showName = true) }
+        studio.edit { it.copy(darkMode = 1) }
+        studio.edit { it.copy(mediumStats = listOf("soc")) }
+        studio.edit { it.copy(darkMode = -1) }
         studio.edit { it.copy(design = it.design.copy(smallStat = "voltage")) }
         studio.controller.setStudioVisible(false)
         assertEquals("saving", studio.controller.state.value.presentationStatus)
         advanceTimeBy(130)
         val current = studio.controller.state.value
-        assertTrue(current.showName); assertFalse(current.showTime); assertEquals("voltage", current.design.smallStat)
+        assertEquals(-1, current.darkMode); assertEquals(listOf("soc"), current.mediumStats)
+        assertEquals("voltage", current.design.smallStat)
         assertFalse(current.enabled); assertEquals("local", current.presentationStatus)
         assertEquals(1L, studio.revision)
         assertTrue(studio.f.host.payloads.isEmpty())
         assertTrue(studio.messages.none { "credential" in it || "snapshot" in it || "keepAliveMode" in it })
         studio.controller.stop()
         val next = SystemSurfacesController(studio.f.repository, studio, studio.f.appPlatform)
-        assertTrue(next.synchronize().ok); assertFalse(next.state.value.showTime)
+        assertTrue(next.synchronize().ok); assertEquals(listOf("soc"), next.state.value.mediumStats)
         assertEquals("voltage", next.state.value.design.smallStat)
     }
 
@@ -112,31 +113,31 @@ class WidgetPresentationQueueTest {
     @Test fun failedPatchDoesNotUndoTheLaterEdit() = runTest {
         val studio = startStudio()
         studio.response = "failed"
-        studio.edit { it.copy(showTime = false) }
+        studio.edit { it.copy(mediumStats = listOf("soc")) }
         advanceTimeBy(110)
-        studio.edit { it.copy(showName = false) }
+        studio.edit { it.copy(darkMode = 1) }
         advanceTimeBy(25)
         studio.response = "requested"
         advanceTimeBy(140)
-        assertFalse(studio.controller.state.value.showName)
-        assertTrue(studio.controller.state.value.showTime)
+        assertEquals(1, studio.controller.state.value.darkMode)
+        assertTrue(studio.controller.state.value.mediumStats.isEmpty())
         assertEquals(1L, studio.revision)
     }
 
     @Test fun conflictRebasesOnlyChangedFieldsAndUnknownCommitIsReadBack() = runTest {
         val studio = startStudio()
         studio.response = "stale"
-        studio.edit { it.copy(showTime = false) }
+        studio.edit { it.copy(mediumStats = listOf("soc")) }
         advanceTimeBy(180)
-        assertFalse(studio.controller.state.value.showName)
-        assertFalse(studio.controller.state.value.showTime)
+        assertEquals(1, studio.controller.state.value.darkMode)
+        assertEquals(listOf("soc"), studio.controller.state.value.mediumStats)
         studio.response = "unknown"
-        studio.edit { it.copy(statsHidden = true) }
+        studio.edit { it.copy(stats = listOf("voltage")) }
         advanceTimeBy(150)
         assertEquals("requested", studio.controller.state.value.presentationStatus)
         assertEquals("recover", studio.messages.last().getValue("action").jsonPrimitive.content)
         assertEquals(3L, studio.revision)
-        assertTrue(studio.controller.state.value.statsHidden)
+        assertEquals(listOf("voltage"), studio.controller.state.value.stats)
     }
 
     @Test fun receiptsAreBoundedAndStopWhenStudioCloses() = runTest {
@@ -155,11 +156,11 @@ class WidgetPresentationQueueTest {
 
     @Test fun vehicleSwitchRetiresUnsubmittedDraft() = runTest {
         val studio = startStudio()
-        studio.edit { it.copy(showName = false) }
+        studio.edit { it.copy(darkMode = 1) }
         studio.f.repository.selectAccount(syntheticB.id)
         advanceTimeBy(250)
         assertEquals(0L, studio.revision)
-        assertTrue(studio.controller.state.value.showName)
+        assertEquals(-1, studio.controller.state.value.darkMode)
     }
 
     @Test fun unreadableColdOwnerIsNotAFirstInstallOrLogout() = runTest {

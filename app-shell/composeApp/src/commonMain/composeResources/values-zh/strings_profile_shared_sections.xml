@@ -15,7 +15,7 @@
     <string name="profile_shared_allowed">已允许</string>
     <string name="profile_shared_not_allowed">未允许</string>
     <string name="profile_shared_daily_tasks">每日任务设置</string>
-    <string name="profile_shared_notifications">消息通知设置</string>
+    <string name="profile_shared_notifications">通知管理</string>
     <string name="profile_shared_unknown">未知</string>
     <string name="profile_shared_guard_unknown">未确认</string>
     <string name="profile_shared_off">未开启</string>

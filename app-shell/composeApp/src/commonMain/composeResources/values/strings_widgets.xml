@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_title">Widgets and Live Activities</string>
-    <string name="widget_summary">Desktop widgets, lock screen and Dynamic Island</string>
+    <string name="widget_title">Component Studio</string>
+    <string name="widget_summary">Home and Lock Screen widgets</string>
     <string name="widget_enable">Share vehicle data with widgets</string>
     <string name="widget_enable_hint">Off by default. Uses only the selected account and vehicle; switching identity clears previous shared data.</string>
     <string name="widget_enable_confirm">Enable widget data sharing?</string>
@@ -13,16 +13,12 @@
     <string name="widget_vehicle_activity">Vehicle Live Activity</string>
     <string name="widget_charging_activity">Charging Live Activity</string>
     <string name="widget_activity_hint">Requires supported iOS and system permission. Displays observed values and update time; unknown charging progress is never estimated.</string>
-    <string name="widget_show_name">Show vehicle name</string>
-    <string name="widget_show_time">Show update time</string>
     <string name="widget_theme">Widget appearance</string>
     <string name="widget_theme_system">Follow system</string>
     <string name="widget_theme_light">Light</string>
     <string name="widget_theme_dark">Dark</string>
     <string name="widget_compact_leading">Dynamic Island left value</string>
     <string name="widget_compact_trailing">Dynamic Island right value</string>
-    <string name="widget_compact_hint">Turn off Smart values to choose the two numbers. Ride, gauge and receipt states take priority. Requires supported hardware and permission.</string>
-    <string name="widget_show_statistics">Show Home Screen statistics</string>
     <string name="widget_statistics">Statistics</string>
     <string name="widget_stats_hint">Set fields separately for each size. Missing readings stay unknown.</string>
     <string name="widget_stats_medium_title">4×2 medium statistics</string>
@@ -59,10 +55,10 @@
     <string name="widget_stat_tire_temp_rear">Rear tire temperature</string>
     <string name="widget_stat_integral">Points</string>
     <string name="widget_stat_unread">Unread messages</string>
-    <string name="widget_section_status">Status</string>
+    <string name="widget_section_status">Refresh status</string>
     <string name="widget_section_sharing">Home Screen Widgets</string>
     <string name="widget_section_live_activity">Live Activities &amp; Dynamic Island</string>
-    <string name="widget_section_keepalive">Background Location Keep-Alive</string>
+    <string name="widget_section_keepalive">Background updates</string>
     <string name="widget_section_appearance">Appearance</string>
     <string name="widget_section_stats">Statistics</string>
     <string name="widget_section_about">Privacy &amp; Notes</string>
@@ -70,7 +66,7 @@
     <string name="widget_status_sharing_on">Enabled</string>
     <string name="widget_status_sharing_off">Off</string>
     <string name="widget_status_appgroup_missing">App Group container unavailable (check signing)</string>
-    <string name="widget_status_live">Live Activities</string>
+    <string name="widget_status_live">Current status</string>
     <string name="widget_status_live_active">Active</string>
     <string name="widget_status_live_ready">Ready</string>
     <string name="widget_status_live_queued">Pending</string>
@@ -84,12 +80,12 @@
     <string name="widget_status_live_denied">Disabled in iOS Settings</string>
     <string name="widget_status_live_off">Off</string>
     <string name="widget_keepalive_off">Off</string>
-    <string name="widget_keepalive_off_hint">Do not use background location; lowest power usage.</string>
-    <string name="widget_keepalive_charging">While Charging Only</string>
-    <string name="widget_keepalive_charging_hint">Checks when iOS allows. Starts location and sampling during charging. Stops on confirmed completion or returns to waiting after prolonged signal loss.</string>
-    <string name="widget_keepalive_always">Always Keep Alive</string>
-    <string name="widget_keepalive_always_hint">Uses low-power location to help refresh vehicle data, widgets and Live Activities. iOS controls scheduling.</string>
-    <string name="widget_keepalive_status">Keep-Alive Status</string>
+    <string name="widget_keepalive_off_hint">Do not use background location.</string>
+    <string name="widget_keepalive_charging">While charging</string>
+    <string name="widget_keepalive_charging_hint">Use background location while charging is detected.</string>
+    <string name="widget_keepalive_always">Always</string>
+    <string name="widget_keepalive_always_hint">Use low-power location for vehicle updates. iOS controls timing.</string>
+    <string name="widget_keepalive_status">Background location</string>
     <string name="widget_keepalive_running">Location started</string>
     <string name="widget_last_background_sample">Last background sample</string>
     <string name="widget_background_failed">Last background sample failed</string>
@@ -101,7 +97,6 @@
     <string name="widget_location_auth_when_in_use">While Using (Always recommended)</string>
     <string name="widget_location_auth_denied">Denied (tap to open Settings)</string>
     <string name="widget_location_auth_unset">Not Determined</string>
-    <string name="widget_slot_hint">Widgets of the same size share these settings. Hiding statistics keeps your choices.</string>
     <string name="widget_slot_tl">Top left</string>
     <string name="widget_slot_tm">Top middle</string>
     <string name="widget_slot_tr">Top right</string>
@@ -110,6 +105,5 @@
     <string name="widget_slot_br">Bottom right</string>
     <string name="widget_stats_mode_default">Daily</string>
     <string name="widget_stats_mode_charging">Charging</string>
-    <string name="widget_stats_mode_hint">Choose a group to edit, not which group is active.</string>
     <string name="widget_stats_small_title">2×2 small statistic</string>
 </resources>

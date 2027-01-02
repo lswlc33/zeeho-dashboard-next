@@ -348,12 +348,6 @@ final class NativeStore {
     private static final String K_W_VIN = "widget_vin";
     /** 小组件深浅主题：-1 跟随 provider、0 浅色、1 深色。 */
     private static final String K_W_DARK = "widget_dark";
-    /** 是否显示车辆名。 */
-    private static final String K_W_NAME = "widget_show_name";
-    /** 是否显示「更新于」。 */
-    private static final String K_W_TIME = "widget_show_time";
-    /** 时间显示方式：0 相对（3 分钟前）、1 绝对（18:42）、2 不显示。 */
-    private static final String K_W_TIME_MODE = "widget_time_mode";
     /** 点击小组件：0 打开面板、1 只刷新。 */
     private static final String K_W_TAP = "widget_tap";
     private static final String K_W_STUDIO = "widget_studio_";
@@ -1797,12 +1791,9 @@ final class NativeStore {
         switch (field) {
             case "vin": return K_W_VIN;
             case "dark": return K_W_DARK;
-            case "showName": return K_W_NAME;
-            case "showTime": return K_W_TIME;
-            case "timeMode": return K_W_TIME_MODE;
             case "tap": return K_W_TAP;
             case "mediumArt": case "largeArt": case "mediumControls": case "largeControls":
-            case "statsHidden": case "accent": case "tripKm": case "reserveKm":
+            case "accent":
                 return K_W_STUDIO + field;
             default: return "";
         }
@@ -1814,8 +1805,6 @@ final class NativeStore {
         // 工作室新键从第一版起即为固定类型，避免预览反复复制整份车况偏好。
         if (key.startsWith(K_W_STUDIO)) {
             if (id > 0 && p.contains(key + "_" + id)) key += "_" + id;
-            if (def instanceof Boolean) return p.getBoolean(key, (Boolean) def);
-            if (def instanceof Integer) return p.getInt(key, (Integer) def);
             return p.getString(key, (String) def);
         }
         java.util.Map<String, ?> all = p.getAll();
@@ -1839,16 +1828,6 @@ final class NativeStore {
         if (value instanceof Boolean) return (Boolean) value ? 1 : 0;
         if (value instanceof Number) return ((Number) value).intValue();
         return parseInt(String.valueOf(value), def);
-    }
-
-    private static boolean wGetBool(SharedPreferences p, String field, int id, boolean def) {
-        Object value = widgetValue(p, field, id, def);
-        if (value instanceof Boolean) return (Boolean) value;
-        if (value instanceof Number) return ((Number) value).intValue() != 0;
-        String s = String.valueOf(value);
-        if ("1".equals(s) || "true".equalsIgnoreCase(s)) return true;
-        if ("0".equals(s) || "false".equalsIgnoreCase(s)) return false;
-        return def;
     }
 
     static boolean widgetBound(Context c, int id) {
@@ -1878,12 +1857,8 @@ final class NativeStore {
                     before = widgetToggle(c, id, field);
                     next = "1".equals(value);
                     break;
-                case "showName": case "showTime": case "statsHidden":
-                    before = wGetBool(p, field, id, !"statsHidden".equals(field));
-                    next = "1".equals(value) || "true".equalsIgnoreCase(value);
-                    break;
                 default:
-                    int fallback = "dark".equals(field) ? -1 : "reserveKm".equals(field) ? 10 : 0;
+                    int fallback = "dark".equals(field) ? -1 : 0;
                     before = wGetInt(p, field, id, fallback); next = parseInt(value, fallback);
             }
             AppLog.Scope scope = journalScope(c, snapshot(c), "native-store");
@@ -1928,16 +1903,6 @@ final class NativeStore {
     static int widgetDark(Context c, int id) { return wGetInt(sp(c), "dark", id, -1); }
     static void setWidgetDark(Context c, int v) { setWidgetFor(c, 0, "dark", String.valueOf(v)); }
 
-    static boolean widgetShowName(Context c, int id) { return wGetBool(sp(c), "showName", id, true); }
-    static void setWidgetShowName(Context c, boolean on) { setWidgetFor(c, 0, "showName", on ? "1" : "0"); }
-
-    static boolean widgetShowTime(Context c, int id) { return wGetBool(sp(c), "showTime", id, true); }
-    static void setWidgetShowTime(Context c, boolean on) { setWidgetFor(c, 0, "showTime", on ? "1" : "0"); }
-
-    /** 0 相对时间、1 绝对时间、2 不显示。 */
-    static int widgetTimeMode(Context c, int id) { return wGetInt(sp(c), "timeMode", id, 0); }
-    static void setWidgetTimeMode(Context c, int v) { setWidgetFor(c, 0, "timeMode", String.valueOf(v)); }
-
     /** 升级只读旧配置：实例覆盖优先于全局；同一层上独立开关优先于旧样式。 */
     static boolean widgetToggle(Context c, int id, String field) {
         SharedPreferences p = sp(c);
@@ -1958,10 +1923,7 @@ final class NativeStore {
         return p.getBoolean(localArt ? artKey + suffix : artKey, true)
             && ("garage".equals(style) || (large && "line".equals(style)));
     }
-    static boolean widgetStatsHidden(Context c, int id) { return wGetBool(sp(c), "statsHidden", id, false); }
     static String widgetAccent(Context c, int id) { return wGet(sp(c), "accent", id, "auto"); }
-    static int widgetTripKm(Context c, int id) { return wGetInt(sp(c), "tripKm", id, 0); }
-    static int widgetReserveKm(Context c, int id) { return wGetInt(sp(c), "reserveKm", id, 10); }
 
     /** 只清配置覆盖；id=0 清全局，实例删除时也复用，绝不删除系统绑定。 */
     static void clearWidgetConfig(Context c, int id) {
@@ -1972,14 +1934,19 @@ final class NativeStore {
             AppLog.Scope scope = journalScope(c, snapshot(c), "native-store");
             boolean changed = false;
             String suffix = id > 0 ? "_" + id : "";
-            for (String f : new String[] { "vin", "dark", "showName", "showTime", "timeMode", "tap",
-                    "mediumArt", "largeArt", "mediumControls", "largeControls",
-                    "statsHidden", "accent", "tripKm", "reserveKm" }) {
-                // 标准键和旧 camelCase 键必须一起移除，否则回读会重新捡起旧覆盖。
+            for (String f : new String[] { "vin", "dark", "tap", "mediumArt", "largeArt",
+                    "mediumControls", "largeControls", "accent" }) {
                 changed |= p.contains(widgetKey(f) + suffix) || p.contains("widget_" + f + suffix);
                 e.remove(widgetKey(f) + suffix).remove("widget_" + f + suffix);
             }
-            for (String field : new String[] { "smallStyle", "mediumStyle", "largeStyle", "showArt" }) {
+            // 已移除的显示选项只在重置时清理，绝不回读或覆盖其他实例。
+            for (String key : new String[] { "widget_show_name", "widget_show_time", "widget_time_mode",
+                    "widget_showName", "widget_showTime", "widget_timeMode", "widget_statsHidden",
+                    "widget_studio_statsHidden" }) {
+                changed |= p.contains(key + suffix);
+                e.remove(key + suffix);
+            }
+            for (String field : new String[] { "smallStyle", "mediumStyle", "largeStyle", "showArt", "tripKm", "reserveKm" }) {
                 changed |= p.contains(K_W_STUDIO + field + suffix) || p.contains("widget_" + field + suffix);
                 e.remove(K_W_STUDIO + field + suffix).remove("widget_" + field + suffix);
             }
@@ -2071,7 +2038,7 @@ final class NativeStore {
     /**
      * 某个尺寸与状态（日常 / 充电）的指标顺序。
      *
-     * 不按车图、车控或隐藏状态删减容量，恢复显示时应保留原有配置。
+     * 统计格数量只由尺寸决定，车图、车控均不改变原有配置。
      */
     static java.util.List<String> widgetStats(Context c, int id, String size, boolean charging) {
         int slots = statSlots(size);

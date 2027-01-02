@@ -42,12 +42,16 @@ assert.deepEqual(catalog, {
     large: { slots: 6, columns: 3, art: true, controls: true, header: true },
 });
 for (const family of Object.keys(catalog)) {
-    assert.ok(layout.includes(`design.statFields(for: "${family}", statsHidden: statsHidden, charging: charging`));
+    assert.ok(layout.includes(`design.statFields(for: "${family}", charging: charging`));
 }
 assert.ok(settings.includes('[String: SystemWidgetLayout].self, from: Data(layoutCatalogJSON.utf8)'));
 assert.ok(settings.includes('Self.layoutCatalog[family]'));
-assert.ok(settings.includes('if statsHidden { layout.slots = 0 }'));
-assert.ok(settings.includes('tripKm > 0 ? tripKm + reserveKm : nil'));
+assert.doesNotMatch(layout, /showName|showTime|statsHidden/);
+assert.doesNotMatch(settings.split('public struct SystemWidgetSettings:')[0], /statsHidden|layout[.]slots =/);
+for (const [key, value] of Object.entries({ showName: true, showTime: true, statsHidden: false })) {
+    assert.ok(settings.includes(`public let ${key} = ${value}`), `legacy ${key} must not override widget content`);
+}
+assert.doesNotMatch(settings, /tripKm|reserveKm|targetKm|difference\(rangeKm/);
 const bridge = read('ios-shell/ZeehoCouiApp/SystemSurfacesBridge.swift');
 for (const key of ['mediumArt', 'largeArt', 'smallControls', 'mediumControls', 'largeControls']) {
     assert.ok(settings.includes(`var ${key}: Bool?`));
@@ -60,7 +64,7 @@ assert.doesNotMatch(bridge, /design[.]showArt/);
 assert.ok(bridge.includes('if artWasOff { self.requestWidgetArt(owner: owner, design: latest.design) }'));
 assert.match(bridge, /guard let source = widgetArtSource, source[.]owner == owner else .*?VehicleArtDownloader[.]downloadIfNeeded/s);
 assert.match(bridge, /private func revoke[(][)] throws [{]\s*widgetArtSource = nil/);
-assert.match(settings, /let slots = layout[(]for: family, statsHidden: statsHidden[)][.]slots.*?guard slots > 0.*?charging && !smallChargingStat[.]isEmpty.*?charging && !plugged[.]isEmpty.*?result[.]count == slots/s);
+assert.match(settings, /let slots = layout[(]for: family[)][.]slots.*?guard slots > 0.*?charging && !smallChargingStat[.]isEmpty.*?charging && !plugged[.]isEmpty.*?result[.]count == slots/s);
 assert.ok(layout.includes('daily: stats, plugged: chargingStats'));
 assert.ok(layout.includes('daily: mediumStats, plugged: mediumChargingStats'));
 
@@ -116,31 +120,52 @@ const template = size => widgetView.split(`private func ${size}(_ size: CGSize, 
 for (const size of ['small', 'medium', 'large']) {
     const body = template(size);
     assert.equal(body.match(/^[ ]+refreshButton$/gm)?.length, 1, `${size} needs exactly one refresh button`);
-    assert.ok(widgetView.includes(`${size}(size, layout: entry.design.layout(for: "${size}", statsHidden: entry.statsHidden))`));
+    assert.ok(widgetView.includes(`${size}(size, layout: entry.design.layout(for: "${size}"))`));
     const family = size[0].toUpperCase() + size.slice(1);
     assert.ok(body.includes(`entry.statFields(for: .system${family})`));
-    for (const token of ['refreshButton','battery(size:', 'range(size:', 'chargingState', 'styleUpdated','styleName(font:', 'controlRow(actions,', 'SOCProgress(percent: entry.visibleSOC,', 'goalDelta', 'if layout.header', 'layout.controls ? commands : []']) {
+    for (const token of ['refreshButton','battery(size:', 'chargingState(size:', 'locks(compact:', 'styleUpdated','styleName(font:', 'controlRow(actions,', 'SOCProgress(percent: entry.visibleSOC,', 'if layout.header', 'layout.controls ? commands : []']) {
         assert.ok(body.includes(token), `${size} ignores ${token}`);
     }
 }
 const small = template('small'), medium = template('medium'), large = template('large');
 assert.match(small, /if let first = fields[.]first.*?statCell[(]first.*?if !actions[.]isEmpty.*?controlRow[(]actions,/s);
-assert.match(small, /styleUpdated.*?if !actions[.]isEmpty [{] goalDelta.*?range[(]size:.*?if actions[.]isEmpty [{] goalDelta/s);
-assert.doesNotMatch(small, /artwork|WidgetVehicleArt/);
+assert.doesNotMatch(small, /vehicleArt|WidgetVehicleArt/);
 assert.doesNotMatch(widgetView, /layout[.](style|goal)/);
-assert.match(medium, /statRow[(]fields\[\.\.\.\],/);
-assert.match(large, /Text[(]WidgetStrings.soc[)].*?battery[(]size:.*?Text[(]WidgetStrings.range[)].*?range[(]size:.*?stride[(]from: 0, to: fields.count, by: layout.columns[)].*?statRow[(]fields[.]dropFirst[(]start[)][.]prefix[(]layout.columns[)]/s);
-assert.match(widgetView, /if let target = entry[.]design[.]targetKm.*?DepartureRail[(]rangeKm:/s);
-assert.ok(!widgetView.includes('comparisonPaused'));
+assert.match(small, /styleName.*?styleUpdated.*?battery[(]size:.*?SOCProgress.*?chargingState.*?range[(]size:.*?statCell.*?locks[(]compact:/s);
+for (const body of [medium, large]) {
+    assert.doesNotMatch(body, /range[(]|[.]range\b|rangeLabel|rangeKm/, 'only a chosen slot can show range');
+    assert.match(body, /SOCProgress.*?if layout[.]art [{]\s*vehicleArt[.]frame.*?controlRow/s);
+}
+assert.match(medium, /VStack[(]alignment: [.]leading.*?styleName.*?if tight [{] locks[(]compact: true[)].*?if !tight [{].*?WidgetStatusText[.]lockPill.*?WidgetStatusText[.]seatPill.*?joined[(]separator: " · "[)].*?if !subtitle[.]isEmpty.*?Text[(]subtitle[)].*?colors[.]muted.*?styleUpdated.*?refreshButton/s);
+assert.match(medium, /WidgetStatValue[.]resolve[(][.]voltage, vehicle: presentation[.]vehicle, date: entry[.]date,\s*maxAgeSeconds: WidgetRefreshPolicy[.]displayMaxAgeSeconds[)]/);
+assert.match(medium, /VStack[(]alignment: [.]leading, spacing: 0[)].*?battery[(]size: tight [?] 24 : 32[)].*?chargingState[(]size: 10[)].*?if voltage[.]value != WidgetStrings[.]missing.*?voltage[.]unit.*?statRow[(]fields\[\.\.\.\], size: tight [?] 16 : 18[)].*?SOCProgress/s);
+assert.doesNotMatch(medium.split('statRow(fields')[1].split('SOCProgress')[0], /Spacer|maxHeight/);
+assert.match(widgetView, /let title = Text[(]reading[.]label[)].*?colors[.]muted.*?family == [.]systemMedium.*?reading[.]mediumParts[(]for: field[)].*?Text[(]part[.]number[)] [\+] Text[(]part[.]suffix[)].*?size [*] 0[.]62.*?VStack[(]spacing: 2[)] [{] title; value [}]/s);
+const buttons = read('ios-shell/Widgets/WidgetCommands.swift').split('struct ZeehoWidgetCommandButton: View')[1].split('@available')[0];
+assert.match(buttons, /foregroundColor[(]colors[.]text[)].*?frame[(]maxWidth: [.]infinity.*?fill[(]colors[.]btnSoftBg[)].*?padding[(][.]vertical, medium [?] 7 : 0[)].*?contentShape[(]Rectangle/s);
+assert.match(widgetView, /medium: family == [.]systemMedium[)].*?frame[(]height: 44[)]/s);
+assert.match(large, /styleName.*?styleUpdated.*?refreshButton.*?locks[(]compact:.*?onlineState.*?HStack[(]alignment: [.]firstTextBaseline.*?battery[(]size:.*?chargingState.*?SOCProgress.*?stride[(]from: 0, to: fields.count, by: layout.columns[)].*?statRow[(]fields[.]dropFirst[(]start[)][.]prefix[(]layout.columns[)]/s);
+assert.match(style, /case [.]range: return WidgetStatValue.*?statsFresh [?] km[(]vehicle[.]rangeKm[)]/);
+for (const source of [layout, style, live, presentation]) {
+    assert.doesNotMatch(source, /DepartureRail|goalDelta|goalRail|inlineGoal|targetKm|comparisonPaused|出发线|已达线|departure goal|range goal/i);
+}
+assert.ok(live.includes('return metric(leading ? compactLeading : compactTrailing)'));
+assert.ok(live.includes('return metric(leading ? .soc : .range)'));
+assert.ok(live.includes('vehicle?.visibleRange(at: date, maxAgeSeconds: SystemSnapshotFreshness.vehicleMaxAgeSeconds)'));
+assert.match(live, /if presentation[.]charging, let progress = .*?visibleChargeProgress.*?ProgressView[(]value: progress,/s);
 assert.doesNotMatch(widgetView, /entry[.]design[.](showArt|smallStyle|mediumStyle|largeStyle)/);
-for (const body of [medium, large]) assert.ok(body.includes('let image = layout.art ? artwork : nil'));
+assert.match(widgetView, /private var vehicleArt:.*?ZeehoWidgetArt[.]vehicleImage[(]ownerID: presentation[.]ownerID[)].*?WidgetVehicleArt[(]image: image[)]/s);
+assert.ok(widgetView.includes('desktop: true'));
+assert.ok(style.includes('0x101318 : 0xF7F9FD'));
+assert.ok(style.includes('0xF5F6F8 : 0x131720'));
+assert.ok(style.includes('0x9AA0A6 : 0x5F6B7A'));
 assert.match(widgetView, /command[.]rawValue == entry[.]design[.]smallAction/);
 assert.match(widgetView, /!snapshot[.]isStale[(]at: entry[.]date[)].*?controlActions[.]contains[(]command[.]rawValue[)]/s);
 assert.match(widgetView, /if #available[(]iOS 17.0, [*][)], !actions[.]isEmpty.*?ZeehoWidgetCommandButton[(]command:/s);
 assert.match(widgetView, /private var refreshButton:.*?if #available[(]iOS 17.0, [*][)].*?Button[(]intent: ZeehoWidgetRefreshIntent[(][)][)].*?frame[(]width: 44, height: 44[)].*?accessibilityLabel[(]Text[(]WidgetStrings.refreshAction/s);
 assert.doesNotMatch(widgetView.split('private var refreshButton:')[1].split('var body:')[0], /\belse\b/);
 assert.match(widgetView, /private func battery.*?Text[(]presentation[.]socLabel[)]/s);
-assert.match(widgetView, /private var styleUpdated:.*?WidgetStatusText[.]updated[(]presentation[.]updatedAt,/s);
+assert.match(widgetView, /private var styleUpdated:.*?WidgetSyncAge[(]timestamp: presentation[.]updatedAt, compact: true[)]/s);
 assert.ok(widgetView.includes('systemInk: ![WidgetFamily.systemSmall, .systemMedium, .systemLarge].contains(family)'));
 assert.match(widgetView, /accessibilityLabel[(]Text[(]reading[.]label[)][)].*?accessibilityValue/s);
 for (const family of ['.accessoryCircular','.accessoryInline','.accessoryRectangular']) {
@@ -149,9 +174,9 @@ for (const family of ['.accessoryCircular','.accessoryInline','.accessoryRectang
 const refresh = widgetView.split('private var refreshButton:')[1].split('var body:')[0];
 assert.doesNotMatch(refresh, /entry[.]show(Name|Time)/);
 assert.ok(refresh.includes('accent(Image(systemName: "arrow.clockwise"))'));
-assert.ok(widgetView.includes('accent(Text(presentation.socLabel))'));
+assert.match(widgetView, /family == [.]systemMedium && entry[.]visibleSOC != nil.*?Text[(]"%"[)][.]font[(][.]system[(]size: size [*] 0[.]62.*?: Text[(]presentation[.]socLabel[)].*?return accent[(]label[)]/s);
 assert.doesNotMatch(layout, /RefreshPill/);
-assert.match(widgetView, /private var goalDelta:.*?else if entry[.]design[.]targetKm != nil.*?WidgetStrings[.]rangeMissing/s);
+assert.match(widgetView, /private func range[(]size:.*?Text[(]presentation[.]rangeKm == nil [?] WidgetStrings[.]missing : presentation[.]rangeLabel[)]/s);
 assert.ok(presentation.includes('localized("剩余续航", "Remaining range")'));
 assert.ok(widgetView.includes('WidgetVehicleArt(image: image)'));
 const desktop = widgetView.split('var body: some View {')[1].split('private var accessoryContent:')[0];
@@ -162,17 +187,16 @@ assert.match(widgetView.split('private var unavailable: some View {')[1].split('
 const accessory = widgetView.split('private var accessoryContent: some View {')[1].split('private var unavailable:')[0];
 assert.match(accessory, /if entry\.design\.lockPrivacy \|\| presentation\.vehicle == nil \{.*?WidgetStrings\.privacy.*?switch family/s);
 assert.doesNotMatch(accessory, /refreshButton|ZeehoWidgetRefreshIntent|default: small/);
-assert.match(layout, /private func styleName\(font: Font\).*?if entry\.showName/s);
-assert.match(layout, /private var styleUpdated: some View \{.*?if entry\.showTime/s);
 const inlineAccessory = layout.split('private var accessoryInline: some View {')[1].split('@available(iOS 16.0, *)')[0];
 const rectangularAccessory = layout.split('private var accessoryRectangular: some View {')[1].split('private var unavailable: some View {')[0];
 for (const [family, body] of [['inline accessory', inlineAccessory], ['rectangular accessory', rectangularAccessory]]) {
-    assert.match(body, /entry\.showName/, `${family} ignores showName`);
-    assert.match(body, /entry\.showTime/, `${family} ignores showTime`);
+    assert.ok(body.includes('presentation.rangeLabel'), `${family} ignores missing range`);
+    assert.match(body, /Text[(]presentation[.]name[)]/, `${family} ignores name`);
+    assert.match(body, /accessoryUpdated/, `${family} ignores time`);
 }
 assert.match(layout, /if #available\(iOS 16\.0, \*\).*accessoryContent/s);
 assert.ok(layout.includes('.widgetAccentable()'));
 assert.ok(layout.includes('.privacySensitive()'));
 assert.ok(layout.includes('WidgetVehicleFallback'));
 assert.ok(presentation.includes('var rangeKm: Double?'));
-assert.ok(presentation.includes('WidgetStrings.rangeMissing'));
+assert.match(vehicleView, /var rangeLabel:.*?[?][?] WidgetStrings[.]rangeMissing/);

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 2×2 保留只读状态与单格统计，续航和充电状态同排，设置目标后用出发线替换底部胶囊。 -->
+<!-- 2×2 保留只读状态与单格统计，续航和充电状态同排。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_host"
     android:layout_width="match_parent"
@@ -175,34 +175,6 @@
                 android:autoSizeStepGranularity="1dp"
                 android:visibility="gone" />
         </LinearLayout>
-
-        <TextView
-            android:id="@+id/w_goal"
-            android:layout_width="match_parent"
-            android:layout_height="16dp"
-            android:gravity="center_vertical"
-            android:fontFamily="sans-serif-medium"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:autoSizeTextType="uniform"
-            android:autoSizeMinTextSize="8dp"
-            android:autoSizeMaxTextSize="10dp"
-            android:autoSizeStepGranularity="1dp"
-            android:visibility="gone" />
-
-        <ProgressBar
-            android:id="@+id/w_goal_progress"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="4dp"
-            android:minHeight="0dp"
-            android:maxHeight="4dp"
-            android:indeterminate="false"
-            android:background="@drawable/widget_chip"
-            android:clipToOutline="true"
-            android:progressBackgroundTint="@color/widget_line"
-            android:progressTint="@color/widget_accent"
-            android:visibility="gone" />
 
         <LinearLayout
             android:id="@+id/w_mid"

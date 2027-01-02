@@ -144,6 +144,7 @@ struct ZeehoWidgetCommandButton: View {
     let colors: WidgetPalette.Colors
     let ownerID: String
     var compact: Bool = false
+    var medium = false
 
     var body: some View {
         Button(intent: ZeehoWidgetCommandIntent(command: command, ownerID: ownerID)) {
@@ -158,6 +159,8 @@ struct ZeehoWidgetCommandButton: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: WidgetMetrics.buttonCorner, style: .continuous)
                 .fill(colors.btnSoftBg))
+            .padding(.vertical, medium ? 7 : 0)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(command.title))

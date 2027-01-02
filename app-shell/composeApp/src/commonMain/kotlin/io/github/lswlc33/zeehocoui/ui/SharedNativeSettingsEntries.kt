@@ -16,11 +16,16 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun SharedNativeSettingsEntries(widgetsAvailable: Boolean, onOpen: (String) -> Unit) {
     val route = CouiRoute.SystemSurfaces.path
-    if (!widgetsAvailable || !LocalAppHostCapabilities.current.allowsRoute(route)) return
+    val capabilities = LocalAppHostCapabilities.current
+    if (!widgetsAvailable || !capabilities.allowsRoute(route)) return
     Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
         CardListGroup {
             item {
                 ArrowPreference(title = stringResource(Res.string.widget_title), onClick = { onOpen(route) })
+            }
+            if (capabilities.allowsRoute(CouiRoute.Notifications.path)) item {
+                ArrowPreference(title = stringResource(Res.string.widget_notifications_title),
+                    onClick = { onOpen(CouiRoute.Notifications.path) })
             }
         }
     }

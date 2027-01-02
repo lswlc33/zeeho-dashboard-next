@@ -17,17 +17,21 @@ function between(text, from, to) {
 assert.match(gauge, /skipCurrentMedia\(host, action\)\s*} finally \{\s*skipping = false/);
 assert.ok(gauge.includes("showContent = isActivePage,"));
 assert.ok(widget.includes("label == R.string.widget_online ? View.VISIBLE : View.GONE"));
-assert.ok(widget.includes("config.showTime && config.timeMode != 2"));
+assert.ok(widget.includes("hasData ? relativeUpdate(c, s.updatedAt, size == WidgetTheme.Size.S2, config.now)"));
+assert.doesNotMatch(widget, /showTime|showName|timeMode|statsHidden/);
+assert.ok(widget.includes("rv.setViewVisibility(R.id.w_title, View.VISIBLE)"));
+const preview = readFileSync(android + 'WidgetPreview.java', 'utf8');
+assert.doesNotMatch(between(preview, 'static NativeStore.Status sampleStatus(', 'private static String pending('), /updatedAt\s*=/);
 
-const java = `import java.util.*; import java.text.SimpleDateFormat;
+const java = `
 public class WidgetProbe {
-    static class NativeStore { static class Status { int online; long updatedAt; } }
+    static class NativeStore { static class Status { int online; } }
     static class R {
         static class string {
             static int widget_state_unknown=-1, widget_offline=0, widget_online=1;
-            static int widget_updated=2, widget_updated_stale=3, home_charge_just_now=4;
+            static int widget_updated_stale=3, home_charge_just_now=4;
         }
-        static class plurals { static int home_charge_minutes_ago=5; }
+        static class plurals { static int home_charge_minutes_ago=5, home_charge_hours_ago=6, home_charge_days_ago=7; }
     }
     static class Context {
         Context getResources() { return this; }
@@ -35,15 +39,16 @@ public class WidgetProbe {
         String getString(int id, Object... args) { return id + ":" + (args.length == 0 ? "" : args[0]); }
     }
     ${between(widget, 'private static int onlineLabel(', 'private static String state(')}
-    ${between(widget, 'private static String updatedForMode(', 'static PendingIntent openApp(')}
+    ${between(widget, 'private static String relativeUpdate(', 'static PendingIntent openApp(')}
     public static int online(int value, boolean hasData) {
         NativeStore.Status s = new NativeStore.Status(); s.online = value;
         return onlineLabel(s, hasData);
     }
-    public static String time(long age, int mode) {
-        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
-        NativeStore.Status s = new NativeStore.Status(); s.updatedAt = 3600000L;
-        return updatedForMode(new Context(), s, mode, false, s.updatedAt + age);
+    public static String time(long age, boolean compact) {
+        return relativeUpdate(new Context(), 3600000L, compact, 3600000L + age);
+    }
+    public static String missingTime() {
+        return relativeUpdate(new Context(), 0L, false, 3600000L);
     }
 }`;
 
@@ -106,11 +111,15 @@ fun main() = runTest {
     check(WidgetProbe.online(1, false) == -1)
     for (value in -1..1) check(WidgetProbe.online(value, true) == value)
     check(WidgetProbe.online(2, true) == -1)
-    check(WidgetProbe.time(59999, 0) == "4:")
-    check(WidgetProbe.time(300000, 0) == "5:5:5")
-    check(WidgetProbe.time(300000, 1) == "2:01:00")
-    check(WidgetProbe.time(1800000, 0) == "5:30:30")
-    for (mode in 0..1) check(WidgetProbe.time(1800001, mode) == "3:01-01 01:00")
+    check(WidgetProbe.missingTime().isEmpty())
+    check(WidgetProbe.time(-1, false).isEmpty())
+    check(WidgetProbe.time(59999, false) == "4:")
+    check(WidgetProbe.time(300000, false) == "5:5:5")
+    check(WidgetProbe.time(1800000, false) == "5:30:30")
+    check(WidgetProbe.time(1800001, false) == "3:5:30:30")
+    check(WidgetProbe.time(3600000, false) == "3:6:1:1")
+    check(WidgetProbe.time(86400000, false) == "3:7:1:1")
+    check(WidgetProbe.time(86400000, true) == "7:1:1")
     println("PASS skip rejection, timeout, retry, late/replaced artwork, online states and widget freshness")
 }`;
 

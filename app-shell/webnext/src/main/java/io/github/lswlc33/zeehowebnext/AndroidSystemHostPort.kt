@@ -240,17 +240,13 @@ public class AndroidSystemHostPort(
                     rows.put(JSONObject().put("id", id).put("vin", NativeStore.widgetVin(app, id))
                         .put("vehicle", NativeStore.vehicleName(app, NativeStore.widgetEffectiveVin(app, id)))
                         .put("size", size)
-                        .put("dark", NativeStore.widgetDark(app, id)).put("showName", NativeStore.widgetShowName(app, id))
-                        .put("showTime", NativeStore.widgetShowTime(app, id)).put("timeMode", NativeStore.widgetTimeMode(app, id))
+                        .put("dark", NativeStore.widgetDark(app, id))
                         .put("tap", NativeStore.widgetTap(app, id))
                         .put("mediumArt", NativeStore.widgetToggle(app, id, "mediumArt"))
                         .put("largeArt", NativeStore.widgetToggle(app, id, "largeArt"))
                         .put("mediumControls", NativeStore.widgetToggle(app, id, "mediumControls"))
                         .put("largeControls", NativeStore.widgetToggle(app, id, "largeControls"))
-                        .put("statsHidden", NativeStore.widgetStatsHidden(app, id))
                         .put("accent", NativeStore.widgetAccent(app, id))
-                        .put("tripKm", NativeStore.widgetTripKm(app, id))
-                        .put("reserveKm", NativeStore.widgetReserveKm(app, id))
                         .put("stats2x2", JSONArray(NativeStore.widgetStats(app, id, "2x2", false)))
                         .put("stats2x2Charging", JSONArray(NativeStore.widgetStats(app, id, "2x2", true)))
                         .put("stats4x4", JSONArray(NativeStore.widgetStats(app, id, "4x4", false)))
@@ -529,16 +525,12 @@ public class AndroidSystemHostPort(
         val value = requireNotNull(args["value"]?.jsonPrimitive?.contentOrNull)
         when (field) {
             "vin" -> require(value.isEmpty() || repository.state.value.vehicles.any { it.vin == value })
-            "showName", "showTime", "statsHidden", "mediumArt", "largeArt",
-            "mediumControls", "largeControls" -> require(value == "0" || value == "1")
+            "mediumArt", "largeArt", "mediumControls", "largeControls" -> require(value == "0" || value == "1")
             "accent" -> require(value in setOf("auto", "mint", "blue", "amber"))
             else -> {
                 val range = when (field) {
                     "dark" -> -1..3
-                    "timeMode" -> 0..2
                     "tap" -> 0..1
-                    "tripKm" -> 0..200
-                    "reserveKm" -> 0..100
                     else -> error("SYSTEM_WIDGET_FIELD")
                 }
                 val number = value.toInt()
@@ -546,22 +538,13 @@ public class AndroidSystemHostPort(
             }
         }
         NativeStore.setWidgetFor(app, id, field, value)
-        if (field == "showTime" && value == "1" && NativeStore.widgetTimeMode(app, id) == 2) {
-            NativeStore.setWidgetFor(app, id, "timeMode", "0")
-        }
         val actual = when (field) {
             "vin" -> NativeStore.widgetVin(app, id)
             "dark" -> NativeStore.widgetDark(app, id).toString()
-            "showName" -> if (NativeStore.widgetShowName(app, id)) "1" else "0"
-            "showTime" -> if (NativeStore.widgetShowTime(app, id)) "1" else "0"
-            "timeMode" -> NativeStore.widgetTimeMode(app, id).toString()
             "tap" -> NativeStore.widgetTap(app, id).toString()
             "mediumArt", "largeArt", "mediumControls", "largeControls" ->
                 if (NativeStore.widgetToggle(app, id, field)) "1" else "0"
-            "statsHidden" -> if (NativeStore.widgetStatsHidden(app, id)) "1" else "0"
             "accent" -> NativeStore.widgetAccent(app, id)
-            "tripKm" -> NativeStore.widgetTripKm(app, id).toString()
-            "reserveKm" -> NativeStore.widgetReserveKm(app, id).toString()
             else -> error("SYSTEM_WIDGET_FIELD")
         }
         check(actual == value) { "SYSTEM_WIDGET_READBACK" }

@@ -89,17 +89,21 @@ final class SystemSurfaceModelTests: XCTestCase {
         XCTAssertNil(vehicle.visibleCharging(at: deadline, maxAgeSeconds: window))
         XCTAssertNil(vehicle.visibleRange(at: deadline, maxAgeSeconds: window))
     }
-    func testSettingsRejectDuplicatesAndKeepHiddenSlots() throws {
-        let good = SystemWidgetSettings(accountHash: owner.accountHash!, stats: [.voltage, .range], statsHidden: true)
-        XCTAssertEqual(try good.validated().stats, [.voltage, .range])
-        XCTAssertTrue(try good.validated().statsHidden)
+    func testSettingsRejectDuplicatesAndRestoreLegacyHiddenSlots() throws {
+        let hash = try XCTUnwrap(owner.accountHash)
+        let data = Data(#"{"accountHash":"\#(hash)","showName":false,"showTime":false,"statsHidden":true,"stats":["voltage","range"]}"#.utf8)
+        let good = try JSONDecoder().decode(SystemWidgetSettings.self, from: data).validated()
+        XCTAssertTrue(good.showName)
+        XCTAssertTrue(good.showTime)
+        XCTAssertFalse(good.statsHidden)
+        XCTAssertEqual(good.design.statFields(for: "medium", charging: false, daily: good.mediumStats), [.voltage, .range])
+        XCTAssertEqual(good.design.statFields(for: "large", charging: false, daily: good.stats).count, 6)
         let duplicate = SystemWidgetSettings(accountHash: owner.accountHash!, stats: [.soc, .soc])
         XCTAssertThrowsError(try duplicate.validated())
     }
     func testSettingsCodableRoundTripPreservesEveryField() throws {
         let value = SystemWidgetSettings(accountHash: owner.accountHash!, vehicleID: owner.ownerIdentifierString,
-            showName: false, showTime: false, darkMode: 1, stats: [.voltage, .range],
-            mediumStats: [.integral, .unread], statsHidden: true,
+            darkMode: 1, stats: [.voltage, .range], mediumStats: [.integral, .unread],
             chargingStats: [.current, .power], mediumChargingStats: [.soc, .range])
         let data = try JSONEncoder().encode(value.validated())
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -109,7 +113,9 @@ final class SystemSurfaceModelTests: XCTestCase {
                                              "compactLeading", "compactTrailing", "design"]))
         let restored = try JSONDecoder().decode(SystemWidgetSettings.self, from: data).validated()
         XCTAssertEqual(restored, value)
-        XCTAssertTrue(restored.statsHidden)
+        XCTAssertEqual(object["showName"] as? Bool, true)
+        XCTAssertEqual(object["showTime"] as? Bool, true)
+        XCTAssertEqual(object["statsHidden"] as? Bool, false)
         var legacy = object
         legacy.removeValue(forKey: "statsHidden")
         legacy.removeValue(forKey: "design")
@@ -135,20 +141,23 @@ final class SystemSurfaceModelTests: XCTestCase {
         XCTAssertEqual(decoded.mediumStats, [.soc, .range])
         XCTAssertEqual(decoded.mediumChargingStats, [.current, .power])
     }
-    func testDepartureUsesWholeIndicatedKilometresOnly() throws {
-        var design = SystemWidgetDesign()
-        XCTAssertNil(design.difference(rangeKm: 80))
-        design.tripKm = 40
-        XCTAssertNil(design.difference(rangeKm: nil))
-        XCTAssertEqual(design.difference(rangeKm: 49.99), -1)
-        XCTAssertEqual(design.difference(rangeKm: 50), 0)
-        design.smallStyle = "line"
-        design.mediumStyle = "controls"
-        let settings = SystemWidgetSettings(accountHash: owner.accountHash!, design: design)
-        let encoded = try JSONEncoder().encode(settings.validated())
+    func testLegacyDesignPreservesSettingsWithoutRetiredDistances() throws {
+        let hash = try XCTUnwrap(owner.accountHash)
+        let legacy = Data(#"""
+        {"accountHash":"\#(hash)","design":{"smallStyle":"line","mediumStyle":"controls",
+        "tripKm":40,"reserveKm":10,"largeArt":false,"smallStat":"voltage"}}
+        """#.utf8)
+        let settings = try JSONDecoder().decode(SystemWidgetSettings.self, from: legacy).validated()
+        XCTAssertEqual(settings.design.smallStyle, "line")
+        XCTAssertEqual(settings.design.mediumStyle, "controls")
+        XCTAssertEqual(settings.design.largeArt, false)
+        XCTAssertEqual(settings.design.smallStat, "voltage")
+        XCTAssertTrue(settings.design.lockPrivacy)
+        let encoded = try JSONEncoder().encode(settings)
+        let json = String(decoding: encoded, as: UTF8.self)
+        XCTAssertFalse(json.contains("tripKm"))
+        XCTAssertFalse(json.contains("reserveKm"))
         XCTAssertEqual(try JSONDecoder().decode(SystemWidgetSettings.self, from: encoded).validated(), settings)
-        design.reserveKm = 101
-        XCTAssertThrowsError(try SystemWidgetSettings(accountHash: owner.accountHash!, design: design).validated())
     }
     func testOldStatisticsCannotExpireFreshSOCOrReviveOldSOC() throws {
         let old = timestamp - 240_000

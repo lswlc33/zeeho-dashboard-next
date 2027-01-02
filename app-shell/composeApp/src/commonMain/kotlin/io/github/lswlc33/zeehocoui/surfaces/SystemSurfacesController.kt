@@ -13,6 +13,8 @@ public interface PlatformSystemSurfaces {
     public suspend fun synchronize(payload: String): String
     public fun pollAction(): String?
     public suspend fun presentation(payload: String): String? = null
+    /** Null if unavailable; an empty set means no supported Home Screen widgets are installed. */
+    public suspend fun installedWidgetFamilies(): Set<String>? = null
     public fun allowsSeat(vin: String): Boolean = true
     public fun uptimeMs(): Long = 0
 }
@@ -27,8 +29,6 @@ public data class SystemSurfaceDesign(
     val smallStyle: String = "garage",
     val mediumStyle: String = "garage",
     val largeStyle: String = "digital",
-    val tripKm: Int = 0,
-    val reserveKm: Int = 10,
     val showArt: Boolean = true,
     val lockPrivacy: Boolean = true,
     val autoCompact: Boolean = true,
@@ -43,9 +43,7 @@ public data class SystemSurfaceDesign(
     val smallControls: Boolean = smallStyle == "controls",
     val mediumControls: Boolean = mediumStyle == "garage" || mediumStyle == "controls",
     val largeControls: Boolean = largeStyle == "garage" || largeStyle == "controls",
-) {
-    val targetKm: Int? get() = WidgetStudioPolicy.targetKm(tripKm, reserveKm)
-}
+)
 
 private val designJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
@@ -53,9 +51,9 @@ public data class SystemSurfacesState(
     val supported: Boolean = false, val loaded: Boolean = false,
     val enabled: Boolean = false, val backgroundRefresh: Boolean = false,
     val liveVehicle: Boolean = true, val liveCharging: Boolean = true,
-    val showName: Boolean = true, val showTime: Boolean = true, val darkMode: Int = -1,
+    val darkMode: Int = -1,
     /** 4×4 大号六格统计（空表示沿用默认顺序）。 */
-    val stats: List<String> = emptyList(), val statsHidden: Boolean = false,
+    val stats: List<String> = emptyList(),
     /** 4×2 中号两格统计（空表示沿用默认顺序）；与大号各自持久化，互不覆盖。 */
     val mediumStats: List<String> = emptyList(),
     /** 充电态独立统计格（空表示沿用默认充电指标）。 */
@@ -202,8 +200,7 @@ public class SystemSurfacesController(
             mediumChargingStats.size>2 || mediumChargingStats.distinct().size!=mediumChargingStats.size ||
             mediumChargingStats.any { it !in statFields }) failure("SURFACE_CONFIGURATION_INVALID")
         return copy(
-            showName=settings.flag("showName",true),showTime=settings.flag("showTime",true),darkMode=dark,
-            stats=stats,statsHidden=settings.flag("statsHidden"),mediumStats=mediumStats,chargingStats=chargingStats,
+            darkMode=dark,stats=stats,mediumStats=mediumStats,chargingStats=chargingStats,
             mediumChargingStats=mediumChargingStats,
             compactLeading=compactLeading,compactTrailing=compactTrailing,design=design)
     }
@@ -359,7 +356,7 @@ public class SystemSurfacesController(
         if (writeJob?.isActive == true) return
         writeJob = scope.launch {
             while (edits.isNotEmpty() && current(f) && identity == f) {
-                // Let a burst of sliders / adjacent selectors converge without cancelling submitted work.
+                // Let adjacent edits converge without cancelling submitted work.
                 if (committed.design.lockPrivacy || !state.value.design.lockPrivacy) delay(100)
                 mutex.withLock {
                     if (!current(f) || identity != f || edits.isEmpty()) return@withLock
@@ -390,6 +387,8 @@ public class SystemSurfacesController(
             }
         }
     }
+
+    public suspend fun installedWidgetFamilies(): Set<String>? = platform.installedWidgetFamilies()
 
     public fun setStudioVisible(visible: Boolean) {
         studioVisible = visible
@@ -579,8 +578,8 @@ public class SystemSurfacesController(
             publish(f, state.value.copy(liveVehicle = liveVehicle, liveCharging = liveCharging))
         }
 
-    public suspend fun setPresentation(liveVehicle: Boolean, liveCharging: Boolean, showName: Boolean,
-        showTime: Boolean, darkMode: Int, stats: List<String>, statsHidden: Boolean,
+    public suspend fun setPresentation(liveVehicle: Boolean, liveCharging: Boolean,
+        darkMode: Int, stats: List<String>,
         compactLeading: String? = null, compactTrailing: String? = null,
         chargingStats: List<String>? = null, mediumStats: List<String>? = null,
         mediumChargingStats: List<String>? = null, expectedAccountEpoch: Long? = null,
@@ -597,8 +596,8 @@ public class SystemSurfacesController(
             mediumCharging.size>2 || mediumCharging.distinct().size!=mediumCharging.size ||
             mediumCharging.any { it !in statFields } ||
             compactLead !in compactFields || compactTrail !in compactFields) failure("INVALID_SETTINGS")
-        val next = state.value.copy(liveVehicle=liveVehicle,liveCharging=liveCharging,showName=showName,
-            showTime=showTime,darkMode=darkMode,stats=stats.toList(),statsHidden=statsHidden,
+        val next = state.value.copy(liveVehicle=liveVehicle,liveCharging=liveCharging,
+            darkMode=darkMode,stats=stats.toList(),
             compactLeading=compactLead,compactTrailing=compactTrail,design=design ?: state.value.design,
             mediumStats=medium,chargingStats=charging,mediumChargingStats=mediumCharging)
         if (operation.isNotEmpty() && f != null) {
@@ -684,9 +683,9 @@ public class SystemSurfacesController(
         put("dualDisplay",false); put("liveVehicle",s.liveVehicle); put("liveCharging",s.liveCharging)
         put("keepAliveMode",s.keepAliveMode)
         put("settings",buildJsonObject {
-            put("showName",s.showName); put("showTime",s.showTime); put("darkMode",s.darkMode)
+            put("showName",true); put("showTime",true); put("darkMode",s.darkMode)
             // 4×4 与 4×2 各自一份列表：尺寸之间与充电态之间都不共享、不互相覆盖。
-            put("stats",JsonArray(s.stats.map(::JsonPrimitive))); put("statsHidden",s.statsHidden)
+            put("stats",JsonArray(s.stats.map(::JsonPrimitive))); put("statsHidden",false)
             put("mediumStats",JsonArray(s.mediumStats.map(::JsonPrimitive)))
             put("chargingStats",JsonArray(s.chargingStats.map(::JsonPrimitive)))
             put("mediumChargingStats",JsonArray(s.mediumChargingStats.map(::JsonPrimitive)))

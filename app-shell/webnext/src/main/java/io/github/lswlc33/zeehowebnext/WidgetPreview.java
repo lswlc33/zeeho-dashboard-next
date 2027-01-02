@@ -20,7 +20,6 @@ import java.io.ByteArrayOutputStream;
 final class WidgetPreview implements Application.ActivityLifecycleCallbacks, AutoCloseable {
     private static final int MAX_PX = 800;
     private static final String SAMPLE_VIN = "PREVIEW-SAMPLE-VIN";
-    private static final long SAMPLE_AT = 1792483200000L;
     private final Activity activity;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable drawPending = this::renderLatest;
@@ -225,7 +224,7 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
                 }
                 BaseWidget.Config config = request.config;
                 if ("sample".equals(request.source)) {
-                    config = config.withNameAndTime(activity.getString(R.string.widget_preview_sample_name), SAMPLE_AT);
+                    config = config.withName(request.status.vehicleName);
                 }
                 // 样例走桌面同款占位图，只有展示车图时才读取当前车辆的本地缓存。
                 Bitmap car = config.layout(request.size).getArt() && "snapshot".equals(request.source)
@@ -314,7 +313,7 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
         s.voltage = 72; s.voltageText = "72.0"; s.current = 16;
         s.lock = 1; s.seat = 1; s.online = 1; s.noRead = 0;
         s.fullMin = 90; s.chargedMin = 30; s.eta = c.getString(R.string.widget_preview_sample_eta);
-        s.charged = "00:30"; s.updatedAt = SAMPLE_AT;
+        s.charged = "00:30";
         s.tireFront = 2.4f; s.tireRear = 2.6f; s.tireTempFront = 25; s.tireTempRear = 26;
         s.todayMile = 12600; s.totalMile = 3420500; s.lastRideMile = 8300; s.lastRideMin = 18;
         s.monthMile = 186500; s.monthDays = 14; s.monthMin = 320; s.maxSpeed = 52; s.avgSpeed = 31.4;
