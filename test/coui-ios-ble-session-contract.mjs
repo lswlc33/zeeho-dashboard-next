@@ -55,7 +55,11 @@ ordered(host, 'fun sendExternalFrames(', 'for (frame in frames)', 'if (!activeBl
   'externalReadings.accept(it, now)', 'fun publishExternal(', 'externalReadings.fresh(now)', 'connected = true');
 ordered(ble, 'writeMutex.withLock', 'if (useWithResponse && pendingWrite != null)', 'currentCoroutineContext().ensureActive()',
   'if (attempt != generation) return false', 'peripheral.canSendWriteWithoutResponse', 'delay(if (useWithResponse) 20L else 60L)',
-  'if (notifyTarget !== didUpdateValueForCharacteristic) return');
+  'if (!didUpdateValueForCharacteristic.matches(notifyTarget)) return',
+  'if (!didUpdateNotificationStateForCharacteristic.matches(pendingNotifyCharacteristic)) return',
+  'if (!didWriteValueForCharacteristic.matches(pendingWriteCharacteristic)) return');
+ordered(host, 'peripheral = candidate,', 'serviceUuids = setOf(ZeehoBleUuids.BLE1_SERVICE)', 'handleGaugeNotify(bytes)');
+ordered(external, 'ExternalBmsIdentity.gattProfiles(family).map { it.serviceUuid }.toSet()', 'ble.connect(', 'serviceUuids = services');
 ordered(host, 'identity != externalIdentity', 'externalSession?.close()', 'val session = ensureExternalSession(identity)',
   'if (route == "gauge")', 'session.externalFeed', 'externalSource.collect', 'it.copy(external = reading)');
 const gauge = section(host, 'fun handleGaugeConnect(', 'fun activeBleSession(');
@@ -112,10 +116,25 @@ const bms = compileKotlinOffline({
     'Readings.kt': [
     'package io.github.lswlc33.zeehocoui.platform',
     section(types, 'public enum class DeviceExternalFamily(', 'public data class DeviceExternalDevice('),
+    'private class Id(val UUIDString: String)',
+    'private class CBPeripheral(val identifier: Id)',
+    'private class CBService(val UUID: Id)',
+    'private class CBCharacteristic(val service: CBService?, val UUID: Id)',
+    section(ble, 'private fun matchUuid(', 'private fun findCharacteristic('),
     section(samples, 'private fun ByteArray.put16', 'private fun ByteArray.put32'),
     section(samples, 'private fun jbd(', 'private fun jk('),
     'fun main() {',
     'runProtocolSamples()',
+    'check(CBPeripheral(Id("A")).matches(CBPeripheral(Id("A"))))',
+    'check(!CBPeripheral(Id("B")).matches(CBPeripheral(Id("A"))))',
+    'check(!CBPeripheral(Id("A")).matches(null))',
+    'val jbd = ExternalBmsIdentity.gattProfiles(DeviceExternalFamily.JBD).first()',
+    'val target = CBCharacteristic(CBService(Id(jbd.serviceUuid)), Id(jbd.notifyUuid))',
+    'check(CBCharacteristic(CBService(Id("ff00")), Id("FF01")).matches(target))',
+    'check(!CBCharacteristic(CBService(Id("FFE0")), Id("FF01")).matches(target))',
+    'check(!CBCharacteristic(target.service, Id("FF02")).matches(target))',
+    'check(!CBCharacteristic(null, target.UUID).matches(target))',
+    'check(!target.matches(null))',
     section(samples, 'val basic = ByteArray(25)', 'val jr ='),
     section(samples, 'val cellData = ByteArray(4)', 'val cellsOnly ='),
     'val supported = DeviceExternalFamily.entries.filter { it.supportsConnection }',
@@ -145,7 +164,8 @@ try { process.stdout.write(bms.run()); } finally { bms.dispose(); }
 // The central may report an old cancellation after an immediate retry for the same UUID.
 ordered(ble, 'suspend fun connect(', 'val attempt = generation', 'disconnecting[peripheral.identifier.UUIDString]',
   'draining.await()', 'if (attempt != generation', 'mgr.connectPeripheral(', 'if (attempt != generation || connected != true)',
-  'PeripheralDelegate(attempt)', 'peripheral.discoverServices(null)', 'if (attempt != generation || found.isNullOrEmpty())',
+  'val active = connectedPeripheral', 'PeripheralDelegate(attempt, serviceUuids)',
+  'active.discoverServices(serviceUuids?.map { CBUUID.UUIDWithString(it) })', 'if (attempt != generation || found.isNullOrEmpty())',
   'finally {', 'if (!ready && attempt == generation) disconnect()');
 const finish = section(ble, 'fun finishConnection(', 'fun close()');
 ordered(finish, 'generation++', 'connectedPeripheral ?: pendingConnectPeripheral', 'peripheral?.delegate = null',
@@ -153,8 +173,14 @@ ordered(finish, 'generation++', 'connectedPeripheral ?: pendingConnectPeripheral
   'pendingWrite = null', 'pendingNotify = null', 'disconnecting[peripheral.identifier.UUIDString]', 'cancelPeripheralConnection(peripheral)',
   'disconnected?.invoke(reason)', 'connect.resume(false)', 'discover.resume(emptyList())', 'write.resume(false)', 'notify.resume(false)');
 ordered(ble, 'centralManagerDidUpdateState(', 'finishConnection(cancelPeripheral = false)', 'interrupted?.invoke()',
-  'disconnecting.remove(didFailToConnectPeripheral.identifier.UUIDString)', 'disconnecting.remove(didDisconnectPeripheral.identifier.UUIDString)',
-  'finishConnection(cancelPeripheral = false, reason =', 'class PeripheralDelegate(private val attempt: Long)');
+  'didConnectPeripheral.matches(pendingConnectPeripheral)', 'disconnecting.remove(didFailToConnectPeripheral.identifier.UUIDString)',
+  'didFailToConnectPeripheral.matches(pendingConnectPeripheral)', 'disconnecting.remove(didDisconnectPeripheral.identifier.UUIDString)',
+  'didDisconnectPeripheral.matches(connectedPeripheral ?: pendingConnectPeripheral)',
+  'finishConnection(cancelPeripheral = false, reason =', 'class PeripheralDelegate(', 'private val attempt: Long');
 const callbacks = ble.slice(ble.indexOf('class PeripheralDelegate('));
+ordered(callbacks, 'serviceUuids == null || serviceUuids.any { matchUuid(service.UUID.UUIDString, it) }',
+  'pendingServicesCount = services.size', 'peripheral.discoverCharacteristics(null, forService = service)',
+  'if (error != null && serviceUuids == null)', 'didDiscoverCharacteristicsForService.takeIf { error == null }',
+  'pendingServicesCount - 1', 'if (pendingServicesCount == 0)', 'cont.resume(characteristics.values.toList())');
 assert.equal((callbacks.match(/if [(]attempt != generation [|][|]/g) ?? []).length, 5, 'guard every peripheral delegate callback');
 console.log('PASS iOS BLE source contract: vehicle slots, wait boundaries, disconnect, confirmation and same-UUID retry');

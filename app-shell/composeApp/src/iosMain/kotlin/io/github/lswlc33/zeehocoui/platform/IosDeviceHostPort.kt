@@ -793,6 +793,7 @@ private class IosDeviceHostSession(
             clearGaugeMetrics()
             val chars = ble.connect(
                 peripheral = candidate,
+                serviceUuids = setOf(ZeehoBleUuids.BLE1_SERVICE),
                 onNotify = { _, bytes -> if (activeBleSession(sessionId)) handleGaugeNotify(bytes) },
                 onDisconnect = {
                     if (activeBleSession(sessionId) && (gaugeConnected || dashRequested || gaugeWaitDeferred != null)) {
@@ -1390,11 +1391,13 @@ private class IosDeviceHostSession(
             return DeviceHostResult("DEVICE_NOT_CONNECTED", false)
         }
         externalProtocol = protocol
+        val services = ExternalBmsIdentity.gattProfiles(family).map { it.serviceUuid }.toSet()
         val tried = mutableSetOf<Triple<String, String, String>>()
         var failure = "UNSUPPORTED_GATT"
         while (activeBleSession(sessionId)) {
             val chars = ble.connect(
                 peripheral = peripheral,
+                serviceUuids = services,
                 onNotify = { charUuid, bytes -> handleExternalNotify(sessionId, charUuid, bytes) },
                 onDisconnect = {
                     if (activeBleSession(sessionId)) resetExternal("CONNECT_FAILED")

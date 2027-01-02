@@ -177,6 +177,7 @@ internal class IosBleTransport {
     suspend fun connect(
         peripheral: CBPeripheral,
         timeoutMs: Long = 10_000L,
+        serviceUuids: Set<String>? = null,
         onNotify: (String, ByteArray) -> Unit = { _, _ -> },
         onDisconnect: (String?) -> Unit = {},
     ): List<IosBleCharacteristicInfo>? {
@@ -202,14 +203,15 @@ internal class IosBleTransport {
                 }
             }
             if (attempt != generation || connected != true) return null
-            peripheralDelegate = PeripheralDelegate(attempt)
-            peripheral.delegate = peripheralDelegate
+            val active = connectedPeripheral ?: return null
+            peripheralDelegate = PeripheralDelegate(attempt, serviceUuids)
+            active.delegate = peripheralDelegate
             val found = withTimeoutOrNull(timeoutMs) {
                 suspendCancellableCoroutine<List<IosBleCharacteristicInfo>> { cont ->
                     if (!cont.isActive) return@suspendCancellableCoroutine
                     pendingDiscover = cont
-                    pendingDiscoverPeripheral = peripheral
-                    peripheral.discoverServices(null)
+                    pendingDiscoverPeripheral = active
+                    active.discoverServices(serviceUuids?.map { CBUUID.UUIDWithString(it) })
                 }
             }
             if (attempt != generation || found.isNullOrEmpty()) return null
@@ -222,6 +224,16 @@ internal class IosBleTransport {
 
     private fun matchUuid(actual: String, expected: String): Boolean {
         return ExternalBmsIdentity.normalizeUuid(actual) == ExternalBmsIdentity.normalizeUuid(expected)
+    }
+
+    // Kotlin/Native wrappers need not be identical across CoreBluetooth callbacks.
+    private fun CBPeripheral.matches(expected: CBPeripheral?): Boolean =
+        identifier.UUIDString == expected?.identifier?.UUIDString
+
+    private fun CBCharacteristic.matches(expected: CBCharacteristic?): Boolean {
+        val expectedService = expected?.service?.UUID?.UUIDString ?: return false
+        val actualService = service?.UUID?.UUIDString ?: return false
+        return matchUuid(actualService, expectedService) && matchUuid(UUID.UUIDString, expected.UUID.UUIDString)
     }
 
     private fun findCharacteristic(characteristicUuid: String, serviceUuid: String? = null): IosBleCharacteristicInfo? {
@@ -425,7 +437,7 @@ internal class IosBleTransport {
         }
 
         override fun centralManager(central: CBCentralManager, didConnectPeripheral: CBPeripheral) {
-            if (pendingConnectPeripheral !== didConnectPeripheral) return
+            if (!didConnectPeripheral.matches(pendingConnectPeripheral)) return
             val cont = pendingConnect ?: return
             pendingConnect = null
             pendingConnectPeripheral = null
@@ -440,7 +452,7 @@ internal class IosBleTransport {
             error: NSError?,
         ) {
             disconnecting.remove(didFailToConnectPeripheral.identifier.UUIDString)?.let { it.complete(Unit); return }
-            if (pendingConnectPeripheral !== didFailToConnectPeripheral) return
+            if (!didFailToConnectPeripheral.matches(pendingConnectPeripheral)) return
             val cont = pendingConnect ?: return
             pendingConnect = null
             pendingConnectPeripheral = null
@@ -454,15 +466,20 @@ internal class IosBleTransport {
             error: NSError?,
         ) {
             disconnecting.remove(didDisconnectPeripheral.identifier.UUIDString)?.let { it.complete(Unit); return }
-            if (connectedPeripheral !== didDisconnectPeripheral && pendingConnectPeripheral !== didDisconnectPeripheral) return
+            if (!didDisconnectPeripheral.matches(connectedPeripheral ?: pendingConnectPeripheral)) return
             finishConnection(cancelPeripheral = false, reason = error?.localizedDescription)
         }
     }
 
-    private inner class PeripheralDelegate(private val attempt: Long) : NSObject(), CBPeripheralDelegateProtocol {
+    private inner class PeripheralDelegate(
+        private val attempt: Long,
+        private val serviceUuids: Set<String>?,
+    ) : NSObject(), CBPeripheralDelegateProtocol {
         override fun peripheral(peripheral: CBPeripheral, didDiscoverServices: NSError?) {
-            if (attempt != generation || pendingDiscoverPeripheral !== peripheral) return
-            val services = peripheral.services?.mapNotNull { it as? CBService }.orEmpty()
+            if (attempt != generation || !peripheral.matches(pendingDiscoverPeripheral)) return
+            val services = peripheral.services.orEmpty().filterIsInstance<CBService>().filter { service ->
+                serviceUuids == null || serviceUuids.any { matchUuid(service.UUID.UUIDString, it) }
+            }
             if (services.isEmpty() || didDiscoverServices != null) {
                 val cont = pendingDiscover ?: return
                 pendingDiscover = null
@@ -481,8 +498,8 @@ internal class IosBleTransport {
             didDiscoverCharacteristicsForService: CBService,
             error: NSError?,
         ) {
-            if (attempt != generation || pendingDiscoverPeripheral !== peripheral) return
-            if (error != null) {
+            if (attempt != generation || !peripheral.matches(pendingDiscoverPeripheral)) return
+            if (error != null && serviceUuids == null) {
                 characteristics.clear()
                 pendingServicesCount = 0
                 val cont = pendingDiscover ?: return
@@ -492,7 +509,9 @@ internal class IosBleTransport {
                 return
             }
             val svcUuid = didDiscoverCharacteristicsForService.UUID.UUIDString
-            val chars = didDiscoverCharacteristicsForService.characteristics?.mapNotNull { it as? CBCharacteristic }.orEmpty()
+            // Only scoped discovery may keep a successful alternative when another service fails.
+            val chars = didDiscoverCharacteristicsForService.takeIf { error == null }
+                ?.characteristics.orEmpty().filterIsInstance<CBCharacteristic>()
             for (ch in chars) {
                 val uuid = ch.UUID.UUIDString
                 val props = ch.properties
@@ -525,8 +544,8 @@ internal class IosBleTransport {
             didUpdateValueForCharacteristic: CBCharacteristic,
             error: NSError?,
         ) {
-            if (attempt != generation || connectedPeripheral !== peripheral || error != null) return
-            if (notifyTarget !== didUpdateValueForCharacteristic) return
+            if (attempt != generation || !peripheral.matches(connectedPeripheral) || error != null) return
+            if (!didUpdateValueForCharacteristic.matches(notifyTarget)) return
             val data = didUpdateValueForCharacteristic.value ?: return
             val bytes = data.toByteArray()
             if (bytes.isNotEmpty()) {
@@ -540,7 +559,8 @@ internal class IosBleTransport {
             didUpdateNotificationStateForCharacteristic: CBCharacteristic,
             error: NSError?,
         ) {
-            if (attempt != generation || pendingNotifyCharacteristic !== didUpdateNotificationStateForCharacteristic) return
+            if (attempt != generation || !peripheral.matches(connectedPeripheral)) return
+            if (!didUpdateNotificationStateForCharacteristic.matches(pendingNotifyCharacteristic)) return
             val enabled = error == null && didUpdateNotificationStateForCharacteristic.isNotifying
             val cont = pendingNotify
             pendingNotify = null
@@ -554,7 +574,8 @@ internal class IosBleTransport {
             didWriteValueForCharacteristic: CBCharacteristic,
             error: NSError?,
         ) {
-            if (attempt != generation || pendingWriteCharacteristic !== didWriteValueForCharacteristic) return
+            if (attempt != generation || !peripheral.matches(connectedPeripheral)) return
+            if (!didWriteValueForCharacteristic.matches(pendingWriteCharacteristic)) return
             val cont = pendingWrite ?: return
             pendingWrite = null
             pendingWriteCharacteristic = null
